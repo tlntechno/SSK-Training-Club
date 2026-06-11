@@ -67,6 +67,16 @@ textarea {
   border-bottom: 1px solid rgba(255, 255, 255, 0.14);
   color: var(--paper);
   backdrop-filter: blur(16px);
+  transition:
+    background 220ms ease,
+    border-color 220ms ease,
+    box-shadow 220ms ease;
+}
+
+.site-header--scrolled {
+  background: rgba(0, 17, 38, 0.985);
+  border-bottom-color: rgba(255, 210, 10, 0.26);
+  box-shadow: 0 16px 42px rgba(0, 0, 0, 0.24);
 }
 
 .site-header__inner {
@@ -77,6 +87,11 @@ textarea {
   grid-template-columns: auto 1fr auto;
   gap: 28px;
   align-items: center;
+  transition: min-height 220ms ease;
+}
+
+.site-header--scrolled .site-header__inner {
+  min-height: 74px;
 }
 
 .logo {
@@ -98,6 +113,14 @@ textarea {
   font-size: 19px;
   line-height: 1;
   background: #071224;
+  transition:
+    border-color 220ms ease,
+    transform 220ms ease;
+}
+
+.site-header--scrolled .logo__mark {
+  border-color: rgba(255, 210, 10, 0.82);
+  transform: scale(0.92);
 }
 
 .logo__text {
@@ -2278,6 +2301,12 @@ h2 {
   .page-hero__content {
     animation: none !important;
     transform: none !important;
+  }
+
+  .site-header,
+  .site-header__inner,
+  .logo__mark {
+    transition: none !important;
   }
 
   .page-hero > img,

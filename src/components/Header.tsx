@@ -8,6 +8,10 @@ import { Logo } from "@/components/Logo";
 
 export function Header() {
   const [open, setOpen] = useState(false);
+  const [scrolled, setScrolled] = useState(false);
+  const headerClassName = ["site-header", open ? "site-header--open" : "", scrolled ? "site-header--scrolled" : ""]
+    .filter(Boolean)
+    .join(" ");
 
   useEffect(() => {
     document.body.classList.toggle("menu-open", open);
@@ -26,12 +30,25 @@ export function Header() {
     };
   }, [open]);
 
+  useEffect(() => {
+    function handleScroll() {
+      setScrolled(window.scrollY > 12);
+    }
+
+    handleScroll();
+    window.addEventListener("scroll", handleScroll, { passive: true });
+
+    return () => {
+      window.removeEventListener("scroll", handleScroll);
+    };
+  }, []);
+
   function closeMenu() {
     setOpen(false);
   }
 
   return (
-    <header className={`site-header ${open ? "site-header--open" : ""}`}>
+    <header className={headerClassName}>
       <div className="site-header__inner">
         <Logo />
         <button
