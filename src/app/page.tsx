@@ -36,7 +36,7 @@ const pathways = [
     text: "Personlig träning när du vill få riktning, teknik och en plan som håller.",
     href: "/pt",
     cta: "Möt våra PT:s",
-    image: "/images/ssk-pt-action.jpeg"
+    image: "/images/pt-alex.jpg"
   },
   {
     title: "Bli medlem",

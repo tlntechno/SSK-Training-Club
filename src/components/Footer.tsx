@@ -1,4 +1,5 @@
 import { Camera, Mail, MapPin, Phone } from "lucide-react";
+import Image from "next/image";
 import Link from "next/link";
 import { contact, navItems } from "@/content/site";
 import { Logo } from "@/components/Logo";
@@ -8,7 +9,16 @@ export function Footer() {
     <footer className="site-footer">
       <div className="site-footer__top section-shell">
         <div className="footer-brand">
-          <Logo />
+          <div className="footer-brand__identity">
+            <Logo />
+            <Image
+              className="footer-brand__club"
+              src="/brand/sodertalje-sk-logo.svg"
+              alt="Södertälje SK"
+              width={54}
+              height={58}
+            />
+          </div>
           <p>
             Ett premiumgym i Scaniarinken med personlig service, kvalitet och gemenskap för en hållbar
             träningsupplevelse.
@@ -50,7 +60,7 @@ export function Footer() {
       </div>
       <div className="site-footer__bottom section-shell">
         <span>© 2026 Södertälje SK Training Club</span>
-        <span>Custom website, no WordPress dependency</span>
+        <span>Made with ❤️ by Pontus Thelin</span>
       </div>
     </footer>
   );

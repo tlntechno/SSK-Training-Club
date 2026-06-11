@@ -15,7 +15,7 @@ export default function PtPage() {
       <PageHero
         title="Personlig träning som håller"
         text="Vill du komma igång, bygga vidare eller nå ett specifikt mål? Våra tränare hjälper dig med ett upplägg som passar din vardag."
-        image="/images/ssk-pt-action.jpeg"
+        image="/images/pt-alex.jpg"
       />
       <section className="content-section">
         <div className="section-shell section-heading section-heading--center">

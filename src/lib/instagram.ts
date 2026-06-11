@@ -41,6 +41,12 @@ function normalizePost(post: RawInstagramPost): InstagramPost | null {
   };
 }
 
+function warnInstagramFallback(reason: string) {
+  if (process.env.NODE_ENV !== "production") {
+    console.warn(`Instagram API fallback: ${reason}`);
+  }
+}
+
 export async function getInstagramPosts(): Promise<{
   posts: InstagramPost[];
   source: "api" | "fallback";
@@ -49,10 +55,11 @@ export async function getInstagramPosts(): Promise<{
   const userId = process.env.INSTAGRAM_USER_ID;
 
   if (!token || !userId) {
+    warnInstagramFallback("missing INSTAGRAM_ACCESS_TOKEN or INSTAGRAM_USER_ID");
     return { posts: fallbackInstagramPosts, source: "fallback" };
   }
 
-  const url = new URL(`https://graph.instagram.com/${userId}/media`);
+  const url = new URL(`https://graph.facebook.com/v23.0/${userId}/media`);
   url.searchParams.set("fields", INSTAGRAM_FIELDS);
   url.searchParams.set("access_token", token);
   url.searchParams.set("limit", "8");
@@ -63,6 +70,8 @@ export async function getInstagramPosts(): Promise<{
     });
 
     if (!response.ok) {
+      const payload = (await response.json().catch(() => null)) as InstagramResponse | null;
+      warnInstagramFallback(payload?.error?.message ?? `Meta API returned ${response.status}`);
       return { posts: fallbackInstagramPosts, source: "fallback" };
     }
 
@@ -70,11 +79,13 @@ export async function getInstagramPosts(): Promise<{
     const posts = (payload.data ?? []).map(normalizePost).filter((post): post is InstagramPost => Boolean(post));
 
     if (posts.length === 0) {
+      warnInstagramFallback("Meta API returned no usable posts");
       return { posts: fallbackInstagramPosts, source: "fallback" };
     }
 
     return { posts, source: "api" };
-  } catch {
+  } catch (error) {
+    warnInstagramFallback(error instanceof Error ? error.message : "Meta API request failed");
     return { posts: fallbackInstagramPosts, source: "fallback" };
   }
 }

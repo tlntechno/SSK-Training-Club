@@ -144,7 +144,7 @@ export const includedFeatures: Feature[] = [
   {
     title: "PT & personlig service",
     text: "Våra PT:s och instruktörer hjälper dig nå dina mål.",
-    image: "/images/ssk-pt-portrait.jpeg"
+    image: "/images/pt-alex.jpg"
   },
   {
     title: "Träningspass",
@@ -236,9 +236,9 @@ export const upcomingOpeningExceptions = [
 export const fallbackInstagramPosts: InstagramPost[] = [
   {
     id: "fallback-strength",
-    caption: "Nytt pass: Styrka 60. Teknik, tryck och personlig guidning.",
+    caption: "Personlig träning med tydlig riktning, teknik och ett upplägg som håller.",
     mediaType: "IMAGE",
-    mediaUrl: "/images/ssk-pt-action.jpeg",
+    mediaUrl: "/images/pt-bettina.jpeg",
     permalink: contact.instagram,
     timestamp: "2026-06-05T08:00:00+02:00"
   },

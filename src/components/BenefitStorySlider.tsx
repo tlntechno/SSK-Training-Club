@@ -43,13 +43,7 @@ export function BenefitStorySlider({ features }: { features: Feature[] }) {
             <h2 id="story-slider-title">Premium utan onödig friktion.</h2>
           </div>
           <div className="story-slider__intro">
-            <p>
-              Den stora skillnaden är inte fler maskiner. Det är känslan av att allt runt träningen redan är löst när du
-              kliver in.
-            </p>
-            <p className="rotation-note">
-              {paused ? "Rotation pausad" : "Rotationen pausas när du väljer en förmån."}
-            </p>
+            <p>Sex detaljer som gör varje besök lite smidigare.</p>
           </div>
         </div>
         <div className="story-slider__surface">
@@ -62,6 +56,7 @@ export function BenefitStorySlider({ features }: { features: Feature[] }) {
                   key={slide.title}
                   onClick={() => selectDesktop(index)}
                   role="tab"
+                  data-paused={paused}
                   type="button"
                 >
                   <span>{String(index + 1).padStart(2, "0")}</span>
@@ -83,6 +78,9 @@ export function BenefitStorySlider({ features }: { features: Feature[] }) {
                 <p>{current.text}</p>
                 <p className="benefit-detail__extra">
                   Premiumkänslan sitter i att varje besök blir enkelt, personligt och redo från första minuten.
+                </p>
+                <p className="benefit-detail__status">
+                  {paused ? "Pausad efter val." : "Byter automatiskt."}
                 </p>
               </div>
             </div>
