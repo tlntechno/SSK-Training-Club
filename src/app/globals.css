@@ -365,10 +365,56 @@ h2 {
 }
 
 .benefit-item {
+  position: relative;
   min-height: 210px;
   padding: 30px 22px;
   text-align: center;
   border-right: 1px solid #d7dde4;
+  overflow: hidden;
+  transition:
+    background 220ms ease,
+    box-shadow 220ms ease,
+    transform 220ms ease;
+}
+
+.benefit-item::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 4px;
+  background: linear-gradient(90deg, var(--yellow), rgba(44, 155, 125, 0.8));
+  opacity: 0;
+  transform: scaleX(0.55);
+  transform-origin: left;
+  transition:
+    opacity 220ms ease,
+    transform 220ms ease;
+}
+
+.benefit-item:hover,
+.benefit-item:focus-within {
+  background: #ffffff;
+  box-shadow: 0 22px 48px rgba(0, 17, 38, 0.12);
+  transform: translateY(-4px);
+  z-index: 1;
+}
+
+.benefit-item:hover::before,
+.benefit-item:focus-within::before {
+  opacity: 1;
+  transform: scaleX(1);
+}
+
+.benefit-item svg {
+  transition:
+    color 220ms ease,
+    transform 220ms ease;
+}
+
+.benefit-item:hover svg,
+.benefit-item:focus-within svg {
+  color: var(--yellow);
+  transform: translateY(-2px);
 }
 
 .benefit-item:last-child {
@@ -2244,6 +2290,8 @@ h2 {
   .schedule-day,
   .hours-card,
   .exception-list article,
+  .benefit-item,
+  .benefit-item svg,
   .trainer-card__image img {
     transform: none !important;
   }
