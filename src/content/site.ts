@@ -270,7 +270,7 @@ export const fallbackInstagramPosts: InstagramPost[] = [
     id: "fallback-recovery",
     caption: "Avsluta passet i bastun. Din stund, varje dag.",
     mediaType: "IMAGE",
-    mediaUrl: "/images/hero-gym.png",
+    mediaUrl: "/images/sauna-shower.png",
     permalink: contact.instagram,
     timestamp: "2026-05-23T08:00:00+02:00"
   }
