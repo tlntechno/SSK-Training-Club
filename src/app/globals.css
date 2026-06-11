@@ -856,6 +856,44 @@ h2 {
   padding: 22px;
 }
 
+.schedule-day {
+  position: relative;
+  overflow: hidden;
+  min-height: 190px;
+  box-shadow: 0 14px 30px rgba(0, 17, 38, 0.08);
+  transition:
+    border-color 220ms ease,
+    box-shadow 220ms ease,
+    transform 220ms ease;
+}
+
+.schedule-day::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 4px;
+  background: linear-gradient(90deg, var(--yellow), rgba(44, 155, 125, 0.8));
+  opacity: 0;
+  transform: scaleX(0.55);
+  transform-origin: left;
+  transition:
+    opacity 220ms ease,
+    transform 220ms ease;
+}
+
+.schedule-day:hover,
+.schedule-day:focus-within {
+  border-color: rgba(255, 210, 10, 0.76);
+  box-shadow: 0 24px 50px rgba(0, 17, 38, 0.14);
+  transform: translateY(-4px);
+}
+
+.schedule-day:hover::before,
+.schedule-day:focus-within::before {
+  opacity: 1;
+  transform: scaleX(1);
+}
+
 .schedule-day h3 {
   margin-top: 0;
   color: var(--navy-900);
@@ -2107,6 +2145,7 @@ h2 {
   }
 
   .trainer-card,
+  .schedule-day,
   .trainer-card__image img {
     transform: none !important;
   }
