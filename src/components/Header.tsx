@@ -17,29 +17,36 @@ export function Header() {
     <header className={`site-header ${open ? "site-header--open" : ""}`}>
       <div className="site-header__inner">
         <Logo />
-        <button className="menu-toggle" type="button" aria-expanded={open} aria-controls="site-menu" onClick={() => setOpen((value) => !value)}>
+        <button
+          className="menu-toggle"
+          type="button"
+          aria-expanded={open}
+          aria-controls="site-menu"
+          aria-label={open ? "Stäng meny" : "Öppna meny"}
+          onClick={() => setOpen((value) => !value)}
+        >
           <span>{open ? "Stäng" : "Meny"}</span>
           {open ? <X size={22} /> : <Menu size={22} />}
         </button>
-        <div className="site-menu" id="site-menu">
-        <nav className="site-nav" aria-label="Huvudmeny">
-          {navItems.map((item) => (
-            <Link key={item.href} href={item.href} onClick={closeMenu}>
-              {item.label}
+        <div className="site-menu" id="site-menu" data-open={open}>
+          <nav className="site-nav" aria-label="Huvudmeny">
+            {navItems.map((item) => (
+              <Link key={item.href} href={item.href} onClick={closeMenu}>
+                {item.label}
+              </Link>
+            ))}
+          </nav>
+          <div className="header-actions">
+            <a className="icon-link" href={contact.instagram} aria-label="Instagram">
+              <Camera size={19} />
+            </a>
+            <Link className="button button--primary button--small" href="/bli-medlem" onClick={closeMenu}>
+              Bli medlem <ArrowRight size={16} />
             </Link>
-          ))}
-        </nav>
-        <div className="header-actions">
-          <a className="icon-link" href={contact.instagram} aria-label="Instagram">
-            <Camera size={19} />
-          </a>
-          <Link className="button button--primary button--small" href="/bli-medlem" onClick={closeMenu}>
-            Bli medlem <ArrowRight size={16} />
-          </Link>
-          <a className="button button--ghost button--small" href={contact.bookingUrl} target="_blank" rel="noreferrer">
-            Boka pass <ArrowRight size={16} />
-          </a>
-        </div>
+            <a className="button button--ghost button--small" href={contact.bookingUrl} target="_blank" rel="noreferrer">
+              Boka pass <ArrowRight size={16} />
+            </a>
+          </div>
         </div>
       </div>
     </header>

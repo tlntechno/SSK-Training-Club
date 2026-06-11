@@ -120,11 +120,14 @@ textarea {
 }
 
 .site-nav a {
+  position: relative;
   color: rgba(255, 255, 255, 0.86);
 }
 
-.site-nav a:hover {
+.site-nav a:hover,
+.site-nav a:focus-visible {
   color: var(--yellow);
+  outline: none;
 }
 
 .header-actions {
@@ -1722,12 +1725,23 @@ h2 {
     display: inline-flex;
     align-items: center;
     gap: 10px;
-    padding: 12px 0;
+    min-height: 48px;
+    padding: 0 0 0 12px;
+    border: 0;
     background: transparent;
     color: var(--paper);
     font-family: var(--display);
     font-size: 18px;
     text-transform: uppercase;
+    cursor: pointer;
+  }
+
+  .menu-toggle svg {
+    transition: transform 220ms ease;
+  }
+
+  .site-header--open .menu-toggle svg {
+    transform: rotate(90deg);
   }
 
   .site-menu {
@@ -1736,32 +1750,95 @@ h2 {
     left: 0;
     right: 0;
     display: grid;
-    gap: 24px;
-    padding: 24px max(20px, calc((100vw - 1280px) / 2)) 30px;
-    background: rgba(0, 17, 38, 0.98);
+    gap: 26px;
+    padding: 26px max(20px, calc((100vw - 1280px) / 2)) 32px;
+    overflow: hidden;
+    background:
+      linear-gradient(140deg, rgba(255, 210, 10, 0.1), transparent 34%),
+      rgba(0, 17, 38, 0.98);
     border-bottom: 1px solid rgba(255, 255, 255, 0.16);
+    box-shadow: 0 28px 54px rgba(0, 0, 0, 0.28);
+    visibility: hidden;
     opacity: 0;
     pointer-events: none;
-    transform: translateY(-10px);
-    transition: opacity 180ms ease, transform 180ms ease;
+    transform: translateY(-14px) scaleY(0.98);
+    transform-origin: top;
+    transition: visibility 0ms linear 180ms;
   }
 
-  .site-header--open .site-menu {
+  .site-menu::before {
+    content: "";
+    position: absolute;
+    left: max(20px, calc((100vw - 1280px) / 2));
+    right: max(20px, calc((100vw - 1280px) / 2));
+    top: 0;
+    height: 1px;
+    background: linear-gradient(90deg, var(--yellow), transparent);
+  }
+
+  .site-menu[data-open="true"] {
+    visibility: visible;
     opacity: 1;
     pointer-events: auto;
-    transform: translateY(0);
+    transform: translateY(0) scaleY(1);
+    transition: visibility 0ms;
   }
 
   .site-menu .site-nav {
     display: grid;
-    gap: 12px;
+    gap: 10px;
     overflow: visible;
     padding: 0;
     font-size: 28px;
   }
 
+  .site-menu .site-nav a {
+    display: flex;
+    justify-content: space-between;
+    gap: 18px;
+    padding: 12px 0;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+    visibility: hidden;
+    opacity: 0;
+    transform: translateY(-8px);
+    transition: color 180ms ease;
+  }
+
+  .site-menu .site-nav a::after {
+    content: "/";
+    color: var(--yellow);
+    opacity: 0;
+    transform: translateX(-8px);
+    transition:
+      opacity 180ms ease,
+      transform 180ms ease;
+  }
+
+  .site-menu .site-nav a:hover::after,
+  .site-menu .site-nav a:focus-visible::after {
+    opacity: 1;
+    transform: translateX(0);
+  }
+
+  .site-menu[data-open="true"] .site-nav a {
+    visibility: visible;
+    opacity: 1;
+    transform: translateY(0);
+  }
+
   .site-menu .header-actions {
     flex-wrap: wrap;
+    visibility: hidden;
+    opacity: 0;
+    transform: translateY(-8px);
+    transition: visibility 0ms linear 180ms;
+  }
+
+  .site-menu[data-open="true"] .header-actions {
+    visibility: visible;
+    opacity: 1;
+    transform: translateY(0);
+    transition: visibility 0ms;
   }
 
   .landing-hero__content,
