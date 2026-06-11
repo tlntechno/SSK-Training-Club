@@ -211,6 +211,12 @@ textarea {
   object-fit: cover;
 }
 
+.page-hero > img,
+.contact-band__image > img {
+  transform-origin: center;
+  animation: imageDrift 18s ease-in-out infinite alternate;
+}
+
 .home-hero__shade {
   position: absolute;
   inset: 0;
@@ -598,6 +604,7 @@ h2 {
 
 .contact-band__image {
   position: relative;
+  overflow: hidden;
 }
 
 .contact-band__image::after {
@@ -605,6 +612,13 @@ h2 {
   position: absolute;
   inset: 0;
   background: linear-gradient(0deg, rgba(0, 17, 38, 0.42), transparent);
+}
+
+@media (hover: hover) {
+  .contact-band__image:hover > img {
+    animation-play-state: paused;
+    transform: scale(1.07);
+  }
 }
 
 .contact-card {
@@ -1708,6 +1722,15 @@ h2 {
   }
 }
 
+@keyframes imageDrift {
+  from {
+    transform: scale(1.02) translate3d(-0.6%, -0.4%, 0);
+  }
+  to {
+    transform: scale(1.08) translate3d(0.8%, 0.6%, 0);
+  }
+}
+
 @keyframes benefitProgress {
   from {
     transform: scaleX(0);
@@ -2029,6 +2052,12 @@ h2 {
     opacity: 1 !important;
     transform: none !important;
     transition-delay: 0ms !important;
+  }
+
+  .page-hero > img,
+  .contact-band__image > img {
+    animation: none !important;
+    transform: none !important;
   }
 }
 
