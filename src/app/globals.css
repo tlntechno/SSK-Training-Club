@@ -1154,33 +1154,67 @@ h2 {
   min-height: 520px;
 }
 
-.media-orbit {
+.hero-gallery {
   position: absolute;
   overflow: hidden;
   border: 1px solid rgba(255, 255, 255, 0.16);
+  background: var(--navy-950);
   box-shadow: 0 30px 80px rgba(0, 0, 0, 0.36);
+  transition:
+    transform 420ms ease,
+    border-color 420ms ease,
+    box-shadow 420ms ease;
 }
 
-.media-orbit img {
+.hero-gallery::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, transparent 42%, rgba(0, 17, 38, 0.48));
+  pointer-events: none;
+}
+
+.hero-gallery img {
   object-fit: cover;
+  filter: saturate(1.05) contrast(1.03);
+  transition: transform 700ms ease;
 }
 
-.media-orbit--main {
-  right: 40px;
-  top: 34px;
-  width: min(360px, 70%);
-  aspect-ratio: 4 / 5;
-  border-radius: 999px 999px 28px 28px;
+.hero-gallery:hover {
+  z-index: 4;
+  border-color: rgba(255, 210, 10, 0.56);
+  box-shadow: 0 34px 90px rgba(0, 0, 0, 0.44);
+}
+
+.hero-gallery:hover img {
+  transform: scale(1.05);
+}
+
+.hero-gallery--main {
+  right: 12px;
+  top: 36px;
+  width: min(430px, 78%);
+  aspect-ratio: 5 / 4;
+  border-radius: 30px;
   animation: floatLift 8s ease-in-out infinite;
 }
 
-.media-orbit--small {
+.hero-gallery--portrait {
+  right: 0;
+  bottom: 8px;
+  width: min(178px, 34%);
+  aspect-ratio: 4 / 5;
+  border-radius: 999px 999px 22px 22px;
+  animation: floatLift 8s ease-in-out 1.4s infinite;
+}
+
+.hero-gallery--action {
   left: 0;
-  bottom: 20px;
-  width: min(230px, 46%);
+  bottom: 36px;
+  width: min(230px, 44%);
   aspect-ratio: 4 / 5;
   border-radius: 24px 24px 999px 999px;
-  animation: floatLift 8s ease-in-out 1.4s infinite;
+  animation: floatLift 9s ease-in-out 0.7s infinite;
 }
 
 .focus-strip {
@@ -1713,14 +1747,19 @@ h2 {
     min-height: 360px;
   }
 
-  .media-orbit--main {
+  .hero-gallery--main {
     right: 8%;
-    width: min(310px, 64%);
+    width: min(360px, 70%);
   }
 
-  .media-orbit--small {
+  .hero-gallery--portrait {
+    right: 2%;
+    width: min(150px, 32%);
+  }
+
+  .hero-gallery--action {
     left: 8%;
-    width: min(200px, 42%);
+    width: min(190px, 38%);
   }
 }
 
@@ -1748,7 +1787,26 @@ h2 {
   }
 
   .landing-hero__media {
-    min-height: 260px;
+    min-height: 300px;
+  }
+
+  .hero-gallery--main {
+    right: 0;
+    top: 10px;
+    width: 74%;
+    border-radius: 22px;
+  }
+
+  .hero-gallery--portrait {
+    right: 0;
+    bottom: 4px;
+    width: 34%;
+  }
+
+  .hero-gallery--action {
+    left: 0;
+    bottom: 20px;
+    width: 42%;
   }
 
   .focus-strip__grid {

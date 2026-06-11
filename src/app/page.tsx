@@ -83,11 +83,14 @@ export default async function Home() {
             </div>
           </div>
           <div className="landing-hero__media" aria-hidden="true">
-            <div className="media-orbit media-orbit--main">
-              <Image src="/images/apparel-towel.png" alt="" fill sizes="360px" />
+            <div className="hero-gallery hero-gallery--main">
+              <Image src="/images/ssk-gym-wide.jpg" alt="" fill sizes="(max-width: 900px) 72vw, 420px" />
             </div>
-            <div className="media-orbit media-orbit--small">
-              <Image src="/images/sauna-shower.png" alt="" fill sizes="220px" />
+            <div className="hero-gallery hero-gallery--portrait">
+              <Image src="/images/ssk-pt-portrait.jpeg" alt="" fill sizes="180px" />
+            </div>
+            <div className="hero-gallery hero-gallery--action">
+              <Image src="/images/ssk-pt-action.jpeg" alt="" fill sizes="220px" />
             </div>
           </div>
         </div>
