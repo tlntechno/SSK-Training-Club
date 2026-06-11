@@ -448,30 +448,77 @@ h2 {
 }
 
 .insta-card {
+  position: relative;
   border: 1px solid #d8dee6;
   border-radius: 8px;
   overflow: hidden;
   background: var(--paper);
   box-shadow: 0 14px 26px rgba(7, 18, 36, 0.12);
-  transition: transform 180ms ease, box-shadow 180ms ease;
+  transition:
+    border-color 220ms ease,
+    transform 220ms ease,
+    box-shadow 220ms ease;
 }
 
-.insta-card:hover {
+.insta-card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 2px solid transparent;
+  border-radius: inherit;
+  pointer-events: none;
+  transition: border-color 220ms ease;
+}
+
+.insta-card:hover,
+.insta-card:focus-visible {
   transform: translateY(-4px);
+  border-color: rgba(255, 210, 10, 0.72);
   box-shadow: 0 20px 38px rgba(7, 18, 36, 0.18);
+  outline: none;
+}
+
+.insta-card:focus-visible::after {
+  border-color: var(--yellow);
 }
 
 .insta-card__image {
+  position: relative;
   display: block;
   aspect-ratio: 1;
   background: var(--navy-950);
   overflow: hidden;
 }
 
+.insta-card__image::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(140deg, rgba(255, 210, 10, 0.18), transparent 42%),
+    linear-gradient(0deg, rgba(0, 17, 38, 0.24), transparent 52%);
+  opacity: 0;
+  transition: opacity 260ms ease;
+}
+
 .insta-card__image img {
   width: 100%;
   height: 100%;
   object-fit: cover;
+  transition:
+    filter 420ms ease,
+    transform 520ms ease;
+}
+
+.insta-card:hover .insta-card__image::after,
+.insta-card:focus-visible .insta-card__image::after {
+  opacity: 1;
+}
+
+.insta-card:hover .insta-card__image img,
+.insta-card:focus-visible .insta-card__image img {
+  filter: saturate(1.12) contrast(1.05);
+  transform: scale(1.06);
 }
 
 .insta-card__body {

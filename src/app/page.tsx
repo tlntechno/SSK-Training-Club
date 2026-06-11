@@ -166,9 +166,13 @@ export default async function Home() {
         </section>
       </ScrollReveal>
 
-      <InstagramFeed posts={instagram.posts} source={instagram.source} />
+      <ScrollReveal>
+        <InstagramFeed posts={instagram.posts} source={instagram.source} />
+      </ScrollReveal>
 
-      <ContactBand />
+      <ScrollReveal delay="short">
+        <ContactBand />
+      </ScrollReveal>
     </>
   );
 }
