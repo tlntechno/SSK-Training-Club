@@ -904,10 +904,49 @@ h2 {
 }
 
 .hours-card {
+  position: relative;
   min-height: 190px;
   display: grid;
   align-content: center;
   text-align: center;
+  overflow: hidden;
+  box-shadow: 0 14px 30px rgba(0, 17, 38, 0.08);
+  transition:
+    border-color 220ms ease,
+    box-shadow 220ms ease,
+    transform 220ms ease;
+}
+
+.hours-card::before,
+.exception-list article::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 4px;
+  background: linear-gradient(90deg, var(--yellow), rgba(44, 155, 125, 0.8));
+  opacity: 0;
+  transform: scaleX(0.55);
+  transform-origin: left;
+  transition:
+    opacity 220ms ease,
+    transform 220ms ease;
+}
+
+.hours-card:hover,
+.hours-card:focus-within,
+.exception-list article:hover,
+.exception-list article:focus-within {
+  border-color: rgba(255, 210, 10, 0.76);
+  box-shadow: 0 24px 50px rgba(0, 17, 38, 0.14);
+  transform: translateY(-4px);
+}
+
+.hours-card:hover::before,
+.hours-card:focus-within::before,
+.exception-list article:hover::before,
+.exception-list article:focus-within::before {
+  opacity: 1;
+  transform: scaleX(1);
 }
 
 .hours-card h2 {
@@ -926,6 +965,16 @@ h2 {
   grid-template-columns: 1fr 1fr;
   gap: 16px;
   margin-bottom: 28px;
+}
+
+.exception-list article {
+  position: relative;
+  overflow: hidden;
+  box-shadow: 0 14px 30px rgba(0, 17, 38, 0.08);
+  transition:
+    border-color 220ms ease,
+    box-shadow 220ms ease,
+    transform 220ms ease;
 }
 
 .trainer-list {
@@ -2146,6 +2195,8 @@ h2 {
 
   .trainer-card,
   .schedule-day,
+  .hours-card,
+  .exception-list article,
   .trainer-card__image img {
     transform: none !important;
   }
