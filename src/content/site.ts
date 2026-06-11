@@ -139,7 +139,7 @@ export const includedFeatures: Feature[] = [
   {
     title: "Parkering",
     text: "Gratis parkering precis utanför Scaniarinken.",
-    image: "/images/ssk-gym-wide.jpg"
+    image: "/images/hero-gym.png"
   },
   {
     title: "PT & personlig service",
@@ -149,7 +149,7 @@ export const includedFeatures: Feature[] = [
   {
     title: "Träningspass",
     text: "Styrka, kondition och funktion i pass för alla.",
-    image: "/images/ssk-pt-action.jpeg"
+    image: "/images/ssk-group-training-selfdefense.jpg"
   },
   {
     title: "Dusch & bastu",
@@ -254,7 +254,7 @@ export const fallbackInstagramPosts: InstagramPost[] = [
     id: "fallback-morning",
     caption: "Börja dagen tillsammans. Frukostcirkel onsdag 06.30.",
     mediaType: "IMAGE",
-    mediaUrl: "/images/ssk-original-hero.jpg",
+    mediaUrl: "/images/ssk-group-training-selfdefense.jpg",
     permalink: contact.instagram,
     timestamp: "2026-05-30T08:00:00+02:00"
   },
@@ -270,7 +270,7 @@ export const fallbackInstagramPosts: InstagramPost[] = [
     id: "fallback-recovery",
     caption: "Avsluta passet i bastun. Din stund, varje dag.",
     mediaType: "IMAGE",
-    mediaUrl: "/images/ssk-gym-wide.jpg",
+    mediaUrl: "/images/hero-gym.png",
     permalink: contact.instagram,
     timestamp: "2026-05-23T08:00:00+02:00"
   }

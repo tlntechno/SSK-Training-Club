@@ -13,6 +13,7 @@ export default function JoinPage() {
       <PageHero
         title="Bli en del av Training Club"
         text="Skicka dina uppgifter så kontaktar vi dig för ett personligt upplägg och berättar mer om medlemskapet."
+        image="/images/ssk-member-shoulder-press.jpg"
       />
       <section className="benefits-section benefits-section--compact">
         <div className="section-shell benefit-grid">

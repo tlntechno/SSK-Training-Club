@@ -7,7 +7,7 @@ export function ContactBand() {
   return (
     <section className="contact-band" aria-labelledby="member-title">
       <div className="contact-band__image">
-        <Image src="/images/ssk-gym-wide.jpg" alt="Träningsgolvet på SSK Training Club" fill sizes="50vw" />
+        <Image src="/images/hero-gym.png" alt="Träningsgolvet på SSK Training Club" fill sizes="50vw" />
         <div className="contact-card">
           <p>
             <MapPin size={22} />

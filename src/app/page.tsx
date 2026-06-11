@@ -29,7 +29,7 @@ const pathways = [
     text: "Funktionella pass för styrka, kondition och energi i vardagen.",
     href: "/traningspass",
     cta: "Se passen",
-    image: "/images/ssk-original-hero.jpg"
+    image: "/images/ssk-group-training-selfdefense.jpg"
   },
   {
     title: "PT",
@@ -43,7 +43,7 @@ const pathways = [
     text: "Ta första steget mot en lugnare, mer personlig träningsvardag.",
     href: "/bli-medlem",
     cta: "Bli kontaktad",
-    image: "/images/ssk-gym-wide.jpg"
+    image: "/images/ssk-member-shoulder-press.jpg"
   }
 ];
 
@@ -82,17 +82,6 @@ export default async function Home() {
               </a>
             </div>
           </div>
-          <div className="landing-hero__media" aria-hidden="true">
-            <div className="hero-gallery hero-gallery--main">
-              <Image src="/images/ssk-gym-wide.jpg" alt="" fill sizes="(max-width: 900px) 72vw, 420px" />
-            </div>
-            <div className="hero-gallery hero-gallery--portrait">
-              <Image src="/images/ssk-pt-portrait.jpeg" alt="" fill sizes="180px" />
-            </div>
-            <div className="hero-gallery hero-gallery--action">
-              <Image src="/images/ssk-pt-action.jpeg" alt="" fill sizes="220px" />
-            </div>
-          </div>
         </div>
       </section>
 
@@ -105,17 +94,11 @@ export default async function Home() {
           <div className="section-shell club-layout">
             <div className="club-image">
               <Image
-                src="/images/ssk-gym-wide.jpg"
+                src="/images/hero-gym.png"
                 alt="Träningsyta i Scaniarinken"
                 fill
                 sizes="(max-width: 900px) 100vw, 560px"
               />
-              <div className="club-image__float club-image__float--portrait" aria-hidden="true">
-                <Image src="/images/ssk-pt-portrait.jpeg" alt="" fill sizes="180px" />
-              </div>
-              <div className="club-image__float club-image__float--action" aria-hidden="true">
-                <Image src="/images/ssk-pt-action.jpeg" alt="" fill sizes="220px" />
-              </div>
             </div>
             <div className="club-copy">
               <p className="section-label">Training Club i Scaniarinken</p>

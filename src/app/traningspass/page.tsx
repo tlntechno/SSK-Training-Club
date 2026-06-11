@@ -13,7 +13,7 @@ export default function ClassesPage() {
       <PageHero
         title="Träningspass som passar flera nivåer"
         text="Funktionella pass, styrka, kondition och en personlig gruppkänsla. Boka i Zoezi-appen eller via länken."
-        image="/images/ssk-original-hero.jpg"
+        image="/images/ssk-group-training-selfdefense.jpg"
       />
       <section className="content-section">
         <div className="section-shell section-heading section-heading--row">
