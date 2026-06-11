@@ -238,7 +238,7 @@ export const fallbackInstagramPosts: InstagramPost[] = [
     id: "fallback-strength",
     caption: "Nytt pass: Styrka 60. Teknik, tryck och personlig guidning.",
     mediaType: "IMAGE",
-    mediaUrl: "/images/coaching.png",
+    mediaUrl: "/images/ssk-pt-action.jpeg",
     permalink: contact.instagram,
     timestamp: "2026-06-05T08:00:00+02:00"
   },
@@ -254,7 +254,7 @@ export const fallbackInstagramPosts: InstagramPost[] = [
     id: "fallback-morning",
     caption: "Börja dagen tillsammans. Frukostcirkel onsdag 06.30.",
     mediaType: "IMAGE",
-    mediaUrl: "/images/hero-gym.png",
+    mediaUrl: "/images/ssk-original-hero.jpg",
     permalink: contact.instagram,
     timestamp: "2026-05-30T08:00:00+02:00"
   },
@@ -262,7 +262,7 @@ export const fallbackInstagramPosts: InstagramPost[] = [
     id: "fallback-team",
     caption: "Vårt team finns här för dig. Personlig service varje dag.",
     mediaType: "IMAGE",
-    mediaUrl: "/images/coaching.png",
+    mediaUrl: "/images/ssk-pt-portrait.jpeg",
     permalink: contact.instagram,
     timestamp: "2026-05-27T08:00:00+02:00"
   },
@@ -270,7 +270,7 @@ export const fallbackInstagramPosts: InstagramPost[] = [
     id: "fallback-recovery",
     caption: "Avsluta passet i bastun. Din stund, varje dag.",
     mediaType: "IMAGE",
-    mediaUrl: "/images/sauna-shower.png",
+    mediaUrl: "/images/ssk-gym-wide.jpg",
     permalink: contact.instagram,
     timestamp: "2026-05-23T08:00:00+02:00"
   }

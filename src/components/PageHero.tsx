@@ -3,7 +3,7 @@ import Image from "next/image";
 export function PageHero({
   title,
   text,
-  image = "/images/hero-gym.png"
+  image = "/images/ssk-original-hero.jpg"
 }: {
   title: string;
   text: string;

@@ -17,7 +17,7 @@ export const metadata: Metadata = {
       "Premiumgym i Scaniarinken med personlig service, inkluderade förmåner och hållbar träning.",
     type: "website",
     locale: "sv_SE",
-    images: ["/images/hero-gym.png"]
+    images: ["/images/ssk-original-hero.jpg"]
   }
 };
 
