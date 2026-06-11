@@ -1073,8 +1073,21 @@ h2 {
   position: absolute;
   inset: 0;
   background:
-    radial-gradient(circle at 78% 35%, rgba(255, 210, 10, 0.16), transparent 26%),
-    linear-gradient(90deg, rgba(0, 17, 38, 0.96), rgba(0, 17, 38, 0.72) 47%, rgba(0, 17, 38, 0.18));
+    radial-gradient(circle at 78% 35%, rgba(255, 210, 10, 0.18), transparent 28%),
+    linear-gradient(90deg, rgba(0, 17, 38, 0.97), rgba(0, 17, 38, 0.78) 48%, rgba(0, 17, 38, 0.34)),
+    linear-gradient(0deg, rgba(0, 17, 38, 0.42), transparent 42%);
+}
+
+.landing-hero__motion {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(110deg, transparent 8%, rgba(255, 255, 255, 0.08) 18%, transparent 32%),
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.04) 0 1px, transparent 1px 82px);
+  mix-blend-mode: screen;
+  opacity: 0.5;
+  animation: heroSweep 9s ease-in-out infinite;
+  pointer-events: none;
 }
 
 .landing-hero__content {
@@ -1380,6 +1393,7 @@ h2 {
   border-radius: 32px;
   background: #071224;
   box-shadow: 0 28px 70px rgba(0, 0, 0, 0.28);
+  isolation: isolate;
 }
 
 .club-image::after {
@@ -1387,10 +1401,42 @@ h2 {
   position: absolute;
   inset: 0;
   background: linear-gradient(180deg, transparent 48%, rgba(0, 17, 38, 0.56));
+  z-index: 1;
 }
 
 .club-image img {
   object-fit: cover;
+}
+
+.club-image__float {
+  position: absolute;
+  z-index: 2;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: var(--navy-950);
+  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.34);
+}
+
+.club-image__float img {
+  object-fit: cover;
+}
+
+.club-image__float--portrait {
+  right: 28px;
+  top: 34px;
+  width: 170px;
+  aspect-ratio: 4 / 5;
+  border-radius: 999px 999px 20px 20px;
+  animation: floatLift 9s ease-in-out 0.8s infinite;
+}
+
+.club-image__float--action {
+  left: 28px;
+  bottom: 30px;
+  width: 220px;
+  aspect-ratio: 4 / 5;
+  border-radius: 22px 22px 999px 999px;
+  animation: floatLift 9s ease-in-out 1.8s infinite;
 }
 
 .club-copy > p:not(.section-label) {
@@ -1440,14 +1486,14 @@ h2 {
 }
 
 .pathway-card {
+  position: relative;
   display: grid;
-  min-height: 250px;
-  padding: 28px;
-  align-content: space-between;
+  min-height: 360px;
+  overflow: hidden;
   border: 1px solid #dfe5ea;
   border-radius: 22px;
-  background: var(--paper);
-  color: var(--navy-900);
+  background: var(--navy-950);
+  color: var(--paper);
   box-shadow: 0 18px 44px rgba(0, 17, 38, 0.08);
   transition:
     border-color 180ms ease,
@@ -1456,31 +1502,101 @@ h2 {
 }
 
 .pathway-card:hover {
-  transform: translateY(-4px);
+  transform: translateY(-6px);
   border-color: rgba(255, 210, 10, 0.7);
-  box-shadow: 0 26px 58px rgba(0, 17, 38, 0.14);
+  box-shadow: 0 30px 70px rgba(0, 17, 38, 0.18);
 }
 
-.pathway-card span {
+.pathway-card__media {
+  position: absolute;
+  inset: 0;
+  display: block;
+  overflow: hidden;
+}
+
+.pathway-card__media::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(0, 17, 38, 0.1), rgba(0, 17, 38, 0.88));
+}
+
+.pathway-card__media img {
+  object-fit: cover;
+  transition: transform 500ms ease, filter 500ms ease;
+}
+
+.pathway-card:hover .pathway-card__media img {
+  filter: saturate(1.12) contrast(1.04);
+  transform: scale(1.06);
+}
+
+.pathway-card__body {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  align-content: end;
+  min-height: 100%;
+  padding: 28px;
+}
+
+.pathway-card__body > span {
   font-family: var(--display);
   font-size: 38px;
   line-height: 0.92;
   text-transform: uppercase;
 }
 
-.pathway-card p {
+.pathway-card__body p {
   margin: 20px 0 26px;
-  color: #405168;
+  color: rgba(255, 255, 255, 0.78);
   font-size: 16px;
 }
 
-.pathway-card strong {
+.pathway-card__body strong {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  color: var(--green);
+  color: var(--yellow);
   font-size: 14px;
   text-transform: uppercase;
+}
+
+[data-reveal] {
+  transition:
+    opacity 620ms ease,
+    transform 620ms ease;
+  will-change: opacity, transform;
+}
+
+[data-reveal="hidden"] {
+  opacity: 0;
+  transform: translateY(34px);
+}
+
+[data-reveal="visible"] {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+[data-reveal-delay="short"] {
+  transition-delay: 90ms;
+}
+
+[data-reveal-delay="medium"] {
+  transition-delay: 160ms;
+}
+
+@keyframes heroSweep {
+  0%,
+  100% {
+    transform: translateX(-8%);
+    opacity: 0.34;
+  }
+  50% {
+    transform: translateX(8%);
+    opacity: 0.62;
+  }
 }
 
 @keyframes fadeSlide {
@@ -1501,6 +1617,15 @@ h2 {
   }
   50% {
     transform: translateY(-16px);
+  }
+}
+
+@keyframes benefitProgress {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
   }
 }
 
@@ -1566,6 +1691,14 @@ h2 {
 
   .club-image {
     min-height: 440px;
+  }
+
+  .club-image__float--portrait {
+    width: 140px;
+  }
+
+  .club-image__float--action {
+    width: 180px;
   }
 
   .club-pillar-grid {
@@ -1647,16 +1780,31 @@ h2 {
     border-radius: 22px;
   }
 
+  .club-image__float--portrait {
+    right: 16px;
+    top: 18px;
+    width: 104px;
+  }
+
+  .club-image__float--action {
+    left: 16px;
+    bottom: 18px;
+    width: 132px;
+  }
+
   .club-copy > p:not(.section-label) {
     font-size: 17px;
   }
 
   .pathway-card {
-    min-height: 210px;
+    min-height: 250px;
+  }
+
+  .pathway-card__body {
     padding: 24px;
   }
 
-  .pathway-card span {
+  .pathway-card__body > span {
     font-size: 32px;
   }
 
@@ -1689,6 +1837,12 @@ h2 {
     animation-iteration-count: 1 !important;
     scroll-behavior: auto !important;
     transition-duration: 1ms !important;
+  }
+
+  [data-reveal] {
+    opacity: 1 !important;
+    transform: none !important;
+    transition-delay: 0ms !important;
   }
 }
 
@@ -1852,7 +2006,28 @@ h2 {
   animation: fadeSlide 420ms ease both;
 }
 
-.benefit-detail__copy span {
+.benefit-progress {
+  width: min(220px, 100%);
+  height: 3px;
+  margin-bottom: 28px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.benefit-progress span {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--yellow);
+  transform-origin: left;
+  animation: benefitProgress 5200ms linear forwards;
+}
+
+.benefit-progress[data-paused="true"] span {
+  animation-play-state: paused;
+}
+
+.benefit-detail__copy > span {
   color: var(--yellow);
   font-family: var(--display);
   font-size: 21px;

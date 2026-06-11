@@ -75,6 +75,9 @@ export function BenefitStorySlider({ features }: { features: Feature[] }) {
                 <Image src={current.image} alt="" fill sizes="(max-width: 1100px) 100vw, 640px" />
               </div>
               <div className="benefit-detail__copy" key={current.title}>
+                <div className="benefit-progress" data-paused={paused} key={`${current.title}-progress`}>
+                  <span />
+                </div>
                 <span>{String(active + 1).padStart(2, "0")} / {String(slides.length).padStart(2, "0")}</span>
                 <h3>{current.title}</h3>
                 <p>{current.text}</p>

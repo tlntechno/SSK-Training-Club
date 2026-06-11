@@ -139,17 +139,17 @@ export const includedFeatures: Feature[] = [
   {
     title: "Parkering",
     text: "Gratis parkering precis utanför Scaniarinken.",
-    image: "/images/hero-gym.png"
+    image: "/images/ssk-gym-wide.jpg"
   },
   {
     title: "PT & personlig service",
     text: "Våra PT:s och instruktörer hjälper dig nå dina mål.",
-    image: "/images/coaching.png"
+    image: "/images/ssk-pt-portrait.jpeg"
   },
   {
     title: "Träningspass",
     text: "Styrka, kondition och funktion i pass för alla.",
-    image: "/images/coaching.png"
+    image: "/images/ssk-pt-action.jpeg"
   },
   {
     title: "Dusch & bastu",
