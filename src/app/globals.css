@@ -827,6 +827,7 @@ h2 {
   position: relative;
   padding: 110px 0 64px;
   color: var(--paper);
+  animation: pageHeroIntro 620ms ease both;
 }
 
 .page-hero p {
@@ -1875,6 +1876,17 @@ h2 {
   }
 }
 
+@keyframes pageHeroIntro {
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 @keyframes floatLift {
   0%,
   100% {
@@ -2215,6 +2227,11 @@ h2 {
     opacity: 1 !important;
     transform: none !important;
     transition-delay: 0ms !important;
+  }
+
+  .page-hero__content {
+    animation: none !important;
+    transform: none !important;
   }
 
   .page-hero > img,
