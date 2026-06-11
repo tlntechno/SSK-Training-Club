@@ -2,11 +2,13 @@
 
 import { ArrowRight, Camera, Menu, X } from "lucide-react";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { contact, navItems } from "@/content/site";
 import { Logo } from "@/components/Logo";
 
 export function Header() {
+  const pathname = usePathname();
   const [open, setOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const headerClassName = ["site-header", open ? "site-header--open" : "", scrolled ? "site-header--scrolled" : ""]
@@ -64,11 +66,15 @@ export function Header() {
         </button>
         <div className="site-menu" id="site-menu" data-open={open}>
           <nav className="site-nav" aria-label="Huvudmeny">
-            {navItems.map((item) => (
-              <Link key={item.href} href={item.href} onClick={closeMenu}>
-                {item.label}
-              </Link>
-            ))}
+            {navItems.map((item) => {
+              const active = pathname === item.href || (item.href !== "/" && pathname.startsWith(`${item.href}/`));
+
+              return (
+                <Link aria-current={active ? "page" : undefined} key={item.href} href={item.href} onClick={closeMenu}>
+                  {item.label}
+                </Link>
+              );
+            })}
           </nav>
           <div className="header-actions">
             <a className="icon-link" href={contact.instagram} aria-label="Instagram">

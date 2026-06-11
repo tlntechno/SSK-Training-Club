@@ -149,12 +149,37 @@ textarea {
 .site-nav a {
   position: relative;
   color: rgba(255, 255, 255, 0.86);
+  transition: color 180ms ease;
+}
+
+.site-nav a::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -9px;
+  height: 2px;
+  background: var(--yellow);
+  opacity: 0;
+  transform: scaleX(0.45);
+  transform-origin: center;
+  transition:
+    opacity 180ms ease,
+    transform 180ms ease;
 }
 
 .site-nav a:hover,
-.site-nav a:focus-visible {
+.site-nav a:focus-visible,
+.site-nav a[aria-current="page"] {
   color: var(--yellow);
   outline: none;
+}
+
+.site-nav a:hover::before,
+.site-nav a:focus-visible::before,
+.site-nav a[aria-current="page"]::before {
+  opacity: 1;
+  transform: scaleX(1);
 }
 
 .header-actions {
