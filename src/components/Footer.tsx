@@ -1,0 +1,57 @@
+import { Camera, Mail, MapPin, Phone } from "lucide-react";
+import Link from "next/link";
+import { contact, navItems } from "@/content/site";
+import { Logo } from "@/components/Logo";
+
+export function Footer() {
+  return (
+    <footer className="site-footer">
+      <div className="site-footer__top section-shell">
+        <div className="footer-brand">
+          <Logo />
+          <p>
+            Ett premiumgym i Scaniarinken med personlig service, kvalitet och gemenskap för en hållbar
+            träningsupplevelse.
+          </p>
+        </div>
+        <div>
+          <h2>Snabblänkar</h2>
+          <div className="footer-links">
+            {navItems.map((item) => (
+              <Link key={item.href} href={item.href}>
+                {item.label}
+              </Link>
+            ))}
+          </div>
+        </div>
+        <div className="footer-contact">
+          <h2>Kontakt</h2>
+          <a href="https://maps.google.com/?q=Genetaleden%201%20S%C3%B6dert%C3%A4lje" target="_blank" rel="noreferrer">
+            <MapPin size={18} /> {contact.address}
+          </a>
+          <a href={`tel:${contact.phone.replaceAll(" ", "")}`}>
+            <Phone size={18} /> {contact.phone}
+          </a>
+          <a href={`mailto:${contact.email}`}>
+            <Mail size={18} /> {contact.email}
+          </a>
+        </div>
+        <div>
+          <h2>Följ oss</h2>
+          <div className="social-row">
+            <a href={contact.facebook} aria-label="Facebook" target="_blank" rel="noreferrer">
+              <span aria-hidden="true">f</span>
+            </a>
+            <a href={contact.instagram} aria-label="Instagram" target="_blank" rel="noreferrer">
+              <Camera size={22} />
+            </a>
+          </div>
+        </div>
+      </div>
+      <div className="site-footer__bottom section-shell">
+        <span>© 2026 Södertälje SK Training Club</span>
+        <span>Custom website, no WordPress dependency</span>
+      </div>
+    </footer>
+  );
+}
