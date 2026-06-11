@@ -896,10 +896,44 @@ h2 {
 }
 
 .trainer-card {
+  position: relative;
   display: grid;
   grid-template-columns: 360px 1fr;
   border: 1px solid #d8dee6;
   background: var(--paper);
+  overflow: hidden;
+  box-shadow: 0 16px 36px rgba(0, 17, 38, 0.08);
+  transition:
+    border-color 220ms ease,
+    box-shadow 220ms ease,
+    transform 220ms ease;
+}
+
+.trainer-card::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 4px;
+  background: var(--yellow);
+  opacity: 0;
+  transform: scaleY(0.6);
+  transform-origin: center;
+  transition:
+    opacity 220ms ease,
+    transform 220ms ease;
+}
+
+.trainer-card:hover,
+.trainer-card:focus-within {
+  border-color: rgba(255, 210, 10, 0.72);
+  box-shadow: 0 26px 58px rgba(0, 17, 38, 0.15);
+  transform: translateY(-4px);
+}
+
+.trainer-card:hover::before,
+.trainer-card:focus-within::before {
+  opacity: 1;
+  transform: scaleY(1);
 }
 
 .trainer-card__image {
@@ -907,6 +941,18 @@ h2 {
   min-height: 390px;
   overflow: hidden;
   background: var(--navy-900);
+}
+
+.trainer-card__image img {
+  transition:
+    filter 420ms ease,
+    transform 520ms ease;
+}
+
+.trainer-card:hover .trainer-card__image img,
+.trainer-card:focus-within .trainer-card__image img {
+  filter: saturate(1.08) contrast(1.04);
+  transform: scale(1.045);
 }
 
 .trainer-card__body {
@@ -2057,6 +2103,11 @@ h2 {
   .page-hero > img,
   .contact-band__image > img {
     animation: none !important;
+    transform: none !important;
+  }
+
+  .trainer-card,
+  .trainer-card__image img {
     transform: none !important;
   }
 }
