@@ -2,7 +2,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import { PageHero } from "@/components/PageHero";
-import { trainers } from "@/content/site";
+import { sskBasePath, trainers } from "@/content/site";
 
 export const metadata = {
   title: "PT",
@@ -43,7 +43,7 @@ export default function PtPage() {
         <div className="section-shell page-cta">
           <h2>Vill du träna med en PT?</h2>
           <p>Gör en förfrågan så matchar vi dig med rätt tränare och upplägg.</p>
-          <Link className="button button--primary" href="/bli-medlem">
+          <Link className="button button--primary" href={`${sskBasePath}/bli-medlem`}>
             Skicka förfrågan <ArrowRight size={18} />
           </Link>
         </div>

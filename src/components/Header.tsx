@@ -1,10 +1,10 @@
 "use client";
 
-import { ArrowRight, Camera, Menu, X } from "lucide-react";
+import { ArrowRight, Menu, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
-import { contact, navItems } from "@/content/site";
+import { contact, navItems, sskBasePath } from "@/content/site";
 import { Logo } from "@/components/Logo";
 
 export function Header() {
@@ -77,10 +77,7 @@ export function Header() {
             })}
           </nav>
           <div className="header-actions">
-            <a className="icon-link" href={contact.instagram} aria-label="Instagram">
-              <Camera size={19} />
-            </a>
-            <Link className="button button--primary button--small" href="/bli-medlem" onClick={closeMenu}>
+            <Link className="button button--primary button--small" href={`${sskBasePath}/bli-medlem`} onClick={closeMenu}>
               Bli medlem <ArrowRight size={16} />
             </Link>
             <a className="button button--ghost button--small" href={contact.bookingUrl} target="_blank" rel="noreferrer">

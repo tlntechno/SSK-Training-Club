@@ -25,7 +25,7 @@ export function ScrollReveal({ children, className, delay = "none" }: ScrollReve
     function checkVisibility() {
       const rect = element.getBoundingClientRect();
 
-      if (rect.top < window.innerHeight * 0.88 && rect.bottom > 0) {
+      if (rect.top < window.innerHeight * 0.88) {
         setVisible(true);
         return true;
       }
@@ -37,11 +37,21 @@ export function ScrollReveal({ children, className, delay = "none" }: ScrollReve
       return;
     }
 
+    const visibilityTimer = window.setInterval(() => {
+      if (checkVisibility()) {
+        observer.disconnect();
+        window.clearInterval(visibilityTimer);
+        window.removeEventListener("scroll", handleScroll);
+        window.removeEventListener("resize", handleScroll);
+      }
+    }, 180);
+
     const observer = new IntersectionObserver(
       ([entry]) => {
         if (entry.isIntersecting) {
           setVisible(true);
           observer.disconnect();
+          window.clearInterval(visibilityTimer);
           window.removeEventListener("scroll", handleScroll);
           window.removeEventListener("resize", handleScroll);
         }
@@ -52,6 +62,7 @@ export function ScrollReveal({ children, className, delay = "none" }: ScrollReve
     function handleScroll() {
       if (checkVisibility()) {
         observer.disconnect();
+        window.clearInterval(visibilityTimer);
         window.removeEventListener("scroll", handleScroll);
         window.removeEventListener("resize", handleScroll);
       }
@@ -63,6 +74,7 @@ export function ScrollReveal({ children, className, delay = "none" }: ScrollReve
 
     return () => {
       observer.disconnect();
+      window.clearInterval(visibilityTimer);
       window.removeEventListener("scroll", handleScroll);
       window.removeEventListener("resize", handleScroll);
     };

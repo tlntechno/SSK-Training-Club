@@ -50,13 +50,15 @@ export type InstagramPost = {
   timestamp: string;
 };
 
+export const sskBasePath = "/ssk";
+
 export const navItems: NavItem[] = [
-  { label: "Om oss", href: "/om-oss" },
-  { label: "Träningspass", href: "/traningspass" },
-  { label: "PT", href: "/pt" },
-  { label: "Bli medlem", href: "/bli-medlem" },
-  { label: "Öppettider", href: "/oppettider" },
-  { label: "Kontakt", href: "/kontakt" }
+  { label: "Om oss", href: `${sskBasePath}/om-oss` },
+  { label: "Träningspass", href: `${sskBasePath}/traningspass` },
+  { label: "PT", href: `${sskBasePath}/pt` },
+  { label: "Bli medlem", href: `${sskBasePath}/bli-medlem` },
+  { label: "Öppettider", href: `${sskBasePath}/oppettider` },
+  { label: "Kontakt", href: `${sskBasePath}/kontakt` }
 ];
 
 export const contact = {
@@ -100,7 +102,7 @@ export const benefits: Benefit[] = [
   },
   {
     title: "Handduk",
-    text: "Ren handduk finns redo inför varje pass.",
+    text: "Ren handduk och produkter finns redo efter passet.",
     icon: TowelRack
   },
   {
@@ -133,8 +135,8 @@ export const includedFeatures: Feature[] = [
   },
   {
     title: "Handduk",
-    text: "Fräsch handduk finns alltid att låna hos oss.",
-    image: "/images/apparel-towel.png"
+    text: "Fräsch handduk samt tvål, hårvård och lotion finns redo efter passet.",
+    image: "/images/towel-products-locker-room.png"
   },
   {
     title: "Parkering",
@@ -244,9 +246,9 @@ export const fallbackInstagramPosts: InstagramPost[] = [
   },
   {
     id: "fallback-perks",
-    caption: "Små detaljer som gör stor skillnad: kläder och handduk redo.",
+    caption: "Små detaljer som gör stor skillnad: handduk och produkter redo efter passet.",
     mediaType: "IMAGE",
-    mediaUrl: "/images/apparel-towel.png",
+    mediaUrl: "/images/towel-products-locker-room.png",
     permalink: contact.instagram,
     timestamp: "2026-06-03T08:00:00+02:00"
   },
@@ -279,7 +281,7 @@ export const fallbackInstagramPosts: InstagramPost[] = [
 export const whyPremium = [
   "Nyrenoverade lokaler i Scaniarinken.",
   "Tak på antal medlemmar för en lugnare klubbkänsla.",
-  "Craft-kläder och handduk ingår när du tränar.",
+  "Craft-kläder, handduk och produkter finns redo när du tränar.",
   "Gratis parkering, dusch och bastu gör besöket smidigt.",
   "PT, analyser och personlig vägledning finns nära till hands."
 ];

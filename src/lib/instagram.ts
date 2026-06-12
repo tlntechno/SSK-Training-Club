@@ -42,7 +42,7 @@ function normalizePost(post: RawInstagramPost): InstagramPost | null {
 }
 
 function warnInstagramFallback(reason: string) {
-  if (process.env.NODE_ENV !== "production") {
+  if (process.env.INSTAGRAM_DEBUG === "true") {
     console.warn(`Instagram API fallback: ${reason}`);
   }
 }

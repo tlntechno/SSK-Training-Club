@@ -1,12 +1,13 @@
-import { Camera, Mail, MapPin, Phone } from "lucide-react";
+import { Mail, MapPin, Phone } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
 import { contact, navItems } from "@/content/site";
+import { FacebookIcon, InstagramIcon } from "@/components/BrandIcons";
 import { Logo } from "@/components/Logo";
 
 export function Footer() {
   return (
-    <footer className="site-footer">
+    <footer className="site-footer" data-snap-section data-section-label="Footer">
       <div className="site-footer__top section-shell">
         <div className="footer-brand">
           <div className="footer-brand__identity">
@@ -50,10 +51,10 @@ export function Footer() {
           <h2>Följ oss</h2>
           <div className="social-row">
             <a href={contact.facebook} aria-label="Facebook" target="_blank" rel="noreferrer">
-              <span aria-hidden="true">f</span>
+              <FacebookIcon size={22} />
             </a>
             <a href={contact.instagram} aria-label="Instagram" target="_blank" rel="noreferrer">
-              <Camera size={22} />
+              <InstagramIcon size={22} />
             </a>
           </div>
         </div>

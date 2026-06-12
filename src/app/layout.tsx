@@ -1,33 +1,55 @@
 import type { Metadata } from "next";
+import { portfolioBaseUrl } from "@/content/urls";
 import "./globals.css";
-import { Footer } from "@/components/Footer";
-import { Header } from "@/components/Header";
 
 export const metadata: Metadata = {
-  metadataBase: new URL("https://ssktrainingclub.se"),
+  metadataBase: new URL(portfolioBaseUrl),
   title: {
-    default: "Södertälje SK Training Club",
-    template: "%s | Södertälje SK Training Club"
+    default: "Pontus Thelin | Websites, tools and automation",
+    template: "%s | Pontus Thelin"
   },
   description:
-    "Premiumgym i Scaniarinken med Craft-kläder, handduk, gratis parkering, PT, träningspass, dusch och bastu.",
+    "Sharp websites, internal tools, Mendix solutions, integrations and automation flows built by Pontus Thelin.",
+  alternates: {
+    canonical: "/"
+  },
+  icons: {
+    icon: [{ url: "/brand/pontus-thelin-mark.svg", type: "image/svg+xml" }],
+    shortcut: "/brand/pontus-thelin-mark.svg",
+    apple: "/brand/pontus-thelin-mark.svg"
+  },
   openGraph: {
-    title: "Södertälje SK Training Club",
+    title: "Pontus Thelin",
     description:
-      "Premiumgym i Scaniarinken med personlig service, inkluderade förmåner och hållbar träning.",
+      "Client-first digital products, polished websites, internal tools and automation by Pontus Thelin.",
+    url: "/",
+    siteName: "Pontus Thelin",
     type: "website",
-    locale: "sv_SE",
-    images: ["/images/ssk-original-hero.jpg"]
+    locale: "en_US",
+    images: [
+      {
+        url: "/opengraph-image",
+        alt: "Pontus Thelin portfolio preview"
+      }
+    ]
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "Pontus Thelin | Websites, tools and automation",
+    description:
+      "Sharp websites, internal tools, Mendix solutions, integrations and automation flows built by Pontus Thelin.",
+    images: ["/opengraph-image"]
   }
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="sv">
+    <html lang="en" data-scroll-mode="none" data-scroll-behavior="smooth" suppressHydrationWarning>
       <body>
-        <Header />
-        <main>{children}</main>
-        <Footer />
+        <a className="skip-link" href="#main-content">
+          Skip to content
+        </a>
+        {children}
       </body>
     </html>
   );

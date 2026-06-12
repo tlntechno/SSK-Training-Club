@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, Pause, Play } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import type { Feature } from "@/content/site";
 
@@ -35,7 +35,13 @@ export function BenefitStorySlider({ features }: { features: Feature[] }) {
   }
 
   return (
-    <section className="story-slider-section" aria-labelledby="story-slider-title">
+    <section
+      className="story-slider-section"
+      id="formaner"
+      aria-labelledby="story-slider-title"
+      data-snap-section
+      data-section-label="Förmåner"
+    >
       <div className="section-shell story-slider">
         <div className="story-slider__copy">
           <div>
@@ -70,17 +76,25 @@ export function BenefitStorySlider({ features }: { features: Feature[] }) {
                 <Image src={current.image} alt="" fill sizes="(max-width: 1100px) 100vw, 640px" />
               </div>
               <div className="benefit-detail__copy" key={current.title}>
-                <div className="benefit-progress" data-paused={paused} key={`${current.title}-progress`}>
-                  <span />
+                <div className="benefit-detail__top">
+                  <div className="benefit-progress" data-paused={paused} key={`${current.title}-progress`}>
+                    <span />
+                  </div>
+                  <button
+                    className="benefit-toggle"
+                    type="button"
+                    onClick={() => setPaused((value) => !value)}
+                    aria-label={paused ? "Starta automatisk växling" : "Pausa automatisk växling"}
+                    aria-pressed={paused}
+                  >
+                    {paused ? <Play size={17} /> : <Pause size={17} />}
+                  </button>
                 </div>
                 <span>{String(active + 1).padStart(2, "0")} / {String(slides.length).padStart(2, "0")}</span>
                 <h3>{current.title}</h3>
                 <p>{current.text}</p>
                 <p className="benefit-detail__extra">
                   Premiumkänslan sitter i att varje besök blir enkelt, personligt och redo från första minuten.
-                </p>
-                <p className="benefit-detail__status">
-                  {paused ? "Pausad efter val." : "Byter automatiskt."}
                 </p>
               </div>
             </div>
@@ -99,7 +113,7 @@ export function BenefitStorySlider({ features }: { features: Feature[] }) {
                 </button>
                 <div className="benefit-accordion__panel" hidden={!isOpen}>
                   <div className="benefit-accordion__image">
-                    <Image src={slide.image} alt="" fill sizes="100vw" />
+                    <Image src={slide.image} alt="" fill sizes="(max-width: 720px) calc(100vw - 48px), 360px" />
                   </div>
                   <p>{slide.text}</p>
                 </div>

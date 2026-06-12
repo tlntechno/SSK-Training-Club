@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import { PageHero } from "@/components/PageHero";
-import { openingHours, upcomingOpeningExceptions } from "@/content/site";
+import { openingHours, sskBasePath, upcomingOpeningExceptions } from "@/content/site";
 
 export const metadata = {
   title: "Öppettider",
@@ -39,7 +39,7 @@ export default function HoursPage() {
               </article>
             ))}
           </div>
-          <Link className="button button--primary" href="/kontakt">
+          <Link className="button button--primary" href={`${sskBasePath}/kontakt`}>
             Fråga oss <ArrowRight size={18} />
           </Link>
         </div>

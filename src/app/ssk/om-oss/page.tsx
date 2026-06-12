@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { ArrowRight, CheckCircle2 } from "lucide-react";
 import { PageHero } from "@/components/PageHero";
-import { benefits, whyPremium } from "@/content/site";
+import { benefits, sskBasePath, whyPremium } from "@/content/site";
 
 export const metadata = {
   title: "Om oss",
@@ -63,10 +63,10 @@ export default function AboutPage() {
           </ul>
         </div>
         <div className="section-shell page-cta-row">
-          <Link className="button button--primary" href="/bli-medlem">
+          <Link className="button button--primary" href={`${sskBasePath}/bli-medlem`}>
             Bli medlem <ArrowRight size={18} />
           </Link>
-          <Link className="button button--ghost" href="/kontakt">
+          <Link className="button button--ghost" href={`${sskBasePath}/kontakt`}>
             Kontakta oss <ArrowRight size={18} />
           </Link>
         </div>
