@@ -167,6 +167,16 @@ export interface ExerciseEntry {
   notes?: string;
   skipped?: boolean;
   machineTaken?: boolean;
+  recommendedWeightKg?: number;
+  weightReason?: string;
+  targetRir?: number;
+  targetRpe?: number;
+  intensityZone?: "heavy" | "moderate" | "easy" | "recovery";
+  musclePriority?: "anchor" | "gap" | "maintenance" | "protected" | "recovery";
+  whyIncluded?: string;
+  whyReduced?: string;
+  progressionRule?: string;
+  alternativeExerciseIds?: string[];
 }
 
 export type SessionType =
@@ -319,13 +329,16 @@ export interface CoachNote {
   updatedAt: string;
 }
 
-export type CoachProviderMode = "rulesOnly" | "providerInterface";
+export type CoachProviderMode = "rulesOnly" | "aiAssistCheap" | "aiAssistQuality" | "providerInterface";
 
 export interface CoachProviderConfig {
   id: "coach-provider";
   mode: CoachProviderMode;
-  enabled: false;
+  enabled: boolean;
   providerName?: string;
+  model?: string;
+  dailyRequestLimit?: number;
+  timeoutMs?: number;
   updatedAt: string;
 }
 
@@ -337,12 +350,21 @@ export interface CoachDraftRequest {
   recentRecovery: RecoverySession[];
   recentMetrics: BodyMetric[];
   localDecision: CoachDecision;
+  deterministicDraft?: WorkoutSession;
 }
 
 export interface CoachDraftResponse {
-  decision: CoachDecision;
+  decision?: CoachDecision;
+  workoutDraft?: WorkoutSession;
   note?: string;
-  source: "rules";
+  explanation?: string[];
+  confidence?: number;
+  warnings?: string[];
+  substitutions?: { exerciseId: string; alternativeExerciseIds: string[]; reason: string }[];
+  unchangedRuleAcknowledgements?: string[];
+  source: "rules" | "ai";
+  fallback?: boolean;
+  message?: string;
 }
 
 export interface CoachRecommendation {

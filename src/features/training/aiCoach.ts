@@ -1,0 +1,369 @@
+import { exerciseById } from "./seed";
+import type { CoachDraftRequest, CoachDraftResponse, CoachProviderMode, ExerciseEntry, SetEntry, WorkoutSession } from "./types";
+
+const nullableString = { anyOf: [{ type: "string" }, { type: "null" }] } as const;
+const nullableNumber = { anyOf: [{ type: "number" }, { type: "null" }] } as const;
+const nullableBoolean = { anyOf: [{ type: "boolean" }, { type: "null" }] } as const;
+
+const SET_ENTRY_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["id", "type", "weightKg", "reps", "rir", "rpe", "restSeconds", "tempo", "pain", "notes", "pairedWithExerciseId"],
+  properties: {
+    id: { type: "string" },
+    type: { type: "string", enum: ["warmup", "working", "backoff", "dropset", "superset", "amrap", "explosive", "prehab"] },
+    weightKg: nullableNumber,
+    reps: { type: "number" },
+    rir: nullableNumber,
+    rpe: nullableNumber,
+    restSeconds: nullableNumber,
+    tempo: nullableString,
+    pain: { type: "boolean" },
+    notes: nullableString,
+    pairedWithExerciseId: nullableString
+  }
+} as const;
+
+const EXERCISE_ENTRY_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: [
+    "id",
+    "exerciseId",
+    "plannedSets",
+    "targetRepRange",
+    "sets",
+    "notes",
+    "skipped",
+    "machineTaken",
+    "recommendedWeightKg",
+    "weightReason",
+    "targetRir",
+    "targetRpe",
+    "intensityZone",
+    "musclePriority",
+    "whyIncluded",
+    "whyReduced",
+    "progressionRule",
+    "alternativeExerciseIds"
+  ],
+  properties: {
+    id: { type: "string" },
+    exerciseId: { type: "string" },
+    plannedSets: { type: "number", minimum: 1, maximum: 5 },
+    targetRepRange: { type: "array", minItems: 2, maxItems: 2, items: { type: "number", minimum: 1, maximum: 60 } },
+    sets: { type: "array", maxItems: 8, items: SET_ENTRY_SCHEMA },
+    notes: nullableString,
+    skipped: nullableBoolean,
+    machineTaken: nullableBoolean,
+    recommendedWeightKg: nullableNumber,
+    weightReason: nullableString,
+    targetRir: nullableNumber,
+    targetRpe: nullableNumber,
+    intensityZone: { anyOf: [{ type: "string", enum: ["heavy", "moderate", "easy", "recovery"] }, { type: "null" }] },
+    musclePriority: { anyOf: [{ type: "string", enum: ["anchor", "gap", "maintenance", "protected", "recovery"] }, { type: "null" }] },
+    whyIncluded: nullableString,
+    whyReduced: nullableString,
+    progressionRule: nullableString,
+    alternativeExerciseIds: { anyOf: [{ type: "array", maxItems: 4, items: { type: "string" } }, { type: "null" }] }
+  }
+} as const;
+
+const WORKOUT_DRAFT_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["id", "date", "sessionType", "blockId", "exercises", "completed", "durationMin", "notes"],
+  properties: {
+    id: { type: "string" },
+    date: { type: "string" },
+    sessionType: { type: "string", enum: ["upper strength", "lower strength", "full body", "upper volume", "lower volume", "cardio", "recovery"] },
+    blockId: { type: "string", enum: ["strength", "hypertrophy", "explosive", "workCapacity", "cutRecomp"] },
+    exercises: { type: "array", minItems: 1, maxItems: 6, items: EXERCISE_ENTRY_SCHEMA },
+    completed: { type: "boolean" },
+    durationMin: nullableNumber,
+    notes: nullableString
+  }
+} as const;
+
+export const TRAINING_COACH_RESPONSE_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["source", "note", "confidence", "explanation", "warnings", "unchangedRuleAcknowledgements", "substitutions", "workoutDraft"],
+  properties: {
+    source: { type: "string", enum: ["ai"] },
+    note: { anyOf: [{ type: "string", maxLength: 900 }, { type: "null" }] },
+    confidence: { type: "number", minimum: 0, maximum: 1 },
+    explanation: { type: "array", maxItems: 8, items: { type: "string", maxLength: 220 } },
+    warnings: { type: "array", maxItems: 6, items: { type: "string", maxLength: 180 } },
+    unchangedRuleAcknowledgements: { type: "array", maxItems: 6, items: { type: "string", maxLength: 180 } },
+    substitutions: {
+      type: "array",
+      maxItems: 6,
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["exerciseId", "alternativeExerciseIds", "reason"],
+        properties: {
+          exerciseId: { type: "string" },
+          alternativeExerciseIds: { type: "array", maxItems: 4, items: { type: "string" } },
+          reason: { type: "string", maxLength: 180 }
+        }
+      }
+    },
+    workoutDraft: { anyOf: [WORKOUT_DRAFT_SCHEMA, { type: "null" }] }
+  }
+} as const;
+
+export function getCoachModelForMode(mode?: CoachProviderMode) {
+  return mode === "aiAssistQuality" ? "gpt-5.4-mini" : "gpt-5.4-nano";
+}
+
+export function buildRulesFallbackResponse(request: Partial<CoachDraftRequest>, message: string): CoachDraftResponse {
+  return {
+    decision: request.localDecision,
+    workoutDraft: request.deterministicDraft,
+    note: message,
+    explanation: [message],
+    confidence: 1,
+    warnings: [],
+    unchangedRuleAcknowledgements: ["Rules draft remains the source of truth."],
+    source: "rules",
+    fallback: true,
+    message
+  };
+}
+
+export function sanitizeCoachDraftRequest(request: CoachDraftRequest) {
+  return {
+    profile: {
+      heightCm: request.profile.heightCm,
+      weightKg: request.profile.weightKg,
+      primaryGoals: request.profile.primaryGoals,
+      bodyCompMode: request.profile.bodyCompMode,
+      weeklyTrainingAvailability: request.profile.weeklyTrainingAvailability,
+      preferredTrainingSplit: request.profile.preferredTrainingSplit,
+      cardioPreferences: request.profile.cardioPreferences,
+      recoveryPreferences: request.profile.recoveryPreferences,
+      hasInjuryNotes: Boolean(request.profile.injuryNotes.trim())
+    },
+    readiness: {
+      sleepQuality: request.readiness.sleepQuality,
+      soreness: request.readiness.soreness,
+      motivation: request.readiness.motivation,
+      stress: request.readiness.stress,
+      pain: request.readiness.pain
+    },
+    recentWorkouts: request.recentWorkouts.slice(0, 14).map((session) => ({
+      date: session.date,
+      sessionType: session.sessionType,
+      completed: session.completed,
+      durationMin: session.durationMin,
+      exercises: session.exercises.slice(0, 8).map((entry) => ({
+        exerciseId: entry.exerciseId,
+        plannedSets: entry.plannedSets,
+        targetRepRange: entry.targetRepRange,
+        sets: entry.sets.slice(0, 6).map((set) => ({
+          type: set.type,
+          weightKg: set.weightKg,
+          reps: set.reps,
+          rir: set.rir,
+          rpe: set.rpe,
+          pain: set.pain
+        }))
+      }))
+    })),
+    recentCardio: request.recentCardio.slice(0, 14).map((session) => ({
+      date: session.date,
+      type: session.type,
+      durationMin: session.durationMin,
+      rpe: session.rpe,
+      intensity: session.intensity,
+      intervals: session.intervals
+    })),
+    recentRecovery: request.recentRecovery.slice(0, 10).map((session) => ({
+      date: session.date,
+      sauna: Boolean(session.sauna),
+      cold: Boolean(session.cold),
+      subjectiveFeeling: session.subjectiveFeeling,
+      dizzinessOrHeadache: session.dizzinessOrHeadache,
+      sleepImpact: session.sleepImpact
+    })),
+    recentMetrics: request.recentMetrics.slice(-8).map((metric) => ({
+      date: metric.date,
+      weightKg: metric.weightKg,
+      waistCm: metric.waistCm,
+      sleepHours: metric.sleepHours,
+      recoveryRating: metric.recoveryRating
+    })),
+    localDecision: request.localDecision,
+    deterministicDraft: request.deterministicDraft
+  };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isStringArray(value: unknown, maxItems = 8) {
+  return Array.isArray(value) && value.length <= maxItems && value.every((item) => typeof item === "string");
+}
+
+function entryIsSafe(entry: ExerciseEntry, localEntry?: ExerciseEntry) {
+  if (!exerciseById.has(entry.exerciseId)) {
+    return false;
+  }
+
+  if (entry.plannedSets < 1 || entry.plannedSets > 5) {
+    return false;
+  }
+
+  if (entry.targetRepRange[0] < 1 || entry.targetRepRange[1] < entry.targetRepRange[0] || entry.targetRepRange[1] > 60) {
+    return false;
+  }
+
+  if (typeof entry.recommendedWeightKg === "number" && entry.recommendedWeightKg < 0) {
+    return false;
+  }
+
+  if (typeof entry.targetRir === "number" && (entry.targetRir < 0 || entry.targetRir > 5)) {
+    return false;
+  }
+
+  if (typeof entry.targetRpe === "number" && (entry.targetRpe < 5 || entry.targetRpe > 9.5)) {
+    return false;
+  }
+
+  if (!localEntry) {
+    return true;
+  }
+
+  if (localEntry.whyReduced && entry.plannedSets > localEntry.plannedSets) {
+    return false;
+  }
+
+  if (localEntry.intensityZone === "easy" || localEntry.intensityZone === "recovery") {
+    if ((entry.targetRpe ?? localEntry.targetRpe ?? 7) > (localEntry.targetRpe ?? 7) + 0.5) {
+      return false;
+    }
+
+    if ((entry.targetRir ?? localEntry.targetRir ?? 3) < (localEntry.targetRir ?? 3)) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+function workoutDraftIsSafe(value: unknown, localDraft?: WorkoutSession): value is WorkoutSession {
+  if (!isRecord(value)) {
+    return false;
+  }
+
+  if (!Array.isArray(value.exercises) || value.exercises.length === 0 || value.exercises.length > 6) {
+    return false;
+  }
+
+  const localEntries = new Map(localDraft?.exercises.map((entry) => [entry.exerciseId, entry]) ?? []);
+
+  return value.exercises.every((entry) => {
+    if (!isRecord(entry) || typeof entry.exerciseId !== "string" || typeof entry.plannedSets !== "number" || !Array.isArray(entry.targetRepRange)) {
+      return false;
+    }
+
+    return entryIsSafe(entry as unknown as ExerciseEntry, localEntries.get(entry.exerciseId));
+  });
+}
+
+function normalizeNullableText(value: string | null | undefined) {
+  return typeof value === "string" ? value : undefined;
+}
+
+function normalizeNullableNumber(value: number | null | undefined) {
+  return typeof value === "number" ? value : undefined;
+}
+
+function normalizeAiSet(set: SetEntry): SetEntry {
+  return {
+    ...set,
+    weightKg: normalizeNullableNumber(set.weightKg),
+    rir: normalizeNullableNumber(set.rir),
+    rpe: normalizeNullableNumber(set.rpe),
+    restSeconds: normalizeNullableNumber(set.restSeconds),
+    tempo: normalizeNullableText(set.tempo),
+    notes: normalizeNullableText(set.notes),
+    pairedWithExerciseId: normalizeNullableText(set.pairedWithExerciseId)
+  };
+}
+
+function normalizeAiExerciseEntry(entry: ExerciseEntry): ExerciseEntry {
+  return {
+    ...entry,
+    notes: normalizeNullableText(entry.notes),
+    skipped: entry.skipped === true ? true : undefined,
+    machineTaken: entry.machineTaken === true ? true : undefined,
+    recommendedWeightKg: normalizeNullableNumber(entry.recommendedWeightKg),
+    weightReason: normalizeNullableText(entry.weightReason),
+    targetRir: normalizeNullableNumber(entry.targetRir),
+    targetRpe: normalizeNullableNumber(entry.targetRpe),
+    intensityZone: entry.intensityZone ?? undefined,
+    musclePriority: entry.musclePriority ?? undefined,
+    whyIncluded: normalizeNullableText(entry.whyIncluded),
+    whyReduced: normalizeNullableText(entry.whyReduced),
+    progressionRule: normalizeNullableText(entry.progressionRule),
+    alternativeExerciseIds: Array.isArray(entry.alternativeExerciseIds) ? entry.alternativeExerciseIds : undefined,
+    sets: entry.sets.map(normalizeAiSet)
+  };
+}
+
+function normalizeAiWorkoutDraft(draft: WorkoutSession): WorkoutSession {
+  return {
+    ...draft,
+    durationMin: normalizeNullableNumber(draft.durationMin),
+    notes: normalizeNullableText(draft.notes),
+    exercises: draft.exercises.map(normalizeAiExerciseEntry)
+  };
+}
+
+export function validateCoachDraftResponse(value: unknown, deterministicDraft?: WorkoutSession): CoachDraftResponse | null {
+  if (!isRecord(value)) {
+    return null;
+  }
+
+  if (value.source !== "ai") {
+    return null;
+  }
+
+  if (typeof value.confidence !== "number" || value.confidence < 0 || value.confidence > 1) {
+    return null;
+  }
+
+  if (!isStringArray(value.explanation) || !isStringArray(value.warnings, 6) || !isStringArray(value.unchangedRuleAcknowledgements, 6)) {
+    return null;
+  }
+
+  if (value.substitutions !== undefined) {
+    if (!Array.isArray(value.substitutions) || value.substitutions.some((item) => !isRecord(item) || typeof item.exerciseId !== "string" || !exerciseById.has(item.exerciseId) || !isStringArray(item.alternativeExerciseIds, 4))) {
+      return null;
+    }
+  }
+
+  let workoutDraft: WorkoutSession | undefined;
+  if (value.workoutDraft !== undefined && value.workoutDraft !== null) {
+    if (!workoutDraftIsSafe(value.workoutDraft, deterministicDraft)) {
+      return null;
+    }
+
+    workoutDraft = normalizeAiWorkoutDraft(value.workoutDraft);
+  }
+
+  return {
+    workoutDraft,
+    note: typeof value.note === "string" ? value.note : undefined,
+    explanation: value.explanation as string[],
+    confidence: value.confidence,
+    warnings: value.warnings as string[],
+    substitutions: Array.isArray(value.substitutions) ? (value.substitutions as CoachDraftResponse["substitutions"]) : [],
+    unchangedRuleAcknowledgements: value.unchangedRuleAcknowledgements as string[],
+    source: "ai"
+  };
+}

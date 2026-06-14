@@ -8,6 +8,9 @@ const DB_NAME = "ssk-training-companion";
 const DB_VERSION = 2;
 const PROFILE_KEY = "local-user";
 const STORE_NAMES = ["profile", "workouts", "cardio", "recovery", "metrics", "readiness", "coachNotes", "coachProvider"] as const;
+const AI_TIMEOUT_DEFAULT_MS = 20000;
+const AI_TIMEOUT_MIN_MS = 10000;
+const AI_TIMEOUT_MAX_MS = 45000;
 
 type StoreName = (typeof STORE_NAMES)[number];
 type StoreRecord = UserProfile | WorkoutSession | CardioSession | RecoverySession | BodyMetric | ReadinessCheckIn | CoachNote | CoachProviderConfig;
@@ -216,8 +219,25 @@ export async function saveCoachNote(note: CoachNote) {
 }
 
 export async function saveCoachProviderConfig(config: CoachProviderConfig) {
+  const mode = config.mode === "providerInterface" ? "rulesOnly" : config.mode;
+  const providerName = mode === "aiAssistCheap" ? "AI assist: cheap" : mode === "aiAssistQuality" ? "AI assist: higher quality" : "Rules only";
+  const model = mode === "aiAssistQuality" ? "gpt-5.4-mini" : mode === "aiAssistCheap" ? "gpt-5.4-nano" : "rules";
+  const requestedDailyLimit = config.dailyRequestLimit && config.dailyRequestLimit > 0 ? config.dailyRequestLimit : 3;
+  const requestedTimeoutMs = config.timeoutMs && config.timeoutMs >= AI_TIMEOUT_MIN_MS ? config.timeoutMs : AI_TIMEOUT_DEFAULT_MS;
   const db = await openDatabase();
-  await putMany(db, "coachProvider", [{ ...config, id: "coach-provider", enabled: false, updatedAt: new Date().toISOString() }]);
+  await putMany(db, "coachProvider", [
+    {
+      ...config,
+      id: "coach-provider",
+      mode,
+      enabled: mode !== "rulesOnly",
+      providerName,
+      model,
+      dailyRequestLimit: mode === "rulesOnly" ? 0 : Math.max(1, Math.min(20, requestedDailyLimit)),
+      timeoutMs: mode === "rulesOnly" ? 0 : Math.max(AI_TIMEOUT_MIN_MS, Math.min(AI_TIMEOUT_MAX_MS, requestedTimeoutMs)),
+      updatedAt: new Date().toISOString()
+    }
+  ]);
   db.close();
 }
 

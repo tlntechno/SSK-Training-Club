@@ -1,0 +1,18 @@
+{
+  "ok": true,
+  "configured": true,
+  "response": {
+    "source": "ai",
+    "confidence": 0.82,
+    "note": "AI reviewed the rules draft and kept the conservative structure.",
+    "explanation": [
+      "The local plan already matches readiness and weekly coverage.",
+      "Keep the main lift crisp and use accessories for gaps.",
+      "No safety reduction was bypassed."
+    ],
+    "warnings": [],
+    "unchangedRuleAcknowledgements": ["Kept deterministic fatigue and pain boundaries."],
+    "substitutions": [],
+    "workoutDraft": null
+  }
+}

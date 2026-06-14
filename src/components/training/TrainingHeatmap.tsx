@@ -22,10 +22,17 @@ export function TrainingHeatmap({ scores, compact = false }: TrainingHeatmapProp
   const scoreByMuscle = useMemo(() => new Map(scores.map((score) => [score.muscle, score])), [scores]);
   const selectedScore = scoreByMuscle.get(selected);
 
-  const regionProps = (muscle: MuscleGroup) => ({
+  const regionProps = (muscle: MuscleGroup) => {
+    const score = scoreByMuscle.get(muscle);
+
+    return {
     tabIndex: 0,
     role: "button",
-    className: `training-heatmap__region ${statusClass[scoreByMuscle.get(muscle)?.status ?? "undertrained"]}`,
+    "aria-label": `${muscleLabels[muscle]} heatmap region: ${score?.status ?? "undertrained"}`,
+    "data-testid": `heatmap-region-${muscle}`,
+    "data-muscle": muscle,
+    "data-status": score?.status ?? "undertrained",
+    className: `training-heatmap__region ${statusClass[score?.status ?? "undertrained"]}`,
     onClick: () => setSelected(muscle),
     onKeyDown: (event: React.KeyboardEvent<SVGElement>) => {
       if (event.key === "Enter" || event.key === " ") {
@@ -33,7 +40,8 @@ export function TrainingHeatmap({ scores, compact = false }: TrainingHeatmapProp
         setSelected(muscle);
       }
     }
-  });
+  };
+  };
 
   return (
     <div className={`training-heatmap ${compact ? "training-heatmap--compact" : ""}`}>

@@ -1,0 +1,40 @@
+{
+  "version": 2,
+  "exportedAt": "__TODAY__",
+  "profile": {
+    "id": "local-user",
+    "name": "E2E Cardio Collision",
+    "heightCm": 198,
+    "weightKg": 112,
+    "estimatedBodyFatRange": "20-30%",
+    "primaryGoals": ["strength", "health", "conditioning"],
+    "bodyCompMode": "cut",
+    "weeklyTrainingAvailability": 4,
+    "preferredTrainingSplit": "4-day upper/lower",
+    "cardioPreferences": ["running", "crosstrainer"],
+    "recoveryPreferences": ["sauna"],
+    "injuryNotes": "",
+    "updatedAt": "__TODAY__"
+  },
+  "workouts": [],
+  "cardio": [
+    { "id": "hard-run-1", "date": "__DAYS_AGO_1__", "type": "running", "durationMin": 32, "distanceKm": 6, "rpe": 8, "intensity": "hard", "intervals": true, "notes": "Hard intervals." },
+    { "id": "hard-run-2", "date": "__DAYS_AGO_3__", "type": "running", "durationMin": 28, "distanceKm": 5, "rpe": 8, "intensity": "hard", "intervals": true, "notes": "Second hard run." }
+  ],
+  "recovery": [],
+  "metrics": [],
+  "readiness": [
+    { "id": "readiness-today", "date": "__TODAY__", "sleepQuality": 3, "soreness": 3, "motivation": 3, "stress": 3, "pain": false }
+  ],
+  "coachNotes": [],
+  "coachProviderConfig": {
+    "id": "coach-provider",
+    "mode": "rulesOnly",
+    "enabled": false,
+    "providerName": "Rules only",
+    "model": "rules",
+    "dailyRequestLimit": 0,
+    "timeoutMs": 0,
+    "updatedAt": "__TODAY__"
+  }
+}

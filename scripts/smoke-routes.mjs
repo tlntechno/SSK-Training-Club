@@ -110,7 +110,10 @@ const redirectChecks = [
 
 const sourceChecks = [
   { path: "src/app/error.tsx", includes: "Runtime recovery" },
-  { path: "src/app/error.tsx", includes: "Retry this view" }
+  { path: "src/app/error.tsx", includes: "Retry this view" },
+  { path: "src/app/api/training/coach/route.ts", includes: "OPENAI_API_KEY" },
+  { path: "src/app/api/training/coach/route.ts", includes: "store: false" },
+  { path: "src/app/api/training/coach/route.ts", includes: "json_schema" }
 ];
 
 let serverOutput = "";

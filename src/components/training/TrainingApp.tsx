@@ -5,6 +5,7 @@ import {
   Activity,
   AlertTriangle,
   BarChart3,
+  Brain,
   CheckCircle2,
   Clock3,
   Copy,
@@ -31,7 +32,7 @@ import { TrainingCoachDashboard } from "./TrainingCoachDashboard";
 import { TrainingHeatmap } from "./TrainingHeatmap";
 import { TrainingPwaRegistrar } from "./TrainingPwaRegistrar";
 import { buildAdaptiveCoachDecision, getTodaysCoachNote, getTodaysReadiness, normalizeTrainingBackup } from "@/features/training/adaptiveCoach";
-import { buildWeeklyPlan, generateWarmupSets, getDefaultWorkoutEntries, recommendProgression, recommendTrainingBlock, suggestRestSeconds } from "@/features/training/planner";
+import { buildPersonalizedWorkoutDraft, buildWeeklyPlan, generateWarmupSets, getDefaultWorkoutEntries, recommendProgression, recommendTrainingBlock, suggestRestSeconds } from "@/features/training/planner";
 import { exerciseById, exercises, getBlock } from "@/features/training/seed";
 import { scoreMuscleStimulus, summarizeRecovery, summarizeWeeklyCardio } from "@/features/training/scoring";
 import { suggestSubstitutions } from "@/features/training/substitutions";
@@ -45,6 +46,7 @@ import {
   saveBodyMetric,
   saveCardio,
   saveCoachNote,
+  saveCoachProviderConfig,
   saveProfile,
   saveReadinessCheckIn,
   saveRecovery,
@@ -56,7 +58,10 @@ import type {
   BodyMetric,
   CardioIntensity,
   CardioSession,
+  CoachDraftRequest,
+  CoachDraftResponse,
   CoachNote,
+  CoachProviderConfig,
   CardioType,
   Exercise,
   ExerciseEntry,
@@ -78,6 +83,17 @@ interface TimerState {
   running: boolean;
   label: string;
 }
+
+type CoachRouteResult = {
+  ok: boolean;
+  configured?: boolean;
+  response?: CoachDraftResponse;
+  message?: string;
+};
+
+const AI_TIMEOUT_DEFAULT_MS = 20000;
+const AI_TIMEOUT_MIN_MS = 10000;
+const AI_TIMEOUT_MAX_MS = 45000;
 
 const tabs: { id: Tab; label: string; icon: React.ComponentType<{ size?: number }> }[] = [
   { id: "dashboard", label: "Dashboard", icon: Activity },
@@ -119,6 +135,9 @@ export function TrainingApp() {
   const [timer, setTimer] = useState<TimerState>({ seconds: 0, total: 0, running: false, label: "Rest timer" });
   const [machineTakenEntryId, setMachineTakenEntryId] = useState<string | null>(null);
   const [notice, setNotice] = useState("Loading local training data...");
+  const [aiCoachResponse, setAiCoachResponse] = useState<CoachDraftResponse | null>(null);
+  const [aiCoachBusy, setAiCoachBusy] = useState(false);
+  const [aiCoachNotice, setAiCoachNotice] = useState<string | null>(null);
 
   useEffect(() => {
     let mounted = true;
@@ -130,7 +149,7 @@ export function TrainingApp() {
         setData(loaded);
         const recommended = recommendTrainingBlock(loaded.profile, loaded.workouts);
         setActiveBlockId(recommended);
-        setDraftWorkout(createDraftWorkout(recommended));
+        setDraftWorkout(createPersonalizedDraftFromData(loaded, recommended));
         setNotice("Offline local data ready.");
       })
       .catch(() => {
@@ -141,7 +160,7 @@ export function TrainingApp() {
         setData(fallback);
         const recommended = recommendTrainingBlock(fallback.profile, fallback.workouts);
         setActiveBlockId(recommended);
-        setDraftWorkout(createDraftWorkout(recommended));
+        setDraftWorkout(createPersonalizedDraftFromData(fallback, recommended));
         setNotice("IndexedDB unavailable, using in-memory fresh data for this session.");
       });
 
@@ -192,6 +211,8 @@ export function TrainingApp() {
     [activeBlockId, data, muscleScores, plan, todaysReadiness]
   );
   const activeBlock = getBlock(activeBlockId);
+  const recommendedDraftPreview = useMemo(() => (data ? createPersonalizedDraftFromData(data, activeBlockId) : null), [activeBlockId, data]);
+  const effectiveRecommendedDraft = aiCoachResponse?.workoutDraft ?? recommendedDraftPreview;
 
   if (!data || !plan || !weeklyCardio || !weeklyRecovery || !todaysReadiness || !todaysCoachNote || !adaptiveDecision) {
     return (
@@ -207,15 +228,20 @@ export function TrainingApp() {
   }
 
   const handleBlockChange = (blockId: TrainingBlockId) => {
+    setAiCoachResponse(null);
+    setAiCoachNotice(null);
     setActiveBlockId(blockId);
-    setDraftWorkout(createDraftWorkout(blockId));
+    setDraftWorkout(createPersonalizedDraftFromData(data, blockId));
   };
 
   const persistWorkout = async () => {
     const workout = { ...draftWorkout, date: new Date().toISOString(), blockId: activeBlockId, completed: true, durationMin: estimateWorkoutDuration(draftWorkout) };
-    setData((current) => (current ? { ...current, workouts: [workout, ...current.workouts.filter((item) => item.id !== workout.id)] } : current));
+    const nextData = { ...data, workouts: [workout, ...data.workouts.filter((item) => item.id !== workout.id)] };
+    setData(nextData);
+    setAiCoachResponse(null);
+    setAiCoachNotice(null);
     setNotice("Workout saved locally.");
-    setDraftWorkout(createDraftWorkout(activeBlockId));
+    setDraftWorkout(createPersonalizedDraftFromData(nextData, activeBlockId));
     try {
       await saveWorkout(workout);
     } catch {
@@ -268,6 +294,8 @@ export function TrainingApp() {
 
   const saveQuickCardio = async (session: CardioSession) => {
     setData((current) => (current ? { ...current, cardio: [session, ...current.cardio] } : current));
+    setAiCoachResponse(null);
+    setAiCoachNotice(null);
     setNotice("Cardio logged locally.");
     try {
       await saveCardio(session);
@@ -278,6 +306,8 @@ export function TrainingApp() {
 
   const saveQuickRecovery = async (session: RecoverySession) => {
     setData((current) => (current ? { ...current, recovery: [session, ...current.recovery] } : current));
+    setAiCoachResponse(null);
+    setAiCoachNotice(null);
     setNotice("Recovery logged locally.");
     try {
       await saveRecovery(session);
@@ -288,6 +318,8 @@ export function TrainingApp() {
 
   const saveQuickMetric = async (metric: BodyMetric) => {
     setData((current) => (current ? { ...current, metrics: [...current.metrics, metric] } : current));
+    setAiCoachResponse(null);
+    setAiCoachNotice(null);
     setNotice("Metric logged locally.");
     try {
       await saveBodyMetric(metric);
@@ -298,6 +330,8 @@ export function TrainingApp() {
 
   const persistProfile = async (profile: UserProfile) => {
     setData((current) => (current ? { ...current, profile } : current));
+    setAiCoachResponse(null);
+    setAiCoachNotice(null);
     setNotice("Profile saved locally.");
     try {
       await saveProfile(profile);
@@ -317,6 +351,8 @@ export function TrainingApp() {
           }
         : current
     );
+    setAiCoachResponse(null);
+    setAiCoachNotice(null);
     setNotice("Readiness check-in saved locally.");
     try {
       await saveReadinessCheckIn(saved);
@@ -344,10 +380,96 @@ export function TrainingApp() {
     }
   };
 
+  const persistCoachProvider = async (config: CoachProviderConfig) => {
+    const saved = normalizeCoachProviderConfig(config);
+    setData((current) => (current ? { ...current, coachProviderConfig: saved } : current));
+    setAiCoachResponse(null);
+    setAiCoachNotice(null);
+    setNotice(saved.mode === "rulesOnly" ? "Coach engine set to rules only." : "AI assist preference saved. It will only run if the server has an OpenAI key.");
+    try {
+      await saveCoachProviderConfig(saved);
+    } catch {
+      setNotice("Provider settings kept in memory, but IndexedDB save failed.");
+    }
+  };
+
   const acceptAdaptiveOption = (option: AdaptivePlanOption) => {
-    setDraftWorkout(createAdaptiveDraftWorkout(activeBlockId, option));
+    const aiDraft = option.id === adaptiveDecision.recommendedOptionId ? aiCoachResponse?.workoutDraft : undefined;
+    setDraftWorkout(aiDraft ? createAcceptedAiWorkout(aiDraft, activeBlockId) : createPersonalizedDraftFromData(data, activeBlockId, option));
     setActiveTab("workout");
-    setNotice(`${option.title} loaded as an editable draft.`);
+    setNotice(`${option.title} loaded as an editable draft${aiDraft ? " with AI assist notes" : ""}.`);
+  };
+
+  const refineRecommendedDraftWithAi = async () => {
+    if (!recommendedDraftPreview) {
+      setAiCoachNotice("No local draft is ready yet.");
+      return;
+    }
+
+    if (data.coachProviderConfig.mode === "rulesOnly") {
+      setAiCoachNotice("Switch the coach provider in Profile to enable AI assist.");
+      return;
+    }
+
+    const dailyLimit = Math.max(1, data.coachProviderConfig.dailyRequestLimit ?? 3);
+    const todayAiRequests = readDailyAiRequestCount();
+    if (todayAiRequests >= dailyLimit) {
+      setAiCoachNotice(`Daily AI draft limit reached (${dailyLimit}).`);
+      return;
+    }
+
+    const requestPayload = buildCoachDraftRequest(data, todaysReadiness, adaptiveDecision, recommendedDraftPreview);
+    const controller = new AbortController();
+    const timeoutMs = Math.max(AI_TIMEOUT_MIN_MS, Math.min(AI_TIMEOUT_MAX_MS, data.coachProviderConfig.timeoutMs ?? AI_TIMEOUT_DEFAULT_MS));
+    const timeout = window.setTimeout(() => controller.abort(), timeoutMs);
+
+    setAiCoachBusy(true);
+    setAiCoachNotice(null);
+    setNotice("AI assist is reviewing the local rules draft...");
+
+    try {
+      const response = await fetch("/api/training/coach", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode: data.coachProviderConfig.mode,
+          request: requestPayload
+        }),
+        signal: controller.signal
+      });
+      const result = (await response.json()) as CoachRouteResult;
+
+      if (!response.ok || !result.ok || !result.response) {
+        throw new Error(result.message ?? "AI assist request failed.");
+      }
+
+      if (result.configured) {
+        incrementDailyAiRequestCount();
+      }
+
+      setAiCoachResponse(result.response);
+
+      if (result.response.source === "ai") {
+        const draftMessage = result.response.workoutDraft ? "AI assist refined the draft. Review it before accepting." : "AI assist added coach notes; the rules workout stayed active.";
+        setAiCoachNotice(draftMessage);
+        setNotice("AI assist reviewed today's draft.");
+      } else if (result.configured === false) {
+        setAiCoachNotice("Server key is not configured yet; the rules draft stayed active.");
+        setNotice("AI assist is ready for OPENAI_API_KEY.");
+      } else {
+        const fallbackMessage = result.response.message ?? "Rules draft stayed active.";
+        setAiCoachNotice(fallbackMessage);
+        setNotice(fallbackMessage);
+      }
+    } catch (error) {
+      const message = error instanceof DOMException && error.name === "AbortError" ? "AI assist timed out locally; the rules draft stayed active." : "AI assist could not be reached; the rules draft stayed active.";
+      setAiCoachResponse(null);
+      setAiCoachNotice(message);
+      setNotice(message);
+    } finally {
+      window.clearTimeout(timeout);
+      setAiCoachBusy(false);
+    }
   };
 
   const exportBackup = () => {
@@ -367,9 +489,11 @@ export function TrainingApp() {
     await importTrainingBackup(parsed);
     const loaded = await loadTrainingData();
     setData(loaded);
+    setAiCoachResponse(null);
+    setAiCoachNotice(null);
     const recommended = recommendTrainingBlock(loaded.profile, loaded.workouts);
     setActiveBlockId(recommended);
-    setDraftWorkout(createDraftWorkout(recommended));
+    setDraftWorkout(createPersonalizedDraftFromData(loaded, recommended));
     setNotice("Version-aware backup imported into IndexedDB.");
   };
 
@@ -384,9 +508,11 @@ export function TrainingApp() {
       try {
         const fresh = await resetTrainingData();
         setData(fresh);
+        setAiCoachResponse(null);
+        setAiCoachNotice(null);
         const recommended = recommendTrainingBlock(fresh.profile, fresh.workouts);
         setActiveBlockId(recommended);
-        setDraftWorkout(createDraftWorkout(recommended));
+        setDraftWorkout(createPersonalizedDraftFromData(fresh, recommended));
         setActiveTab("dashboard");
         setNotice("Local training data reset. Reload if cached data appears again.");
       } catch {
@@ -404,9 +530,11 @@ export function TrainingApp() {
     try {
       const demo = await loadDemoTrainingData();
       setData(demo);
+      setAiCoachResponse(null);
+      setAiCoachNotice(null);
       const recommended = recommendTrainingBlock(demo.profile, demo.workouts);
       setActiveBlockId(recommended);
-      setDraftWorkout(createDraftWorkout(recommended));
+      setDraftWorkout(createPersonalizedDraftFromData(demo, recommended));
       setActiveTab("dashboard");
       setNotice("Demo data loaded for testing.");
     } catch {
@@ -420,7 +548,7 @@ export function TrainingApp() {
       <div className="training-shell">
         <header className="training-topbar">
           <div>
-            <span>Training Companion</span>
+            <span>Adaptive Coach</span>
             <h1>{plan.days[0]?.type ?? "Today"} · {activeBlock.name}</h1>
           </div>
           <button type="button" className="training-icon-button" onClick={() => setActiveTab("profile")} aria-label="Open settings and profile">
@@ -440,6 +568,11 @@ export function TrainingApp() {
             activeBlockId={activeBlockId}
             onBlockChange={handleBlockChange}
             decision={adaptiveDecision}
+            recommendedDraft={effectiveRecommendedDraft}
+            providerConfig={data.coachProviderConfig}
+            aiCoachResponse={aiCoachResponse}
+            aiCoachBusy={aiCoachBusy}
+            aiCoachNotice={aiCoachNotice}
             readinessCheckIn={todaysReadiness}
             coachNote={todaysCoachNote}
             muscleScores={muscleScores}
@@ -448,6 +581,7 @@ export function TrainingApp() {
             onSaveReadiness={persistReadiness}
             onSaveCoachNote={persistCoachNote}
             onAcceptOption={acceptAdaptiveOption}
+            onRefineWithAi={refineRecommendedDraftWithAi}
             quickLog={<QuickLogPanel onSaveCardio={saveQuickCardio} onSaveRecovery={saveQuickRecovery} onSaveMetric={saveQuickMetric} />}
           />
         ) : null}
@@ -462,9 +596,28 @@ export function TrainingApp() {
             onUpdateSet={updateSet}
             onStartRest={startRest}
             onMachineTaken={(entryId) => setMachineTakenEntryId((current) => (current === entryId ? null : entryId))}
+            onReplaceExercise={(entryId, exerciseId) => {
+              updateDraftEntry(entryId, (entry) => {
+                const nextExercise = exerciseById.get(exerciseId);
+                if (!nextExercise) {
+                  return entry;
+                }
+
+                return {
+                  ...entry,
+                  exerciseId,
+                  machineTaken: false,
+                  targetRepRange: nextExercise.suggestedRepRange,
+                  alternativeExerciseIds: nextExercise.substitutions.slice(0, 4),
+                  whyIncluded: `${nextExercise.name} keeps the same training pattern while the original station is unavailable.`
+                };
+              });
+              setMachineTakenEntryId(null);
+              setNotice("Substitution swapped into the editable workout.");
+            }}
             onSkip={(entryId) => updateDraftEntry(entryId, (entry) => ({ ...entry, skipped: !entry.skipped }))}
             onFinish={persistWorkout}
-            onReset={() => setDraftWorkout(createDraftWorkout(activeBlockId))}
+            onReset={() => setDraftWorkout(createPersonalizedDraftFromData(data, activeBlockId))}
             setTimer={setTimer}
           />
         ) : null}
@@ -476,7 +629,9 @@ export function TrainingApp() {
           <ProfileScreen
             key={data.profile.updatedAt}
             profile={data.profile}
+            providerConfig={data.coachProviderConfig}
             onSave={persistProfile}
+            onSaveProvider={persistCoachProvider}
             onExport={exportBackup}
             onImport={importBackup}
             onResetData={resetLocalData}
@@ -509,6 +664,7 @@ function WorkoutScreen({
   onUpdateSet,
   onStartRest,
   onMachineTaken,
+  onReplaceExercise,
   onSkip,
   onFinish,
   onReset,
@@ -522,6 +678,7 @@ function WorkoutScreen({
   onUpdateSet: (entryId: string, setId: string, patch: Partial<SetEntry>) => void;
   onStartRest: (entry: ExerciseEntry, setType?: SetType) => void;
   onMachineTaken: (entryId: string) => void;
+  onReplaceExercise: (entryId: string, exerciseId: string) => void;
   onSkip: (entryId: string) => void;
   onFinish: () => void;
   onReset: () => void;
@@ -558,10 +715,13 @@ function WorkoutScreen({
             return null;
           }
           const suggestions = suggestSubstitutions(exercise, exercises, { fatigued: entry.sets.length >= entry.plannedSets, goal: "strength" });
-          const warmups = generateWarmupSets(entry.sets.at(-1)?.weightKg ?? 100);
+          const latestLoggedWeight = [...entry.sets].reverse().find((set) => typeof set.weightKg === "number")?.weightKg;
+          const warmupBaseWeight = latestLoggedWeight ?? entry.recommendedWeightKg ?? 0;
+          const warmups = generateWarmupSets(warmupBaseWeight);
+          const targetMuscles = exercise.primaryMuscles.map((muscle) => muscleLabels[muscle]).slice(0, 3).join(" / ");
 
           return (
-            <article key={entry.id} className={`training-exercise-card ${entry.skipped ? "is-skipped" : ""}`}>
+            <article key={entry.id} className={`training-exercise-card ${entry.skipped ? "is-skipped" : ""}`} data-testid={`exercise-card-${exercise.id}`} data-exercise-id={exercise.id}>
               <div className="training-exercise-card__top">
                 <div>
                   <span>{exercise.category}</span>
@@ -570,10 +730,30 @@ function WorkoutScreen({
                     {entry.plannedSets} sets · {entry.targetRepRange[0]}-{entry.targetRepRange[1]} reps · rest {suggestRestSeconds(exercise)} sec
                   </p>
                 </div>
-                <button type="button" className="training-icon-button" onClick={() => onMachineTaken(entry.id)} aria-label={`Show substitutions for ${exercise.name}`}>
+                <button type="button" className="training-icon-button" data-testid={`machine-taken-${exercise.id}`} onClick={() => onMachineTaken(entry.id)} aria-label={`Show substitutions for ${exercise.name}`}>
                   <Shuffle size={18} />
                 </button>
               </div>
+
+              <div className="training-exercise-recommendation" data-priority={entry.musclePriority ?? "maintenance"}>
+                <div>
+                  <span>Suggested today</span>
+                  <strong>{entry.recommendedWeightKg ? `${entry.recommendedWeightKg} kg` : "Choose by feel"} · {entry.targetRepRange[0]}-{entry.targetRepRange[1]} reps</strong>
+                  <small>{targetMuscles || "General conditioning"} · {entry.intensityZone ?? "moderate"} · target {entry.targetRir ?? 2} RIR / RPE {entry.targetRpe ?? 8}</small>
+                </div>
+                <div>
+                  <span>{entry.musclePriority === "gap" ? "Coverage gap" : entry.musclePriority === "protected" ? "Protected" : entry.musclePriority === "anchor" ? "Anchor" : "Why included"}</span>
+                  <p>{entry.whyIncluded}</p>
+                  {entry.whyReduced ? <p className="is-warning">{entry.whyReduced}</p> : null}
+                </div>
+              </div>
+
+              {entry.weightReason || entry.progressionRule ? (
+                <div className="training-coach-rule">
+                  {entry.weightReason ? <p>{entry.weightReason}</p> : null}
+                  {entry.progressionRule ? <p>{entry.progressionRule}</p> : null}
+                </div>
+              ) : null}
 
               <div className="training-warmup-mini">
                 {warmups.slice(1).map((warmup) => (
@@ -582,11 +762,11 @@ function WorkoutScreen({
               </div>
 
               <div className="training-set-list">
-                {entry.sets.length === 0 ? <p className="training-empty">No sets yet. Tap + set and the app starts from the target range.</p> : null}
+                {entry.sets.length === 0 ? <p className="training-empty">No sets logged yet. Tap + set and it starts from the suggested load, reps, and target RIR.</p> : null}
                 {entry.sets.map((set, index) => (
                   <div className="training-set-row" key={set.id}>
                     <span>{index + 1}</span>
-                    <select value={set.type} onChange={(event) => onUpdateSet(entry.id, set.id, { type: event.target.value as SetType })} aria-label="Set type">
+                    <select value={set.type} onChange={(event) => onUpdateSet(entry.id, set.id, { type: event.target.value as SetType })} aria-label={`Set ${index + 1} type for ${exercise.name}`}>
                       <option value="warmup">Warmup</option>
                       <option value="working">Working</option>
                       <option value="backoff">Backoff</option>
@@ -596,10 +776,10 @@ function WorkoutScreen({
                       <option value="explosive">Explosive</option>
                       <option value="prehab">Prehab</option>
                     </select>
-                    <input inputMode="decimal" aria-label="Weight kilograms" value={set.weightKg ?? ""} onChange={(event) => onUpdateSet(entry.id, set.id, { weightKg: Number(event.target.value) || undefined })} />
-                    <input inputMode="numeric" aria-label="Reps" value={set.reps} onChange={(event) => onUpdateSet(entry.id, set.id, { reps: Number(event.target.value) || 0 })} />
-                    <input inputMode="numeric" aria-label="RIR" value={set.rir ?? ""} onChange={(event) => onUpdateSet(entry.id, set.id, { rir: Number(event.target.value) })} />
-                    <button type="button" className={set.pain ? "is-warning" : ""} onClick={() => onUpdateSet(entry.id, set.id, { pain: !set.pain })}>
+                    <input inputMode="decimal" aria-label={`Set ${index + 1} weight for ${exercise.name}`} value={set.weightKg ?? ""} onChange={(event) => onUpdateSet(entry.id, set.id, { weightKg: Number(event.target.value) || undefined })} />
+                    <input inputMode="numeric" aria-label={`Set ${index + 1} reps for ${exercise.name}`} value={set.reps} onChange={(event) => onUpdateSet(entry.id, set.id, { reps: Number(event.target.value) || 0 })} />
+                    <input inputMode="numeric" aria-label={`Set ${index + 1} RIR for ${exercise.name}`} value={set.rir ?? ""} onChange={(event) => onUpdateSet(entry.id, set.id, { rir: Number(event.target.value) })} />
+                    <button type="button" className={set.pain ? "is-warning" : ""} onClick={() => onUpdateSet(entry.id, set.id, { pain: !set.pain })} aria-label={`Toggle pain for set ${index + 1} of ${exercise.name}`}>
                       Pain
                     </button>
                   </div>
@@ -607,15 +787,15 @@ function WorkoutScreen({
               </div>
 
               <div className="training-card-actions">
-                <button type="button" onClick={() => onAddSet(entry.id)}>
+                <button type="button" data-testid={`add-set-${exercise.id}`} onClick={() => onAddSet(entry.id)}>
                   <Plus size={17} />
                   + set
                 </button>
-                <button type="button" onClick={() => onDuplicateSet(entry.id)}>
+                <button type="button" data-testid={`duplicate-set-${exercise.id}`} onClick={() => onDuplicateSet(entry.id)}>
                   <Copy size={17} />
                   Duplicate
                 </button>
-                <button type="button" onClick={() => onStartRest(entry)}>
+                <button type="button" data-testid={`start-rest-${exercise.id}`} onClick={() => onStartRest(entry)}>
                   <TimerReset size={17} />
                   Rest
                 </button>
@@ -626,15 +806,21 @@ function WorkoutScreen({
               </div>
 
               {machineTakenEntryId === entry.id ? (
-                <div className="training-substitution-panel">
+                <div className="training-substitution-panel" data-testid={`substitution-panel-${exercise.id}`}>
                   <strong>Machine taken</strong>
                   {suggestions.slice(0, 4).map((suggestion) => (
-                    <p key={suggestion.exercise.id}>
+                    <button key={suggestion.exercise.id} type="button" data-testid={`substitute-${exercise.id}-${suggestion.exercise.id}`} onClick={() => onReplaceExercise(entry.id, suggestion.exercise.id)}>
                       <span>{suggestion.exercise.name}</span>
-                      {suggestion.reason} Use {suggestion.adjustedRepRange[0]}-{suggestion.adjustedRepRange[1]} reps.
-                    </p>
+                      <small>{suggestion.reason} Use {suggestion.adjustedRepRange[0]}-{suggestion.adjustedRepRange[1]} reps.</small>
+                    </button>
                   ))}
                 </div>
+              ) : null}
+
+              {entry.sets.some((set) => set.type === "dropset") && !exercise.suitableForDropsets ? (
+                <p className="training-set-warning" data-testid={`dropset-warning-${exercise.id}`}>
+                  Dropsets are better kept for low-risk accessories. Treat this as optional caution and keep the main lift clean.
+                </p>
               ) : null}
 
               {entry.sets.length > 0 ? <p className="training-progression">{recommendProgression(exercise, entry)}</p> : null}
@@ -774,20 +960,25 @@ function ProgressScreen({ data, scores }: { data: TrainingBackup; scores: Return
 
 function ProfileScreen({
   profile,
+  providerConfig,
   onSave,
+  onSaveProvider,
   onExport,
   onImport,
   onResetData,
   onLoadDemoData
 }: {
   profile: UserProfile;
+  providerConfig: CoachProviderConfig;
   onSave: (profile: UserProfile) => void;
+  onSaveProvider: (config: CoachProviderConfig) => void;
   onExport: () => void;
   onImport: (file: File) => void;
   onResetData: () => Promise<void>;
   onLoadDemoData: () => Promise<void>;
 }) {
   const [draft, setDraft] = useState(profile);
+  const [providerDraft, setProviderDraft] = useState(providerConfig);
   const [deletePhrase, setDeletePhrase] = useState("");
   const [resetBusy, setResetBusy] = useState(false);
   const [demoBusy, setDemoBusy] = useState(false);
@@ -904,6 +1095,55 @@ function ProfileScreen({
           Save profile
         </button>
       </div>
+
+      <section className="training-panel training-provider-panel">
+        <div className="training-section-heading">
+          <div>
+            <span className="training-label">Coach provider</span>
+            <h2>Rules first, AI optional</h2>
+          </div>
+          <Brain size={22} />
+        </div>
+        <div className="training-form-grid">
+          <label>
+            Mode
+            <select
+              value={providerDraft.mode}
+              onChange={(event) => {
+                const mode = event.target.value as CoachProviderConfig["mode"];
+                setProviderDraft({
+                  ...providerDraft,
+                  mode,
+                  dailyRequestLimit: mode === "rulesOnly" ? 0 : providerDraft.dailyRequestLimit && providerDraft.dailyRequestLimit > 0 ? providerDraft.dailyRequestLimit : 3,
+                  timeoutMs: mode === "rulesOnly" ? 0 : providerDraft.timeoutMs && providerDraft.timeoutMs >= AI_TIMEOUT_MIN_MS ? providerDraft.timeoutMs : AI_TIMEOUT_DEFAULT_MS
+                });
+              }}
+            >
+              <option value="rulesOnly">Rules only</option>
+              <option value="aiAssistCheap">AI assist: cheap</option>
+              <option value="aiAssistQuality">AI assist: higher quality</option>
+            </select>
+          </label>
+          <label>
+            Daily AI draft limit
+            <input inputMode="numeric" value={providerDraft.dailyRequestLimit ?? 3} onChange={(event) => setProviderDraft({ ...providerDraft, dailyRequestLimit: Number(event.target.value) || 3 })} />
+          </label>
+          <label>
+            Timeout ms
+            <input inputMode="numeric" value={providerDraft.timeoutMs ?? AI_TIMEOUT_DEFAULT_MS} onChange={(event) => setProviderDraft({ ...providerDraft, timeoutMs: Number(event.target.value) || AI_TIMEOUT_DEFAULT_MS })} />
+          </label>
+          <div className="training-provider-panel__status">
+            <strong>{providerDraft.mode === "rulesOnly" ? "Local rules only" : "Server-key AI assist"}</strong>
+            <p>No API key is stored in the browser. AI assist only runs through `/api/training/coach` when `OPENAI_API_KEY` exists on the server; otherwise the rules draft stays active.</p>
+          </div>
+        </div>
+        <div className="training-card-actions training-card-actions--wide">
+          <button type="button" onClick={() => onSaveProvider(providerDraft)}>
+            <Save size={17} />
+            Save coach engine
+          </button>
+        </div>
+      </section>
 
       <section className="training-disclaimer">
         <AlertTriangle size={18} />
@@ -1046,71 +1286,115 @@ function createDraftWorkout(blockId: TrainingBlockId): WorkoutSession {
   };
 }
 
-function createAdaptiveDraftWorkout(blockId: TrainingBlockId, option: AdaptivePlanOption): WorkoutSession {
-  if (option.id === "recovery") {
-    const recoveryIds = ["crosstrainer-easy", "mobility", "face-pull", "band-external-rotation"];
-    const recoveryExercises: ExerciseEntry[] = [];
-    for (const [index, exerciseId] of recoveryIds.entries()) {
-      const exercise = exerciseById.get(exerciseId);
-      if (!exercise) {
-        continue;
-      }
+function createPersonalizedDraftFromData(data: TrainingBackup, blockId: TrainingBlockId, option?: AdaptivePlanOption): WorkoutSession {
+  const plan = buildWeeklyPlan(data.profile, blockId);
+  const muscleScores = scoreMuscleStimulus(data.workouts, exercises);
+  const readiness = getTodaysReadiness(data.readiness);
+  const decision = buildAdaptiveCoachDecision({
+    profile: data.profile,
+    activeBlockId: blockId,
+    plan,
+    workouts: data.workouts,
+    cardio: data.cardio,
+    recovery: data.recovery,
+    metrics: data.metrics,
+    readiness,
+    muscleScores
+  });
+  const selectedOption = option ?? decision.options.find((item) => item.id === decision.recommendedOptionId) ?? decision.options[0];
 
-      recoveryExercises.push({
-        id: newId(`recovery-${exerciseId}`),
-        exerciseId,
-        plannedSets: index === 0 ? 1 : 2,
-        targetRepRange: exercise.suggestedRepRange,
-        sets: [],
-        notes: index === 0 ? "Easy zone pace only." : "Keep it light and controlled."
-      });
-    }
+  return buildPersonalizedWorkoutDraft({
+    profile: data.profile,
+    blockId,
+    option: selectedOption,
+    readiness,
+    readinessScore: decision.readiness,
+    workouts: data.workouts,
+    cardio: data.cardio,
+    recovery: data.recovery,
+    metrics: data.metrics,
+    muscleScores
+  });
+}
 
-    return {
-      id: newId("workout"),
-      date: new Date().toISOString(),
-      sessionType: "recovery",
-      blockId,
-      completed: false,
-      durationMin: option.estimatedDurationMin,
-      notes: "V2 adaptive recovery draft: keep this easy and stop if pain, dizziness, or unusual symptoms show up.",
-      exercises: recoveryExercises
-    };
+function buildCoachDraftRequest(data: TrainingBackup, readiness: ReadinessCheckIn, localDecision: CoachDraftRequest["localDecision"], deterministicDraft: WorkoutSession): CoachDraftRequest {
+  return {
+    profile: data.profile,
+    readiness,
+    recentWorkouts: data.workouts.slice(0, 14),
+    recentCardio: data.cardio.slice(0, 14),
+    recentRecovery: data.recovery.slice(0, 10),
+    recentMetrics: data.metrics.slice(-8),
+    localDecision,
+    deterministicDraft
+  };
+}
+
+function createAcceptedAiWorkout(workout: WorkoutSession, blockId: TrainingBlockId): WorkoutSession {
+  return {
+    ...workout,
+    id: newId("workout"),
+    date: new Date().toISOString(),
+    blockId,
+    completed: false,
+    exercises: workout.exercises.map((entry) => ({
+      ...entry,
+      id: newId("entry"),
+      sets: entry.sets.map((set) => ({ ...set, id: newId("set") }))
+    }))
+  };
+}
+
+function dailyAiRequestStorageKey() {
+  return `training-ai-requests-${localDateKey()}`;
+}
+
+function readDailyAiRequestCount() {
+  if (typeof window === "undefined") {
+    return 0;
   }
 
-  const draft = createDraftWorkout(blockId);
-  if (option.id === "planned") {
-    return {
-      ...draft,
-      sessionType: option.sessionType,
-      durationMin: option.estimatedDurationMin,
-      notes: "V2 adaptive planned draft: editable before saving."
-    };
+  return Number(window.localStorage.getItem(dailyAiRequestStorageKey()) ?? 0) || 0;
+}
+
+function incrementDailyAiRequestCount() {
+  if (typeof window === "undefined") {
+    return;
   }
+
+  window.localStorage.setItem(dailyAiRequestStorageKey(), String(readDailyAiRequestCount() + 1));
+}
+
+function normalizeCoachProviderConfig(config: CoachProviderConfig): CoachProviderConfig {
+  const mode = config.mode === "providerInterface" ? "rulesOnly" : config.mode;
+  const providerName = mode === "aiAssistCheap" ? "AI assist: cheap" : mode === "aiAssistQuality" ? "AI assist: higher quality" : "Rules only";
+  const model = mode === "aiAssistQuality" ? "gpt-5.4-mini" : mode === "aiAssistCheap" ? "gpt-5.4-nano" : "rules";
+  const requestedDailyLimit = config.dailyRequestLimit && config.dailyRequestLimit > 0 ? config.dailyRequestLimit : 3;
+  const requestedTimeoutMs = config.timeoutMs && config.timeoutMs >= AI_TIMEOUT_MIN_MS ? config.timeoutMs : AI_TIMEOUT_DEFAULT_MS;
 
   return {
-    ...draft,
-    sessionType: option.sessionType,
-    durationMin: option.estimatedDurationMin,
-    notes: "V2 adaptive easier draft: 2-3 RIR, no dropsets or AMRAPs, keep cardio easy.",
-    exercises: draft.exercises.map((entry, index) => ({
-      ...entry,
-      id: newId(`easy-${entry.exerciseId}`),
-      plannedSets: index === 0 ? entry.plannedSets : Math.max(2, entry.plannedSets - 1),
-      notes: [entry.notes, "Lower-fatigue version: remove dropsets and stop before grindy reps."].filter(Boolean).join(" ")
-    }))
+    ...config,
+    id: "coach-provider",
+    mode,
+    enabled: mode !== "rulesOnly",
+    providerName,
+    model,
+    dailyRequestLimit: mode === "rulesOnly" ? 0 : Math.max(1, Math.min(20, requestedDailyLimit)),
+    timeoutMs: mode === "rulesOnly" ? 0 : Math.max(AI_TIMEOUT_MIN_MS, Math.min(AI_TIMEOUT_MAX_MS, requestedTimeoutMs)),
+    updatedAt: new Date().toISOString()
   };
 }
 
 function createSet(entry: ExerciseEntry, exercise: Exercise, type: SetType): SetEntry {
   const last = entry.sets.at(-1);
+  const suggestedWeight = type === "warmup" || type === "prehab" ? undefined : entry.recommendedWeightKg;
   return {
     id: newId("set"),
     type,
-    weightKg: last?.weightKg,
+    weightKg: last?.weightKg ?? suggestedWeight,
     reps: last?.reps ?? entry.targetRepRange[1],
-    rir: type === "warmup" || type === "prehab" ? 4 : 2,
-    rpe: type === "warmup" || type === "prehab" ? 6 : 8,
+    rir: type === "warmup" || type === "prehab" ? 4 : entry.targetRir ?? 2,
+    rpe: type === "warmup" || type === "prehab" ? 6 : entry.targetRpe ?? 8,
     restSeconds: suggestRestSeconds(exercise, type),
     pain: false
   };

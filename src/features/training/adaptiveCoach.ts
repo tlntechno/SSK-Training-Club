@@ -43,6 +43,9 @@ const lowerBodyTypes = new Set<SessionType>(["lower strength", "lower volume"]);
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
 const dateKey = (date: Date | string) => new Date(date).toISOString().slice(0, 10);
 const titleCase = (value: string) => value.replace(/\b\w/g, (letter) => letter.toUpperCase());
+const AI_TIMEOUT_DEFAULT_MS = 20000;
+const AI_TIMEOUT_MIN_MS = 10000;
+const AI_TIMEOUT_MAX_MS = 45000;
 
 function isWithinRollingWeek(dateIso: string, now = new Date()) {
   const start = new Date(now);
@@ -80,6 +83,9 @@ export function createDefaultCoachProviderConfig(now = new Date()): CoachProvide
     mode: "rulesOnly",
     enabled: false,
     providerName: "Rules only",
+    model: "rules",
+    dailyRequestLimit: 0,
+    timeoutMs: 0,
     updatedAt: now.toISOString()
   };
 }
@@ -95,13 +101,29 @@ export function getTodaysCoachNote(notes: CoachNote[], now = new Date()) {
 }
 
 export function normalizeTrainingBackup(backup: BackupWithV2Defaults, now = new Date()): TrainingBackup {
+  const providerConfig = backup.coachProviderConfig ?? createDefaultCoachProviderConfig(now);
+  const normalizedProviderMode = providerConfig.mode === "providerInterface" ? "rulesOnly" : providerConfig.mode;
+  const providerName = normalizedProviderMode === "aiAssistCheap" ? "AI assist: cheap" : normalizedProviderMode === "aiAssistQuality" ? "AI assist: higher quality" : "Rules only";
+  const model = normalizedProviderMode === "aiAssistQuality" ? "gpt-5.4-mini" : normalizedProviderMode === "aiAssistCheap" ? "gpt-5.4-nano" : "rules";
+  const requestedDailyLimit = providerConfig.dailyRequestLimit && providerConfig.dailyRequestLimit > 0 ? providerConfig.dailyRequestLimit : 3;
+  const requestedTimeoutMs = providerConfig.timeoutMs && providerConfig.timeoutMs >= AI_TIMEOUT_MIN_MS ? providerConfig.timeoutMs : AI_TIMEOUT_DEFAULT_MS;
+
   return {
     ...backup,
     version: 2,
     exportedAt: backup.exportedAt ?? now.toISOString(),
     readiness: backup.readiness ?? [],
     coachNotes: backup.coachNotes ?? [],
-    coachProviderConfig: backup.coachProviderConfig ?? createDefaultCoachProviderConfig(now)
+    coachProviderConfig: {
+      ...createDefaultCoachProviderConfig(now),
+      ...providerConfig,
+      mode: normalizedProviderMode,
+      enabled: normalizedProviderMode !== "rulesOnly" ? providerConfig.enabled === true : false,
+      providerName: providerConfig.providerName ?? providerName,
+      model,
+      dailyRequestLimit: normalizedProviderMode === "rulesOnly" ? 0 : Math.max(1, Math.min(20, requestedDailyLimit)),
+      timeoutMs: normalizedProviderMode === "rulesOnly" ? 0 : Math.max(AI_TIMEOUT_MIN_MS, Math.min(AI_TIMEOUT_MAX_MS, requestedTimeoutMs))
+    }
   };
 }
 

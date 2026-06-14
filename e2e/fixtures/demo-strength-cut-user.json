@@ -1,0 +1,117 @@
+{
+  "version": 2,
+  "exportedAt": "__TODAY__",
+  "profile": {
+    "id": "local-user",
+    "name": "E2E Strength Cut",
+    "heightCm": 198,
+    "weightKg": 112,
+    "estimatedBodyFatRange": "20-30%",
+    "primaryGoals": ["strength", "health", "fatLoss"],
+    "bodyCompMode": "cut",
+    "weeklyTrainingAvailability": 4,
+    "preferredTrainingSplit": "3-day full body",
+    "cardioPreferences": ["crosstrainer", "running", "walking"],
+    "recoveryPreferences": ["sauna", "cold shower"],
+    "injuryNotes": "",
+    "updatedAt": "__TODAY__"
+  },
+  "workouts": [
+    {
+      "id": "fixture-upper-1",
+      "date": "__DAYS_AGO_2__",
+      "sessionType": "upper strength",
+      "blockId": "cutRecomp",
+      "completed": true,
+      "durationMin": 68,
+      "notes": "Fixture upper strength session.",
+      "exercises": [
+        {
+          "id": "fixture-bench",
+          "exerciseId": "bench-press",
+          "plannedSets": 4,
+          "targetRepRange": [4, 6],
+          "sets": [
+            { "id": "bench-1", "type": "working", "weightKg": 100, "reps": 6, "rir": 2, "rpe": 8, "pain": false },
+            { "id": "bench-2", "type": "working", "weightKg": 100, "reps": 5, "rir": 2, "rpe": 8, "pain": false },
+            { "id": "bench-3", "type": "working", "weightKg": 97.5, "reps": 6, "rir": 2, "rpe": 8, "pain": false }
+          ]
+        },
+        {
+          "id": "fixture-row",
+          "exerciseId": "barbell-row",
+          "plannedSets": 3,
+          "targetRepRange": [6, 8],
+          "sets": [
+            { "id": "row-1", "type": "working", "weightKg": 85, "reps": 8, "rir": 2, "rpe": 8, "pain": false },
+            { "id": "row-2", "type": "working", "weightKg": 85, "reps": 7, "rir": 2, "rpe": 8, "pain": false }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "fixture-accessory-1",
+      "date": "__DAYS_AGO_4__",
+      "sessionType": "full body",
+      "blockId": "cutRecomp",
+      "completed": true,
+      "durationMin": 58,
+      "notes": "Fixture accessory coverage session.",
+      "exercises": [
+        {
+          "id": "fixture-lateral",
+          "exerciseId": "lateral-raise",
+          "plannedSets": 3,
+          "targetRepRange": [12, 20],
+          "sets": [
+            { "id": "lat-1", "type": "working", "weightKg": 12, "reps": 18, "rir": 2, "rpe": 8, "pain": false },
+            { "id": "lat-2", "type": "working", "weightKg": 12, "reps": 16, "rir": 2, "rpe": 8, "pain": false }
+          ]
+        },
+        {
+          "id": "fixture-face-pull",
+          "exerciseId": "face-pull",
+          "plannedSets": 2,
+          "targetRepRange": [15, 25],
+          "sets": [
+            { "id": "face-1", "type": "working", "weightKg": 25, "reps": 20, "rir": 3, "rpe": 7, "pain": false },
+            { "id": "face-2", "type": "working", "weightKg": 25, "reps": 20, "rir": 3, "rpe": 7, "pain": false }
+          ]
+        }
+      ]
+    }
+  ],
+  "cardio": [
+    { "id": "fixture-cardio-1", "date": "__DAYS_AGO_1__", "type": "crosstrainer", "durationMin": 30, "rpe": 4, "intensity": "easy", "intervals": false, "notes": "Easy post-gym cardio." }
+  ],
+  "recovery": [
+    {
+      "id": "fixture-recovery-1",
+      "date": "__DAYS_AGO_1__",
+      "sauna": { "temperatureC": 80, "durationMin": 30, "rounds": 3 },
+      "cold": { "durationSeconds": 45, "timing": "between rounds" },
+      "contrastCycles": 3,
+      "subjectiveFeeling": "good",
+      "hydrationReminderDone": true,
+      "dizzinessOrHeadache": false,
+      "sleepImpact": "same"
+    }
+  ],
+  "metrics": [
+    { "id": "fixture-metric-1", "date": "__DAYS_AGO_1__", "weightKg": 112, "waistCm": 101, "sleepHours": 7, "recoveryRating": 4 }
+  ],
+  "readiness": [
+    { "id": "readiness-today", "date": "__TODAY__", "sleepQuality": 4, "soreness": 2, "motivation": 4, "stress": 2, "pain": false }
+  ],
+  "coachNotes": [],
+  "coachProviderConfig": {
+    "id": "coach-provider",
+    "mode": "aiAssistCheap",
+    "enabled": true,
+    "providerName": "AI assist: cheap",
+    "model": "gpt-5.4-nano",
+    "dailyRequestLimit": 3,
+    "timeoutMs": 20000,
+    "updatedAt": "__TODAY__"
+  }
+}

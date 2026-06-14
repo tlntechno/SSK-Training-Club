@@ -1,0 +1,16 @@
+{
+  "ok": true,
+  "configured": true,
+  "response": {
+    "source": "rules",
+    "fallback": true,
+    "confidence": 1,
+    "note": "AI response did not pass local validation, so the rules draft stayed active.",
+    "message": "AI response did not pass local validation, so the rules draft stayed active.",
+    "explanation": ["AI response did not pass local validation, so the rules draft stayed active."],
+    "warnings": [],
+    "unchangedRuleAcknowledgements": ["Rules draft remains the source of truth."],
+    "substitutions": [],
+    "workoutDraft": null
+  }
+}

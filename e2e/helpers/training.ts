@@ -1,0 +1,318 @@
+import { expect, type Page } from "@playwright/test";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+
+type FixtureName =
+  | "fresh-user"
+  | "demo-strength-cut-user"
+  | "fatigue-heavy-lower-user"
+  | "cardio-collision-user"
+  | "pain-flag-user";
+
+type AiFixtureName = "ai-success-response" | "ai-invalid-response";
+
+type TrainingFixture = Record<string, unknown>;
+
+const DB_NAME = "ssk-training-companion";
+const DB_VERSION = 2;
+const STORE_NAMES = ["profile", "workouts", "cardio", "recovery", "metrics", "readiness", "coachNotes", "coachProvider"] as const;
+
+const exerciseIdsByName: Record<string, string> = {
+  "Barbell row": "barbell-row",
+  "Bench press": "bench-press",
+  "Cable row": "cable-row",
+  "Chest-supported row": "chest-supported-row",
+  "Conventional deadlift": "conventional-deadlift",
+  "Face pull": "face-pull",
+  "Hack squat": "hack-squat",
+  "Lateral raise": "lateral-raise",
+  "Leg press": "leg-press",
+  "Overhead press": "overhead-press",
+  "Romanian deadlift": "romanian-deadlift",
+  "Split squat": "split-squat"
+};
+
+function fixturePath(name: string) {
+  return path.join(process.cwd(), "e2e", "fixtures", `${name}.json`);
+}
+
+function isoForDaysAgo(daysAgo: number) {
+  const date = new Date();
+  date.setDate(date.getDate() - daysAgo);
+  date.setHours(12, 0, 0, 0);
+  return date.toISOString();
+}
+
+function resolveDatePlaceholders(value: unknown): unknown {
+  if (typeof value === "string") {
+    if (value === "__TODAY__") {
+      return isoForDaysAgo(0);
+    }
+
+    const match = value.match(/^__DAYS_AGO_(\d+)__$/);
+    if (match) {
+      return isoForDaysAgo(Number(match[1]));
+    }
+
+    return value;
+  }
+
+  if (Array.isArray(value)) {
+    return value.map(resolveDatePlaceholders);
+  }
+
+  if (value && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, resolveDatePlaceholders(item)]));
+  }
+
+  return value;
+}
+
+export async function readTrainingFixture(name: FixtureName): Promise<TrainingFixture> {
+  return resolveDatePlaceholders(JSON.parse(await readFile(fixturePath(name), "utf8"))) as TrainingFixture;
+}
+
+export async function readAiFixture(name: AiFixtureName): Promise<TrainingFixture> {
+  return JSON.parse(await readFile(fixturePath(name), "utf8")) as TrainingFixture;
+}
+
+async function waitForTrainingApp(page: Page) {
+  await expect(page.getByTestId("adaptive-coach")).toBeVisible();
+}
+
+export async function clearTrainingData(page: Page) {
+  await page.goto("/training");
+  await page.evaluate(
+    async ({ dbName }) => {
+      await new Promise<void>((resolve, reject) => {
+        const request = indexedDB.deleteDatabase(dbName);
+        request.onsuccess = () => resolve();
+        request.onerror = () => reject(request.error);
+        request.onblocked = () => resolve();
+      });
+
+      localStorage.clear();
+
+      if ("caches" in window) {
+        const keys = await caches.keys();
+        await Promise.all(keys.filter((key) => key.startsWith("training-companion-")).map((key) => caches.delete(key)));
+      }
+    },
+    { dbName: DB_NAME }
+  );
+  await page.goto(`/training?fresh=e2e-${Date.now()}`);
+  await waitForTrainingApp(page);
+}
+
+export async function importBackup(page: Page, fixture: FixtureName | TrainingFixture) {
+  const backup = typeof fixture === "string" ? await readTrainingFixture(fixture) : resolveDatePlaceholders(fixture);
+  await page.goto("/training");
+  await page.evaluate(
+    async ({ backup: importedBackup, dbName, dbVersion, storeNames }) => {
+      await new Promise<void>((resolve, reject) => {
+        const deleteRequest = indexedDB.deleteDatabase(dbName);
+        deleteRequest.onsuccess = () => resolve();
+        deleteRequest.onerror = () => reject(deleteRequest.error);
+        deleteRequest.onblocked = () => resolve();
+      });
+
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = indexedDB.open(dbName, dbVersion);
+        request.onupgradeneeded = () => {
+          const database = request.result;
+          for (const storeName of storeNames) {
+            if (!database.objectStoreNames.contains(storeName)) {
+              database.createObjectStore(storeName, { keyPath: "id" });
+            }
+          }
+        };
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+
+      const putRecords = (storeName: string, records: Record<string, unknown>[]) =>
+        new Promise<void>((resolve, reject) => {
+          const transaction = db.transaction(storeName, "readwrite");
+          const store = transaction.objectStore(storeName);
+          for (const record of records) {
+            store.put(record);
+          }
+          transaction.oncomplete = () => resolve();
+          transaction.onerror = () => reject(transaction.error);
+          transaction.onabort = () => reject(transaction.error);
+        });
+
+      const clearStore = (storeName: string) =>
+        new Promise<void>((resolve, reject) => {
+          const transaction = db.transaction(storeName, "readwrite");
+          transaction.objectStore(storeName).clear();
+          transaction.oncomplete = () => resolve();
+          transaction.onerror = () => reject(transaction.error);
+          transaction.onabort = () => reject(transaction.error);
+        });
+
+      const backupRecord = importedBackup as {
+        profile: Record<string, unknown>;
+        workouts?: Record<string, unknown>[];
+        cardio?: Record<string, unknown>[];
+        recovery?: Record<string, unknown>[];
+        metrics?: Record<string, unknown>[];
+        readiness?: Record<string, unknown>[];
+        coachNotes?: Record<string, unknown>[];
+        coachProviderConfig?: Record<string, unknown>;
+      };
+
+      for (const storeName of storeNames) {
+        await clearStore(storeName);
+      }
+
+      await putRecords("profile", [backupRecord.profile]);
+      await putRecords("workouts", backupRecord.workouts ?? []);
+      await putRecords("cardio", backupRecord.cardio ?? []);
+      await putRecords("recovery", backupRecord.recovery ?? []);
+      await putRecords("metrics", backupRecord.metrics ?? []);
+      await putRecords("readiness", backupRecord.readiness ?? []);
+      await putRecords("coachNotes", backupRecord.coachNotes ?? []);
+      if (backupRecord.coachProviderConfig) {
+        await putRecords("coachProvider", [backupRecord.coachProviderConfig]);
+      }
+      db.close();
+    },
+    { backup, dbName: DB_NAME, dbVersion: DB_VERSION, storeNames: STORE_NAMES }
+  );
+
+  await page.goto(`/training?fixture=${Date.now()}`);
+  await waitForTrainingApp(page);
+}
+
+export async function loadDemoData(page: Page) {
+  await clearTrainingData(page);
+  await page.getByRole("button", { name: "Open settings and profile" }).click();
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByTestId("load-demo-data").click();
+  await expect(page.getByText("Demo data loaded for testing.")).toBeVisible();
+}
+
+async function setRange(page: Page, testId: string, value: number) {
+  await page.getByTestId(testId).evaluate(
+    (element, nextValue) => {
+      const input = element as HTMLInputElement;
+      input.value = String(nextValue);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    },
+    value
+  );
+}
+
+export async function completeReadinessCheckIn(
+  page: Page,
+  values: Partial<{ sleep: number; soreness: number; focus: number; stress: number; pain: boolean; note: string }>
+) {
+  if (values.sleep !== undefined) {
+    await setRange(page, "readiness-sleep", values.sleep);
+  }
+  if (values.soreness !== undefined) {
+    await setRange(page, "readiness-soreness", values.soreness);
+  }
+  if (values.focus !== undefined) {
+    await setRange(page, "readiness-focus", values.focus);
+  }
+  if (values.stress !== undefined) {
+    await setRange(page, "readiness-stress", values.stress);
+  }
+  if (values.pain !== undefined) {
+    const painFlag = page.getByRole("checkbox", { name: "Pain flag" });
+    if (values.pain) {
+      await painFlag.check();
+    } else {
+      await painFlag.uncheck();
+    }
+  }
+  if (values.note !== undefined) {
+    await page.getByPlaceholder("Anything the rules should consider today?").fill(values.note);
+  }
+  await page.getByTestId("save-readiness").click();
+  await expect(page.getByText("Readiness check-in saved locally.")).toBeVisible();
+}
+
+export async function generateWorkoutDraft(page: Page) {
+  await expect(page.getByText("Session draft")).toBeVisible();
+}
+
+export async function acceptWorkoutDraft(page: Page) {
+  await page.getByRole("button", { name: "Accept recommended plan" }).click();
+  await expect(page.getByTestId("workout-screen")).toBeVisible();
+}
+
+export async function logExerciseSet(
+  page: Page,
+  exerciseName: string,
+  set: { weightKg?: number; reps: number; rir?: number; type?: string }
+) {
+  const exerciseId = exerciseIdsByName[exerciseName];
+  if (!exerciseId) {
+    throw new Error(`Unknown exercise fixture mapping for ${exerciseName}`);
+  }
+
+  const card = page.getByTestId(`exercise-card-${exerciseId}`);
+  await expect(card).toBeVisible();
+  await card.getByTestId(`add-set-${exerciseId}`).click();
+  const setNumber = await card.locator(".training-set-row").count();
+
+  if (set.type) {
+    await card.getByLabel(`Set ${setNumber} type for ${exerciseName}`).selectOption(set.type);
+  }
+  if (set.weightKg !== undefined) {
+    await card.getByLabel(`Set ${setNumber} weight for ${exerciseName}`).fill(String(set.weightKg));
+  }
+  await card.getByLabel(`Set ${setNumber} reps for ${exerciseName}`).fill(String(set.reps));
+  if (set.rir !== undefined) {
+    await card.getByLabel(`Set ${setNumber} RIR for ${exerciseName}`).fill(String(set.rir));
+  }
+}
+
+export async function finishWorkout(page: Page) {
+  await page.getByRole("button", { name: "Finish workout quickly" }).click();
+  await expect(page.getByText("Workout saved locally.")).toBeVisible();
+}
+
+export async function logCardio(page: Page, data: { minutes: number; intensity?: "easy" | "moderate" | "hard" }) {
+  await page.getByLabel("Cardio minutes").fill(String(data.minutes));
+  const intensity = page.locator(".training-quick-log article").filter({ hasText: "Cardio" }).locator("select").last();
+  if (data.intensity) {
+    await intensity.selectOption(data.intensity);
+  }
+  await page.getByRole("button", { name: "Log cardio" }).click();
+  await expect(page.getByText("Cardio logged locally.")).toBeVisible();
+}
+
+export async function logSaunaCold(page: Page) {
+  await page.getByRole("button", { name: "Log 80C / 30 min" }).click();
+  await expect(page.getByText("Recovery logged locally.")).toBeVisible();
+}
+
+export async function expectMuscleHeatmapRegion(page: Page, muscle: string, expectedState: string) {
+  await expect(page.getByTestId(`heatmap-region-${muscle}`).first()).toHaveAttribute("data-status", expectedState);
+}
+
+export async function mockAiCoachSuccess(page: Page, fixture: AiFixtureName = "ai-success-response") {
+  const response = await readAiFixture(fixture);
+  await page.route("**/api/training/coach", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify(response)
+    });
+  });
+}
+
+export async function mockAiCoachFailure(page: Page) {
+  await page.route("**/api/training/coach", async (route) => {
+    await route.fulfill({
+      status: 500,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: false, message: "E2E forced AI failure." })
+    });
+  });
+}

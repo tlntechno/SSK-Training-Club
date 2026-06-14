@@ -74,7 +74,7 @@ npm run build
 `npm test` runs the training domain tests, then starts or reuses a local Next.js dev server and smoke-checks the portfolio route, `/work`, route metadata,
 generated Open Graph image metadata, structured data, not-found recovery, runtime error-boundary presence, the
 work-gallery filter hooks, all current case studies, all `/ssk/...` pages, `robots.txt`, `sitemap.xml` and the legacy
-SSK redirects, plus `/training`. The current suite reports `79 pages, 2 source checks and 8 redirects`.
+SSK redirects, plus `/training`. The current suite reports `79 pages, 5 source checks and 8 redirects`.
 
 ## Environment
 
@@ -85,5 +85,8 @@ Copy `.env.example` to `.env.local` and fill in:
 - optional `INSTAGRAM_DEBUG=true` when you want fallback reasons in the server/browser console during local debugging
 - `CONTACT_EMAIL`
 - optional `SMTP_*` values for production email delivery
+- optional server-only `OPENAI_API_KEY` for the `/training` AI coach route. Keep it out of browser env names; do not prefix it with `NEXT_PUBLIC_`.
 
 When Instagram credentials are missing or expired, the site renders curated fallback posts and shows a page-level note. In development, the membership form logs email payloads if SMTP is not configured.
+
+The training coach works in rules-only mode without an OpenAI key. To enable AI assist locally, add `OPENAI_API_KEY=...` to `.env.local` and restart the dev server. In Netlify, add the same variable under site environment variables, then redeploy.

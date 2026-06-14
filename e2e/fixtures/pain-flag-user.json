@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "exportedAt": "__TODAY__",
+  "profile": {
+    "id": "local-user",
+    "name": "E2E Pain Flag",
+    "heightCm": 198,
+    "weightKg": 112,
+    "estimatedBodyFatRange": "20-30%",
+    "primaryGoals": ["strength", "health"],
+    "bodyCompMode": "cut",
+    "weeklyTrainingAvailability": 3,
+    "preferredTrainingSplit": "3-day full body",
+    "cardioPreferences": ["crosstrainer"],
+    "recoveryPreferences": ["rest days"],
+    "injuryNotes": "Occasional knee irritation.",
+    "updatedAt": "__TODAY__"
+  },
+  "workouts": [],
+  "cardio": [],
+  "recovery": [],
+  "metrics": [],
+  "readiness": [
+    { "id": "readiness-today", "date": "__TODAY__", "sleepQuality": 5, "soreness": 1, "motivation": 5, "stress": 1, "pain": true, "note": "Knee pain today." }
+  ],
+  "coachNotes": [],
+  "coachProviderConfig": {
+    "id": "coach-provider",
+    "mode": "rulesOnly",
+    "enabled": false,
+    "providerName": "Rules only",
+    "model": "rules",
+    "dailyRequestLimit": 0,
+    "timeoutMs": 0,
+    "updatedAt": "__TODAY__"
+  }
+}

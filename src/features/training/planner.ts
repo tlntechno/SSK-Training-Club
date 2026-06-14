@@ -1,10 +1,19 @@
-import { getBlock } from "./seed";
+import { estimateOneRepMax } from "./scoring";
+import { exercises, getBlock, getExercise } from "./seed";
 import type {
+  AdaptivePlanOption,
+  BodyMetric,
   BodyCompMode,
   CardioSession,
   Exercise,
   ExerciseEntry,
+  MuscleGroup,
+  MuscleStimulusScore,
+  ReadinessCheckIn,
+  ReadinessScore,
+  RecoverySession,
   SetEntry,
+  SessionType,
   TrainingBlockId,
   UserProfile,
   WorkoutPlan,
@@ -13,6 +22,36 @@ import type {
 } from "./types";
 
 const dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const strengthPatterns = new Set(["squat", "hinge", "horizontalPush", "verticalPush", "horizontalPull", "verticalPull"]);
+const upperPatterns = new Set(["horizontalPush", "verticalPush", "horizontalPull", "verticalPull", "armIsolation", "shoulderIsolation", "prehab", "core"]);
+const lowerPatterns = new Set(["squat", "hinge", "singleLeg", "calf", "core", "prehab"]);
+const easyPatterns = new Set(["horizontalPush", "horizontalPull", "verticalPull", "armIsolation", "shoulderIsolation", "calf", "core", "prehab"]);
+
+type ExerciseTrend = "new" | "progressing" | "steady" | "down" | "pain";
+
+interface ExercisePerformanceSummary {
+  lastWeightKg?: number;
+  lastReps?: number;
+  lastRir?: number;
+  lastRpe?: number;
+  hadPain: boolean;
+  missedTarget: boolean;
+  trend: ExerciseTrend;
+}
+
+interface BuildPersonalizedWorkoutDraftInput {
+  profile: UserProfile;
+  blockId: TrainingBlockId;
+  option: AdaptivePlanOption;
+  readiness: ReadinessCheckIn;
+  readinessScore?: ReadinessScore;
+  workouts: WorkoutSession[];
+  cardio: CardioSession[];
+  recovery: RecoverySession[];
+  metrics: BodyMetric[];
+  muscleScores: MuscleStimulusScore[];
+  now?: Date;
+}
 
 export function recommendTrainingBlock(profile: UserProfile, recentWorkouts: WorkoutSession[] = [], bodyCompMode: BodyCompMode = profile.bodyCompMode): TrainingBlockId {
   const hardLowerSessions = recentWorkouts.filter((session) => session.sessionType === "lower strength").length;
@@ -164,4 +203,501 @@ export function getDefaultWorkoutEntries(blockId: TrainingBlockId): ExerciseEntr
     sets: [],
     notes: index === ids.length - 1 ? "Good place for cuff, forearms or safe isolation work." : undefined
   }));
+}
+
+function draftId(prefix: string) {
+  const randomId = typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : Math.random().toString(36).slice(2);
+  return `${prefix}-${randomId}`;
+}
+
+function clamp(value: number, min: number, max: number) {
+  return Math.max(min, Math.min(max, value));
+}
+
+function roundLoad(value: number) {
+  if (value <= 0) {
+    return undefined;
+  }
+
+  const increment = value >= 20 ? 2.5 : 1;
+  return Math.max(increment, Math.round(value / increment) * increment);
+}
+
+function formatMuscles(muscles: MuscleGroup[]) {
+  if (muscles.length === 0) {
+    return "general coverage";
+  }
+
+  return muscles
+    .slice(0, 3)
+    .map((muscle) => muscle.replace(/([A-Z])/g, " $1").toLowerCase())
+    .join(", ");
+}
+
+function getGapMuscles(scores: MuscleStimulusScore[]) {
+  return scores.filter((score) => score.status === "undertrained" || score.status === "minimum").sort((a, b) => a.hardSets - b.hardSets).map((score) => score.muscle);
+}
+
+function getProtectedMuscles(scores: MuscleStimulusScore[]) {
+  return scores.filter((score) => score.status === "highFatigue" || score.status === "overdoing").sort((a, b) => b.fatigueScore - a.fatigueScore).map((score) => score.muscle);
+}
+
+function sessionAllowsExercise(sessionType: SessionType, exercise: Exercise, easy: boolean) {
+  if (exercise.category === "cardio" || exercise.category === "recovery") {
+    return sessionType === "cardio" || sessionType === "recovery";
+  }
+
+  if (sessionType.includes("upper")) {
+    return upperPatterns.has(exercise.movementPattern);
+  }
+
+  if (sessionType.includes("lower")) {
+    return lowerPatterns.has(exercise.movementPattern);
+  }
+
+  if (easy) {
+    return easyPatterns.has(exercise.movementPattern) || strengthPatterns.has(exercise.movementPattern);
+  }
+
+  return exercise.movementPattern !== "cardio" && exercise.movementPattern !== "recovery";
+}
+
+function patternIsCompatible(required: "push" | "pull" | "lower", exercise: Exercise) {
+  if (required === "push") {
+    return exercise.movementPattern === "horizontalPush" || exercise.movementPattern === "verticalPush";
+  }
+
+  if (required === "pull") {
+    return exercise.movementPattern === "horizontalPull" || exercise.movementPattern === "verticalPull";
+  }
+
+  return exercise.movementPattern === "squat" || exercise.movementPattern === "hinge" || exercise.movementPattern === "singleLeg";
+}
+
+function getRecentExerciseSummary(exerciseId: string, workouts: WorkoutSession[]): ExercisePerformanceSummary {
+  const completed = [...workouts].filter((session) => session.completed).sort((a, b) => b.date.localeCompare(a.date));
+  let latest: { entry: ExerciseEntry; bestSet?: SetEntry; estimate: number } | undefined;
+  let previousEstimate = 0;
+
+  for (const session of completed) {
+    const entry = session.exercises.find((item) => item.exerciseId === exerciseId && !item.skipped);
+    if (!entry) {
+      continue;
+    }
+
+    const workingSets = entry.sets.filter((set) => set.type !== "warmup" && set.type !== "prehab" && typeof set.weightKg === "number" && set.reps > 0);
+    const bestSet = workingSets
+      .map((set) => ({ set, estimate: estimateOneRepMax(set.weightKg ?? 0, set.reps) }))
+      .sort((a, b) => b.estimate - a.estimate)[0];
+
+    if (!bestSet) {
+      continue;
+    }
+
+    if (!latest) {
+      latest = { entry, bestSet: bestSet.set, estimate: bestSet.estimate };
+      continue;
+    }
+
+    previousEstimate = bestSet.estimate;
+    break;
+  }
+
+  if (!latest?.bestSet) {
+    return { hadPain: false, missedTarget: false, trend: "new" };
+  }
+
+  const hadPain = latest.entry.sets.some((set) => set.pain);
+  const missedTarget = latest.entry.sets.some((set) => set.type !== "warmup" && set.type !== "prehab" && (set.reps < latest.entry.targetRepRange[0] || (set.rpe ?? 8) >= 10));
+  const trend: ExerciseTrend = hadPain ? "pain" : previousEstimate && latest.estimate < previousEstimate * 0.98 ? "down" : previousEstimate && latest.estimate > previousEstimate * 1.015 ? "progressing" : "steady";
+
+  return {
+    lastWeightKg: latest.bestSet.weightKg,
+    lastReps: latest.bestSet.reps,
+    lastRir: latest.bestSet.rir,
+    lastRpe: latest.bestSet.rpe,
+    hadPain,
+    missedTarget,
+    trend
+  };
+}
+
+function getTargetRepRange(exercise: Exercise, blockId: TrainingBlockId, option: AdaptivePlanOption): [number, number] {
+  const [suggestedLow, suggestedHigh] = exercise.suggestedRepRange;
+
+  if (option.id === "recovery" || exercise.goals.includes("prehab")) {
+    return [Math.max(suggestedLow, 12), Math.max(suggestedHigh, 15)];
+  }
+
+  if (option.id === "easier") {
+    return [clamp(Math.max(8, suggestedLow), suggestedLow, suggestedHigh), suggestedHigh];
+  }
+
+  const block = getBlock(blockId);
+  if (exercise.mainLift && block.emphasis.strength >= 50) {
+    return [clamp(Math.max(suggestedLow, 3), suggestedLow, suggestedHigh), clamp(Math.min(suggestedHigh, 6), suggestedLow, suggestedHigh)];
+  }
+
+  return exercise.suggestedRepRange;
+}
+
+function getTargetEffort(option: AdaptivePlanOption, readiness: ReadinessCheckIn): { rir: number; rpe: number; zone: NonNullable<ExerciseEntry["intensityZone"]> } {
+  if (option.id === "recovery") {
+    return { rir: 4, rpe: 6, zone: "recovery" };
+  }
+
+  if (option.id === "easier" || readiness.pain) {
+    return { rir: 3, rpe: 7, zone: "easy" };
+  }
+
+  if (option.intensity === "caution") {
+    return { rir: 2, rpe: 8, zone: "moderate" };
+  }
+
+  return { rir: 1, rpe: 8.5, zone: "heavy" };
+}
+
+function getPlannedSetCount(exercise: Exercise, option: AdaptivePlanOption, protectedHit: boolean) {
+  if (option.id === "recovery") {
+    return exercise.category === "cardio" ? 1 : 2;
+  }
+
+  const base = exercise.mainLift ? 4 : exercise.goals.includes("prehab") ? 2 : 3;
+  const reduced = option.id === "easier" || protectedHit ? base - 1 : base;
+  return clamp(reduced, exercise.goals.includes("prehab") ? 2 : 2, exercise.mainLift ? 4 : 3);
+}
+
+function getLoadIncrement(exercise: Exercise) {
+  if (!exercise.mainLift) {
+    return 1;
+  }
+
+  return exercise.movementPattern === "squat" || exercise.movementPattern === "hinge" ? 2.5 : 2.5;
+}
+
+function recommendNextWeight(exercise: Exercise, repRange: [number, number], option: AdaptivePlanOption, readiness: ReadinessCheckIn, summary: ExercisePerformanceSummary) {
+  if (!summary.lastWeightKg || exercise.category === "cardio" || exercise.category === "recovery" || exercise.equipment.includes("bodyweight")) {
+    return {
+      recommendedWeightKg: undefined,
+      weightReason: summary.trend === "new" ? "No logged load yet. Start with a working set that feels like the target RIR, then save it for next time." : "Use bodyweight, time, or the machine setting that fits the target effort."
+    };
+  }
+
+  let next = summary.lastWeightKg;
+  let weightReason = `Repeat the last useful load (${summary.lastWeightKg} kg) and aim for cleaner reps.`;
+
+  if (readiness.pain || summary.hadPain) {
+    next *= 0.9;
+    weightReason = "Pain was flagged recently, so reduce load about 10% and stop if symptoms return.";
+  } else if (option.id === "easier") {
+    next *= 0.925;
+    weightReason = "Easier plan: use roughly 90-95% of the last working load and leave more reps in reserve.";
+  } else if (summary.missedTarget || summary.trend === "down") {
+    next *= 0.975;
+    weightReason = "Recent reps were below target, so hold or trim load before building again.";
+  } else if (summary.lastReps && summary.lastReps >= repRange[1] && (summary.lastRir ?? 2) >= 1 && (summary.lastRpe ?? 8) < 9.5) {
+    next += getLoadIncrement(exercise);
+    weightReason = `Last top set reached the rep target, so try a small jump to ${roundLoad(next) ?? next} kg if warmups move well.`;
+  } else if (summary.trend === "progressing") {
+    weightReason = "Trend is moving up. Repeat the load and try to add one rep before adding weight.";
+  }
+
+  return {
+    recommendedWeightKg: roundLoad(next),
+    weightReason
+  };
+}
+
+function getProgressionRule(summary: ExercisePerformanceSummary, option: AdaptivePlanOption) {
+  if (option.id === "recovery") {
+    return "Keep this easy. The win is leaving fresher than you started.";
+  }
+
+  if (summary.trend === "new") {
+    return "First logged exposure: pick a conservative load and save clean set data.";
+  }
+
+  if (summary.trend === "pain") {
+    return "Pain beats progression today. Reduce load, shorten range, or swap the movement.";
+  }
+
+  if (summary.missedTarget || summary.trend === "down") {
+    return "Do not chase a PR. Hold or trim load until the target reps return.";
+  }
+
+  if (summary.trend === "progressing") {
+    return "Progress by one rep first; add load only after the top of the range is clean.";
+  }
+
+  return "Repeat the last load and build quality reps with the target RIR.";
+}
+
+function rankExercise(exercise: Exercise, input: BuildPersonalizedWorkoutDraftInput, gapSet: Set<MuscleGroup>, protectedSet: Set<MuscleGroup>) {
+  let score = 0;
+  const easy = input.option.id === "easier" || input.readiness.pain;
+  const block = getBlock(input.blockId);
+  const summary = getRecentExerciseSummary(exercise.id, input.workouts);
+
+  if (!sessionAllowsExercise(input.option.sessionType, exercise, easy)) {
+    score -= 30;
+  }
+
+  for (const muscle of exercise.primaryMuscles) {
+    if (gapSet.has(muscle)) {
+      score += 12;
+    }
+
+    if (protectedSet.has(muscle)) {
+      score -= 24;
+    }
+  }
+
+  for (const muscle of exercise.secondaryMuscles) {
+    if (gapSet.has(muscle)) {
+      score += 4;
+    }
+
+    if (protectedSet.has(muscle)) {
+      score -= 8;
+    }
+  }
+
+  if (exercise.mainLift) {
+    score += block.emphasis.strength >= 50 ? 7 : 3;
+  }
+
+  if (exercise.goals.includes("hypertrophy")) {
+    score += Math.round(block.emphasis.hypertrophy / 20);
+  }
+
+  if (exercise.goals.includes("prehab")) {
+    score += 3;
+  }
+
+  if (summary.trend !== "new") {
+    score += exercise.mainLift ? 12 : 6;
+  }
+
+  if (summary.trend === "progressing") {
+    score += 3;
+  }
+
+  if (summary.trend === "pain" || input.readiness.pain) {
+    score -= exercise.riskLevel === "high" ? 18 : exercise.riskLevel === "medium" ? 7 : 0;
+  }
+
+  if (easy && (exercise.riskLevel === "high" || exercise.difficulty === "technical")) {
+    score -= 8;
+  }
+
+  return score;
+}
+
+function pickPersonalizedExercises(input: BuildPersonalizedWorkoutDraftInput) {
+  const gapMuscles = getGapMuscles(input.muscleScores);
+  const protectedMuscles = getProtectedMuscles(input.muscleScores);
+  const gapSet = new Set(gapMuscles);
+  const protectedSet = new Set(protectedMuscles);
+  const maxExercises = input.option.id === "easier" ? 4 : 5;
+  const selected: Exercise[] = [];
+  const usedPatterns = new Map<string, number>();
+  const candidates = exercises
+    .filter((exercise) => exercise.category !== "cardio" && exercise.category !== "recovery")
+    .map((exercise) => ({ exercise, score: rankExercise(exercise, input, gapSet, protectedSet) }))
+    .filter((candidate) => candidate.score > -20)
+    .sort((a, b) => b.score - a.score || Number(b.exercise.mainLift) - Number(a.exercise.mainLift) || a.exercise.name.localeCompare(b.exercise.name));
+  const requiredPatterns: ("push" | "pull" | "lower")[] = input.option.sessionType.includes("upper")
+    ? ["push", "pull"]
+    : input.option.sessionType.includes("lower")
+      ? ["lower"]
+      : ["lower", "push", "pull"];
+
+  const canAdd = (exercise: Exercise) => {
+    if (selected.some((item) => item.id === exercise.id)) {
+      return false;
+    }
+
+    if (input.option.sessionType === "full body" && selected.length >= requiredPatterns.length && exercise.mainLift && strengthPatterns.has(exercise.movementPattern)) {
+      return false;
+    }
+
+    const isLowerMainLift = exercise.mainLift && (exercise.movementPattern === "squat" || exercise.movementPattern === "hinge" || exercise.movementPattern === "singleLeg");
+    const lowerMainAlreadySelected = selected.some((item) => item.mainLift && (item.movementPattern === "squat" || item.movementPattern === "hinge" || item.movementPattern === "singleLeg"));
+    if (!input.option.sessionType.includes("lower") && isLowerMainLift && lowerMainAlreadySelected) {
+      return false;
+    }
+
+    const count = usedPatterns.get(exercise.movementPattern) ?? 0;
+    if (count >= 2 && (strengthPatterns.has(exercise.movementPattern) || exercise.movementPattern === "armIsolation" || exercise.movementPattern === "shoulderIsolation")) {
+      return false;
+    }
+
+    if (count >= 1 && strengthPatterns.has(exercise.movementPattern) && selected.length < 3) {
+      return false;
+    }
+
+    return true;
+  };
+
+  const addExercise = (exercise: Exercise) => {
+    if (!canAdd(exercise) || selected.length >= maxExercises) {
+      return false;
+    }
+
+    selected.push(exercise);
+    usedPatterns.set(exercise.movementPattern, (usedPatterns.get(exercise.movementPattern) ?? 0) + 1);
+    return true;
+  };
+
+  const dynamicFillScore = (exercise: Exercise, baseScore: number) => {
+    const coveredMuscles = new Set(selected.flatMap((item) => [...item.primaryMuscles, ...item.secondaryMuscles]));
+    const uncoveredPrimaryGaps = exercise.primaryMuscles.filter((muscle) => gapSet.has(muscle) && !coveredMuscles.has(muscle)).length;
+    const uncoveredSecondaryGaps = exercise.secondaryMuscles.filter((muscle) => gapSet.has(muscle) && !coveredMuscles.has(muscle)).length;
+    const alreadyCoveredPrimary = exercise.primaryMuscles.filter((muscle) => coveredMuscles.has(muscle)).length;
+    const samePatternCount = usedPatterns.get(exercise.movementPattern) ?? 0;
+    return baseScore + uncoveredPrimaryGaps * 12 + uncoveredSecondaryGaps * 4 - alreadyCoveredPrimary * 5 - samePatternCount * 6;
+  };
+
+  for (const pattern of requiredPatterns) {
+    const match = candidates.find((candidate) => patternIsCompatible(pattern, candidate.exercise) && canAdd(candidate.exercise));
+    if (match) {
+      addExercise(match.exercise);
+    }
+  }
+
+  while (selected.length < maxExercises) {
+    const next = candidates
+      .filter((candidate) => canAdd(candidate.exercise))
+      .sort((a, b) => dynamicFillScore(b.exercise, b.score) - dynamicFillScore(a.exercise, a.score))[0];
+
+    if (!next) {
+      break;
+    }
+
+    addExercise(next.exercise);
+  }
+
+  if (!selected.some((exercise) => exercise.goals.includes("prehab")) && selected.length < maxExercises) {
+    const prehab = candidates.find((candidate) => candidate.exercise.goals.includes("prehab") && canAdd(candidate.exercise));
+    if (prehab) {
+      addExercise(prehab.exercise);
+    }
+  }
+
+  return {
+    exercises: selected,
+    gapMuscles,
+    protectedMuscles
+  };
+}
+
+function buildRecoveryDraft(input: BuildPersonalizedWorkoutDraftInput): WorkoutSession {
+  const recoveryIds = ["crosstrainer-easy", "mobility", "face-pull", "band-external-rotation"];
+  const effort = getTargetEffort(input.option, input.readiness);
+  const entries: ExerciseEntry[] = recoveryIds.flatMap((exerciseId, index) => {
+    const exercise = getExercise(exerciseId);
+    if (!exercise) {
+      return [];
+    }
+
+    return [
+      {
+        id: draftId(`recovery-${exerciseId}`),
+        exerciseId,
+        plannedSets: index === 0 ? 1 : 2,
+        targetRepRange: exercise.suggestedRepRange,
+        sets: [],
+        targetRir: effort.rir,
+        targetRpe: effort.rpe,
+        intensityZone: effort.zone,
+        musclePriority: "recovery",
+        whyIncluded: index === 0 ? "Easy cardio keeps the habit alive without adding hard lower-body fatigue." : "Low-risk movement keeps shoulders and tissue tolerance ticking over.",
+        whyReduced: "Recovery plan selected from readiness or pain/fatigue rules.",
+        progressionRule: "Keep this easy. Stop if pain, dizziness, or unusual symptoms show up.",
+        alternativeExerciseIds: exercise.substitutions.slice(0, 3),
+        notes: index === 0 ? "Easy zone pace only." : "Keep it light and controlled."
+      }
+    ];
+  });
+
+  return {
+    id: draftId("workout"),
+    date: (input.now ?? new Date()).toISOString(),
+    sessionType: "recovery",
+    blockId: input.blockId,
+    completed: false,
+    durationMin: input.option.estimatedDurationMin,
+    notes: "V3 rules suggestion: recovery/low day. Keep it easy and stop if pain, dizziness, or unusual symptoms show up.",
+    exercises: entries
+  };
+}
+
+export function buildPersonalizedWorkoutDraft(input: BuildPersonalizedWorkoutDraftInput): WorkoutSession {
+  if (input.option.id === "recovery") {
+    return buildRecoveryDraft(input);
+  }
+
+  const now = input.now ?? new Date();
+  const effort = getTargetEffort(input.option, input.readiness);
+  const { exercises: selectedExercises, gapMuscles, protectedMuscles } = pickPersonalizedExercises(input);
+  const gapSet = new Set(gapMuscles);
+  const protectedSet = new Set(protectedMuscles);
+  const readinessValue = input.readinessScore?.value;
+
+  const entries = selectedExercises.map((exercise, index): ExerciseEntry => {
+    const summary = getRecentExerciseSummary(exercise.id, input.workouts);
+    const targetRepRange = getTargetRepRange(exercise, input.blockId, input.option);
+    const primaryGapHits = exercise.primaryMuscles.filter((muscle) => gapSet.has(muscle));
+    const secondaryGapHits = exercise.secondaryMuscles.filter((muscle) => gapSet.has(muscle));
+    const protectedHits = [...exercise.primaryMuscles, ...exercise.secondaryMuscles].filter((muscle) => protectedSet.has(muscle));
+    const priority: NonNullable<ExerciseEntry["musclePriority"]> = protectedHits.length > 0 ? "protected" : primaryGapHits.length > 0 || secondaryGapHits.length > 0 ? "gap" : index === 0 && exercise.mainLift ? "anchor" : "maintenance";
+    const load = recommendNextWeight(exercise, targetRepRange, input.option, input.readiness, summary);
+    const gapText = formatMuscles([...primaryGapHits, ...secondaryGapHits]);
+    const protectedText = formatMuscles(protectedHits);
+    const whyIncluded =
+      priority === "gap"
+        ? `Coverage gap: ${gapText} need more useful work this week.`
+        : priority === "anchor"
+          ? "Main lift anchor chosen to keep the strength signal developing over time."
+          : "Maintenance slot chosen to balance the session without chasing random fatigue.";
+    const whyReduced = protectedHits.length
+      ? `Reduced because ${protectedText} already show high fatigue.`
+      : input.option.id === "easier"
+        ? "Reduced because today's readiness calls for lower fatigue."
+        : undefined;
+
+    return {
+      id: draftId(`v3-${exercise.id}`),
+      exerciseId: exercise.id,
+      plannedSets: getPlannedSetCount(exercise, input.option, protectedHits.length > 0),
+      targetRepRange,
+      sets: [],
+      recommendedWeightKg: load.recommendedWeightKg,
+      weightReason: load.weightReason,
+      targetRir: effort.rir,
+      targetRpe: effort.rpe,
+      intensityZone: effort.zone,
+      musclePriority: priority,
+      whyIncluded,
+      whyReduced,
+      progressionRule: getProgressionRule(summary, input.option),
+      alternativeExerciseIds: exercise.substitutions.slice(0, 4),
+      notes: [whyIncluded, whyReduced].filter(Boolean).join(" ")
+    };
+  });
+
+  const targetMuscles = Array.from(new Set(entries.flatMap((entry) => getExercise(entry.exerciseId)?.primaryMuscles ?? [])));
+  const fatigueNote = protectedMuscles.length ? ` Protect: ${formatMuscles(protectedMuscles)}.` : "";
+  const readinessNote = typeof readinessValue === "number" ? ` Readiness ${readinessValue}/100.` : "";
+
+  return {
+    id: draftId("workout"),
+    date: now.toISOString(),
+    sessionType: input.option.sessionType,
+    blockId: input.blockId,
+    completed: false,
+    durationMin: input.option.estimatedDurationMin,
+    notes: `V3 rules suggestion: target ${formatMuscles(targetMuscles)} with ${effort.zone} intensity.${readinessNote}${fatigueNote}`,
+    exercises: entries
+  };
 }

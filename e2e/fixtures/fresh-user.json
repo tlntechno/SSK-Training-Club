@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "exportedAt": "__TODAY__",
+  "profile": {
+    "id": "local-user",
+    "name": "",
+    "heightCm": 0,
+    "weightKg": 0,
+    "estimatedBodyFatRange": "",
+    "primaryGoals": ["strength", "health"],
+    "bodyCompMode": "maintenance",
+    "weeklyTrainingAvailability": 3,
+    "preferredTrainingSplit": "3-day full body",
+    "cardioPreferences": ["crosstrainer", "walking"],
+    "recoveryPreferences": ["rest days"],
+    "injuryNotes": "",
+    "updatedAt": "__TODAY__"
+  },
+  "workouts": [],
+  "cardio": [],
+  "recovery": [],
+  "metrics": [],
+  "readiness": [],
+  "coachNotes": [],
+  "coachProviderConfig": {
+    "id": "coach-provider",
+    "mode": "rulesOnly",
+    "enabled": false,
+    "providerName": "Rules only",
+    "model": "rules",
+    "dailyRequestLimit": 0,
+    "timeoutMs": 0,
+    "updatedAt": "__TODAY__"
+  }
+}

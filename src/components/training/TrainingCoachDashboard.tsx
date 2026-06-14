@@ -4,16 +4,19 @@ import { useState, type ComponentType, type CSSProperties, type ReactNode } from
 import { Activity, AlertTriangle, Brain, CheckCircle2, ChevronRight, Dumbbell, Flame, HeartPulse, Save, ShieldAlert, Snowflake, Zap } from "lucide-react";
 import { MiniBarChart } from "./TrainingCharts";
 import { TrainingHeatmap } from "./TrainingHeatmap";
-import { getBlock, trainingBlocks } from "@/features/training/seed";
+import { exerciseById, getBlock, trainingBlocks } from "@/features/training/seed";
 import { muscleLabels } from "@/features/training/types";
 import type {
   AdaptivePlanOption,
+  CoachDraftResponse,
   CoachDecision,
   CoachNote,
+  CoachProviderConfig,
   MuscleStimulusScore,
   ReadinessCheckIn,
   TrainingBackup,
   TrainingBlockId,
+  WorkoutSession,
   WorkoutPlan
 } from "@/features/training/types";
 
@@ -23,6 +26,11 @@ interface TrainingCoachDashboardProps {
   activeBlockId: TrainingBlockId;
   onBlockChange: (blockId: TrainingBlockId) => void;
   decision: CoachDecision;
+  recommendedDraft: WorkoutSession | null;
+  providerConfig: CoachProviderConfig;
+  aiCoachResponse: CoachDraftResponse | null;
+  aiCoachBusy: boolean;
+  aiCoachNotice: string | null;
   readinessCheckIn: ReadinessCheckIn;
   coachNote: CoachNote;
   muscleScores: MuscleStimulusScore[];
@@ -45,6 +53,7 @@ interface TrainingCoachDashboardProps {
   onSaveReadiness: (checkIn: ReadinessCheckIn) => void;
   onSaveCoachNote: (note: CoachNote) => void;
   onAcceptOption: (option: AdaptivePlanOption) => void;
+  onRefineWithAi: () => void;
   quickLog: ReactNode;
 }
 
@@ -72,6 +81,11 @@ export function TrainingCoachDashboard({
   activeBlockId,
   onBlockChange,
   decision,
+  recommendedDraft,
+  providerConfig,
+  aiCoachResponse,
+  aiCoachBusy,
+  aiCoachNotice,
   readinessCheckIn,
   coachNote,
   muscleScores,
@@ -80,12 +94,21 @@ export function TrainingCoachDashboard({
   onSaveReadiness,
   onSaveCoachNote,
   onAcceptOption,
+  onRefineWithAi,
   quickLog
 }: TrainingCoachDashboardProps) {
   const [draftCheckIn, setDraftCheckIn] = useState(readinessCheckIn);
   const [noteBody, setNoteBody] = useState(coachNote.body);
   const nextDay = plan.days[1];
   const recommended = decision.options.find((option) => option.id === decision.recommendedOptionId) ?? decision.options[0];
+  const draftExercises = recommendedDraft?.exercises
+    .map((entry) => ({ entry, exercise: exerciseById.get(entry.exerciseId) }))
+    .filter((item): item is { entry: WorkoutSession["exercises"][number]; exercise: NonNullable<ReturnType<typeof exerciseById.get>> } => Boolean(item.exercise)) ?? [];
+  const targetMuscles = Array.from(new Set(draftExercises.flatMap(({ exercise }) => exercise.primaryMuscles))).slice(0, 5);
+  const protectedMuscles = decision.fatigueMuscles.slice(0, 5);
+  const aiEnabled = providerConfig.mode !== "rulesOnly";
+  const coachEngineTitle = providerConfig.mode === "aiAssistQuality" ? "AI assist: higher quality" : providerConfig.mode === "aiAssistCheap" ? "AI assist: cheap" : "Rules only";
+  const coachEngineModel = providerConfig.model ?? (providerConfig.mode === "aiAssistQuality" ? "gpt-5.4-mini" : providerConfig.mode === "aiAssistCheap" ? "gpt-5.4-nano" : "rules");
 
   const saveCheckIn = () => {
     onSaveReadiness({
@@ -137,6 +160,18 @@ export function TrainingCoachDashboard({
             <span><Activity size={16} /> {recommended.estimatedDurationMin} min</span>
             <span><HeartPulse size={16} /> {recommended.intensity}</span>
           </div>
+          {recommendedDraft ? (
+            <div className="training-session-preview">
+              <strong>Session draft</strong>
+              <div>
+                {draftExercises.slice(0, 5).map(({ entry, exercise }) => (
+                  <span key={entry.id}>
+                    {exercise.name} · {entry.plannedSets} x {entry.targetRepRange[0]}-{entry.targetRepRange[1]}
+                  </span>
+                ))}
+              </div>
+            </div>
+          ) : null}
           <button type="button" className="training-primary-button training-primary-button--wide" onClick={() => onAcceptOption(recommended)}>
             Accept recommended plan
             <ChevronRight size={18} />
@@ -157,6 +192,25 @@ export function TrainingCoachDashboard({
               {decision.conflict}
             </p>
           ) : null}
+        </div>
+      </section>
+
+      <section className="training-panel training-panel--split training-coverage-panels">
+        <div>
+          <span className="training-label">Coverage gaps this week</span>
+          <h2>{targetMuscles.length ? "Spend time here" : "No target muscles yet"}</h2>
+          <div className="training-chip-row">
+            {(targetMuscles.length ? targetMuscles : decision.heatmapTargets).map((muscle) => <span key={muscle}>{muscleLabels[muscle]}</span>)}
+          </div>
+          <p>{recommendedDraft?.notes ?? "Save a check-in or accept a plan to create the first local suggestion."}</p>
+        </div>
+        <div>
+          <span className="training-label">Protected muscles today</span>
+          <h2>{protectedMuscles.length ? "Reduce fatigue here" : "No high-fatigue zones"}</h2>
+          <div className="training-chip-row">
+            {protectedMuscles.length ? protectedMuscles.map((muscle) => <span key={muscle} data-tone="warning">{muscleLabels[muscle]}</span>) : <span>None flagged</span>}
+          </div>
+          <p>High-fatigue zones can still move, but the coach trims hard sets and aggressive progression there.</p>
         </div>
       </section>
 
@@ -300,10 +354,37 @@ export function TrainingCoachDashboard({
 
       <section className="training-panel training-ai-panel">
         <Brain size={22} />
-        <div>
+        <div className="training-ai-panel__body">
           <span className="training-label">Coach engine</span>
-          <h2>Rules only</h2>
-          <p>Provider interface is prepared for later. No live AI calls, API keys, or frontend secrets are used.</p>
+          <div className="training-ai-panel__heading">
+            <h2>{coachEngineTitle}</h2>
+            <span>{coachEngineModel}</span>
+          </div>
+          <p>
+            {aiEnabled
+              ? "The server route can refine the local draft when OPENAI_API_KEY is configured. Rules stay as fallback."
+              : "Switch provider mode in Profile when your server-side OpenAI key is configured."}
+          </p>
+          <div className="training-ai-panel__actions">
+            <button type="button" data-testid="refine-with-ai" className="training-ghost-button" onClick={onRefineWithAi} disabled={!aiEnabled || aiCoachBusy}>
+              <Zap size={17} />
+              {aiCoachBusy ? "Reviewing..." : "Refine with AI"}
+            </button>
+            {aiEnabled ? <small>{Math.max(1, providerConfig.dailyRequestLimit ?? 3)} daily drafts · {Math.max(1500, providerConfig.timeoutMs ?? 6000)} ms timeout</small> : null}
+          </div>
+          {aiCoachNotice ? (
+            <div className="training-ai-status" data-tone={aiCoachResponse?.source === "ai" ? "success" : "neutral"}>
+              {aiCoachResponse?.source === "ai" ? <CheckCircle2 size={16} /> : <AlertTriangle size={16} />}
+              <span>{aiCoachNotice}</span>
+            </div>
+          ) : null}
+          {aiCoachResponse?.source === "ai" ? (
+            <div className="training-ai-response">
+              <strong>Confidence {Math.round((aiCoachResponse.confidence ?? 0) * 100)}%</strong>
+              {(aiCoachResponse.note ? [aiCoachResponse.note] : aiCoachResponse.explanation ?? []).slice(0, 3).map((item) => <p key={item}>{item}</p>)}
+              {aiCoachResponse.warnings?.slice(0, 2).map((warning) => <p key={warning} className="is-warning">{warning}</p>)}
+            </div>
+          ) : null}
         </div>
       </section>
 

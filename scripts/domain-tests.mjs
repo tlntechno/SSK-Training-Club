@@ -42,6 +42,7 @@ const tsc = spawnSync(
     join(rootDir, "src", "features", "training", "planner.ts"),
     join(rootDir, "src", "features", "training", "substitutions.ts"),
     join(rootDir, "src", "features", "training", "adaptiveCoach.ts"),
+    join(rootDir, "src", "features", "training", "aiCoach.ts"),
     join(rootDir, "src", "features", "training", "storage.ts")
   ],
   { cwd: rootDir, encoding: "utf8" }
@@ -56,10 +57,11 @@ if (tsc.status !== 0) {
 const require = createRequire(import.meta.url);
 const { exercises, exerciseById } = require(join(buildDir, "seed.js"));
 const { scoreMuscleStimulus } = require(join(buildDir, "scoring.js"));
-const { buildWeeklyPlan, recommendProgression, suggestRestSeconds } = require(join(buildDir, "planner.js"));
+const { buildPersonalizedWorkoutDraft, buildWeeklyPlan, generateWarmupSets, recommendProgression, suggestRestSeconds } = require(join(buildDir, "planner.js"));
 const { suggestSubstitutions } = require(join(buildDir, "substitutions.js"));
 const { buildAdaptiveCoachDecision, normalizeTrainingBackup } = require(join(buildDir, "adaptiveCoach.js"));
 const { createFreshTrainingData } = require(join(buildDir, "storage.js"));
+const { buildRulesFallbackResponse, sanitizeCoachDraftRequest, validateCoachDraftResponse, TRAINING_COACH_RESPONSE_SCHEMA } = require(join(buildDir, "aiCoach.js"));
 
 const bench = exerciseById.get("bench-press");
 const legPress = exerciseById.get("leg-press");
@@ -162,6 +164,52 @@ assert.equal(highDecision.recommendedOptionId, "planned", "80-100 readiness sele
 assert.ok(highDecision.readiness.value >= 80, "High check-in lands in the ready threshold");
 assert.equal(highDecision.options.length, 3, "Adaptive coach exposes the three approved plan options");
 
+const plannedOption = highDecision.options.find((option) => option.id === "planned");
+const easierOption = highDecision.options.find((option) => option.id === "easier");
+const recoveryOption = highDecision.options.find((option) => option.id === "recovery");
+assert.ok(plannedOption, "Planned option exists");
+assert.ok(easierOption, "Easier option exists");
+assert.ok(recoveryOption, "Recovery option exists");
+
+const freshDraft = buildPersonalizedWorkoutDraft({
+  ...adaptiveInput,
+  blockId: "cutRecomp",
+  option: plannedOption,
+  readinessScore: highDecision.readiness
+});
+assert.ok(freshDraft.exercises.length >= 4, "Fresh user still gets a useful starter workout suggestion");
+assert.ok(freshDraft.exercises.every((entry) => entry.whyIncluded && entry.targetRir && entry.targetRpe), "Personalized draft carries reasons and target effort");
+assert.ok(freshDraft.exercises.every((entry) => entry.sets.length === 0), "Suggested workouts do not fake completed set logs");
+assert.notEqual(generateWarmupSets(freshDraft.exercises[0].recommendedWeightKg ?? 0)[1].weightKg, 40, "Fresh warmups do not fall back to hardcoded 100 kg");
+const freshHeavyLowerCount = freshDraft.exercises.filter((entry) => {
+  const exercise = exerciseById.get(entry.exerciseId);
+  return exercise?.mainLift && (exercise.movementPattern === "squat" || exercise.movementPattern === "hinge" || exercise.movementPattern === "singleLeg");
+}).length;
+assert.ok(freshHeavyLowerCount <= 1, "Fresh full-body drafts avoid stacking multiple heavy lower anchors");
+const freshFullBodyDraft = buildPersonalizedWorkoutDraft({
+  ...adaptiveInput,
+  blockId: "cutRecomp",
+  option: { ...plannedOption, sessionType: "full body" },
+  readinessScore: highDecision.readiness
+});
+const freshMainLiftCount = freshFullBodyDraft.exercises.filter((entry) => exerciseById.get(entry.exerciseId)?.mainLift).length;
+assert.ok(freshMainLiftCount <= 3, "Fresh full-body drafts use accessories after the main lower/push/pull anchors");
+
+const mostlyCoveredScores = emptyScores.map((score) => ({
+  ...score,
+  hardSets: score.muscle === "sideDelts" ? 0 : 7,
+  fatigueScore: score.muscle === "sideDelts" ? 0 : 6,
+  status: score.muscle === "sideDelts" ? "undertrained" : "productive"
+}));
+const sideDeltDraft = buildPersonalizedWorkoutDraft({
+  ...adaptiveInput,
+  blockId: "hypertrophy",
+  option: { ...plannedOption, sessionType: "full body" },
+  readinessScore: highDecision.readiness,
+  muscleScores: mostlyCoveredScores
+});
+assert.ok(sideDeltDraft.exercises.some((entry) => entry.exerciseId === "lateral-raise" || entry.exerciseId === "machine-lateral-raise" || entry.exerciseId === "overhead-press"), "Undertrained muscles influence exercise selection");
+
 const cautionDecision = buildAdaptiveCoachDecision({
   ...adaptiveInput,
   readiness: readiness({ sleepQuality: 3, soreness: 3, motivation: 3, stress: 3 })
@@ -205,6 +253,69 @@ const fatigueDecision = buildAdaptiveCoachDecision({
 assert.ok(fatigueDecision.fatigueMuscles.includes("quads"), "High fatigue zones feed the decision preview");
 assert.ok(fatigueDecision.readiness.factors.some((factor) => factor.id === "muscle-fatigue"), "High fatigue adds a readiness factor");
 
+const protectedLowerDraft = buildPersonalizedWorkoutDraft({
+  ...adaptiveInput,
+  blockId: "cutRecomp",
+  option: { ...plannedOption, sessionType: "full body" },
+  readinessScore: fatigueDecision.readiness,
+  muscleScores: fatiguedScores
+});
+assert.ok(!protectedLowerDraft.exercises.some((entry) => exerciseById.get(entry.exerciseId)?.primaryMuscles.includes("quads")), "High-fatigue quads are avoided when other lower patterns are available");
+
+const easierDraft = buildPersonalizedWorkoutDraft({
+  ...adaptiveInput,
+  blockId: "cutRecomp",
+  option: easierOption,
+  readinessScore: modifyDecision.readiness,
+  readiness: readiness({ sleepQuality: 2, soreness: 4, motivation: 2, stress: 4 })
+});
+assert.ok(easierDraft.exercises.every((entry) => entry.intensityZone === "easy" && entry.targetRir >= 3), "Easier readiness changes intensity targets");
+assert.ok(easierDraft.exercises.every((entry) => entry.plannedSets <= 3), "Easier readiness trims volume");
+
+const recentBenchDraft = buildPersonalizedWorkoutDraft({
+  ...adaptiveInput,
+  blockId: "cutRecomp",
+  option: { ...plannedOption, sessionType: "upper strength" },
+  readinessScore: highDecision.readiness,
+  workouts: [workout]
+});
+const recommendedBench = recentBenchDraft.exercises.find((entry) => entry.exerciseId === "bench-press");
+assert.ok(recommendedBench?.recommendedWeightKg && recommendedBench.recommendedWeightKg > 100, "Recent performance generates the next recommended bench load");
+assert.match(recommendedBench.weightReason, /small jump|target/i, "Recommended load explains the progression rule");
+
+const painWorkout = {
+  ...workout,
+  id: "pain-workout",
+  exercises: [
+    {
+      ...workout.exercises[0],
+      sets: [
+        { id: "pain-1", type: "working", weightKg: 100, reps: 4, rir: 0, rpe: 10, pain: true }
+      ]
+    }
+  ]
+};
+const painDraft = buildPersonalizedWorkoutDraft({
+  ...adaptiveInput,
+  blockId: "cutRecomp",
+  option: { ...easierOption, sessionType: "upper strength" },
+  readinessScore: painDecision.readiness,
+  readiness: readiness({ sleepQuality: 4, soreness: 2, motivation: 4, stress: 2, pain: true }),
+  workouts: [painWorkout]
+});
+const painBench = painDraft.exercises.find((entry) => entry.exerciseId === "bench-press");
+assert.ok(!painBench || !painBench.recommendedWeightKg || painBench.recommendedWeightKg <= 95, "Pain flags block aggressive load progression");
+
+const recoveryDraft = buildPersonalizedWorkoutDraft({
+  ...adaptiveInput,
+  blockId: "cutRecomp",
+  option: recoveryOption,
+  readinessScore: painDecision.readiness,
+  readiness: readiness({ pain: true })
+});
+assert.equal(recoveryDraft.sessionType, "recovery", "Recovery option builds a recovery workout draft");
+assert.ok(recoveryDraft.exercises.every((entry) => entry.intensityZone === "recovery"), "Recovery draft keeps recovery intensity");
+
 const v1Backup = {
   version: 1,
   exportedAt: now.toISOString(),
@@ -233,6 +344,59 @@ assert.equal(fresh.metrics.length, 0, "Fresh local data starts without body metr
 assert.equal(fresh.readiness.length, 0, "Fresh local data starts without saved readiness check-ins");
 assert.equal(fresh.coachNotes.length, 0, "Fresh local data starts without saved coach notes");
 assert.equal(fresh.coachProviderConfig.mode, "rulesOnly", "Fresh local data keeps the rules-only coach provider");
+assert.equal(fresh.coachProviderConfig.enabled, false, "Fresh local data keeps AI assist off");
+
+const sanitized = sanitizeCoachDraftRequest({
+  profile: { ...profile, name: "Pontus", injuryNotes: "private note" },
+  readiness: readiness({}),
+  recentWorkouts: [workout],
+  recentCardio: [],
+  recentRecovery: [],
+  recentMetrics: [],
+  localDecision: highDecision,
+  deterministicDraft: freshDraft
+});
+assert.equal(sanitized.profile.name, undefined, "AI request context omits optional personal name");
+assert.equal(sanitized.profile.injuryNotes, undefined, "AI request context omits raw injury notes");
+assert.equal(sanitized.profile.hasInjuryNotes, true, "AI request context keeps only minimal limitation signal");
+
+const validAi = validateCoachDraftResponse(
+  {
+    source: "ai",
+    confidence: 0.7,
+    explanation: ["Rules draft looks appropriate."],
+    warnings: [],
+    unchangedRuleAcknowledgements: ["Kept local fatigue reductions."]
+  },
+  easierDraft
+);
+assert.equal(validAi?.source, "ai", "Valid AI schema is accepted");
+
+const unsafeAi = validateCoachDraftResponse(
+  {
+    source: "ai",
+    confidence: 0.9,
+    explanation: ["Push harder."],
+    warnings: [],
+    unchangedRuleAcknowledgements: [],
+    workoutDraft: {
+      ...easierDraft,
+      exercises: [
+        {
+          ...easierDraft.exercises[0],
+          plannedSets: 6,
+          targetRpe: 10
+        }
+      ]
+    }
+  },
+  easierDraft
+);
+assert.equal(unsafeAi, null, "AI schema validation rejects unsafe workout drafts");
+
+const fallback = buildRulesFallbackResponse({ localDecision: highDecision, deterministicDraft: freshDraft }, "No key configured.");
+assert.equal(fallback.source, "rules", "No-key AI path falls back to rules");
+assert.equal(fallback.fallback, true, "Fallback response is explicit");
 
 const storageSource = readFileSync(join(rootDir, "src", "features", "training", "storage.ts"), "utf8");
 assert.match(storageSource, /const DB_VERSION = 2;/, "IndexedDB storage is bumped to v2");
@@ -244,6 +408,36 @@ assert.match(storageSource, /createFreshTrainingData/, "Storage exposes a fresh 
 assert.match(storageSource, /resetTrainingData/, "Storage exposes a reset helper");
 assert.match(storageSource, /loadDemoTrainingData/, "Storage keeps demo loading explicit");
 assert.doesNotMatch(storageSource, /const data = createDemoData\(\);[\s\S]*await putMany\(db, "profile", \[data\.profile\]\);/, "First-run storage does not auto-seed demo data");
+assert.doesNotMatch(storageSource, /apiKey|OPENAI_API_KEY/, "Storage never persists API keys or provider secrets");
+
+const aiCoachSource = readFileSync(join(rootDir, "src", "features", "training", "aiCoach.ts"), "utf8");
+assert.match(aiCoachSource, /validateCoachDraftResponse/, "AI validation helper exists");
+assert.match(aiCoachSource, /sanitizeCoachDraftRequest/, "AI request sanitizer exists");
+assert.match(aiCoachSource, /gpt-5\.4-nano/, "Cheap AI assist uses the requested nano model");
+assert.deepEqual([...TRAINING_COACH_RESPONSE_SCHEMA.required].sort(), Object.keys(TRAINING_COACH_RESPONSE_SCHEMA.properties).sort(), "Strict AI response schema requires every top-level field");
+
+const apiRouteSource = readFileSync(join(rootDir, "src", "app", "api", "training", "coach", "route.ts"), "utf8");
+assert.match(apiRouteSource, /OPENAI_API_KEY/, "AI coach route reads the server-only OpenAI key");
+assert.match(apiRouteSource, /store: false/, "AI coach route disables response storage");
+assert.match(apiRouteSource, /json_schema/, "AI coach route requests structured JSON");
+assert.doesNotMatch(apiRouteSource, /NEXT_PUBLIC_OPENAI/, "AI coach route does not expose a frontend API-key path");
+
+const trainingAppSource = readFileSync(join(rootDir, "src", "components", "training", "TrainingApp.tsx"), "utf8");
+assert.match(trainingAppSource, /fetch\("\/api\/training\/coach"/, "Training app can call the AI coach route");
+assert.match(trainingAppSource, /readDailyAiRequestCount/, "Training app enforces local daily AI request guardrails");
+assert.doesNotMatch(trainingAppSource, /process\.env\.OPENAI_API_KEY|NEXT_PUBLIC_OPENAI/, "Training app client code never reads the server OpenAI key");
+
+const dashboardSource = readFileSync(join(rootDir, "src", "components", "training", "TrainingCoachDashboard.tsx"), "utf8");
+assert.match(dashboardSource, /data-testid="refine-with-ai"/, "Coach dashboard exposes an AI refinement action");
+assert.match(dashboardSource, /Server route can refine|OPENAI_API_KEY/, "Coach dashboard explains server-side AI configuration");
+
+const envExampleSource = readFileSync(join(rootDir, ".env.example"), "utf8");
+assert.match(envExampleSource, /OPENAI_API_KEY=/, "Environment example includes the server-only OpenAI key");
+assert.doesNotMatch(envExampleSource, /NEXT_PUBLIC_OPENAI/, "Environment example does not suggest a public OpenAI key");
+
+const readmeSource = readFileSync(join(rootDir, "README.md"), "utf8");
+assert.match(readmeSource, /OPENAI_API_KEY/, "README documents the AI coach environment variable");
+assert.match(readmeSource, /Netlify/, "README documents the production environment variable path");
 
 const resetSource = readFileSync(join(rootDir, "src", "app", "training", "reset", "page.tsx"), "utf8");
 assert.match(resetSource, /indexedDB\.deleteDatabase\("ssk-training-companion"\)/, "Reset route clears the training IndexedDB database");
