@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint .",
-    "test": "node scripts/smoke-routes.mjs",
+    "test": "node scripts/domain-tests.mjs && node scripts/smoke-routes.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

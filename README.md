@@ -1,7 +1,7 @@
 # Pontus Thelin Portfolio + SSK Training Club
 
 Custom Next.js site with Pontus Thelin's client-facing portfolio at `/` and the Södertälje SK Training Club site at
-`/ssk`.
+`/ssk`. A local-first personal training companion PWA with an Adaptive Coach lives at `/training`.
 
 ## Development
 
@@ -15,6 +15,8 @@ npm run dev
 - Portfolio services, client previews, transformation diagnostics, scope chooser options, readiness audit options, architecture inspector layers, case-study client-fit notes, delivery standards, launch proof checks, handover artifacts, project questions, brief composer options, build paths, engagement models, first-sprint plan, skills, projects, process steps and contact links live in `src/content/portfolio.ts`.
 - SSK navigation, contact details, benefits, trainers, schedule and fallback Instagram content live in `src/content/site.ts`.
 - The client-facing portfolio homepage lives at `/`.
+- The strength, cardio, recovery, readiness and muscle-heatmap PWA lives at `/training`; its Adaptive Coach domain logic is in
+  `src/features/training`, UI components are in `src/components/training`, and PWA assets live under `public/training*`.
 - The portfolio header includes active desktop/mobile navigation for Services, Skills, Work, Process, SSK and Contact, plus a quick launcher for finding the right next step.
 - Portfolio metadata and browser icons use `public/brand/pontus-thelin-mark.svg`; generated social-share cards live in route-level `opengraph-image.tsx` files; project preview assets live in `public/portfolio`; SSK keeps its own icon in the nested `/ssk` layout.
 - The canonical production base URL lives in `src/content/urls.ts` and feeds root metadata, route metadata, `robots.txt` and `sitemap.xml`.
@@ -69,10 +71,10 @@ npm test
 npm run build
 ```
 
-`npm test` starts or reuses a local Next.js dev server and smoke-checks the portfolio route, `/work`, route metadata,
+`npm test` runs the training domain tests, then starts or reuses a local Next.js dev server and smoke-checks the portfolio route, `/work`, route metadata,
 generated Open Graph image metadata, structured data, not-found recovery, runtime error-boundary presence, the
 work-gallery filter hooks, all current case studies, all `/ssk/...` pages, `robots.txt`, `sitemap.xml` and the legacy
-SSK redirects. The current suite reports `76 pages, 2 source checks and 8 redirects`.
+SSK redirects, plus `/training`. The current suite reports `79 pages, 2 source checks and 8 redirects`.
 
 ## Environment
 

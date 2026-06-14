@@ -1,0 +1,385 @@
+export const muscleGroups = [
+  "chest",
+  "frontDelts",
+  "sideDelts",
+  "rearDelts",
+  "upperBackTraps",
+  "lats",
+  "biceps",
+  "triceps",
+  "forearmsGrip",
+  "abs",
+  "obliques",
+  "lowerBack",
+  "glutes",
+  "quads",
+  "hamstrings",
+  "calves",
+  "rotatorCuffScapula"
+] as const;
+
+export type MuscleGroup = (typeof muscleGroups)[number];
+
+export const muscleLabels: Record<MuscleGroup, string> = {
+  chest: "Chest",
+  frontDelts: "Front delts",
+  sideDelts: "Side delts",
+  rearDelts: "Rear delts",
+  upperBackTraps: "Upper back / traps",
+  lats: "Lats",
+  biceps: "Biceps",
+  triceps: "Triceps",
+  forearmsGrip: "Forearms / grip",
+  abs: "Abs",
+  obliques: "Obliques",
+  lowerBack: "Lower back",
+  glutes: "Glutes",
+  quads: "Quads",
+  hamstrings: "Hamstrings",
+  calves: "Calves",
+  rotatorCuffScapula: "Rotator cuff / scapula"
+};
+
+export type TrainingGoal = "strength" | "health" | "fatLoss" | "hypertrophy" | "conditioning" | "mixed";
+export type BodyCompMode = "cut" | "maintenance" | "bulk";
+export type TrainingBlockId = "strength" | "hypertrophy" | "explosive" | "workCapacity" | "cutRecomp";
+export type TrainingSplit = "3-day full body" | "4-day upper/lower" | "custom";
+export type CardioPreference = "running" | "crosstrainer" | "walking" | "cycling";
+export type RecoveryPreference = "sauna" | "cold shower" | "contrast" | "rest days";
+
+export type ExerciseCategory =
+  | "squat/quad dominant"
+  | "hinge/posterior chain"
+  | "horizontal press"
+  | "vertical press"
+  | "horizontal pull"
+  | "vertical pull"
+  | "arms"
+  | "shoulders"
+  | "core"
+  | "calves"
+  | "grip/forearms"
+  | "rotator cuff / scapular control"
+  | "cardio"
+  | "recovery";
+
+export type MovementPattern =
+  | "squat"
+  | "hinge"
+  | "horizontalPush"
+  | "verticalPush"
+  | "horizontalPull"
+  | "verticalPull"
+  | "singleLeg"
+  | "armIsolation"
+  | "shoulderIsolation"
+  | "core"
+  | "carry"
+  | "calf"
+  | "prehab"
+  | "cardio"
+  | "recovery";
+
+export type ExerciseGoal = "strength" | "hypertrophy" | "explosive" | "endurance" | "prehab" | "recovery";
+export type ExerciseDifficulty = "easy" | "medium" | "hard" | "technical";
+export type RiskLevel = "low" | "medium" | "high";
+
+export interface UserProfile {
+  id: string;
+  name?: string;
+  heightCm: number;
+  weightKg: number;
+  estimatedBodyFatRange: string;
+  primaryGoals: TrainingGoal[];
+  bodyCompMode: BodyCompMode;
+  weeklyTrainingAvailability: number;
+  preferredTrainingSplit: TrainingSplit;
+  cardioPreferences: CardioPreference[];
+  recoveryPreferences: RecoveryPreference[];
+  injuryNotes: string;
+  updatedAt: string;
+}
+
+export interface TrainingBlock {
+  id: TrainingBlockId;
+  name: string;
+  summary: string;
+  emphasis: {
+    strength: number;
+    hypertrophy: number;
+    explosive: number;
+    conditioning: number;
+  };
+  guidance: string[];
+}
+
+export interface Exercise {
+  id: string;
+  name: string;
+  category: ExerciseCategory;
+  primaryMuscles: MuscleGroup[];
+  secondaryMuscles: MuscleGroup[];
+  movementPattern: MovementPattern;
+  equipment: string[];
+  difficulty: ExerciseDifficulty;
+  goals: ExerciseGoal[];
+  suitableForDropsets: boolean;
+  suitableForSupersets: boolean;
+  mainLift: boolean;
+  suggestedRepRange: [number, number];
+  suggestedRestSeconds: [number, number];
+  substitutions: string[];
+  techniqueCues: string[];
+  warnings: string[];
+  riskLevel: RiskLevel;
+}
+
+export type SetType =
+  | "warmup"
+  | "working"
+  | "backoff"
+  | "dropset"
+  | "superset"
+  | "amrap"
+  | "explosive"
+  | "prehab";
+
+export interface SetEntry {
+  id: string;
+  type: SetType;
+  weightKg?: number;
+  reps: number;
+  rir?: number;
+  rpe?: number;
+  restSeconds?: number;
+  tempo?: string;
+  pain: boolean;
+  notes?: string;
+  pairedWithExerciseId?: string;
+}
+
+export interface ExerciseEntry {
+  id: string;
+  exerciseId: string;
+  plannedSets: number;
+  targetRepRange: [number, number];
+  sets: SetEntry[];
+  notes?: string;
+  skipped?: boolean;
+  machineTaken?: boolean;
+}
+
+export type SessionType =
+  | "upper strength"
+  | "lower strength"
+  | "full body"
+  | "upper volume"
+  | "lower volume"
+  | "cardio"
+  | "recovery";
+
+export interface WorkoutPlanDay {
+  id: string;
+  dayName: string;
+  type: SessionType;
+  mainGoal: string;
+  estimatedDurationMin: number;
+  fatigueRating: 1 | 2 | 3 | 4 | 5;
+  cardioAddon?: string;
+  saunaOkay: boolean;
+  coldOkay: boolean;
+  notes: string[];
+}
+
+export interface WorkoutPlan {
+  generatedAt: string;
+  blockId: TrainingBlockId;
+  days: WorkoutPlanDay[];
+}
+
+export interface WorkoutSession {
+  id: string;
+  date: string;
+  sessionType: SessionType;
+  blockId: TrainingBlockId;
+  exercises: ExerciseEntry[];
+  completed: boolean;
+  durationMin?: number;
+  notes?: string;
+}
+
+export type CardioType = "running" | "crosstrainer" | "walking" | "cycling";
+export type CardioIntensity = "easy" | "moderate" | "hard";
+
+export interface CardioSession {
+  id: string;
+  date: string;
+  type: CardioType;
+  durationMin: number;
+  distanceKm?: number;
+  paceMinPerKm?: number;
+  rpe: number;
+  intensity: CardioIntensity;
+  intervals: boolean;
+  notes?: string;
+}
+
+export interface SaunaSession {
+  temperatureC: number;
+  durationMin: number;
+  rounds: number;
+}
+
+export interface ColdExposureSession {
+  durationSeconds: number;
+  timing: "after sauna" | "between rounds" | "after workout" | "standalone";
+}
+
+export interface RecoverySession {
+  id: string;
+  date: string;
+  sauna?: SaunaSession;
+  cold?: ColdExposureSession;
+  contrastCycles?: number;
+  subjectiveFeeling: "great" | "good" | "okay" | "rough";
+  hydrationReminderDone: boolean;
+  dizzinessOrHeadache: boolean;
+  sleepImpact?: "better" | "same" | "worse";
+  notes?: string;
+}
+
+export interface BodyMetric {
+  id: string;
+  date: string;
+  weightKg?: number;
+  waistCm?: number;
+  sleepHours?: number;
+  recoveryRating?: 1 | 2 | 3 | 4 | 5;
+}
+
+export interface ReadinessCheckIn {
+  id: string;
+  date: string;
+  sleepQuality: 1 | 2 | 3 | 4 | 5;
+  soreness: 1 | 2 | 3 | 4 | 5;
+  motivation: 1 | 2 | 3 | 4 | 5;
+  stress: 1 | 2 | 3 | 4 | 5;
+  pain: boolean;
+  note?: string;
+}
+
+export type ReadinessBand = "green" | "yellow" | "orange" | "red";
+
+export interface ReadinessFactor {
+  id: string;
+  label: string;
+  impact: number;
+  tone: "positive" | "caution" | "warning" | "neutral";
+  detail: string;
+}
+
+export interface ReadinessScore {
+  value: number;
+  band: ReadinessBand;
+  label: string;
+  factors: ReadinessFactor[];
+}
+
+export interface AdaptivePlanOption {
+  id: "planned" | "easier" | "recovery";
+  title: string;
+  summary: string;
+  intensity: "normal" | "caution" | "easy" | "recovery";
+  sessionType: SessionType;
+  estimatedDurationMin: number;
+  actions: string[];
+  recommended: boolean;
+}
+
+export interface CoachDecision {
+  id: string;
+  generatedAt: string;
+  readiness: ReadinessScore;
+  primaryTitle: string;
+  primarySummary: string;
+  recommendedOptionId: AdaptivePlanOption["id"];
+  options: AdaptivePlanOption[];
+  explanation: string[];
+  warnings: string[];
+  recoveryGuidance: string[];
+  heatmapTargets: MuscleGroup[];
+  fatigueMuscles: MuscleGroup[];
+  conflict?: string;
+}
+
+export interface CoachNote {
+  id: string;
+  date: string;
+  body: string;
+  updatedAt: string;
+}
+
+export type CoachProviderMode = "rulesOnly" | "providerInterface";
+
+export interface CoachProviderConfig {
+  id: "coach-provider";
+  mode: CoachProviderMode;
+  enabled: false;
+  providerName?: string;
+  updatedAt: string;
+}
+
+export interface CoachDraftRequest {
+  profile: UserProfile;
+  readiness: ReadinessCheckIn;
+  recentWorkouts: WorkoutSession[];
+  recentCardio: CardioSession[];
+  recentRecovery: RecoverySession[];
+  recentMetrics: BodyMetric[];
+  localDecision: CoachDecision;
+}
+
+export interface CoachDraftResponse {
+  decision: CoachDecision;
+  note?: string;
+  source: "rules";
+}
+
+export interface CoachRecommendation {
+  id: string;
+  area: "training" | "cardio" | "recovery" | "heatmap" | "progression" | "safety";
+  title: string;
+  body: string;
+  priority: "low" | "medium" | "high";
+}
+
+export interface Achievement {
+  id: string;
+  title: string;
+  description: string;
+  earnedAt?: string;
+  progress: number;
+}
+
+export interface MuscleStimulusScore {
+  muscle: MuscleGroup;
+  hardSets: number;
+  totalStimulus: number;
+  strengthScore: number;
+  hypertrophyScore: number;
+  fatigueScore: number;
+  status: "undertrained" | "minimum" | "productive" | "highFatigue" | "overdoing";
+}
+
+export interface TrainingBackup {
+  version: 1 | 2;
+  exportedAt: string;
+  profile: UserProfile;
+  workouts: WorkoutSession[];
+  cardio: CardioSession[];
+  recovery: RecoverySession[];
+  metrics: BodyMetric[];
+  readiness: ReadinessCheckIn[];
+  coachNotes: CoachNote[];
+  coachProviderConfig: CoachProviderConfig;
+}

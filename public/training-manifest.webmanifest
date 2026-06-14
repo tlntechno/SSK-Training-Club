@@ -1,0 +1,31 @@
+{
+  "name": "Training Companion",
+  "short_name": "Training",
+  "description": "Local-first strength, cardio, heatmap, recovery and habit tracking.",
+  "start_url": "/training",
+  "scope": "/training",
+  "display": "standalone",
+  "background_color": "#090d10",
+  "theme_color": "#090d10",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/training/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Log workout",
+      "short_name": "Workout",
+      "url": "/training?tab=workout"
+    },
+    {
+      "name": "Heatmap",
+      "short_name": "Heatmap",
+      "url": "/training?tab=heatmap"
+    }
+  ]
+}

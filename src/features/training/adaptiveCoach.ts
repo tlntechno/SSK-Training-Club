@@ -1,0 +1,424 @@
+import type {
+  AdaptivePlanOption,
+  BodyMetric,
+  CardioSession,
+  CoachDecision,
+  CoachNote,
+  CoachProviderConfig,
+  MuscleStimulusScore,
+  ReadinessCheckIn,
+  ReadinessFactor,
+  ReadinessScore,
+  RecoverySession,
+  SessionType,
+  TrainingBackup,
+  TrainingBlockId,
+  UserProfile,
+  WorkoutPlan,
+  WorkoutSession
+} from "./types";
+
+type BackupWithV2Defaults = Omit<TrainingBackup, "readiness" | "coachNotes" | "coachProviderConfig" | "version"> & {
+  version?: 1 | 2;
+  readiness?: ReadinessCheckIn[];
+  coachNotes?: CoachNote[];
+  coachProviderConfig?: CoachProviderConfig;
+};
+
+interface BuildAdaptiveCoachDecisionInput {
+  profile: UserProfile;
+  activeBlockId: TrainingBlockId;
+  plan: WorkoutPlan;
+  workouts: WorkoutSession[];
+  cardio: CardioSession[];
+  recovery: RecoverySession[];
+  metrics: BodyMetric[];
+  readiness: ReadinessCheckIn;
+  muscleScores: MuscleStimulusScore[];
+  now?: Date;
+}
+
+const lowerBodyTypes = new Set<SessionType>(["lower strength", "lower volume"]);
+
+const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
+const dateKey = (date: Date | string) => new Date(date).toISOString().slice(0, 10);
+const titleCase = (value: string) => value.replace(/\b\w/g, (letter) => letter.toUpperCase());
+
+function isWithinRollingWeek(dateIso: string, now = new Date()) {
+  const start = new Date(now);
+  start.setDate(start.getDate() - 6);
+  start.setHours(0, 0, 0, 0);
+  return new Date(dateIso) >= start;
+}
+
+export function createDefaultReadinessCheckIn(now = new Date()): ReadinessCheckIn {
+  const key = dateKey(now);
+  return {
+    id: `readiness-${key}`,
+    date: now.toISOString(),
+    sleepQuality: 3,
+    soreness: 3,
+    motivation: 3,
+    stress: 3,
+    pain: false
+  };
+}
+
+export function createDefaultCoachNote(now = new Date()): CoachNote {
+  const key = dateKey(now);
+  return {
+    id: `coach-note-${key}`,
+    date: now.toISOString(),
+    body: "Focus on quality reps on heavy compounds. Stop accessories when the target is covered.",
+    updatedAt: now.toISOString()
+  };
+}
+
+export function createDefaultCoachProviderConfig(now = new Date()): CoachProviderConfig {
+  return {
+    id: "coach-provider",
+    mode: "rulesOnly",
+    enabled: false,
+    providerName: "Rules only",
+    updatedAt: now.toISOString()
+  };
+}
+
+export function getTodaysReadiness(readiness: ReadinessCheckIn[], now = new Date()) {
+  const key = dateKey(now);
+  return readiness.find((item) => dateKey(item.date) === key) ?? createDefaultReadinessCheckIn(now);
+}
+
+export function getTodaysCoachNote(notes: CoachNote[], now = new Date()) {
+  const key = dateKey(now);
+  return notes.find((item) => dateKey(item.date) === key) ?? createDefaultCoachNote(now);
+}
+
+export function normalizeTrainingBackup(backup: BackupWithV2Defaults, now = new Date()): TrainingBackup {
+  return {
+    ...backup,
+    version: 2,
+    exportedAt: backup.exportedAt ?? now.toISOString(),
+    readiness: backup.readiness?.length ? backup.readiness : [createDefaultReadinessCheckIn(now)],
+    coachNotes: backup.coachNotes?.length ? backup.coachNotes : [createDefaultCoachNote(now)],
+    coachProviderConfig: backup.coachProviderConfig ?? createDefaultCoachProviderConfig(now)
+  };
+}
+
+function addFactor(factors: ReadinessFactor[], factor: ReadinessFactor) {
+  factors.push({
+    ...factor,
+    impact: Math.round(factor.impact)
+  });
+}
+
+function getReadinessBand(value: number): Pick<ReadinessScore, "band" | "label"> {
+  if (value >= 80) {
+    return { band: "green", label: "Ready" };
+  }
+
+  if (value >= 60) {
+    return { band: "yellow", label: "Caution" };
+  }
+
+  if (value >= 40) {
+    return { band: "orange", label: "Modify" };
+  }
+
+  return { band: "red", label: "Recover" };
+}
+
+function buildReadinessScore(input: BuildAdaptiveCoachDecisionInput, now: Date): ReadinessScore {
+  const { readiness, cardio, recovery, metrics, muscleScores } = input;
+  const recentCardio = cardio.filter((session) => isWithinRollingWeek(session.date, now));
+  const recentRecovery = recovery.filter((session) => isWithinRollingWeek(session.date, now));
+  const latestMetric = [...metrics].sort((a, b) => b.date.localeCompare(a.date))[0];
+  const fatigueMuscles = muscleScores.filter((score) => score.status === "highFatigue" || score.status === "overdoing");
+  const hardSetTotal = muscleScores.reduce((total, score) => total + score.hardSets, 0);
+  const hardCardioCount = recentCardio.filter((session) => session.intensity === "hard" || session.intervals || session.rpe >= 8).length;
+  const hardCardioMinutes = recentCardio
+    .filter((session) => session.intensity === "hard" || session.intervals || session.rpe >= 8)
+    .reduce((total, session) => total + session.durationMin, 0);
+  const recoveryWarnings = recentRecovery.filter((session) => session.dizzinessOrHeadache).length;
+  const factors: ReadinessFactor[] = [];
+  let score = 70;
+
+  const sleepImpact = (readiness.sleepQuality - 3) * 7;
+  score += sleepImpact;
+  addFactor(factors, {
+    id: "sleep",
+    label: "Sleep",
+    impact: sleepImpact,
+    tone: sleepImpact >= 5 ? "positive" : sleepImpact <= -5 ? "warning" : "neutral",
+    detail: readiness.sleepQuality >= 4 ? "Sleep quality supports training." : readiness.sleepQuality <= 2 ? "Poor sleep lowers the ceiling today." : "Sleep looks workable."
+  });
+
+  const sorenessImpact = (3 - readiness.soreness) * 6;
+  score += sorenessImpact;
+  addFactor(factors, {
+    id: "soreness",
+    label: "Soreness",
+    impact: sorenessImpact,
+    tone: sorenessImpact >= 5 ? "positive" : sorenessImpact <= -5 ? "caution" : "neutral",
+    detail: readiness.soreness >= 4 ? "Soreness is high, so reduce fatigue exposure." : readiness.soreness <= 2 ? "Low soreness leaves room for planned work." : "Soreness is manageable."
+  });
+
+  const motivationImpact = (readiness.motivation - 3) * 6;
+  score += motivationImpact;
+  addFactor(factors, {
+    id: "motivation",
+    label: "Focus",
+    impact: motivationImpact,
+    tone: motivationImpact >= 5 ? "positive" : motivationImpact <= -5 ? "caution" : "neutral",
+    detail: readiness.motivation >= 4 ? "Motivation and focus are good." : readiness.motivation <= 2 ? "Low drive argues for simpler decisions." : "Focus is fine."
+  });
+
+  const stressImpact = (3 - readiness.stress) * 5;
+  score += stressImpact;
+  addFactor(factors, {
+    id: "stress",
+    label: "Stress",
+    impact: stressImpact,
+    tone: stressImpact >= 5 ? "positive" : stressImpact <= -5 ? "caution" : "neutral",
+    detail: readiness.stress >= 4 ? "Stress is elevated, keep intensity honest." : readiness.stress <= 2 ? "Stress is controlled." : "Stress is not a major limiter."
+  });
+
+  if (readiness.pain) {
+    score -= 22;
+    addFactor(factors, {
+      id: "pain",
+      label: "Pain flag",
+      impact: -22,
+      tone: "warning",
+      detail: "Pain is a stop-and-adjust signal. Avoid pushing through it."
+    });
+  }
+
+  if (hardSetTotal >= 38) {
+    score -= 8;
+    addFactor(factors, {
+      id: "hard-sets",
+      label: "Weekly hard sets",
+      impact: -8,
+      tone: "caution",
+      detail: "Hard set load is high this week."
+    });
+  } else if (hardSetTotal >= 28) {
+    score -= 5;
+    addFactor(factors, {
+      id: "hard-sets",
+      label: "Weekly hard sets",
+      impact: -5,
+      tone: "caution",
+      detail: "Hard set load is already meaningful."
+    });
+  }
+
+  if (fatigueMuscles.length > 0) {
+    const impact = -Math.min(12, fatigueMuscles.length * 3);
+    score += impact;
+    addFactor(factors, {
+      id: "muscle-fatigue",
+      label: "Muscle fatigue",
+      impact,
+      tone: fatigueMuscles.some((item) => item.status === "overdoing") ? "warning" : "caution",
+      detail: `${fatigueMuscles.length} muscle zone${fatigueMuscles.length === 1 ? "" : "s"} already show high fatigue.`
+    });
+  }
+
+  if (hardCardioCount > 0) {
+    const impact = hardCardioMinutes >= 30 ? -8 : -5;
+    score += impact;
+    addFactor(factors, {
+      id: "hard-cardio",
+      label: "Cardio load",
+      impact,
+      tone: "caution",
+      detail: "Hard cardio is already covered; keep the next cardio easy."
+    });
+  }
+
+  if (recoveryWarnings > 0) {
+    score -= 12;
+    addFactor(factors, {
+      id: "recovery-warning",
+      label: "Recovery warning",
+      impact: -12,
+      tone: "warning",
+      detail: "Recent dizziness or headache means heat/cold should be conservative."
+    });
+  } else if (recentRecovery.some((session) => session.sauna || session.cold)) {
+    score += 3;
+    addFactor(factors, {
+      id: "sauna-cold",
+      label: "Sauna / cold",
+      impact: 3,
+      tone: "positive",
+      detail: "Recent recovery work looks tolerated."
+    });
+  }
+
+  if (latestMetric?.recoveryRating) {
+    const impact = (latestMetric.recoveryRating - 3) * 4;
+    score += impact;
+    addFactor(factors, {
+      id: "body-metric-recovery",
+      label: "Body metrics",
+      impact,
+      tone: impact >= 4 ? "positive" : impact <= -4 ? "caution" : "neutral",
+      detail: `Latest recovery rating is ${latestMetric.recoveryRating}/5.`
+    });
+  }
+
+  const value = Math.round(clamp(score, 20, 100));
+  return {
+    value,
+    ...getReadinessBand(value),
+    factors: factors.sort((a, b) => Math.abs(b.impact) - Math.abs(a.impact))
+  };
+}
+
+function getRecommendedOptionId(score: number, pain: boolean): AdaptivePlanOption["id"] {
+  if (pain || score < 40) {
+    return "recovery";
+  }
+
+  if (score < 60) {
+    return "easier";
+  }
+
+  return "planned";
+}
+
+function buildPlanOptions(input: BuildAdaptiveCoachDecisionInput, recommendedOptionId: AdaptivePlanOption["id"]) {
+  const currentDay = input.plan.days[0];
+  const plannedTitle = currentDay ? titleCase(currentDay.type) : "Planned session";
+  const options: AdaptivePlanOption[] = [
+    {
+      id: "planned",
+      title: `Do planned ${plannedTitle}`,
+      summary: currentDay?.mainGoal ?? "Run the planned strength session.",
+      intensity: input.readiness.pain ? "caution" : input.readiness.stress >= 4 ? "caution" : "normal",
+      sessionType: currentDay?.type ?? "upper strength",
+      estimatedDurationMin: currentDay?.estimatedDurationMin ?? 70,
+      actions: [
+        "Use planned exercises and sets.",
+        input.readiness.stress >= 4 ? "Keep 1-3 RIR and avoid ego sets." : "Use normal intensity on main lifts.",
+        currentDay?.cardioAddon ?? "Keep cardio easy if you add it."
+      ],
+      recommended: recommendedOptionId === "planned"
+    },
+    {
+      id: "easier",
+      title: "Easier strength variant",
+      summary: "Lower-fatigue version of today with the same main pattern.",
+      intensity: "easy",
+      sessionType: currentDay?.type === "cardio" || currentDay?.type === "recovery" ? "full body" : currentDay?.type ?? "full body",
+      estimatedDurationMin: Math.max(35, (currentDay?.estimatedDurationMin ?? 65) - 20),
+      actions: ["Remove dropsets and AMRAPs.", "Cut one accessory set per exercise.", "Keep cardio conversational only."],
+      recommended: recommendedOptionId === "easier"
+    },
+    {
+      id: "recovery",
+      title: "Easy cardio / recovery",
+      summary: "Low day: keep the streak without loading joints or nervous system.",
+      intensity: "recovery",
+      sessionType: "recovery",
+      estimatedDurationMin: 30,
+      actions: ["Walk or easy crosstrainer 20-40 min.", "Add mobility, cuff, and light core.", "Use sauna only if hydrated and symptom-free."],
+      recommended: recommendedOptionId === "recovery"
+    }
+  ];
+
+  return options;
+}
+
+export function buildAdaptiveCoachDecision(input: BuildAdaptiveCoachDecisionInput): CoachDecision {
+  const now = input.now ?? new Date();
+  const readiness = buildReadinessScore(input, now);
+  const currentDay = input.plan.days[0];
+  const nextDay = input.plan.days[1];
+  const recentCardio = input.cardio.filter((session) => isWithinRollingWeek(session.date, now));
+  const hardCardioCount = recentCardio.filter((session) => session.intensity === "hard" || session.intervals || session.rpe >= 8).length;
+  const lowerConflict = hardCardioCount > 0 && Boolean(nextDay && lowerBodyTypes.has(nextDay.type));
+  const fatigueMuscles = input.muscleScores
+    .filter((score) => score.status === "highFatigue" || score.status === "overdoing")
+    .sort((a, b) => b.fatigueScore - a.fatigueScore)
+    .slice(0, 5)
+    .map((score) => score.muscle);
+  const heatmapTargets = input.muscleScores
+    .filter((score) => score.status === "undertrained" || score.status === "minimum")
+    .sort((a, b) => a.hardSets - b.hardSets)
+    .slice(0, 5)
+    .map((score) => score.muscle);
+  const recommendedOptionId = getRecommendedOptionId(readiness.value, input.readiness.pain);
+  const options = buildPlanOptions(input, recommendedOptionId);
+  const selected = options.find((option) => option.id === recommendedOptionId) ?? options[0];
+  const recoveryWarnings = input.recovery.filter((session) => isWithinRollingWeek(session.date, now) && session.dizzinessOrHeadache).length;
+  const warnings: string[] = [];
+  const recoveryGuidance: string[] = [];
+  const explanation: string[] = [];
+
+  explanation.push(`${readiness.label} readiness at ${readiness.value}/100 from check-in plus local training load.`);
+  explanation.push(currentDay ? `Today's planned session is ${currentDay.type}: ${currentDay.mainGoal}.` : "No planned session was found, so the coach falls back to rules-only recovery guidance.");
+
+  if (input.readiness.pain) {
+    warnings.push("Pain was flagged. Treat this as training guidance to modify or stop, not something to push through.");
+    explanation.push("Pain flag overrides the normal readiness threshold.");
+  }
+
+  if (readiness.value >= 60 && readiness.value < 80) {
+    explanation.push("Readiness is workable, but cap dropsets and keep cardio easy.");
+  }
+
+  if (readiness.value >= 40 && readiness.value < 60) {
+    explanation.push("Readiness is in the modify range, so the lower-fatigue strength option is preferred.");
+  }
+
+  if (readiness.value < 40) {
+    explanation.push("Readiness is low enough that recovery work is the better training decision.");
+  }
+
+  if (lowerConflict) {
+    warnings.push("Lower strength is next and hard cardio is already logged. Skip intervals today.");
+    explanation.push("The coach is protecting lower-body performance by keeping conditioning easy.");
+  }
+
+  if (fatigueMuscles.length > 0) {
+    warnings.push(`${fatigueMuscles.length} muscle zone${fatigueMuscles.length === 1 ? "" : "s"} show high fatigue. Reduce accessory work there.`);
+  }
+
+  if (recoveryWarnings > 0) {
+    warnings.push("Recent dizziness or headache was logged. Keep sauna/cold exposure conservative.");
+  }
+
+  if (currentDay?.saunaOkay) {
+    recoveryGuidance.push(recoveryWarnings > 0 ? "Sauna: skip or shorten if dizziness/headache returns." : "Sauna: fine after training if hydrated and you feel good.");
+  } else {
+    recoveryGuidance.push("Sauna: optional later, but not needed for today's plan.");
+  }
+
+  if (currentDay?.coldOkay) {
+    recoveryGuidance.push("Cold: short, consistent exposure is enough. Avoid turning it into a stress test.");
+  } else {
+    recoveryGuidance.push("Cold: keep it light today.");
+  }
+
+  recoveryGuidance.push("Hydrate and stop heat/cold exposure if you feel dizzy, faint, or unusually unwell.");
+
+  return {
+    id: `coach-${input.activeBlockId}-${dateKey(now)}`,
+    generatedAt: now.toISOString(),
+    readiness,
+    primaryTitle: selected.title,
+    primarySummary: selected.summary,
+    recommendedOptionId,
+    options,
+    explanation,
+    warnings,
+    recoveryGuidance,
+    heatmapTargets,
+    fatigueMuscles,
+    conflict: lowerConflict ? "Lower strength is next; avoid hard intervals today." : undefined
+  };
+}

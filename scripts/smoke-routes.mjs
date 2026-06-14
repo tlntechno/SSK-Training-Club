@@ -91,7 +91,10 @@ const pageChecks = [
   { path: "/ssk/pt", includes: "Training Club" },
   { path: "/ssk/bli-medlem", includes: "Training Club" },
   { path: "/ssk/oppettider", includes: "Training Club" },
-  { path: "/ssk/kontakt", includes: "Training Club" }
+  { path: "/ssk/kontakt", includes: "Training Club" },
+  { path: "/training", includes: "Training Companion" },
+  { path: "/training", includes: "Adaptive Coach" },
+  { path: "/training/reset", includes: "Resetting Training Companion cache" }
 ];
 
 const redirectChecks = [

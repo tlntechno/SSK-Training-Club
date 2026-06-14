@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="title desc">
+  <title id="title">Training Companion icon</title>
+  <desc id="desc">Dark app icon with a green strength pulse and barbell.</desc>
+  <rect width="512" height="512" rx="96" fill="#090d10"/>
+  <path d="M112 274h288" fill="none" stroke="#ecfdf5" stroke-width="34" stroke-linecap="round"/>
+  <path d="M76 218v112M436 218v112M126 236v76M386 236v76" fill="none" stroke="#31f58a" stroke-width="34" stroke-linecap="round"/>
+  <path d="M162 258h48l28-58 42 126 28-68h42" fill="none" stroke="#77d7ff" stroke-width="24" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
