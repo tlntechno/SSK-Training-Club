@@ -41,7 +41,8 @@ const tsc = spawnSync(
     join(rootDir, "src", "features", "training", "scoring.ts"),
     join(rootDir, "src", "features", "training", "planner.ts"),
     join(rootDir, "src", "features", "training", "substitutions.ts"),
-    join(rootDir, "src", "features", "training", "adaptiveCoach.ts")
+    join(rootDir, "src", "features", "training", "adaptiveCoach.ts"),
+    join(rootDir, "src", "features", "training", "storage.ts")
   ],
   { cwd: rootDir, encoding: "utf8" }
 );
@@ -58,6 +59,7 @@ const { scoreMuscleStimulus } = require(join(buildDir, "scoring.js"));
 const { buildWeeklyPlan, recommendProgression, suggestRestSeconds } = require(join(buildDir, "planner.js"));
 const { suggestSubstitutions } = require(join(buildDir, "substitutions.js"));
 const { buildAdaptiveCoachDecision, normalizeTrainingBackup } = require(join(buildDir, "adaptiveCoach.js"));
+const { createFreshTrainingData } = require(join(buildDir, "storage.js"));
 
 const bench = exerciseById.get("bench-press");
 const legPress = exerciseById.get("leg-press");
@@ -214,10 +216,23 @@ const v1Backup = {
 };
 const normalized = normalizeTrainingBackup(v1Backup, now);
 assert.equal(normalized.version, 2, "V1 backups upgrade to V2");
-assert.equal(normalized.readiness.length, 1, "Missing V1 readiness defaults are created");
-assert.equal(normalized.coachNotes.length, 1, "Missing V1 coach notes default locally");
+assert.equal(normalized.readiness.length, 0, "Missing V1 readiness imports as an empty V2 store");
+assert.equal(normalized.coachNotes.length, 0, "Missing V1 coach notes import as an empty V2 store");
 assert.equal(normalized.coachProviderConfig.mode, "rulesOnly", "Provider config defaults to rules-only");
 assert.equal(normalized.coachProviderConfig.enabled, false, "Provider interface never enables live calls by default");
+
+const fresh = createFreshTrainingData(now);
+assert.equal(fresh.version, 2, "Fresh local data uses V2 backup shape");
+assert.equal(fresh.profile.name, "", "Fresh local profile does not pre-fill a personal name");
+assert.equal(fresh.profile.heightCm, 0, "Fresh local profile does not pre-fill height");
+assert.equal(fresh.profile.weightKg, 0, "Fresh local profile does not pre-fill body weight");
+assert.equal(fresh.workouts.length, 0, "Fresh local data starts without workout history");
+assert.equal(fresh.cardio.length, 0, "Fresh local data starts without cardio history");
+assert.equal(fresh.recovery.length, 0, "Fresh local data starts without recovery history");
+assert.equal(fresh.metrics.length, 0, "Fresh local data starts without body metrics");
+assert.equal(fresh.readiness.length, 0, "Fresh local data starts without saved readiness check-ins");
+assert.equal(fresh.coachNotes.length, 0, "Fresh local data starts without saved coach notes");
+assert.equal(fresh.coachProviderConfig.mode, "rulesOnly", "Fresh local data keeps the rules-only coach provider");
 
 const storageSource = readFileSync(join(rootDir, "src", "features", "training", "storage.ts"), "utf8");
 assert.match(storageSource, /const DB_VERSION = 2;/, "IndexedDB storage is bumped to v2");
@@ -225,5 +240,13 @@ assert.match(storageSource, /"readiness"/, "Storage migration includes readiness
 assert.match(storageSource, /"coachNotes"/, "Storage migration includes coach notes store");
 assert.match(storageSource, /"coachProvider"/, "Storage migration includes provider settings store");
 assert.match(storageSource, /normalizeTrainingBackup/, "Backup import/export path normalizes V1 and V2 data");
+assert.match(storageSource, /createFreshTrainingData/, "Storage exposes a fresh first-run data factory");
+assert.match(storageSource, /resetTrainingData/, "Storage exposes a reset helper");
+assert.match(storageSource, /loadDemoTrainingData/, "Storage keeps demo loading explicit");
+assert.doesNotMatch(storageSource, /const data = createDemoData\(\);[\s\S]*await putMany\(db, "profile", \[data\.profile\]\);/, "First-run storage does not auto-seed demo data");
+
+const resetSource = readFileSync(join(rootDir, "src", "app", "training", "reset", "page.tsx"), "utf8");
+assert.match(resetSource, /indexedDB\.deleteDatabase\("ssk-training-companion"\)/, "Reset route clears the training IndexedDB database");
+assert.match(resetSource, /training-companion-/, "Reset route still clears training caches");
 
 console.log("Training domain tests passed: scoring, substitutions, rest, planner, progression and adaptive coach.");

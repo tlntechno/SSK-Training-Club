@@ -295,7 +295,7 @@ export function TrainingCoachDashboard({
             Save note
           </button>
         </div>
-        <textarea value={noteBody} onChange={(event) => setNoteBody(event.target.value)} />
+        <textarea value={noteBody} onChange={(event) => setNoteBody(event.target.value)} placeholder="Add anything you want the local coach note to remember today." />
       </section>
 
       <section className="training-panel training-ai-panel">

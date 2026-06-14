@@ -20,6 +20,7 @@ import {
   Shuffle,
   SkipForward,
   TimerReset,
+  Trash2,
   Upload,
   UserRound,
   WifiOff,
@@ -31,12 +32,16 @@ import { TrainingHeatmap } from "./TrainingHeatmap";
 import { TrainingPwaRegistrar } from "./TrainingPwaRegistrar";
 import { buildAdaptiveCoachDecision, getTodaysCoachNote, getTodaysReadiness, normalizeTrainingBackup } from "@/features/training/adaptiveCoach";
 import { buildWeeklyPlan, generateWarmupSets, getDefaultWorkoutEntries, recommendProgression, recommendTrainingBlock, suggestRestSeconds } from "@/features/training/planner";
-import { exerciseById, exercises, getBlock, createDemoData } from "@/features/training/seed";
+import { exerciseById, exercises, getBlock } from "@/features/training/seed";
 import { scoreMuscleStimulus, summarizeRecovery, summarizeWeeklyCardio } from "@/features/training/scoring";
 import { suggestSubstitutions } from "@/features/training/substitutions";
 import {
+  createFreshTrainingData,
+  deleteTrainingDatabase,
   importTrainingBackup,
+  loadDemoTrainingData,
   loadTrainingData,
+  resetTrainingData,
   saveBodyMetric,
   saveCardio,
   saveCoachNote,
@@ -86,6 +91,26 @@ const tabs: { id: Tab; label: string; icon: React.ComponentType<{ size?: number 
 const newId = (prefix: string) => `${prefix}-${typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : Math.random().toString(36).slice(2)}`;
 const localDateKey = (date = new Date()) => date.toISOString().slice(0, 10);
 
+async function clearTrainingRuntimeState() {
+  if ("serviceWorker" in navigator) {
+    const registrations = await navigator.serviceWorker.getRegistrations();
+    await Promise.all(
+      registrations.map((registration) => {
+        const scopePath = new URL(registration.scope).pathname;
+        const workerUrls = [registration.active, registration.installing, registration.waiting]
+          .flatMap((worker) => (worker ? [worker.scriptURL] : []));
+        const isTrainingWorker = workerUrls.some((url) => url.endsWith("/training-sw.js"));
+        return isTrainingWorker || scopePath === "/" || scopePath.startsWith("/training") ? registration.unregister() : false;
+      })
+    );
+  }
+
+  if ("caches" in window) {
+    const keys = await caches.keys();
+    await Promise.all(keys.filter((key) => key.startsWith("training-companion-")).map((key) => caches.delete(key)));
+  }
+}
+
 export function TrainingApp() {
   const [data, setData] = useState<TrainingBackup | null>(null);
   const [activeTab, setActiveTab] = useState<Tab>("dashboard");
@@ -112,11 +137,12 @@ export function TrainingApp() {
         if (!mounted) {
           return;
         }
-        const fallback = createDemoData();
+        const fallback = createFreshTrainingData();
         setData(fallback);
-        setActiveBlockId("cutRecomp");
-        setDraftWorkout(createDraftWorkout("cutRecomp"));
-        setNotice("IndexedDB unavailable, using in-memory demo data for this session.");
+        const recommended = recommendTrainingBlock(fallback.profile, fallback.workouts);
+        setActiveBlockId(recommended);
+        setDraftWorkout(createDraftWorkout(recommended));
+        setNotice("IndexedDB unavailable, using in-memory fresh data for this session.");
       });
 
     return () => {
@@ -337,10 +363,55 @@ export function TrainingApp() {
   };
 
   const importBackup = async (file: File) => {
-    const parsed = JSON.parse(await file.text()) as TrainingBackup;
+    const parsed = JSON.parse(await file.text()) as Parameters<typeof normalizeTrainingBackup>[0];
     await importTrainingBackup(parsed);
-    setData(normalizeTrainingBackup(parsed));
+    const loaded = await loadTrainingData();
+    setData(loaded);
+    const recommended = recommendTrainingBlock(loaded.profile, loaded.workouts);
+    setActiveBlockId(recommended);
+    setDraftWorkout(createDraftWorkout(recommended));
     setNotice("Version-aware backup imported into IndexedDB.");
+  };
+
+  const resetLocalData = async () => {
+    setNotice("Deleting local training data...");
+
+    try {
+      await clearTrainingRuntimeState();
+      await deleteTrainingDatabase();
+      window.location.replace(`/training?fresh=${Date.now()}`);
+    } catch {
+      try {
+        const fresh = await resetTrainingData();
+        setData(fresh);
+        const recommended = recommendTrainingBlock(fresh.profile, fresh.workouts);
+        setActiveBlockId(recommended);
+        setDraftWorkout(createDraftWorkout(recommended));
+        setActiveTab("dashboard");
+        setNotice("Local training data reset. Reload if cached data appears again.");
+      } catch {
+        setNotice("Reset failed. Export your backup, close other training tabs, and try again.");
+      }
+    }
+  };
+
+  const loadDemoData = async () => {
+    const confirmed = window.confirm("Load demo data? This replaces current local training data.");
+    if (!confirmed) {
+      return;
+    }
+
+    try {
+      const demo = await loadDemoTrainingData();
+      setData(demo);
+      const recommended = recommendTrainingBlock(demo.profile, demo.workouts);
+      setActiveBlockId(recommended);
+      setDraftWorkout(createDraftWorkout(recommended));
+      setActiveTab("dashboard");
+      setNotice("Demo data loaded for testing.");
+    } catch {
+      setNotice("Demo data could not be loaded into IndexedDB.");
+    }
   };
 
   return (
@@ -402,7 +473,15 @@ export function TrainingApp() {
         {activeTab === "heatmap" ? <HeatmapScreen scores={muscleScores} /> : null}
         {activeTab === "progress" ? <ProgressScreen data={data} scores={muscleScores} /> : null}
         {activeTab === "profile" ? (
-          <ProfileScreen key={data.profile.updatedAt} profile={data.profile} onSave={persistProfile} onExport={exportBackup} onImport={importBackup} />
+          <ProfileScreen
+            key={data.profile.updatedAt}
+            profile={data.profile}
+            onSave={persistProfile}
+            onExport={exportBackup}
+            onImport={importBackup}
+            onResetData={resetLocalData}
+            onLoadDemoData={loadDemoData}
+          />
         ) : null}
       </div>
 
@@ -697,14 +776,23 @@ function ProfileScreen({
   profile,
   onSave,
   onExport,
-  onImport
+  onImport,
+  onResetData,
+  onLoadDemoData
 }: {
   profile: UserProfile;
   onSave: (profile: UserProfile) => void;
   onExport: () => void;
   onImport: (file: File) => void;
+  onResetData: () => Promise<void>;
+  onLoadDemoData: () => Promise<void>;
 }) {
   const [draft, setDraft] = useState(profile);
+  const [deletePhrase, setDeletePhrase] = useState("");
+  const [resetBusy, setResetBusy] = useState(false);
+  const [demoBusy, setDemoBusy] = useState(false);
+
+  const deleteReady = deletePhrase === "DELETE";
 
   return (
     <section className="training-screen">
@@ -721,11 +809,11 @@ function ProfileScreen({
         </label>
         <label>
           Height
-          <input inputMode="numeric" value={draft.heightCm} onChange={(event) => setDraft({ ...draft, heightCm: Number(event.target.value) || 0 })} />
+          <input inputMode="numeric" value={draft.heightCm || ""} onChange={(event) => setDraft({ ...draft, heightCm: Number(event.target.value) || 0 })} />
         </label>
         <label>
           Body weight
-          <input inputMode="decimal" value={draft.weightKg} onChange={(event) => setDraft({ ...draft, weightKg: Number(event.target.value) || 0 })} />
+          <input inputMode="decimal" value={draft.weightKg || ""} onChange={(event) => setDraft({ ...draft, weightKg: Number(event.target.value) || 0 })} />
         </label>
         <label>
           Body fat range
@@ -757,20 +845,64 @@ function ProfileScreen({
         </label>
       </section>
 
+      <section className="training-panel training-data-panel">
+        <div className="training-section-heading">
+          <div>
+            <span className="training-label">Local data</span>
+            <h2>Backup, restore, reset</h2>
+          </div>
+        </div>
+        <div className="training-card-actions training-card-actions--wide">
+          <button type="button" onClick={onExport}>
+            <Download size={17} />
+            Export JSON
+          </button>
+          <label className="training-file-button">
+            <Upload size={17} />
+            Import JSON
+            <input type="file" accept="application/json" onChange={(event) => event.target.files?.[0] && onImport(event.target.files[0])} />
+          </label>
+          <button
+            type="button"
+            data-testid="load-demo-data"
+            onClick={async () => {
+              setDemoBusy(true);
+              await onLoadDemoData();
+              setDemoBusy(false);
+            }}
+            disabled={demoBusy}
+          >
+            <Copy size={17} />
+            {demoBusy ? "Loading demo..." : "Load demo data"}
+          </button>
+        </div>
+        <div className="training-reset-box">
+          <label>
+            Type DELETE to clear this browser
+            <input data-testid="delete-training-data-phrase" value={deletePhrase} onChange={(event) => setDeletePhrase(event.target.value)} autoCapitalize="characters" />
+          </label>
+          <button
+            type="button"
+            data-testid="delete-training-data"
+            className="training-danger-button"
+            disabled={!deleteReady || resetBusy}
+            onClick={async () => {
+              setResetBusy(true);
+              await onResetData();
+              setResetBusy(false);
+            }}
+          >
+            <Trash2 size={17} />
+            {resetBusy ? "Deleting..." : "Delete my data"}
+          </button>
+        </div>
+      </section>
+
       <div className="training-card-actions training-card-actions--wide">
         <button type="button" onClick={() => onSave(draft)}>
           <Save size={17} />
           Save profile
         </button>
-        <button type="button" onClick={onExport}>
-          <Download size={17} />
-          Export JSON
-        </button>
-        <label className="training-file-button">
-          <Upload size={17} />
-          Import JSON
-          <input type="file" accept="application/json" onChange={(event) => event.target.files?.[0] && onImport(event.target.files[0])} />
-        </label>
       </div>
 
       <section className="training-disclaimer">
@@ -795,8 +927,8 @@ function QuickLogPanel({
   const [cardioType, setCardioType] = useState<CardioType>("crosstrainer");
   const [cardioIntensity, setCardioIntensity] = useState<CardioIntensity>("easy");
   const [cardioMinutes, setCardioMinutes] = useState(30);
-  const [metricWeight, setMetricWeight] = useState(112);
-  const [metricWaist, setMetricWaist] = useState(106);
+  const [metricWeight, setMetricWeight] = useState(0);
+  const [metricWaist, setMetricWaist] = useState(0);
 
   return (
     <section className="training-panel training-quick-log">
@@ -867,16 +999,16 @@ function QuickLogPanel({
 
         <article>
           <h3>Body metric</h3>
-          <input inputMode="decimal" value={metricWeight} onChange={(event) => setMetricWeight(Number(event.target.value) || 0)} aria-label="Body weight" />
-          <input inputMode="decimal" value={metricWaist} onChange={(event) => setMetricWaist(Number(event.target.value) || 0)} aria-label="Waist centimeters" />
+          <input inputMode="decimal" value={metricWeight || ""} onChange={(event) => setMetricWeight(Number(event.target.value) || 0)} aria-label="Body weight" />
+          <input inputMode="decimal" value={metricWaist || ""} onChange={(event) => setMetricWaist(Number(event.target.value) || 0)} aria-label="Waist centimeters" />
           <button
             type="button"
             onClick={() =>
               onSaveMetric({
                 id: newId("metric"),
                 date: new Date().toISOString(),
-                weightKg: metricWeight,
-                waistCm: metricWaist,
+                weightKg: metricWeight || undefined,
+                waistCm: metricWaist || undefined,
                 recoveryRating: 4
               })
             }

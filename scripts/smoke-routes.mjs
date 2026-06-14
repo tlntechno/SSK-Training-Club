@@ -94,7 +94,7 @@ const pageChecks = [
   { path: "/ssk/kontakt", includes: "Training Club" },
   { path: "/training", includes: "Training Companion" },
   { path: "/training", includes: "Adaptive Coach" },
-  { path: "/training/reset", includes: "Resetting Training Companion cache" }
+  { path: "/training/reset", includes: "Resetting Training Companion data and cache" }
 ];
 
 const redirectChecks = [

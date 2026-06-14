@@ -1,14 +1,15 @@
 "use client";
 
-import { createDefaultCoachNote, createDefaultCoachProviderConfig, createDefaultReadinessCheckIn, normalizeTrainingBackup } from "./adaptiveCoach";
+import { createDefaultCoachProviderConfig, normalizeTrainingBackup } from "./adaptiveCoach";
 import { createDemoData } from "./seed";
 import type { BodyMetric, CardioSession, CoachNote, CoachProviderConfig, ReadinessCheckIn, RecoverySession, TrainingBackup, UserProfile, WorkoutSession } from "./types";
 
 const DB_NAME = "ssk-training-companion";
 const DB_VERSION = 2;
-const PROFILE_KEY = "demo-user";
+const PROFILE_KEY = "local-user";
+const STORE_NAMES = ["profile", "workouts", "cardio", "recovery", "metrics", "readiness", "coachNotes", "coachProvider"] as const;
 
-type StoreName = "profile" | "workouts" | "cardio" | "recovery" | "metrics" | "readiness" | "coachNotes" | "coachProvider";
+type StoreName = (typeof STORE_NAMES)[number];
 type StoreRecord = UserProfile | WorkoutSession | CardioSession | RecoverySession | BodyMetric | ReadinessCheckIn | CoachNote | CoachProviderConfig;
 
 function requestToPromise<T>(request: IDBRequest<T>) {
@@ -39,7 +40,7 @@ async function openDatabase() {
 
     request.onupgradeneeded = () => {
       const db = request.result;
-      for (const store of ["profile", "workouts", "cardio", "recovery", "metrics", "readiness", "coachNotes", "coachProvider"] as StoreName[]) {
+      for (const store of STORE_NAMES) {
         if (!db.objectStoreNames.contains(store)) {
           db.createObjectStore(store, { keyPath: "id" });
         }
@@ -79,24 +80,56 @@ async function getAll<T>(db: IDBDatabase, storeName: StoreName) {
 
 async function getProfile(db: IDBDatabase) {
   const transaction = db.transaction("profile", "readonly");
-  return requestToPromise<UserProfile | undefined>(transaction.objectStore("profile").get(PROFILE_KEY));
+  const profiles = await requestToPromise<UserProfile[]>(transaction.objectStore("profile").getAll());
+  return profiles.find((profile) => profile.id === PROFILE_KEY) ?? profiles[0];
 }
 
-export async function ensureTrainingSeeded() {
+function withStorageProfileId(profile: UserProfile): UserProfile {
+  return { ...profile, id: PROFILE_KEY };
+}
+
+export function createFreshTrainingData(now = new Date()): TrainingBackup {
+  return {
+    version: 2,
+    exportedAt: now.toISOString(),
+    profile: {
+      id: PROFILE_KEY,
+      name: "",
+      heightCm: 0,
+      weightKg: 0,
+      estimatedBodyFatRange: "",
+      primaryGoals: ["strength", "health"],
+      bodyCompMode: "maintenance",
+      weeklyTrainingAvailability: 3,
+      preferredTrainingSplit: "3-day full body",
+      cardioPreferences: ["crosstrainer", "walking"],
+      recoveryPreferences: ["rest days"],
+      injuryNotes: "",
+      updatedAt: now.toISOString()
+    },
+    workouts: [],
+    cardio: [],
+    recovery: [],
+    metrics: [],
+    readiness: [],
+    coachNotes: [],
+    coachProviderConfig: createDefaultCoachProviderConfig(now)
+  };
+}
+
+async function clearStores(db: IDBDatabase) {
+  for (const storeName of STORE_NAMES) {
+    const transaction = db.transaction(storeName, "readwrite");
+    transaction.objectStore(storeName).clear();
+    await transactionDone(transaction);
+  }
+}
+
+export async function ensureTrainingDataReady() {
   const db = await openDatabase();
   const profile = await getProfile(db);
   if (profile) {
-    const readiness = await requestToPromise<ReadinessCheckIn[]>(db.transaction("readiness", "readonly").objectStore("readiness").getAll());
-    const coachNotes = await requestToPromise<CoachNote[]>(db.transaction("coachNotes", "readonly").objectStore("coachNotes").getAll());
     const coachProvider = await requestToPromise<CoachProviderConfig | undefined>(db.transaction("coachProvider", "readonly").objectStore("coachProvider").get("coach-provider"));
-
-    if (readiness.length === 0) {
-      await putMany(db, "readiness", [createDefaultReadinessCheckIn()]);
-    }
-
-    if (coachNotes.length === 0) {
-      await putMany(db, "coachNotes", [createDefaultCoachNote()]);
-    }
 
     if (!coachProvider) {
       await putMany(db, "coachProvider", [createDefaultCoachProviderConfig()]);
@@ -106,20 +139,14 @@ export async function ensureTrainingSeeded() {
     return;
   }
 
-  const data = createDemoData();
+  const data = createFreshTrainingData();
   await putMany(db, "profile", [data.profile]);
-  await putMany(db, "workouts", data.workouts);
-  await putMany(db, "cardio", data.cardio);
-  await putMany(db, "recovery", data.recovery);
-  await putMany(db, "metrics", data.metrics);
-  await putMany(db, "readiness", data.readiness);
-  await putMany(db, "coachNotes", data.coachNotes);
   await putMany(db, "coachProvider", [data.coachProviderConfig]);
   db.close();
 }
 
 export async function loadTrainingData(): Promise<TrainingBackup> {
-  await ensureTrainingSeeded();
+  await ensureTrainingDataReady();
   const profileDb = await openDatabase();
   const profile = await getProfile(profileDb);
   profileDb.close();
@@ -135,7 +162,7 @@ export async function loadTrainingData(): Promise<TrainingBackup> {
   return normalizeTrainingBackup({
     version: 2,
     exportedAt: new Date().toISOString(),
-    profile: profile ?? createDemoData().profile,
+    profile: profile ?? createFreshTrainingData().profile,
     workouts: workouts.sort((a, b) => b.date.localeCompare(a.date)),
     cardio: cardio.sort((a, b) => b.date.localeCompare(a.date)),
     recovery: recovery.sort((a, b) => b.date.localeCompare(a.date)),
@@ -148,7 +175,7 @@ export async function loadTrainingData(): Promise<TrainingBackup> {
 
 export async function saveProfile(profile: UserProfile) {
   const db = await openDatabase();
-  await putMany(db, "profile", [{ ...profile, id: PROFILE_KEY, updatedAt: new Date().toISOString() }]);
+  await putMany(db, "profile", [{ ...withStorageProfileId(profile), updatedAt: new Date().toISOString() }]);
   db.close();
 }
 
@@ -194,16 +221,12 @@ export async function saveCoachProviderConfig(config: CoachProviderConfig) {
   db.close();
 }
 
-export async function importTrainingBackup(backup: TrainingBackup) {
+export async function importTrainingBackup(backup: Parameters<typeof normalizeTrainingBackup>[0]) {
   const normalized = normalizeTrainingBackup(backup);
   const db = await openDatabase();
-  for (const storeName of ["profile", "workouts", "cardio", "recovery", "metrics", "readiness", "coachNotes", "coachProvider"] as StoreName[]) {
-    const transaction = db.transaction(storeName, "readwrite");
-    transaction.objectStore(storeName).clear();
-    await transactionDone(transaction);
-  }
+  await clearStores(db);
 
-  await putMany(db, "profile", [normalized.profile]);
+  await putMany(db, "profile", [withStorageProfileId(normalized.profile)]);
   await putMany(db, "workouts", normalized.workouts);
   await putMany(db, "cardio", normalized.cardio);
   await putMany(db, "recovery", normalized.recovery);
@@ -212,4 +235,56 @@ export async function importTrainingBackup(backup: TrainingBackup) {
   await putMany(db, "coachNotes", normalized.coachNotes);
   await putMany(db, "coachProvider", [normalized.coachProviderConfig]);
   db.close();
+}
+
+export async function resetTrainingData() {
+  const fresh = createFreshTrainingData();
+  const db = await openDatabase();
+  await clearStores(db);
+  await putMany(db, "profile", [fresh.profile]);
+  await putMany(db, "coachProvider", [fresh.coachProviderConfig]);
+  db.close();
+  return fresh;
+}
+
+export async function loadDemoTrainingData() {
+  const demo = normalizeTrainingBackup(createDemoData());
+  const db = await openDatabase();
+  await clearStores(db);
+  await putMany(db, "profile", [withStorageProfileId(demo.profile)]);
+  await putMany(db, "workouts", demo.workouts);
+  await putMany(db, "cardio", demo.cardio);
+  await putMany(db, "recovery", demo.recovery);
+  await putMany(db, "metrics", demo.metrics);
+  await putMany(db, "readiness", demo.readiness);
+  await putMany(db, "coachNotes", demo.coachNotes);
+  await putMany(db, "coachProvider", [demo.coachProviderConfig]);
+  db.close();
+  return { ...demo, profile: withStorageProfileId(demo.profile) };
+}
+
+export async function deleteTrainingDatabase() {
+  if (typeof indexedDB === "undefined") {
+    throw new Error("IndexedDB is not available in this browser context.");
+  }
+
+  await new Promise<void>((resolve, reject) => {
+    const request = indexedDB.deleteDatabase(DB_NAME);
+    const timeout = window.setTimeout(() => {
+      reject(new Error("IndexedDB delete timed out."));
+    }, 2500);
+
+    request.onsuccess = () => {
+      window.clearTimeout(timeout);
+      resolve();
+    };
+    request.onerror = () => {
+      window.clearTimeout(timeout);
+      reject(request.error);
+    };
+    request.onblocked = () => {
+      window.clearTimeout(timeout);
+      reject(new Error("IndexedDB delete is blocked by another open tab."));
+    };
+  });
 }

@@ -69,7 +69,7 @@ export function createDefaultCoachNote(now = new Date()): CoachNote {
   return {
     id: `coach-note-${key}`,
     date: now.toISOString(),
-    body: "Focus on quality reps on heavy compounds. Stop accessories when the target is covered.",
+    body: "",
     updatedAt: now.toISOString()
   };
 }
@@ -99,8 +99,8 @@ export function normalizeTrainingBackup(backup: BackupWithV2Defaults, now = new 
     ...backup,
     version: 2,
     exportedAt: backup.exportedAt ?? now.toISOString(),
-    readiness: backup.readiness?.length ? backup.readiness : [createDefaultReadinessCheckIn(now)],
-    coachNotes: backup.coachNotes?.length ? backup.coachNotes : [createDefaultCoachNote(now)],
+    readiness: backup.readiness ?? [],
+    coachNotes: backup.coachNotes ?? [],
     coachProviderConfig: backup.coachProviderConfig ?? createDefaultCoachProviderConfig(now)
   };
 }
