@@ -209,6 +209,11 @@ export async function completeReadinessCheckIn(
   page: Page,
   values: Partial<{ sleep: number; soreness: number; focus: number; stress: number; pain: boolean; note: string }>
 ) {
+  const sleepSlider = page.getByTestId("readiness-sleep");
+  if (!(await sleepSlider.isVisible())) {
+    await page.locator(".training-checkin-panel summary").click();
+  }
+
   if (values.sleep !== undefined) {
     await setRange(page, "readiness-sleep", values.sleep);
   }
@@ -241,7 +246,7 @@ export async function generateWorkoutDraft(page: Page) {
 }
 
 export async function acceptWorkoutDraft(page: Page) {
-  await page.getByRole("button", { name: "Accept recommended plan" }).click();
+  await page.getByRole("button", { name: "Start workout" }).click();
   await expect(page.getByTestId("workout-screen")).toBeVisible();
 }
 
@@ -261,19 +266,19 @@ export async function logExerciseSet(
   const setNumber = await card.locator(".training-set-row").count();
 
   if (set.type) {
-    await card.getByLabel(`Set ${setNumber} type for ${exerciseName}`).selectOption(set.type);
+    await card.getByLabel(`Set ${setNumber} type`).selectOption(set.type);
   }
   if (set.weightKg !== undefined) {
-    await card.getByLabel(`Set ${setNumber} weight for ${exerciseName}`).fill(String(set.weightKg));
+    await card.getByLabel(`Set ${setNumber} load in kg`).fill(String(set.weightKg));
   }
-  await card.getByLabel(`Set ${setNumber} reps for ${exerciseName}`).fill(String(set.reps));
+  await card.getByLabel(`Set ${setNumber} reps`, { exact: true }).fill(String(set.reps));
   if (set.rir !== undefined) {
-    await card.getByLabel(`Set ${setNumber} RIR for ${exerciseName}`).fill(String(set.rir));
+    await card.getByLabel(`Set ${setNumber} reps in reserve`).fill(String(set.rir));
   }
 }
 
 export async function finishWorkout(page: Page) {
-  await page.getByRole("button", { name: "Finish workout quickly" }).click();
+  await page.getByRole("button", { name: "Finish session" }).click();
   await expect(page.getByText("Workout saved locally.")).toBeVisible();
 }
 

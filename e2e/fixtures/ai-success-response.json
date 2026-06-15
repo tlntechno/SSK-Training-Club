@@ -4,15 +4,32 @@
   "response": {
     "source": "ai",
     "confidence": 0.82,
-    "note": "AI reviewed the rules draft and kept the conservative structure.",
+    "note": "AI reviewed the workout note and kept the conservative structure.",
     "explanation": [
       "The local plan already matches readiness and weekly coverage.",
       "Keep the main lift crisp and use accessories for gaps.",
       "No safety reduction was bypassed."
     ],
     "warnings": [],
-    "unchangedRuleAcknowledgements": ["Kept deterministic fatigue and pain boundaries."],
+    "unchangedRuleAcknowledgements": ["Kept the local fatigue and pain boundaries."],
     "substitutions": [],
+    "proposal": {
+      "summary": "The local plan fits today. Keep the main work crisp and use accessories to fill gaps.",
+      "confidence": "high",
+      "recommendedAction": "start_plan",
+      "planEdits": [],
+      "alternativeOptions": [
+        {
+          "title": "Easier variant",
+          "reason": "Use it if warmups feel slow."
+        }
+      ],
+      "explanation": ["Readiness and coverage both support the plan.", "No fatigue or pain rule was bypassed."],
+      "cautions": [],
+      "motivation": "Good session today: train with intent, then log it.",
+      "followUpQuestion": null,
+      "shouldApplyAutomatically": false
+    },
     "workoutDraft": null
   }
 }

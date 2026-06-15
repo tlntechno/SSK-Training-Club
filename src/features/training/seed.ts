@@ -103,6 +103,13 @@ export const trainingBlocks: TrainingBlock[] = [
     summary: "Moderate volume, strength preservation, protein and fatigue discipline.",
     emphasis: { strength: 60, hypertrophy: 25, explosive: 10, conditioning: 5 },
     guidance: ["Hold strength signals", "Do not chase fatigue", "Increase easy activity before adding intervals"]
+  },
+  {
+    id: "deload",
+    name: "Deload / Recovery",
+    summary: "Lower hard sets, movement quality, easy cardio, and recovery habits.",
+    emphasis: { strength: 25, hypertrophy: 15, explosive: 5, conditioning: 15 },
+    guidance: ["Cut hard sets hard", "Keep movement crisp", "Use easy cardio and mobility", "Resume harder work when readiness rebounds"]
   }
 ];
 

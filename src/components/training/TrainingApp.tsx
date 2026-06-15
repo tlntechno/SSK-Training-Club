@@ -69,6 +69,8 @@ import type {
   RecoverySession,
   SetEntry,
   SetType,
+  SessionIntent,
+  SessionSlot,
   TrainingBackup,
   TrainingBlockId,
   UserProfile,
@@ -77,11 +79,17 @@ import type {
 
 type Tab = "dashboard" | "workout" | "library" | "heatmap" | "progress" | "profile";
 
-interface TimerState {
-  seconds: number;
-  total: number;
-  running: boolean;
-  label: string;
+interface ActiveRestTimer {
+  workoutSessionId: string;
+  exerciseEntryId: string;
+  exerciseName: string;
+  setId: string;
+  setNumber: number;
+  durationSec: number;
+  startedAt: number;
+  pausedAt?: number;
+  remainingSec?: number;
+  status: "running" | "paused";
 }
 
 type CoachRouteResult = {
@@ -94,6 +102,9 @@ type CoachRouteResult = {
 const AI_TIMEOUT_DEFAULT_MS = 20000;
 const AI_TIMEOUT_MIN_MS = 10000;
 const AI_TIMEOUT_MAX_MS = 45000;
+const REST_TIMER_STORAGE_KEY = "ssk-training-active-rest-timer";
+const WORKOUT_DRAFT_STORAGE_KEY = "ssk-training-active-workout";
+const ACTIVE_TAB_STORAGE_KEY = "ssk-training-active-tab";
 
 const tabs: { id: Tab; label: string; icon: React.ComponentType<{ size?: number }> }[] = [
   { id: "dashboard", label: "Dashboard", icon: Activity },
@@ -107,7 +118,121 @@ const tabs: { id: Tab; label: string; icon: React.ComponentType<{ size?: number 
 const newId = (prefix: string) => `${prefix}-${typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : Math.random().toString(36).slice(2)}`;
 const localDateKey = (date = new Date()) => date.toISOString().slice(0, 10);
 
+function inferSessionSlot(date = new Date()): SessionSlot {
+  const hour = date.getHours();
+  if (hour < 11) {
+    return "morning";
+  }
+  if (hour < 14) {
+    return "midday";
+  }
+  if (hour < 18) {
+    return "afternoon";
+  }
+  return "evening";
+}
+
+function countSameDaySessions(data: Pick<TrainingBackup, "workouts" | "cardio" | "recovery">, now = new Date()) {
+  const key = localDateKey(now);
+  return [
+    ...data.workouts.filter((session) => session.completed && localDateKey(new Date(session.date)) === key),
+    ...data.cardio.filter((session) => localDateKey(new Date(session.date)) === key),
+    ...data.recovery.filter((session) => localDateKey(new Date(session.date)) === key)
+  ].length;
+}
+
+function sessionIntentForOption(option?: AdaptivePlanOption): SessionIntent {
+  if (!option) {
+    return "strength";
+  }
+
+  if (option.id === "recovery") {
+    return "recovery";
+  }
+
+  if (option.id === "addon") {
+    return "mixed";
+  }
+
+  return option.sessionType === "cardio" ? "cardio" : option.sessionType === "recovery" ? "recovery" : "strength";
+}
+
+function readStoredRestTimer(): ActiveRestTimer | null {
+  if (typeof sessionStorage === "undefined") {
+    return null;
+  }
+
+  try {
+    const raw = sessionStorage.getItem(REST_TIMER_STORAGE_KEY);
+    if (!raw) {
+      return null;
+    }
+
+    const timer = JSON.parse(raw) as ActiveRestTimer;
+    return timer?.exerciseEntryId && timer?.setId ? timer : null;
+  } catch {
+    return null;
+  }
+}
+
+function readStoredDraftWorkout(now = new Date()): WorkoutSession | null {
+  if (typeof localStorage === "undefined") {
+    return null;
+  }
+
+  try {
+    const raw = localStorage.getItem(WORKOUT_DRAFT_STORAGE_KEY);
+    if (!raw) {
+      return null;
+    }
+
+    const workout = JSON.parse(raw) as WorkoutSession;
+    if (!workout?.id || workout.completed || !Array.isArray(workout.exercises) || localDateKey(new Date(workout.date)) !== localDateKey(now)) {
+      return null;
+    }
+
+    return workout;
+  } catch {
+    return null;
+  }
+}
+
+function readStoredTab(hasDraft: boolean): Tab {
+  if (typeof localStorage === "undefined") {
+    return "dashboard";
+  }
+
+  const value = localStorage.getItem(ACTIVE_TAB_STORAGE_KEY) as Tab | null;
+  if (!value || !tabs.some((tab) => tab.id === value)) {
+    return "dashboard";
+  }
+
+  return value === "workout" && !hasDraft ? "dashboard" : value;
+}
+
+function getRestTimerRemaining(timer: ActiveRestTimer, now = Date.now()) {
+  if (timer.status === "paused") {
+    return Math.max(0, timer.remainingSec ?? timer.durationSec);
+  }
+
+  return Math.max(0, timer.durationSec - Math.floor((now - timer.startedAt) / 1000));
+}
+
+function formatRestTime(seconds: number) {
+  const minutes = Math.floor(seconds / 60);
+  return `${minutes}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
 async function clearTrainingRuntimeState() {
+  if (typeof localStorage !== "undefined") {
+    localStorage.removeItem(WORKOUT_DRAFT_STORAGE_KEY);
+    localStorage.removeItem(ACTIVE_TAB_STORAGE_KEY);
+  }
+
+  if (typeof sessionStorage !== "undefined") {
+    sessionStorage.removeItem(REST_TIMER_STORAGE_KEY);
+  }
+
   if ("serviceWorker" in navigator) {
     const registrations = await navigator.serviceWorker.getRegistrations();
     await Promise.all(
@@ -132,7 +257,8 @@ export function TrainingApp() {
   const [activeTab, setActiveTab] = useState<Tab>("dashboard");
   const [activeBlockId, setActiveBlockId] = useState<TrainingBlockId>("cutRecomp");
   const [draftWorkout, setDraftWorkout] = useState<WorkoutSession>(() => createDraftWorkout("cutRecomp"));
-  const [timer, setTimer] = useState<TimerState>({ seconds: 0, total: 0, running: false, label: "Rest timer" });
+  const [activeRestTimer, setActiveRestTimer] = useState<ActiveRestTimer | null>(() => readStoredRestTimer());
+  const [restClockNow, setRestClockNow] = useState(() => Date.now());
   const [machineTakenEntryId, setMachineTakenEntryId] = useState<string | null>(null);
   const [notice, setNotice] = useState("Loading local training data...");
   const [aiCoachResponse, setAiCoachResponse] = useState<CoachDraftResponse | null>(null);
@@ -148,9 +274,12 @@ export function TrainingApp() {
         }
         setData(loaded);
         const recommended = recommendTrainingBlock(loaded.profile, loaded.workouts);
-        setActiveBlockId(recommended);
-        setDraftWorkout(createPersonalizedDraftFromData(loaded, recommended));
-        setNotice("Offline local data ready.");
+        const storedDraft = readStoredDraftWorkout();
+        const nextBlockId = storedDraft?.blockId ?? recommended;
+        setActiveBlockId(nextBlockId);
+        setDraftWorkout(storedDraft ?? createPersonalizedDraftFromData(loaded, nextBlockId));
+        setActiveTab(readStoredTab(Boolean(storedDraft)));
+        setNotice("");
       })
       .catch(() => {
         if (!mounted) {
@@ -159,8 +288,11 @@ export function TrainingApp() {
         const fallback = createFreshTrainingData();
         setData(fallback);
         const recommended = recommendTrainingBlock(fallback.profile, fallback.workouts);
-        setActiveBlockId(recommended);
-        setDraftWorkout(createPersonalizedDraftFromData(fallback, recommended));
+        const storedDraft = readStoredDraftWorkout();
+        const nextBlockId = storedDraft?.blockId ?? recommended;
+        setActiveBlockId(nextBlockId);
+        setDraftWorkout(storedDraft ?? createPersonalizedDraftFromData(fallback, nextBlockId));
+        setActiveTab(readStoredTab(Boolean(storedDraft)));
         setNotice("IndexedDB unavailable, using in-memory fresh data for this session.");
       });
 
@@ -170,22 +302,52 @@ export function TrainingApp() {
   }, []);
 
   useEffect(() => {
-    if (!timer.running || timer.seconds <= 0) {
+    if (typeof sessionStorage === "undefined") {
+      return;
+    }
+
+    if (activeRestTimer) {
+      sessionStorage.setItem(REST_TIMER_STORAGE_KEY, JSON.stringify(activeRestTimer));
+    } else {
+      sessionStorage.removeItem(REST_TIMER_STORAGE_KEY);
+    }
+  }, [activeRestTimer]);
+
+  useEffect(() => {
+    if (!data || typeof localStorage === "undefined") {
+      return;
+    }
+
+    localStorage.setItem(WORKOUT_DRAFT_STORAGE_KEY, JSON.stringify(draftWorkout));
+  }, [data, draftWorkout]);
+
+  useEffect(() => {
+    if (!data || typeof localStorage === "undefined") {
+      return;
+    }
+
+    localStorage.setItem(ACTIVE_TAB_STORAGE_KEY, activeTab);
+  }, [activeTab, data]);
+
+  useEffect(() => {
+    if (!activeRestTimer || activeRestTimer.status !== "running") {
       return;
     }
 
     const interval = window.setInterval(() => {
-      setTimer((current) => {
-        if (current.seconds <= 1) {
-          return { ...current, seconds: 0, running: false };
+      const now = Date.now();
+      setRestClockNow(now);
+      setActiveRestTimer((current) => {
+        if (!current || current.status !== "running") {
+          return current;
         }
 
-        return { ...current, seconds: current.seconds - 1 };
+        return getRestTimerRemaining(current, now) <= 0 ? null : current;
       });
     }, 1000);
 
     return () => window.clearInterval(interval);
-  }, [timer.running, timer.seconds]);
+  }, [activeRestTimer]);
 
   const plan = useMemo(() => (data ? buildWeeklyPlan(data.profile, activeBlockId) : null), [activeBlockId, data]);
   const muscleScores = useMemo(() => (data ? scoreMuscleStimulus(data.workouts, exercises) : []), [data]);
@@ -213,6 +375,7 @@ export function TrainingApp() {
   const activeBlock = getBlock(activeBlockId);
   const recommendedDraftPreview = useMemo(() => (data ? createPersonalizedDraftFromData(data, activeBlockId) : null), [activeBlockId, data]);
   const effectiveRecommendedDraft = aiCoachResponse?.workoutDraft ?? recommendedDraftPreview;
+  const activeRestRemainingSec = activeRestTimer ? getRestTimerRemaining(activeRestTimer, restClockNow) : 0;
 
   if (!data || !plan || !weeklyCardio || !weeklyRecovery || !todaysReadiness || !todaysCoachNote || !adaptiveDecision) {
     return (
@@ -230,16 +393,30 @@ export function TrainingApp() {
   const handleBlockChange = (blockId: TrainingBlockId) => {
     setAiCoachResponse(null);
     setAiCoachNotice(null);
+    setActiveRestTimer(null);
     setActiveBlockId(blockId);
     setDraftWorkout(createPersonalizedDraftFromData(data, blockId));
   };
 
-  const persistWorkout = async () => {
-    const workout = { ...draftWorkout, date: new Date().toISOString(), blockId: activeBlockId, completed: true, durationMin: estimateWorkoutDuration(draftWorkout) };
+  const persistWorkout = async (postSession?: WorkoutSession["postSession"]) => {
+    const now = new Date();
+    const workout = {
+      ...draftWorkout,
+      date: now.toISOString(),
+      blockId: activeBlockId,
+      completed: true,
+      durationMin: estimateWorkoutDuration(draftWorkout),
+      sessionSlot: draftWorkout.sessionSlot ?? todaysReadiness.sessionSlot ?? inferSessionSlot(now),
+      sessionIntent: draftWorkout.sessionIntent ?? "strength",
+      sameDaySequence: draftWorkout.sameDaySequence ?? countSameDaySessions(data, now) + 1,
+      postSession
+    };
     const nextData = { ...data, workouts: [workout, ...data.workouts.filter((item) => item.id !== workout.id)] };
     setData(nextData);
     setAiCoachResponse(null);
     setAiCoachNotice(null);
+    setActiveRestTimer(null);
+    setActiveTab("dashboard");
     setNotice("Workout saved locally.");
     setDraftWorkout(createPersonalizedDraftFromData(nextData, activeBlockId));
     try {
@@ -256,14 +433,15 @@ export function TrainingApp() {
     }));
   };
 
-  const addSet = (entryId: string, type: SetType = "working") => {
+  const addSet = (entryId: string, type: SetType = "working", initial?: Partial<SetEntry>) => {
     updateDraftEntry(entryId, (entry) => {
       const exercise = exerciseById.get(entry.exerciseId);
       if (!exercise) {
         return entry;
       }
 
-      return { ...entry, sets: [...entry.sets, createSet(entry, exercise, type)] };
+      const base = createSet(entry, exercise, type);
+      return { ...entry, sets: [...entry.sets, { ...base, ...initial, id: newId("set"), type }] };
     });
   };
 
@@ -286,31 +464,92 @@ export function TrainingApp() {
     }));
   };
 
-  const startRest = (entry: ExerciseEntry, setType: SetType = "working") => {
+  const startRest = (entry: ExerciseEntry, set: SetEntry, setNumber: number) => {
     const exercise = exerciseById.get(entry.exerciseId);
-    const seconds = exercise ? suggestRestSeconds(exercise, setType) : 90;
-    setTimer({ seconds, total: seconds, running: true, label: exercise ? `${exercise.name} rest` : "Rest timer" });
+    const seconds = exercise ? suggestRestSeconds(exercise, set.type) : 90;
+    setActiveRestTimer({
+      workoutSessionId: draftWorkout.id,
+      exerciseEntryId: entry.id,
+      exerciseName: exercise?.name ?? "Exercise",
+      setId: set.id,
+      setNumber,
+      durationSec: seconds,
+      startedAt: Date.now(),
+      status: "running"
+    });
+  };
+
+  const pauseRestTimer = () => {
+    setActiveRestTimer((current) => {
+      if (!current) {
+        return current;
+      }
+
+      if (current.status === "paused") {
+        const remaining = current.remainingSec ?? current.durationSec;
+        return {
+          ...current,
+          startedAt: Date.now() - (current.durationSec - remaining) * 1000,
+          pausedAt: undefined,
+          remainingSec: undefined,
+          status: "running"
+        };
+      }
+
+      return {
+        ...current,
+        pausedAt: Date.now(),
+        remainingSec: getRestTimerRemaining(current),
+        status: "paused"
+      };
+    });
+  };
+
+  const addRestTime = (seconds: number) => {
+    setActiveRestTimer((current) => {
+      if (!current) {
+        return current;
+      }
+
+      return {
+        ...current,
+        durationSec: current.durationSec + seconds,
+        remainingSec: current.status === "paused" ? (current.remainingSec ?? current.durationSec) + seconds : current.remainingSec
+      };
+    });
   };
 
   const saveQuickCardio = async (session: CardioSession) => {
-    setData((current) => (current ? { ...current, cardio: [session, ...current.cardio] } : current));
+    const saved = {
+      ...session,
+      sessionSlot: session.sessionSlot ?? todaysReadiness.sessionSlot ?? inferSessionSlot(new Date(session.date)),
+      sessionIntent: session.sessionIntent ?? "cardio",
+      sameDaySequence: session.sameDaySequence ?? countSameDaySessions(data, new Date(session.date)) + 1
+    };
+    setData((current) => (current ? { ...current, cardio: [saved, ...current.cardio] } : current));
     setAiCoachResponse(null);
     setAiCoachNotice(null);
     setNotice("Cardio logged locally.");
     try {
-      await saveCardio(session);
+      await saveCardio(saved);
     } catch {
       setNotice("Cardio kept in memory, but IndexedDB save failed.");
     }
   };
 
   const saveQuickRecovery = async (session: RecoverySession) => {
-    setData((current) => (current ? { ...current, recovery: [session, ...current.recovery] } : current));
+    const saved = {
+      ...session,
+      sessionSlot: session.sessionSlot ?? todaysReadiness.sessionSlot ?? inferSessionSlot(new Date(session.date)),
+      sessionIntent: session.sessionIntent ?? (session.sauna ? "sauna" : session.cold ? "recovery" : "mobility"),
+      sameDaySequence: session.sameDaySequence ?? countSameDaySessions(data, new Date(session.date)) + 1
+    };
+    setData((current) => (current ? { ...current, recovery: [saved, ...current.recovery] } : current));
     setAiCoachResponse(null);
     setAiCoachNotice(null);
     setNotice("Recovery logged locally.");
     try {
-      await saveRecovery(session);
+      await saveRecovery(saved);
     } catch {
       setNotice("Recovery kept in memory, but IndexedDB save failed.");
     }
@@ -385,7 +624,7 @@ export function TrainingApp() {
     setData((current) => (current ? { ...current, coachProviderConfig: saved } : current));
     setAiCoachResponse(null);
     setAiCoachNotice(null);
-    setNotice(saved.mode === "rulesOnly" ? "Coach engine set to rules only." : "AI assist preference saved. It will only run if the server has an OpenAI key.");
+    setNotice(saved.mode === "rulesOnly" ? "Coach engine set to rules only." : "AI assist preference saved. It only runs through the server.");
     try {
       await saveCoachProviderConfig(saved);
     } catch {
@@ -395,14 +634,15 @@ export function TrainingApp() {
 
   const acceptAdaptiveOption = (option: AdaptivePlanOption) => {
     const aiDraft = option.id === adaptiveDecision.recommendedOptionId ? aiCoachResponse?.workoutDraft : undefined;
-    setDraftWorkout(aiDraft ? createAcceptedAiWorkout(aiDraft, activeBlockId) : createPersonalizedDraftFromData(data, activeBlockId, option));
+    setDraftWorkout(aiDraft ? createAcceptedAiWorkout(aiDraft, activeBlockId, data, option, adaptiveDecision.id) : createPersonalizedDraftFromData(data, activeBlockId, option));
+    setActiveRestTimer(null);
     setActiveTab("workout");
-    setNotice(`${option.title} loaded as an editable draft${aiDraft ? " with AI assist notes" : ""}.`);
+    setNotice(`${option.title} loaded as an editable workout${aiDraft ? " with an AI note to review" : ""}.`);
   };
 
   const refineRecommendedDraftWithAi = async () => {
     if (!recommendedDraftPreview) {
-      setAiCoachNotice("No local draft is ready yet.");
+      setAiCoachNotice("No workout plan is ready yet.");
       return;
     }
 
@@ -425,7 +665,7 @@ export function TrainingApp() {
 
     setAiCoachBusy(true);
     setAiCoachNotice(null);
-    setNotice("AI assist is reviewing the local rules draft...");
+    setNotice("AI assist is reviewing today's workout note...");
 
     try {
       const response = await fetch("/api/training/coach", {
@@ -450,19 +690,19 @@ export function TrainingApp() {
       setAiCoachResponse(result.response);
 
       if (result.response.source === "ai") {
-        const draftMessage = result.response.workoutDraft ? "AI assist refined the draft. Review it before accepting." : "AI assist added coach notes; the rules workout stayed active.";
+        const draftMessage = result.response.workoutDraft ? "AI suggestion is ready. Review it before starting." : "AI coach note is ready; your workout plan stayed active.";
         setAiCoachNotice(draftMessage);
-        setNotice("AI assist reviewed today's draft.");
+        setNotice("AI assist reviewed today's workout note.");
       } else if (result.configured === false) {
-        setAiCoachNotice("Server key is not configured yet; the rules draft stayed active.");
-        setNotice("AI assist is ready for OPENAI_API_KEY.");
+        setAiCoachNotice("AI is not configured on the server yet, so the local plan stayed active.");
+        setNotice("AI assist needs the server key before it can run.");
       } else {
-        const fallbackMessage = result.response.message ?? "Rules draft stayed active.";
+        const fallbackMessage = result.response.message ?? "Local workout plan stayed active.";
         setAiCoachNotice(fallbackMessage);
         setNotice(fallbackMessage);
       }
-    } catch (error) {
-      const message = error instanceof DOMException && error.name === "AbortError" ? "AI assist timed out locally; the rules draft stayed active." : "AI assist could not be reached; the rules draft stayed active.";
+    } catch {
+      const message = "AI coach unavailable; using rules-based plan.";
       setAiCoachResponse(null);
       setAiCoachNotice(message);
       setNotice(message);
@@ -491,6 +731,7 @@ export function TrainingApp() {
     setData(loaded);
     setAiCoachResponse(null);
     setAiCoachNotice(null);
+    setActiveRestTimer(null);
     const recommended = recommendTrainingBlock(loaded.profile, loaded.workouts);
     setActiveBlockId(recommended);
     setDraftWorkout(createPersonalizedDraftFromData(loaded, recommended));
@@ -510,6 +751,7 @@ export function TrainingApp() {
         setData(fresh);
         setAiCoachResponse(null);
         setAiCoachNotice(null);
+        setActiveRestTimer(null);
         const recommended = recommendTrainingBlock(fresh.profile, fresh.workouts);
         setActiveBlockId(recommended);
         setDraftWorkout(createPersonalizedDraftFromData(fresh, recommended));
@@ -532,6 +774,7 @@ export function TrainingApp() {
       setData(demo);
       setAiCoachResponse(null);
       setAiCoachNotice(null);
+      setActiveRestTimer(null);
       const recommended = recommendTrainingBlock(demo.profile, demo.workouts);
       setActiveBlockId(recommended);
       setDraftWorkout(createPersonalizedDraftFromData(demo, recommended));
@@ -556,10 +799,12 @@ export function TrainingApp() {
           </button>
         </header>
 
-        <div className="training-status">
-          <WifiOff size={16} />
-          <span>{notice}</span>
-        </div>
+        {notice ? (
+          <div className="training-status" role="status">
+            <WifiOff size={16} />
+            <span>{notice}</span>
+          </div>
+        ) : null}
 
         {activeTab === "dashboard" ? (
           <TrainingCoachDashboard
@@ -589,12 +834,17 @@ export function TrainingApp() {
         {activeTab === "workout" ? (
           <WorkoutScreen
             workout={draftWorkout}
-            timer={timer}
+            activeRestTimer={activeRestTimer}
+            activeRestRemainingSec={activeRestRemainingSec}
             machineTakenEntryId={machineTakenEntryId}
             onAddSet={addSet}
             onDuplicateSet={duplicateSet}
             onUpdateSet={updateSet}
             onStartRest={startRest}
+            onPauseRest={pauseRestTimer}
+            onSkipRest={() => setActiveRestTimer(null)}
+            onAddRestTime={addRestTime}
+            onCompleteRest={() => setActiveRestTimer(null)}
             onMachineTaken={(entryId) => setMachineTakenEntryId((current) => (current === entryId ? null : entryId))}
             onReplaceExercise={(entryId, exerciseId) => {
               updateDraftEntry(entryId, (entry) => {
@@ -618,7 +868,6 @@ export function TrainingApp() {
             onSkip={(entryId) => updateDraftEntry(entryId, (entry) => ({ ...entry, skipped: !entry.skipped }))}
             onFinish={persistWorkout}
             onReset={() => setDraftWorkout(createPersonalizedDraftFromData(data, activeBlockId))}
-            setTimer={setTimer}
           />
         ) : null}
 
@@ -651,48 +900,71 @@ export function TrainingApp() {
           );
         })}
       </nav>
+      {activeRestTimer ? (
+        <div className="training-rest-mini" data-testid="sticky-rest-timer">
+          <span>{activeRestTimer.exerciseName} set {activeRestTimer.setNumber}</span>
+          <strong>{formatRestTime(activeRestRemainingSec)}</strong>
+          <button type="button" onClick={() => setActiveRestTimer(null)}>Skip</button>
+        </div>
+      ) : null}
     </main>
   );
 }
 
 function WorkoutScreen({
   workout,
-  timer,
+  activeRestTimer,
+  activeRestRemainingSec,
   machineTakenEntryId,
   onAddSet,
   onDuplicateSet,
   onUpdateSet,
   onStartRest,
+  onPauseRest,
+  onSkipRest,
+  onAddRestTime,
+  onCompleteRest,
   onMachineTaken,
   onReplaceExercise,
   onSkip,
   onFinish,
-  onReset,
-  setTimer
+  onReset
 }: {
   workout: WorkoutSession;
-  timer: TimerState;
+  activeRestTimer: ActiveRestTimer | null;
+  activeRestRemainingSec: number;
   machineTakenEntryId: string | null;
-  onAddSet: (entryId: string, type?: SetType) => void;
+  onAddSet: (entryId: string, type?: SetType, initial?: Partial<SetEntry>) => void;
   onDuplicateSet: (entryId: string) => void;
   onUpdateSet: (entryId: string, setId: string, patch: Partial<SetEntry>) => void;
-  onStartRest: (entry: ExerciseEntry, setType?: SetType) => void;
+  onStartRest: (entry: ExerciseEntry, set: SetEntry, setNumber: number) => void;
+  onPauseRest: () => void;
+  onSkipRest: () => void;
+  onAddRestTime: (seconds: number) => void;
+  onCompleteRest: () => void;
   onMachineTaken: (entryId: string) => void;
   onReplaceExercise: (entryId: string, exerciseId: string) => void;
   onSkip: (entryId: string) => void;
-  onFinish: () => void;
+  onFinish: (postSession?: WorkoutSession["postSession"]) => void;
   onReset: () => void;
-  setTimer: React.Dispatch<React.SetStateAction<TimerState>>;
 }) {
+  const [postRpe, setPostRpe] = useState<NonNullable<WorkoutSession["postSession"]>["sessionRpe"]>(7);
+  const [postPain, setPostPain] = useState(false);
+  const [energyAfter, setEnergyAfter] = useState<NonNullable<WorkoutSession["postSession"]>["energyAfter"]>(3);
+  const [saunaColdPlanned, setSaunaColdPlanned] = useState(false);
+
   return (
     <section className="training-screen" data-testid="workout-screen">
-      <RestTimer timer={timer} setTimer={setTimer} />
-
       <div className="training-section-heading">
         <div>
           <span className="training-label">Today&apos;s workout</span>
           <h2>Heavy work first. Log fast, stop with intent.</h2>
           {workout.notes ? <p>{workout.notes}</p> : null}
+          <div className="training-meta-row">
+            <span>Session {workout.sameDaySequence ?? 1}</span>
+            <span>{workout.sessionSlot ?? "today"}</span>
+            <span>{workout.sessionIntent ?? "strength"}</span>
+          </div>
         </div>
         <button type="button" className="training-ghost-button" onClick={onReset}>
           <RotateCcw size={17} />
@@ -730,8 +1002,9 @@ function WorkoutScreen({
                     {entry.plannedSets} sets · {entry.targetRepRange[0]}-{entry.targetRepRange[1]} reps · rest {suggestRestSeconds(exercise)} sec
                   </p>
                 </div>
-                <button type="button" className="training-icon-button" data-testid={`machine-taken-${exercise.id}`} onClick={() => onMachineTaken(entry.id)} aria-label={`Show substitutions for ${exercise.name}`}>
+                <button type="button" className="training-swap-button" data-testid={`machine-taken-${exercise.id}`} onClick={() => onMachineTaken(entry.id)} aria-label={`Machine taken: show substitutions for ${exercise.name}`}>
                   <Shuffle size={18} />
+                  <span>Machine taken</span>
                 </button>
               </div>
 
@@ -755,36 +1028,80 @@ function WorkoutScreen({
                 </div>
               ) : null}
 
-              <div className="training-warmup-mini">
+              <div className="training-warmup-mini" aria-label={`${exercise.name} suggested warmups`}>
+                <strong>Log warmups</strong>
                 {warmups.slice(1).map((warmup) => (
-                  <span key={warmup.label}>{warmup.label}: {warmup.weightKg} kg x {warmup.reps}</span>
+                  <button
+                    key={warmup.label}
+                    type="button"
+                    data-testid={`add-warmup-${exercise.id}-${warmup.label.replace(/[^a-z0-9]/gi, "").toLowerCase()}`}
+                    onClick={() => onAddSet(entry.id, "warmup", { weightKg: warmup.weightKg, reps: warmup.reps, rir: 5 })}
+                    aria-label={`Add ${exercise.name} warmup at ${warmup.weightKg} kg for ${warmup.reps} reps`}
+                  >
+                    {warmup.label}: {warmup.weightKg} kg x {warmup.reps}
+                  </button>
                 ))}
               </div>
 
               <div className="training-set-list">
+                <p className="training-rir-help">RIR = reps left in reserve.</p>
                 {entry.sets.length === 0 ? <p className="training-empty">No sets logged yet. Tap + set and it starts from the suggested load, reps, and target RIR.</p> : null}
                 {entry.sets.map((set, index) => (
                   <div className="training-set-row" key={set.id}>
-                    <span>{index + 1}</span>
-                    <select value={set.type} onChange={(event) => onUpdateSet(entry.id, set.id, { type: event.target.value as SetType })} aria-label={`Set ${index + 1} type for ${exercise.name}`}>
-                      <option value="warmup">Warmup</option>
-                      <option value="working">Working</option>
-                      <option value="backoff">Backoff</option>
-                      <option value="dropset">Dropset</option>
-                      <option value="superset">Superset</option>
-                      <option value="amrap">AMRAP</option>
-                      <option value="explosive">Explosive</option>
-                      <option value="prehab">Prehab</option>
-                    </select>
-                    <input inputMode="decimal" aria-label={`Set ${index + 1} weight for ${exercise.name}`} value={set.weightKg ?? ""} onChange={(event) => onUpdateSet(entry.id, set.id, { weightKg: Number(event.target.value) || undefined })} />
-                    <input inputMode="numeric" aria-label={`Set ${index + 1} reps for ${exercise.name}`} value={set.reps} onChange={(event) => onUpdateSet(entry.id, set.id, { reps: Number(event.target.value) || 0 })} />
-                    <input inputMode="numeric" aria-label={`Set ${index + 1} RIR for ${exercise.name}`} value={set.rir ?? ""} onChange={(event) => onUpdateSet(entry.id, set.id, { rir: Number(event.target.value) })} />
-                    <button type="button" className={set.pain ? "is-warning" : ""} onClick={() => onUpdateSet(entry.id, set.id, { pain: !set.pain })} aria-label={`Toggle pain for set ${index + 1} of ${exercise.name}`}>
-                      Pain
+                    <div className="training-set-number" aria-label={`Set ${index + 1}`}>
+                      <small>Set</small>
+                      <strong>{index + 1}</strong>
+                    </div>
+                    <label className="training-set-field training-set-field--type">
+                      <small>Type</small>
+                      <select value={set.type} onChange={(event) => onUpdateSet(entry.id, set.id, { type: event.target.value as SetType })} aria-label={`Set ${index + 1} type`}>
+                        <option value="warmup">Warmup</option>
+                        <option value="working">Working</option>
+                        <option value="backoff">Backoff</option>
+                        <option value="dropset">Dropset</option>
+                        <option value="superset">Superset</option>
+                        <option value="amrap">AMRAP</option>
+                        <option value="explosive">Explosive</option>
+                        <option value="prehab">Prehab</option>
+                      </select>
+                    </label>
+                    <label className="training-set-field training-set-field--load">
+                      <small>kg</small>
+                      <span className="training-unit-input">
+                        <input inputMode="decimal" aria-label={`Set ${index + 1} load in kg`} value={set.weightKg ?? ""} onChange={(event) => onUpdateSet(entry.id, set.id, { weightKg: Number(event.target.value) || undefined })} />
+                        <em>kg</em>
+                      </span>
+                    </label>
+                    <label className="training-set-field training-set-field--reps">
+                      <small>Reps</small>
+                      <input inputMode="numeric" aria-label={`Set ${index + 1} reps`} value={set.reps} onChange={(event) => onUpdateSet(entry.id, set.id, { reps: Number(event.target.value) || 0 })} />
+                    </label>
+                    <label className="training-set-field training-set-field--rir">
+                      <small>RIR</small>
+                      <input inputMode="numeric" aria-label={`Set ${index + 1} reps in reserve`} value={set.rir ?? ""} onChange={(event) => onUpdateSet(entry.id, set.id, { rir: Number(event.target.value) })} />
+                    </label>
+                    <button type="button" className={`training-pain-button ${set.pain ? "is-warning" : ""}`} onClick={() => onUpdateSet(entry.id, set.id, { pain: !set.pain })} aria-label={`Set ${index + 1} pain flag`} aria-pressed={set.pain}>
+                      <small>Pain</small>
+                      <span>{set.pain ? "Pain" : "No pain"}</span>
+                    </button>
+                    <button type="button" className="training-set-rest-button" onClick={() => onStartRest(entry, set, index + 1)} aria-label={`Rest set ${index + 1}`}>
+                      <TimerReset size={16} />
+                      Rest set {index + 1}
                     </button>
                   </div>
                 ))}
               </div>
+
+              {activeRestTimer?.exerciseEntryId === entry.id ? (
+                <RestTimer
+                  timer={activeRestTimer}
+                  remainingSec={activeRestRemainingSec}
+                  onPause={onPauseRest}
+                  onSkip={onSkipRest}
+                  onAddThirty={() => onAddRestTime(30)}
+                  onDone={onCompleteRest}
+                />
+              ) : null}
 
               <div className="training-card-actions">
                 <button type="button" data-testid={`add-set-${exercise.id}`} onClick={() => onAddSet(entry.id)}>
@@ -795,9 +1112,14 @@ function WorkoutScreen({
                   <Copy size={17} />
                   Duplicate
                 </button>
-                <button type="button" data-testid={`start-rest-${exercise.id}`} onClick={() => onStartRest(entry)}>
+                <button type="button" data-testid={`start-rest-${exercise.id}`} onClick={() => {
+                  const set = entry.sets.at(-1);
+                  if (set) {
+                    onStartRest(entry, set, entry.sets.length);
+                  }
+                }} disabled={entry.sets.length === 0}>
                   <TimerReset size={17} />
-                  Rest
+                  Rest last set
                 </button>
                 <button type="button" onClick={() => onSkip(entry.id)}>
                   <SkipForward size={17} />
@@ -829,34 +1151,77 @@ function WorkoutScreen({
         })}
       </div>
 
-      <button type="button" className="training-finish-button" onClick={onFinish}>
+      <section className="training-post-session">
+        <div>
+          <span className="training-label">Post-session check</span>
+          <strong>Save how it landed</strong>
+          <p>This helps the next recommendation today.</p>
+        </div>
+        <label>
+          <span>How hard?</span>
+          <input aria-label="Post-session effort RPE" type="number" min="1" max="10" value={postRpe} onChange={(event) => setPostRpe(Math.max(1, Math.min(10, Number(event.target.value) || 7)) as NonNullable<WorkoutSession["postSession"]>["sessionRpe"])} />
+        </label>
+        <label>
+          <span>Energy after</span>
+          <input aria-label="Energy after workout" type="number" min="1" max="5" value={energyAfter} onChange={(event) => setEnergyAfter(Math.max(1, Math.min(5, Number(event.target.value) || 3)) as NonNullable<WorkoutSession["postSession"]>["energyAfter"])} />
+        </label>
+        <button type="button" className={`training-pain-button ${postPain ? "is-warning" : ""}`} aria-pressed={postPain} onClick={() => setPostPain((current) => !current)}>
+          <small>Pain</small>
+          <span>{postPain ? "Pain" : "No pain"}</span>
+        </button>
+        <button type="button" className={`training-pain-button ${saunaColdPlanned ? "is-active" : ""}`} aria-pressed={saunaColdPlanned} onClick={() => setSaunaColdPlanned((current) => !current)}>
+          <small>Recovery</small>
+          <span>{saunaColdPlanned ? "Sauna/cold planned" : "No sauna/cold"}</span>
+        </button>
+      </section>
+
+      <button type="button" className="training-finish-button" onClick={() => onFinish({ sessionRpe: postRpe, pain: postPain, energyAfter, saunaColdPlanned })}>
         <CheckCircle2 size={19} />
-        Finish workout quickly
+        Finish session
       </button>
     </section>
   );
 }
 
-function RestTimer({ timer, setTimer }: { timer: TimerState; setTimer: React.Dispatch<React.SetStateAction<TimerState>> }) {
-  const progress = timer.total > 0 ? Math.max(0, Math.min(100, ((timer.total - timer.seconds) / timer.total) * 100)) : 0;
-  const minutes = Math.floor(timer.seconds / 60);
-  const seconds = String(timer.seconds % 60).padStart(2, "0");
+function RestTimer({
+  timer,
+  remainingSec,
+  onPause,
+  onSkip,
+  onAddThirty,
+  onDone
+}: {
+  timer: ActiveRestTimer;
+  remainingSec: number;
+  onPause: () => void;
+  onSkip: () => void;
+  onAddThirty: () => void;
+  onDone: () => void;
+}) {
+  const elapsed = Math.max(0, timer.durationSec - remainingSec);
+  const progress = timer.durationSec > 0 ? Math.max(0, Math.min(100, (elapsed / timer.durationSec) * 100)) : 0;
 
   return (
-    <section className="training-rest-timer">
+    <section className="training-rest-timer" data-testid={`rest-timer-${timer.exerciseEntryId}`}>
       <div>
-        <span>{timer.label}</span>
-        <strong>{minutes}:{seconds}</strong>
+        <span>Resting after {timer.exerciseName} - Set {timer.setNumber}</span>
+        <strong>{formatRestTime(remainingSec)} remaining</strong>
       </div>
       <div className="training-rest-timer__bar" aria-hidden="true">
         <i style={{ width: `${progress}%` }} />
       </div>
       <div className="training-rest-timer__actions">
-        <button type="button" onClick={() => setTimer((current) => ({ ...current, running: !current.running }))}>
-          {timer.running ? "Pause" : "Start"}
+        <button type="button" onClick={onPause}>
+          {timer.status === "paused" ? "Resume" : "Pause"}
         </button>
-        <button type="button" onClick={() => setTimer({ seconds: 0, total: 0, running: false, label: "Rest timer" })}>
-          Clear
+        <button type="button" onClick={onSkip}>
+          Skip
+        </button>
+        <button type="button" onClick={onAddThirty}>
+          Add 30 sec
+        </button>
+        <button type="button" onClick={onDone}>
+          Done
         </button>
       </div>
     </section>
@@ -1134,7 +1499,7 @@ function ProfileScreen({
           </label>
           <div className="training-provider-panel__status">
             <strong>{providerDraft.mode === "rulesOnly" ? "Local rules only" : "Server-key AI assist"}</strong>
-            <p>No API key is stored in the browser. AI assist only runs through `/api/training/coach` when `OPENAI_API_KEY` exists on the server; otherwise the rules draft stays active.</p>
+            <p>No API key is stored in the browser. AI assist only runs through the training coach server route; otherwise the local workout plan stays active.</p>
           </div>
         </div>
         <div className="training-card-actions training-card-actions--wide">
@@ -1286,6 +1651,20 @@ function createDraftWorkout(blockId: TrainingBlockId): WorkoutSession {
   };
 }
 
+function enrichWorkoutForToday(workout: WorkoutSession, data: TrainingBackup, option?: AdaptivePlanOption, parentPlanId?: string): WorkoutSession {
+  const now = new Date();
+  const readiness = getTodaysReadiness(data.readiness, now);
+  return {
+    ...workout,
+    date: now.toISOString(),
+    sessionSlot: readiness.sessionSlot ?? inferSessionSlot(now),
+    sessionIntent: sessionIntentForOption(option),
+    sameDaySequence: countSameDaySessions(data, now) + 1,
+    parentPlanId,
+    plannedSessionId: option?.id
+  };
+}
+
 function createPersonalizedDraftFromData(data: TrainingBackup, blockId: TrainingBlockId, option?: AdaptivePlanOption): WorkoutSession {
   const plan = buildWeeklyPlan(data.profile, blockId);
   const muscleScores = scoreMuscleStimulus(data.workouts, exercises);
@@ -1303,7 +1682,7 @@ function createPersonalizedDraftFromData(data: TrainingBackup, blockId: Training
   });
   const selectedOption = option ?? decision.options.find((item) => item.id === decision.recommendedOptionId) ?? decision.options[0];
 
-  return buildPersonalizedWorkoutDraft({
+  const draft = buildPersonalizedWorkoutDraft({
     profile: data.profile,
     blockId,
     option: selectedOption,
@@ -1315,23 +1694,98 @@ function createPersonalizedDraftFromData(data: TrainingBackup, blockId: Training
     metrics: data.metrics,
     muscleScores
   });
+
+  return enrichWorkoutForToday(draft, data, selectedOption, decision.id);
 }
 
 function buildCoachDraftRequest(data: TrainingBackup, readiness: ReadinessCheckIn, localDecision: CoachDraftRequest["localDecision"], deterministicDraft: WorkoutSession): CoachDraftRequest {
+  const todayKey = localDateKey();
+  const sameDaySessions = data.workouts.filter((workout) => workout.completed && localDateKey(new Date(workout.date)) === todayKey);
+  const block = getBlock(deterministicDraft.blockId);
+  const recentWorkouts = data.workouts.slice(0, 14);
+  const recentCardio = data.cardio.slice(0, 14);
+  const recentRecovery = data.recovery.slice(0, 10);
+  const hardSetsByMuscle = Object.fromEntries(scoreMuscleStimulus(data.workouts, exercises).map((score) => [score.muscle, score.hardSets]));
+  const hardSetsByMovement = recentWorkouts.reduce<Record<string, number>>((totals, workout) => {
+    for (const entry of workout.exercises) {
+      const exercise = exerciseById.get(entry.exerciseId);
+      if (!exercise) {
+        continue;
+      }
+
+      totals[exercise.movementPattern] = (totals[exercise.movementPattern] ?? 0) + entry.sets.filter((set) => set.type !== "warmup" && set.type !== "prehab" && set.reps > 0).length;
+    }
+    return totals;
+  }, {});
+  const currentScore = localDecision.readiness.value;
+
   return {
+    staticUserContext: {
+      personalApp: true,
+      sex: "male",
+      ageBand: "early 30s",
+      heightCm: data.profile.heightCm || 198,
+      weightKg: data.profile.weightKg || 112,
+      bodyFatEstimate: data.profile.estimatedBodyFatRange || "20-30%",
+      goals: data.profile.primaryGoals,
+      preferences: ["lifting", "running", "crosstrainer", "sauna", "short cold showers", "clear low-friction guidance"],
+      guidanceStyle: ["personal PT tone", "short", "practical", "motivating without guilt"]
+    },
     profile: data.profile,
+    trainingPhilosophy: [
+      "Preserve strength and muscle during the cut.",
+      "Avoid excessive fatigue.",
+      "Most cardio should be easy or moderate.",
+      "Pain means adjust or stop, not push through."
+    ],
+    currentCycle: {
+      id: block.id,
+      name: block.name,
+      summary: block.summary,
+      guidance: block.guidance,
+      sequence: ["Strength Cut/Recomp", "Strength Intensification", "Explosive/Athletic + Work Capacity", "Deload/Recovery"]
+    },
     readiness,
-    recentWorkouts: data.workouts.slice(0, 14),
-    recentCardio: data.cardio.slice(0, 14),
-    recentRecovery: data.recovery.slice(0, 10),
+    todayState: {
+      date: new Date().toISOString(),
+      sessionSlot: readiness.sessionSlot ?? inferSessionSlot(),
+      timeAvailableMin: readiness.timeAvailableMin,
+      readinessScore: currentScore,
+      pain: readiness.pain,
+      note: readiness.note,
+      completedSessionsToday: sameDaySessions.length,
+      activeSession: deterministicDraft.completed
+        ? undefined
+        : {
+            id: deterministicDraft.id,
+            sessionType: deterministicDraft.sessionType,
+            sameDaySequence: deterministicDraft.sameDaySequence
+          }
+    },
+    sameDaySessions,
+    recentSummary: {
+      workouts14Days: recentWorkouts.length,
+      completedToday: sameDaySessions.length,
+      cardio14Days: recentCardio.length,
+      recovery10Days: recentRecovery.length,
+      hardSetsByMuscle,
+      hardSetsByMovement,
+      underTargetMuscles: localDecision.heatmapTargets,
+      protectedMuscles: localDecision.fatigueMuscles,
+      hardCardioCount: recentCardio.filter((session) => session.intensity === "hard" || session.intervals || session.rpe >= 8).length
+    },
+    recentWorkouts,
+    recentCardio,
+    recentRecovery,
     recentMetrics: data.metrics.slice(-8),
     localDecision,
-    deterministicDraft
+    deterministicDraft,
+    userRequest: sameDaySessions.length > 0 ? "I want to train again later today. Keep it conservative." : "Generate today's plan."
   };
 }
 
-function createAcceptedAiWorkout(workout: WorkoutSession, blockId: TrainingBlockId): WorkoutSession {
-  return {
+function createAcceptedAiWorkout(workout: WorkoutSession, blockId: TrainingBlockId, data: TrainingBackup, option?: AdaptivePlanOption, parentPlanId?: string): WorkoutSession {
+  const accepted = {
     ...workout,
     id: newId("workout"),
     date: new Date().toISOString(),
@@ -1343,6 +1797,8 @@ function createAcceptedAiWorkout(workout: WorkoutSession, blockId: TrainingBlock
       sets: entry.sets.map((set) => ({ ...set, id: newId("set") }))
     }))
   };
+
+  return enrichWorkoutForToday(accepted, data, option, parentPlanId);
 }
 
 function dailyAiRequestStorageKey() {

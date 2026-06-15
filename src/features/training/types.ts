@@ -42,10 +42,12 @@ export const muscleLabels: Record<MuscleGroup, string> = {
 
 export type TrainingGoal = "strength" | "health" | "fatLoss" | "hypertrophy" | "conditioning" | "mixed";
 export type BodyCompMode = "cut" | "maintenance" | "bulk";
-export type TrainingBlockId = "strength" | "hypertrophy" | "explosive" | "workCapacity" | "cutRecomp";
+export type TrainingBlockId = "strength" | "hypertrophy" | "explosive" | "workCapacity" | "cutRecomp" | "deload";
 export type TrainingSplit = "3-day full body" | "4-day upper/lower" | "custom";
 export type CardioPreference = "running" | "crosstrainer" | "walking" | "cycling";
 export type RecoveryPreference = "sauna" | "cold shower" | "contrast" | "rest days";
+export type SessionSlot = "morning" | "midday" | "afternoon" | "evening";
+export type SessionIntent = "strength" | "cardio" | "recovery" | "sauna" | "mixed" | "technique" | "mobility";
 
 export type ExerciseCategory =
   | "squat/quad dominant"
@@ -216,6 +218,18 @@ export interface WorkoutSession {
   completed: boolean;
   durationMin?: number;
   notes?: string;
+  sessionSlot?: SessionSlot;
+  sessionIntent?: SessionIntent;
+  plannedSessionId?: string;
+  parentPlanId?: string;
+  sameDaySequence?: number;
+  postSession?: {
+    sessionRpe?: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10;
+    pain?: boolean;
+    energyAfter?: 1 | 2 | 3 | 4 | 5;
+    saunaColdPlanned?: boolean;
+    note?: string;
+  };
 }
 
 export type CardioType = "running" | "crosstrainer" | "walking" | "cycling";
@@ -232,6 +246,9 @@ export interface CardioSession {
   intensity: CardioIntensity;
   intervals: boolean;
   notes?: string;
+  sessionSlot?: SessionSlot;
+  sessionIntent?: SessionIntent;
+  sameDaySequence?: number;
 }
 
 export interface SaunaSession {
@@ -256,6 +273,17 @@ export interface RecoverySession {
   dizzinessOrHeadache: boolean;
   sleepImpact?: "better" | "same" | "worse";
   notes?: string;
+  sessionSlot?: SessionSlot;
+  sessionIntent?: SessionIntent;
+  sameDaySequence?: number;
+}
+
+export interface TrainingDay {
+  id: string;
+  date: string;
+  workouts: WorkoutSession[];
+  cardio: CardioSession[];
+  recovery: RecoverySession[];
 }
 
 export interface BodyMetric {
@@ -275,6 +303,9 @@ export interface ReadinessCheckIn {
   motivation: 1 | 2 | 3 | 4 | 5;
   stress: 1 | 2 | 3 | 4 | 5;
   pain: boolean;
+  energy?: 1 | 2 | 3 | 4 | 5;
+  timeAvailableMin?: number;
+  sessionSlot?: SessionSlot;
   note?: string;
 }
 
@@ -296,7 +327,7 @@ export interface ReadinessScore {
 }
 
 export interface AdaptivePlanOption {
-  id: "planned" | "easier" | "recovery";
+  id: "planned" | "easier" | "recovery" | "addon";
   title: string;
   summary: string;
   intensity: "normal" | "caution" | "easy" | "recovery";
@@ -304,6 +335,9 @@ export interface AdaptivePlanOption {
   estimatedDurationMin: number;
   actions: string[];
   recommended: boolean;
+  fatigueCost?: 1 | 2 | 3 | 4 | 5;
+  avoidToday?: string[];
+  bestTime?: SessionSlot | "any";
 }
 
 export interface CoachDecision {
@@ -343,14 +377,73 @@ export interface CoachProviderConfig {
 }
 
 export interface CoachDraftRequest {
+  staticUserContext?: {
+    personalApp: boolean;
+    sex?: "male";
+    ageBand?: string;
+    heightCm?: number;
+    weightKg?: number;
+    bodyFatEstimate?: string;
+    goals: TrainingGoal[];
+    preferences: string[];
+    guidanceStyle: string[];
+  };
   profile: UserProfile;
+  trainingPhilosophy?: string[];
+  currentCycle?: {
+    id: TrainingBlockId;
+    name: string;
+    summary: string;
+    guidance: string[];
+    sequence: string[];
+  };
   readiness: ReadinessCheckIn;
+  todayState?: {
+    date: string;
+    sessionSlot: SessionSlot;
+    timeAvailableMin?: number;
+    readinessScore?: number;
+    pain: boolean;
+    note?: string;
+    completedSessionsToday: number;
+    activeSession?: {
+      id: string;
+      sessionType: SessionType;
+      sameDaySequence?: number;
+    };
+  };
+  sameDaySessions?: WorkoutSession[];
+  recentSummary?: {
+    workouts14Days: number;
+    completedToday: number;
+    cardio14Days: number;
+    recovery10Days: number;
+    hardSetsByMuscle?: Partial<Record<MuscleGroup, number>>;
+    hardSetsByMovement?: Partial<Record<MovementPattern, number>>;
+    underTargetMuscles?: MuscleGroup[];
+    protectedMuscles?: MuscleGroup[];
+    hardCardioCount?: number;
+  };
   recentWorkouts: WorkoutSession[];
   recentCardio: CardioSession[];
   recentRecovery: RecoverySession[];
   recentMetrics: BodyMetric[];
   localDecision: CoachDecision;
   deterministicDraft?: WorkoutSession;
+  userRequest?: string;
+}
+
+export interface CoachProposal {
+  summary: string;
+  confidence: "low" | "medium" | "high";
+  recommendedAction: "start_plan" | "use_easier_variant" | "cardio_recovery" | "rest" | "ask_user";
+  planEdits: { target: string; change: string; reason: string }[];
+  alternativeOptions: { title: string; reason: string }[];
+  explanation: string[];
+  cautions: string[];
+  motivation: string;
+  followUpQuestion?: string;
+  shouldApplyAutomatically: false;
 }
 
 export interface CoachDraftResponse {
@@ -362,6 +455,7 @@ export interface CoachDraftResponse {
   warnings?: string[];
   substitutions?: { exerciseId: string; alternativeExerciseIds: string[]; reason: string }[];
   unchangedRuleAcknowledgements?: string[];
+  proposal?: CoachProposal;
   source: "rules" | "ai";
   fallback?: boolean;
   message?: string;

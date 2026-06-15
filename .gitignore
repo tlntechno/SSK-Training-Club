@@ -12,3 +12,6 @@ npm-debug.log*
 pnpm-debug.log*
 yarn-debug.log*
 .DS_Store
+
+# Local Netlify folder
+.netlify

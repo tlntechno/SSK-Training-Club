@@ -162,13 +162,15 @@ const adaptiveInput = {
 const highDecision = buildAdaptiveCoachDecision(adaptiveInput);
 assert.equal(highDecision.recommendedOptionId, "planned", "80-100 readiness selects the planned session");
 assert.ok(highDecision.readiness.value >= 80, "High check-in lands in the ready threshold");
-assert.equal(highDecision.options.length, 3, "Adaptive coach exposes the three approved plan options");
+assert.equal(highDecision.options.length, 4, "Adaptive coach exposes planned, easier, short add-on, and recovery options");
 
 const plannedOption = highDecision.options.find((option) => option.id === "planned");
 const easierOption = highDecision.options.find((option) => option.id === "easier");
+const addonOption = highDecision.options.find((option) => option.id === "addon");
 const recoveryOption = highDecision.options.find((option) => option.id === "recovery");
 assert.ok(plannedOption, "Planned option exists");
 assert.ok(easierOption, "Easier option exists");
+assert.ok(addonOption, "Short add-on option exists");
 assert.ok(recoveryOption, "Recovery option exists");
 
 const freshDraft = buildPersonalizedWorkoutDraft({
@@ -364,9 +366,23 @@ const validAi = validateCoachDraftResponse(
   {
     source: "ai",
     confidence: 0.7,
-    explanation: ["Rules draft looks appropriate."],
+    explanation: ["Local safety plan looks appropriate."],
     warnings: [],
-    unchangedRuleAcknowledgements: ["Kept local fatigue reductions."]
+    unchangedRuleAcknowledgements: ["Kept local fatigue reductions."],
+    substitutions: [],
+    workoutDraft: null,
+    proposal: {
+      summary: "Local plan is appropriate.",
+      confidence: "high",
+      recommendedAction: "start_plan",
+      planEdits: [],
+      alternativeOptions: [],
+      explanation: ["Local plan is appropriate."],
+      cautions: [],
+      motivation: "Log the session cleanly.",
+      followUpQuestion: null,
+      shouldApplyAutomatically: false
+    }
   },
   easierDraft
 );
@@ -379,6 +395,19 @@ const unsafeAi = validateCoachDraftResponse(
     explanation: ["Push harder."],
     warnings: [],
     unchangedRuleAcknowledgements: [],
+    substitutions: [],
+    proposal: {
+      summary: "Push harder.",
+      confidence: "high",
+      recommendedAction: "start_plan",
+      planEdits: [],
+      alternativeOptions: [],
+      explanation: ["Push harder."],
+      cautions: [],
+      motivation: "Go hard.",
+      followUpQuestion: null,
+      shouldApplyAutomatically: false
+    },
     workoutDraft: {
       ...easierDraft,
       exercises: [
@@ -429,7 +458,7 @@ assert.doesNotMatch(trainingAppSource, /process\.env\.OPENAI_API_KEY|NEXT_PUBLIC
 
 const dashboardSource = readFileSync(join(rootDir, "src", "components", "training", "TrainingCoachDashboard.tsx"), "utf8");
 assert.match(dashboardSource, /data-testid="refine-with-ai"/, "Coach dashboard exposes an AI refinement action");
-assert.match(dashboardSource, /Server route can refine|OPENAI_API_KEY/, "Coach dashboard explains server-side AI configuration");
+assert.match(dashboardSource, /AI suggests only\. You approve\./, "Coach dashboard explains AI as assistant-only");
 
 const envExampleSource = readFileSync(join(rootDir, ".env.example"), "utf8");
 assert.match(envExampleSource, /OPENAI_API_KEY=/, "Environment example includes the server-only OpenAI key");

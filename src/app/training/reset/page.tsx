@@ -33,6 +33,10 @@ const resetScript = `
     });
 
   try {
+    localStorage.removeItem("ssk-training-active-workout");
+    localStorage.removeItem("ssk-training-active-tab");
+    sessionStorage.removeItem("ssk-training-active-rest-timer");
+
     setStatus("Clearing local training database...");
     await deleteTrainingDb();
 

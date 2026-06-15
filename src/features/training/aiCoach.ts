@@ -1,5 +1,5 @@
 import { exerciseById } from "./seed";
-import type { CoachDraftRequest, CoachDraftResponse, CoachProviderMode, ExerciseEntry, SetEntry, WorkoutSession } from "./types";
+import type { CoachDraftRequest, CoachDraftResponse, CoachProposal, CoachProviderMode, ExerciseEntry, SetEntry, WorkoutSession } from "./types";
 
 const nullableString = { anyOf: [{ type: "string" }, { type: "null" }] } as const;
 const nullableNumber = { anyOf: [{ type: "number" }, { type: "null" }] } as const;
@@ -77,7 +77,7 @@ const WORKOUT_DRAFT_SCHEMA = {
     id: { type: "string" },
     date: { type: "string" },
     sessionType: { type: "string", enum: ["upper strength", "lower strength", "full body", "upper volume", "lower volume", "cardio", "recovery"] },
-    blockId: { type: "string", enum: ["strength", "hypertrophy", "explosive", "workCapacity", "cutRecomp"] },
+    blockId: { type: "string", enum: ["strength", "hypertrophy", "explosive", "workCapacity", "cutRecomp", "deload"] },
     exercises: { type: "array", minItems: 1, maxItems: 6, items: EXERCISE_ENTRY_SCHEMA },
     completed: { type: "boolean" },
     durationMin: nullableNumber,
@@ -85,10 +85,53 @@ const WORKOUT_DRAFT_SCHEMA = {
   }
 } as const;
 
+const COACH_PROPOSAL_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["summary", "confidence", "recommendedAction", "planEdits", "alternativeOptions", "explanation", "cautions", "motivation", "followUpQuestion", "shouldApplyAutomatically"],
+  properties: {
+    summary: { type: "string", maxLength: 220 },
+    confidence: { type: "string", enum: ["low", "medium", "high"] },
+    recommendedAction: { type: "string", enum: ["start_plan", "use_easier_variant", "cardio_recovery", "rest", "ask_user"] },
+    planEdits: {
+      type: "array",
+      maxItems: 6,
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["target", "change", "reason"],
+        properties: {
+          target: { type: "string", maxLength: 80 },
+          change: { type: "string", maxLength: 160 },
+          reason: { type: "string", maxLength: 180 }
+        }
+      }
+    },
+    alternativeOptions: {
+      type: "array",
+      maxItems: 4,
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["title", "reason"],
+        properties: {
+          title: { type: "string", maxLength: 80 },
+          reason: { type: "string", maxLength: 180 }
+        }
+      }
+    },
+    explanation: { type: "array", minItems: 1, maxItems: 4, items: { type: "string", maxLength: 180 } },
+    cautions: { type: "array", maxItems: 6, items: { type: "string", maxLength: 160 } },
+    motivation: { type: "string", maxLength: 140 },
+    followUpQuestion: nullableString,
+    shouldApplyAutomatically: { type: "boolean", const: false }
+  }
+} as const;
+
 export const TRAINING_COACH_RESPONSE_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["source", "note", "confidence", "explanation", "warnings", "unchangedRuleAcknowledgements", "substitutions", "workoutDraft"],
+  required: ["source", "note", "confidence", "explanation", "warnings", "unchangedRuleAcknowledgements", "substitutions", "workoutDraft", "proposal"],
   properties: {
     source: { type: "string", enum: ["ai"] },
     note: { anyOf: [{ type: "string", maxLength: 900 }, { type: "null" }] },
@@ -110,7 +153,8 @@ export const TRAINING_COACH_RESPONSE_SCHEMA = {
         }
       }
     },
-    workoutDraft: { anyOf: [WORKOUT_DRAFT_SCHEMA, { type: "null" }] }
+    workoutDraft: { anyOf: [WORKOUT_DRAFT_SCHEMA, { type: "null" }] },
+    proposal: COACH_PROPOSAL_SCHEMA
   }
 } as const;
 
@@ -126,7 +170,18 @@ export function buildRulesFallbackResponse(request: Partial<CoachDraftRequest>, 
     explanation: [message],
     confidence: 1,
     warnings: [],
-    unchangedRuleAcknowledgements: ["Rules draft remains the source of truth."],
+    unchangedRuleAcknowledgements: ["Local safety plan stayed active."],
+    proposal: {
+      summary: message,
+      confidence: "high",
+      recommendedAction: "start_plan",
+      planEdits: [],
+      alternativeOptions: [],
+      explanation: [message],
+      cautions: [],
+      motivation: "Keep the session simple and log what happens.",
+      shouldApplyAutomatically: false
+    },
     source: "rules",
     fallback: true,
     message
@@ -146,6 +201,7 @@ export function sanitizeCoachDraftRequest(request: CoachDraftRequest) {
       recoveryPreferences: request.profile.recoveryPreferences,
       hasInjuryNotes: Boolean(request.profile.injuryNotes.trim())
     },
+    staticUserContext: request.staticUserContext,
     readiness: {
       sleepQuality: request.readiness.sleepQuality,
       soreness: request.readiness.soreness,
@@ -153,6 +209,23 @@ export function sanitizeCoachDraftRequest(request: CoachDraftRequest) {
       stress: request.readiness.stress,
       pain: request.readiness.pain
     },
+    trainingPhilosophy: request.trainingPhilosophy?.slice(0, 6),
+    currentCycle: request.currentCycle
+      ? {
+          id: request.currentCycle.id,
+          name: request.currentCycle.name,
+          summary: request.currentCycle.summary,
+          guidance: request.currentCycle.guidance.slice(0, 4),
+          sequence: request.currentCycle.sequence
+        }
+      : undefined,
+    sameDaySessions: request.sameDaySessions?.slice(0, 3).map((session) => ({
+      date: session.date,
+      sessionType: session.sessionType,
+      durationMin: session.durationMin,
+      hardSets: session.exercises.reduce((total, entry) => total + entry.sets.filter((set) => set.type !== "warmup" && set.type !== "prehab" && set.reps > 0).length, 0)
+    })),
+    recentSummary: request.recentSummary,
     recentWorkouts: request.recentWorkouts.slice(0, 14).map((session) => ({
       date: session.date,
       sessionType: session.sessionType,
@@ -196,7 +269,8 @@ export function sanitizeCoachDraftRequest(request: CoachDraftRequest) {
       recoveryRating: metric.recoveryRating
     })),
     localDecision: request.localDecision,
-    deterministicDraft: request.deterministicDraft
+    deterministicDraft: request.deterministicDraft,
+    userRequest: request.userRequest
   };
 }
 
@@ -324,6 +398,40 @@ function normalizeAiWorkoutDraft(draft: WorkoutSession): WorkoutSession {
   };
 }
 
+function validateCoachProposal(value: unknown): CoachProposal | undefined {
+  if (!isRecord(value)) {
+    return undefined;
+  }
+
+  if (value.shouldApplyAutomatically !== false || typeof value.summary !== "string" || !["low", "medium", "high"].includes(String(value.confidence)) || !["start_plan", "use_easier_variant", "cardio_recovery", "rest", "ask_user"].includes(String(value.recommendedAction))) {
+    return undefined;
+  }
+
+  if (!isStringArray(value.explanation, 4) || !isStringArray(value.cautions, 6) || typeof value.motivation !== "string") {
+    return undefined;
+  }
+
+  const planEdits = Array.isArray(value.planEdits)
+    ? value.planEdits.filter((item): item is CoachProposal["planEdits"][number] => isRecord(item) && typeof item.target === "string" && typeof item.change === "string" && typeof item.reason === "string").slice(0, 6)
+    : [];
+  const alternativeOptions = Array.isArray(value.alternativeOptions)
+    ? value.alternativeOptions.filter((item): item is CoachProposal["alternativeOptions"][number] => isRecord(item) && typeof item.title === "string" && typeof item.reason === "string").slice(0, 4)
+    : [];
+
+  return {
+    summary: value.summary,
+    confidence: value.confidence as CoachProposal["confidence"],
+    recommendedAction: value.recommendedAction as CoachProposal["recommendedAction"],
+    planEdits,
+    alternativeOptions,
+    explanation: value.explanation as string[],
+    cautions: value.cautions as string[],
+    motivation: value.motivation,
+    followUpQuestion: typeof value.followUpQuestion === "string" ? value.followUpQuestion : undefined,
+    shouldApplyAutomatically: false
+  };
+}
+
 export function validateCoachDraftResponse(value: unknown, deterministicDraft?: WorkoutSession): CoachDraftResponse | null {
   if (!isRecord(value)) {
     return null;
@@ -338,6 +446,11 @@ export function validateCoachDraftResponse(value: unknown, deterministicDraft?: 
   }
 
   if (!isStringArray(value.explanation) || !isStringArray(value.warnings, 6) || !isStringArray(value.unchangedRuleAcknowledgements, 6)) {
+    return null;
+  }
+
+  const proposal = validateCoachProposal(value.proposal);
+  if (!proposal) {
     return null;
   }
 
@@ -364,6 +477,7 @@ export function validateCoachDraftResponse(value: unknown, deterministicDraft?: 
     warnings: value.warnings as string[],
     substitutions: Array.isArray(value.substitutions) ? (value.substitutions as CoachDraftResponse["substitutions"]) : [],
     unchangedRuleAcknowledgements: value.unchangedRuleAcknowledgements as string[],
+    proposal,
     source: "ai"
   };
 }

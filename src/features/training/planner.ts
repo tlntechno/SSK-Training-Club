@@ -54,6 +54,12 @@ interface BuildPersonalizedWorkoutDraftInput {
 }
 
 export function recommendTrainingBlock(profile: UserProfile, recentWorkouts: WorkoutSession[] = [], bodyCompMode: BodyCompMode = profile.bodyCompMode): TrainingBlockId {
+  const recentCompleted = recentWorkouts.filter((session) => session.completed && new Date(session.date) >= new Date(Date.now() - 7 * 24 * 60 * 60 * 1000));
+  const recentPain = recentCompleted.some((session) => session.exercises.some((entry) => entry.sets.some((set) => set.pain)));
+  if (recentPain || recentCompleted.length >= 6) {
+    return "deload";
+  }
+
   const hardLowerSessions = recentWorkouts.filter((session) => session.sessionType === "lower strength").length;
 
   if (bodyCompMode === "cut" && profile.primaryGoals.includes("strength")) {
@@ -74,6 +80,17 @@ export function recommendTrainingBlock(profile: UserProfile, recentWorkouts: Wor
 export function buildWeeklyPlan(profile: UserProfile, blockId: TrainingBlockId, now = new Date()): WorkoutPlan {
   const strengthDays = profile.weeklyTrainingAvailability >= 4 ? 4 : 3;
   const template: Omit<WorkoutPlanDay, "id" | "dayName">[] =
+    blockId === "deload"
+      ? [
+          { type: "recovery", mainGoal: "Deload: easy cardio, mobility, cuff, and crisp technique", estimatedDurationMin: 35, fatigueRating: 1, saunaOkay: true, coldOkay: true, notes: ["Cut hard sets", "Leave fresher than you arrived"] },
+          { type: "upper strength", mainGoal: "Light technique exposure for press and pull", estimatedDurationMin: 45, fatigueRating: 2, cardioAddon: "10-20 min easy zone work", saunaOkay: true, coldOkay: true, notes: ["No grinding", "Stop well before fatigue"] },
+          { type: "cardio", mainGoal: "Easy conversational cardio only", estimatedDurationMin: 35, fatigueRating: 1, saunaOkay: false, coldOkay: true, notes: ["No intervals", "Keep joints happy"] },
+          { type: "recovery", mainGoal: "Walk, mobility, sauna if tolerated", estimatedDurationMin: 30, fatigueRating: 1, saunaOkay: true, coldOkay: true, notes: ["Hydrate", "Keep cold short"] },
+          { type: "full body", mainGoal: "Short full-body movement quality", estimatedDurationMin: 45, fatigueRating: 2, saunaOkay: true, coldOkay: true, notes: ["Two easy sets per pattern", "No dropsets"] },
+          { type: "cardio", mainGoal: "Optional easy crosstrainer or walk", estimatedDurationMin: 30, fatigueRating: 1, saunaOkay: false, coldOkay: true, notes: ["Skip if flat", "Save intensity"] },
+          { type: "recovery", mainGoal: "Rest day or light mobility", estimatedDurationMin: 20, fatigueRating: 1, saunaOkay: true, coldOkay: true, notes: ["Let fatigue fall", "Prepare next block"] }
+        ]
+      :
     strengthDays >= 4
       ? [
           { type: "upper strength", mainGoal: "Heavy press and pull exposure", estimatedDurationMin: 75, fatigueRating: 4, cardioAddon: "20-30 min easy crosstrainer", saunaOkay: true, coldOkay: true, notes: ["Keep rest long enough on main lifts", "No arm dropsets before heavy pressing"] },
@@ -325,11 +342,11 @@ function getRecentExerciseSummary(exerciseId: string, workouts: WorkoutSession[]
 function getTargetRepRange(exercise: Exercise, blockId: TrainingBlockId, option: AdaptivePlanOption): [number, number] {
   const [suggestedLow, suggestedHigh] = exercise.suggestedRepRange;
 
-  if (option.id === "recovery" || exercise.goals.includes("prehab")) {
+  if (option.id === "recovery" || blockId === "deload" || exercise.goals.includes("prehab")) {
     return [Math.max(suggestedLow, 12), Math.max(suggestedHigh, 15)];
   }
 
-  if (option.id === "easier") {
+  if (option.id === "easier" || option.id === "addon") {
     return [clamp(Math.max(8, suggestedLow), suggestedLow, suggestedHigh), suggestedHigh];
   }
 
@@ -346,7 +363,7 @@ function getTargetEffort(option: AdaptivePlanOption, readiness: ReadinessCheckIn
     return { rir: 4, rpe: 6, zone: "recovery" };
   }
 
-  if (option.id === "easier" || readiness.pain) {
+  if (option.id === "easier" || option.id === "addon" || readiness.pain) {
     return { rir: 3, rpe: 7, zone: "easy" };
   }
 
@@ -363,7 +380,7 @@ function getPlannedSetCount(exercise: Exercise, option: AdaptivePlanOption, prot
   }
 
   const base = exercise.mainLift ? 4 : exercise.goals.includes("prehab") ? 2 : 3;
-  const reduced = option.id === "easier" || protectedHit ? base - 1 : base;
+  const reduced = option.id === "addon" ? base - 2 : option.id === "easier" || protectedHit ? base - 1 : base;
   return clamp(reduced, exercise.goals.includes("prehab") ? 2 : 2, exercise.mainLift ? 4 : 3);
 }
 
@@ -389,9 +406,9 @@ function recommendNextWeight(exercise: Exercise, repRange: [number, number], opt
   if (readiness.pain || summary.hadPain) {
     next *= 0.9;
     weightReason = "Pain was flagged recently, so reduce load about 10% and stop if symptoms return.";
-  } else if (option.id === "easier") {
+  } else if (option.id === "easier" || option.id === "addon") {
     next *= 0.925;
-    weightReason = "Easier plan: use roughly 90-95% of the last working load and leave more reps in reserve.";
+    weightReason = option.id === "addon" ? "Short add-on: use roughly 90-95% of the last working load and keep it easy." : "Easier plan: use roughly 90-95% of the last working load and leave more reps in reserve.";
   } else if (summary.missedTarget || summary.trend === "down") {
     next *= 0.975;
     weightReason = "Recent reps were below target, so hold or trim load before building again.";
@@ -498,7 +515,7 @@ function pickPersonalizedExercises(input: BuildPersonalizedWorkoutDraftInput) {
   const protectedMuscles = getProtectedMuscles(input.muscleScores);
   const gapSet = new Set(gapMuscles);
   const protectedSet = new Set(protectedMuscles);
-  const maxExercises = input.option.id === "easier" ? 4 : 5;
+  const maxExercises = input.option.id === "addon" ? 3 : input.option.id === "easier" ? 4 : 5;
   const selected: Exercise[] = [];
   const usedPatterns = new Map<string, number>();
   const candidates = exercises
@@ -627,7 +644,7 @@ function buildRecoveryDraft(input: BuildPersonalizedWorkoutDraftInput): WorkoutS
     blockId: input.blockId,
     completed: false,
     durationMin: input.option.estimatedDurationMin,
-    notes: "V3 rules suggestion: recovery/low day. Keep it easy and stop if pain, dizziness, or unusual symptoms show up.",
+    notes: "Recovery day: keep it easy and stop if pain, dizziness, or unusual symptoms show up.",
     exercises: entries
   };
 }
@@ -689,6 +706,7 @@ export function buildPersonalizedWorkoutDraft(input: BuildPersonalizedWorkoutDra
   const targetMuscles = Array.from(new Set(entries.flatMap((entry) => getExercise(entry.exerciseId)?.primaryMuscles ?? [])));
   const fatigueNote = protectedMuscles.length ? ` Protect: ${formatMuscles(protectedMuscles)}.` : "";
   const readinessNote = typeof readinessValue === "number" ? ` Readiness ${readinessValue}/100.` : "";
+  const addonNote = input.option.id === "addon" ? " Short add-on only: finish with gas left." : "";
 
   return {
     id: draftId("workout"),
@@ -697,7 +715,7 @@ export function buildPersonalizedWorkoutDraft(input: BuildPersonalizedWorkoutDra
     blockId: input.blockId,
     completed: false,
     durationMin: input.option.estimatedDurationMin,
-    notes: `V3 rules suggestion: target ${formatMuscles(targetMuscles)} with ${effort.zone} intensity.${readinessNote}${fatigueNote}`,
+    notes: `Today's focus: ${formatMuscles(targetMuscles)} with ${effort.zone} intensity.${readinessNote}${fatigueNote}${addonNote}`,
     exercises: entries
   };
 }

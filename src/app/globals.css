@@ -40,7 +40,7 @@
 	--training-red: #ff5f57;
 	--training-shadow: 0 18px 40px rgba(0, 0, 0, 0.36);
 	min-height: 100svh;
-	padding: max(18px, env(safe-area-inset-top)) 0 calc(92px + env(safe-area-inset-bottom));
+	padding: max(18px, env(safe-area-inset-top)) 0 calc(132px + env(safe-area-inset-bottom));
 	background:
 		linear-gradient(180deg, rgba(119, 215, 255, 0.07), transparent 240px),
 		var(--training-bg);
@@ -135,7 +135,7 @@
 	align-items: center;
 	gap: 8px;
 	min-height: 38px;
-	margin-bottom: 16px;
+	margin-bottom: 12px;
 	border: 1px solid rgba(119, 215, 255, 0.22);
 	border-radius: 8px;
 	padding: 8px 10px;
@@ -147,7 +147,7 @@
 
 .training-screen {
 	display: grid;
-	gap: 14px;
+	gap: 10px;
 }
 
 .training-app--loading {
@@ -343,23 +343,112 @@
 
 .training-recommendation-panel {
 	display: grid;
-	gap: 16px;
-	padding: 16px;
+	gap: 12px;
+	padding: 14px;
 	border-color: rgba(49, 245, 138, 0.5);
 	background:
-		linear-gradient(135deg, rgba(49, 245, 138, 0.12), transparent 48%),
+		linear-gradient(135deg, rgba(49, 245, 138, 0.1), transparent 42%),
 		var(--training-surface);
+}
+
+.training-workflow-strip {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 6px;
+}
+
+.training-workflow-strip span {
+	border: 1px solid rgba(255, 255, 255, 0.11);
+	border-radius: 8px;
+	padding: 8px 10px;
+	background: rgba(255, 255, 255, 0.045);
+	color: var(--training-muted);
+	font-size: 12px;
+	font-weight: 900;
+	text-align: center;
+}
+
+.training-workflow-strip .is-done {
+	border-color: rgba(49, 245, 138, 0.34);
+	background: rgba(49, 245, 138, 0.08);
+	color: var(--training-green-2);
+}
+
+.training-loop-panel,
+.training-body-check-summary,
+.training-today-done,
+.training-post-session {
+	display: grid;
+	gap: 12px;
+	border: 1px solid var(--training-border);
+	border-radius: 8px;
+	padding: 14px;
+	background: var(--training-surface);
+}
+
+.training-loop-panel {
+	grid-template-columns: minmax(0, 1fr) auto;
+	align-items: center;
+	border-color: rgba(119, 215, 255, 0.24);
+}
+
+.training-loop-panel h2,
+.training-body-check-summary h2 {
+	font-size: clamp(20px, 4vw, 30px);
+	line-height: 1.05;
+	text-transform: uppercase;
+}
+
+.training-loop-panel p,
+.training-body-check-summary p,
+.training-today-done p,
+.training-post-session p {
+	margin: 4px 0 0;
+	color: var(--training-muted);
+	font-size: 13px;
+	line-height: 1.4;
+}
+
+.training-loop-steps {
+	display: grid;
+	gap: 6px;
+	min-width: 168px;
+}
+
+.training-loop-steps span {
+	border: 1px solid rgba(255, 255, 255, 0.1);
+	border-radius: 8px;
+	padding: 7px 9px;
+	background: rgba(255, 255, 255, 0.05);
+	color: var(--training-muted);
+	font-size: 12px;
+	font-weight: 850;
+}
+
+.training-loop-steps .is-done {
+	border-color: rgba(49, 245, 138, 0.24);
+	color: var(--training-green-2);
+}
+
+.training-body-check-summary {
+	grid-template-columns: minmax(0, 1fr) auto;
+	align-items: center;
 }
 
 .training-recommendation-main {
 	display: grid;
-	gap: 12px;
+	gap: 10px;
 }
 
 .training-recommendation-main h2 {
-	font-size: clamp(32px, 7vw, 64px);
-	line-height: 0.95;
+	font-size: clamp(26px, 5vw, 40px);
+	line-height: 1.02;
 	text-transform: uppercase;
+}
+
+.training-recommendation-actions {
+	display: grid;
+	gap: 8px;
 }
 
 .training-meta-row {
@@ -381,12 +470,55 @@
 	text-transform: capitalize;
 }
 
+.training-cycle-fit {
+	display: grid;
+	gap: 4px;
+	border: 1px solid rgba(255, 255, 255, 0.1);
+	border-radius: 8px;
+	padding: 9px 10px;
+	background: rgba(0, 0, 0, 0.16);
+}
+
+.training-cycle-fit span,
+.training-cycle-fit small {
+	color: var(--training-muted);
+	font-size: 11px;
+	font-weight: 850;
+	text-transform: uppercase;
+}
+
+.training-cycle-fit strong {
+	color: var(--training-cyan);
+	font-size: 15px;
+}
+
+.training-cycle-fit p {
+	margin: 0;
+}
+
+.training-cycle-status {
+	display: grid;
+	gap: 6px;
+	margin: 10px 0 12px;
+}
+
+.training-cycle-status span {
+	border: 1px solid rgba(255, 255, 255, 0.1);
+	border-radius: 8px;
+	padding: 8px 10px;
+	background: rgba(255, 255, 255, 0.05);
+	color: var(--training-muted);
+	font-size: 12px;
+	font-weight: 800;
+	line-height: 1.35;
+}
+
 .training-session-preview {
 	display: grid;
-	gap: 8px;
+	gap: 7px;
 	border: 1px solid rgba(119, 215, 255, 0.22);
 	border-radius: 8px;
-	padding: 11px;
+	padding: 9px;
 	background: rgba(119, 215, 255, 0.07);
 }
 
@@ -404,11 +536,61 @@
 
 .training-session-preview span {
 	border-radius: 8px;
-	padding: 6px 8px;
+	padding: 5px 7px;
 	background: rgba(0, 0, 0, 0.18);
 	color: var(--training-text);
 	font-size: 12px;
 	font-weight: 800;
+}
+
+.training-plan-sidebar {
+	display: grid;
+	gap: 12px;
+	align-content: start;
+}
+
+.training-option-list {
+	display: grid;
+	gap: 7px;
+}
+
+.training-ai-inline {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	gap: 10px;
+	align-items: center;
+	border: 1px solid rgba(119, 215, 255, 0.22);
+	border-radius: 8px;
+	padding: 9px;
+	background: rgba(119, 215, 255, 0.06);
+}
+
+.training-ai-inline div {
+	display: grid;
+	gap: 1px;
+	min-width: 0;
+}
+
+.training-ai-inline span {
+	color: var(--training-muted);
+	font-size: 11px;
+	font-weight: 900;
+	text-transform: uppercase;
+}
+
+.training-ai-inline strong {
+	color: var(--training-cyan);
+	font-size: 13px;
+}
+
+.training-ai-inline small {
+	color: var(--training-muted);
+	font-size: 11px;
+	font-weight: 750;
+}
+
+.training-today-done .training-recommendation-actions {
+	grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .training-adjustment-list,
@@ -456,11 +638,11 @@
 
 .training-plan-option {
 	display: grid;
-	grid-template-columns: 28px minmax(0, 1fr) 20px;
-	gap: 10px;
+	grid-template-columns: 24px minmax(0, 1fr) 18px;
+	gap: 9px;
 	align-items: center;
 	width: 100%;
-	padding: 12px;
+	padding: 9px 10px;
 	text-align: left;
 	box-shadow: none;
 }
@@ -475,9 +657,15 @@
 }
 
 .training-plan-option small {
-	margin-top: 3px;
+	margin-top: 2px;
 	font-size: 12px;
 	line-height: 1.35;
+}
+
+.training-plan-option--compact {
+	min-height: auto;
+	border-color: rgba(255, 255, 255, 0.1);
+	background: rgba(255, 255, 255, 0.04);
 }
 
 .training-plan-option.is-recommended {
@@ -490,9 +678,19 @@
 	gap: 12px;
 }
 
+.training-checkin-panel--primary {
+	padding: 12px;
+	border-color: rgba(119, 215, 255, 0.2);
+}
+
 .training-checkin-grid {
 	display: grid;
 	gap: 10px;
+}
+
+.training-reason-grid--compact {
+	grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
+	gap: 6px;
 }
 
 .training-readiness-slider,
@@ -1030,10 +1228,51 @@
 	background: var(--training-amber);
 }
 
+.training-checkin-panel summary {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	cursor: pointer;
+}
+
+.training-checkin-panel summary > div {
+	display: grid;
+	gap: 2px;
+	min-width: 0;
+}
+
+.training-checkin-panel summary::marker {
+	color: var(--training-cyan);
+}
+
+.training-checkin-panel summary strong {
+	color: var(--training-text);
+	font-size: 16px;
+}
+
+.training-checkin-panel summary small {
+	color: var(--training-muted);
+	font-size: 12px;
+	font-weight: 800;
+}
+
+.training-checkin-panel[open] summary {
+	margin-bottom: 12px;
+}
+
+.training-checkin-save {
+	margin-top: 12px;
+}
+
 .training-rest-timer {
 	display: grid;
 	gap: 11px;
 	padding: 14px;
+	border-color: rgba(119, 215, 255, 0.38);
+	background:
+		linear-gradient(135deg, rgba(119, 215, 255, 0.14), transparent 64%),
+		rgba(18, 24, 29, 0.98);
 }
 
 .training-rest-timer > div:first-child {
@@ -1050,7 +1289,7 @@
 }
 
 .training-rest-timer strong {
-	font-size: 34px;
+	font-size: clamp(24px, 7vw, 34px);
 	line-height: 1;
 }
 
@@ -1116,9 +1355,8 @@
 }
 
 .training-exercise-card__top {
-	display: flex;
-	align-items: flex-start;
-	justify-content: space-between;
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
 	gap: 12px;
 }
 
@@ -1133,10 +1371,29 @@
 	font-size: 20px;
 }
 
+.training-swap-button {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 7px;
+	min-width: 132px;
+	padding: 0 11px;
+	font-size: 13px;
+	font-weight: 850;
+}
+
 .training-warmup-mini {
-	display: flex;
-	flex-wrap: wrap;
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
 	gap: 6px;
+}
+
+.training-warmup-mini strong {
+	grid-column: 1 / -1;
+	color: var(--training-muted);
+	font-size: 12px;
+	font-weight: 900;
+	text-transform: uppercase;
 }
 
 .training-exercise-recommendation {
@@ -1205,7 +1462,7 @@
 	background: rgba(0, 0, 0, 0.16);
 }
 
-.training-warmup-mini span,
+.training-warmup-mini button,
 .training-chip-row span {
 	border-radius: 8px;
 	padding: 6px 8px;
@@ -1215,6 +1472,12 @@
 	font-weight: 750;
 }
 
+.training-warmup-mini button {
+	justify-content: flex-start;
+	min-height: 38px;
+	text-align: left;
+}
+
 .training-set-list {
 	display: grid;
 	gap: 7px;
@@ -1222,20 +1485,49 @@
 
 .training-set-row {
 	display: grid;
-	grid-template-columns: 28px minmax(82px, 1fr) 58px 48px 44px 58px;
-	gap: 6px;
-	align-items: center;
+	grid-template-columns: 52px minmax(118px, 1fr) repeat(3, minmax(68px, 0.7fr)) minmax(86px, 0.9fr);
+	gap: 8px;
+	align-items: end;
+	border: 1px solid rgba(255, 255, 255, 0.09);
+	border-radius: 8px;
+	padding: 8px;
+	background: rgba(0, 0, 0, 0.12);
 }
 
-.training-set-row > span {
+.training-rir-help {
+	margin: 0;
+	color: var(--training-muted);
+	font-size: 12px;
+	font-weight: 750;
+}
+
+.training-set-number {
 	display: grid;
 	place-items: center;
-	width: 28px;
-	height: 36px;
+	min-height: 58px;
 	border-radius: 8px;
 	background: rgba(49, 245, 138, 0.1);
 	color: var(--training-green-2);
+}
+
+.training-set-number small,
+.training-set-field small,
+.training-pain-button small {
+	color: var(--training-muted);
+	font-size: 10px;
 	font-weight: 900;
+	line-height: 1;
+	text-transform: uppercase;
+}
+
+.training-set-number strong {
+	font-weight: 900;
+}
+
+.training-set-field {
+	display: grid;
+	min-width: 0;
+	gap: 4px;
 }
 
 .training-app input,
@@ -1255,7 +1547,68 @@
 	resize: vertical;
 }
 
-.training-set-row button.is-warning,
+.training-unit-input {
+	position: relative;
+	display: block;
+}
+
+.training-unit-input input {
+	padding-right: 32px;
+}
+
+.training-unit-input em {
+	position: absolute;
+	right: 9px;
+	bottom: 11px;
+	color: var(--training-muted);
+	font-size: 12px;
+	font-style: normal;
+	font-weight: 850;
+	pointer-events: none;
+}
+
+.training-pain-button {
+	display: grid;
+	gap: 4px;
+	align-content: center;
+	justify-items: center;
+	min-height: 58px;
+	padding: 6px;
+	font-size: 12px;
+	font-weight: 850;
+	text-align: center;
+}
+
+.training-set-rest-button {
+	grid-column: 1 / -1;
+	justify-self: end;
+	display: inline-flex;
+	align-items: center;
+	gap: 7px;
+	padding: 0 12px;
+	font-size: 13px;
+	font-weight: 850;
+}
+
+.training-post-session {
+	grid-template-columns: minmax(0, 1.2fr) repeat(4, minmax(76px, 0.7fr));
+	align-items: end;
+}
+
+.training-post-session label {
+	display: grid;
+	gap: 4px;
+	min-width: 0;
+}
+
+.training-post-session label span {
+	color: var(--training-muted);
+	font-size: 11px;
+	font-weight: 900;
+	text-transform: uppercase;
+}
+
+.training-pain-button.is-warning,
 .training-disclaimer {
 	border-color: rgba(255, 95, 87, 0.45);
 	background: rgba(255, 95, 87, 0.12);
@@ -1312,6 +1665,47 @@
 	color: var(--training-amber) !important;
 	font-size: 13px;
 	font-weight: 750;
+}
+
+.training-rest-mini {
+	position: fixed;
+	right: max(10px, env(safe-area-inset-right));
+	bottom: calc(78px + env(safe-area-inset-bottom));
+	left: max(10px, env(safe-area-inset-left));
+	z-index: 60;
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto auto;
+	align-items: center;
+	gap: 10px;
+	width: min(520px, calc(100% - 20px));
+	margin: 0 auto;
+	border: 1px solid rgba(119, 215, 255, 0.38);
+	border-radius: 8px;
+	padding: 8px 10px;
+	background: rgba(13, 20, 25, 0.96);
+	box-shadow: var(--training-shadow);
+	backdrop-filter: blur(16px);
+}
+
+.training-rest-mini span {
+	overflow: hidden;
+	color: var(--training-text);
+	font-size: 13px;
+	font-weight: 850;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.training-rest-mini strong {
+	color: var(--training-cyan);
+	font-size: 14px;
+}
+
+.training-rest-mini button {
+	min-height: 36px;
+	padding: 0 10px;
+	font-size: 12px;
+	font-weight: 850;
 }
 
 .training-progression {
@@ -1554,9 +1948,22 @@
 		font-size: 34px;
 	}
 
+	.training-loop-panel,
+	.training-body-check-summary,
+	.training-ai-inline,
+	.training-post-session,
+	.training-today-done .training-recommendation-actions {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.training-loop-steps {
+		min-width: 0;
+	}
+
 	.training-set-row {
-		grid-template-columns: 24px minmax(74px, 1fr) 50px 43px 40px 50px;
-		gap: 4px;
+		grid-template-columns: 46px minmax(0, 1fr) minmax(0, 1fr);
+		gap: 7px;
+		padding: 7px;
 	}
 
 	.training-reset-box {
@@ -1571,6 +1978,33 @@
 		font-size: 12px;
 	}
 
+	.training-set-field--type {
+		grid-column: span 2;
+	}
+
+	.training-pain-button {
+		min-height: 50px;
+	}
+
+	.training-swap-button {
+		min-width: 0;
+		width: 100%;
+		grid-column: 1 / -1;
+	}
+
+	.training-exercise-card__top {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.training-rest-mini {
+		grid-template-columns: minmax(0, 1fr) auto;
+	}
+
+	.training-rest-mini button {
+		grid-column: 1 / -1;
+		width: 100%;
+	}
+
 	.training-bottom-nav button span {
 		font-size: 9px;
 	}
@@ -1578,7 +2012,7 @@
 
 @media (min-width: 760px) {
 	.training-app {
-		padding-bottom: 118px;
+		padding-bottom: 148px;
 	}
 
 	.training-dashboard {
@@ -1588,9 +2022,11 @@
 
 	.training-hero-panel,
 	.training-adaptive-hero,
-	.training-recommendation-panel,
+	.training-loop-panel,
+	.training-body-check-summary,
+	.training-workflow-strip,
+	.training-today-done,
 	.training-option-grid,
-	.training-checkin-panel,
 	.training-coach-explain,
 	.training-recovery-guidance,
 	.training-note-panel,
@@ -1599,6 +2035,15 @@
 	.training-panel--split,
 	.training-quick-log {
 		grid-column: 1 / -1;
+	}
+
+	.training-checkin-panel--primary {
+		grid-column: 1 / 2;
+	}
+
+	.training-recommendation-panel {
+		grid-column: 2 / -1;
+		grid-template-columns: minmax(0, 1fr);
 	}
 
 	.training-hero-panel {
@@ -1622,7 +2067,7 @@
 		grid-template-columns: repeat(3, minmax(0, 1fr));
 	}
 
-	.training-recommendation-panel {
+	.training-recommendation-panel:not(.training-recommendation-panel--workflow) {
 		grid-template-columns: minmax(0, 1.1fr) minmax(300px, 0.75fr);
 	}
 
@@ -1695,7 +2140,7 @@ body.menu-open {
 }
 
 .skip-link {
-	position: fixed;
+	position: absolute;
 	top: 14px;
 	left: 14px;
 	z-index: 1000;
@@ -1714,7 +2159,6 @@ body.menu-open {
 	transition: transform 160ms ease;
 }
 
-.skip-link:focus,
 .skip-link:focus-visible {
 	outline: none;
 	transform: translateY(0);

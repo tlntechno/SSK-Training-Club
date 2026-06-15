@@ -5,12 +5,24 @@
     "source": "rules",
     "fallback": true,
     "confidence": 1,
-    "note": "AI response did not pass local validation, so the rules draft stayed active.",
-    "message": "AI response did not pass local validation, so the rules draft stayed active.",
-    "explanation": ["AI response did not pass local validation, so the rules draft stayed active."],
+    "note": "AI coach unavailable; using rules-based plan.",
+    "message": "AI coach unavailable; using rules-based plan.",
+    "explanation": ["AI coach unavailable; using rules-based plan."],
     "warnings": [],
-    "unchangedRuleAcknowledgements": ["Rules draft remains the source of truth."],
+    "unchangedRuleAcknowledgements": ["Local safety plan stayed active."],
     "substitutions": [],
+    "proposal": {
+      "summary": "AI coach unavailable; using rules-based plan.",
+      "confidence": "high",
+      "recommendedAction": "start_plan",
+      "planEdits": [],
+      "alternativeOptions": [],
+      "explanation": ["AI coach unavailable; using rules-based plan."],
+      "cautions": [],
+      "motivation": "Keep the session simple and log what happens.",
+      "followUpQuestion": null,
+      "shouldApplyAutomatically": false
+    },
     "workoutDraft": null
   }
 }

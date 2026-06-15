@@ -1,51 +1,97 @@
-# AGENTS.md
+# Adaptive Training Coach Product Rules
 
-## Product identity
+## Core loop
 
-This app is Adaptive AI Training Coach: a local-first, mobile-first PWA for
-strength, cardio, recovery, sauna/cold exposure, readiness, and adaptive
-training guidance.
+The app exists for one user and has one main loop:
 
-## Non-negotiable architecture
+1. How does my body feel today?
+2. Generate today’s plan from readiness, recent training, same-day sessions,
+   current cycle, fatigue, cardio, recovery, and goals.
+3. Log what actually happened.
+4. Adapt the next recommendation.
 
-The deterministic coach is the source of truth. AI is an assistant only.
+Everything else supports this loop.
 
-AI may refine wording, explain reasoning, and propose conservative edits. AI
-must never bypass safety rules, pain flags, fatigue zones, or user review. AI
-must never silently save changes. AI must never invent completed sets.
+## User
 
-## Testing rules
+The app is for a male user in his early 30s, almost 2 meters tall, around 112
+kg, fairly muscular, estimated 20–30% body fat.
 
-Playwright E2E tests are required for user-critical flows. E2E tests must not
-call the real OpenAI API. Mock /api/training/coach in E2E tests. Unit-test pure
-logic in planner/adaptiveCoach/aiCoach. Before claiming done, run typecheck,
-unit tests, e2e tests, and build where available.
+Main goals:
+
+- Get stronger
+- Improve health
+- Reduce belly fat
+- Maintain or slightly improve muscle
+- Keep cardio capacity
+- Train consistently
+- Get variation and guidance
+- Avoid bodybuilding-first programming
+
+Preferences:
+
+- Strength training
+- Running 2x/week
+- Crosstrainer after gym
+- Sauna after gym
+- Short cold showers/contrast sometimes
+- Sometimes two training sessions in one day
+- ADD-friendly low-friction UX
+
+## Product rules
+
+This is not a generic SaaS app. Do not optimize for broad onboarding. Optimize
+for this user’s daily training decisions.
+
+Dashboard should become Today:
+
+- Check-in
+- Recommendation
+- Generate/update plan
+- Start/continue/log session
+- Completed today
+- This week
+- Current cycle
+
+## Multi-session days
+
+The app must support morning and afternoon/evening sessions on the same day. A
+later session must consider earlier sessions that day. Default second-session
+recommendation should usually be conservative unless readiness and training
+history justify more.
+
+## Long-term training
+
+Support cycles:
+
+- Strength Cut / Recomp
+- Strength Intensification
+- Hypertrophy Support
+- Explosive / Athletic
+- Endurance / Work Capacity
+- Deload / Recovery
+
+Switching blocks should not fully abandon other qualities. Strength exposure
+should remain present unless deload or injury/pain says otherwise.
+
+## AI rules
+
+Deterministic coach is source of truth. AI is assistant-only. AI may explain,
+refine wording, suggest conservative edits, and offer alternatives. AI must not
+silently save changes. AI must not override pain/fatigue/safety constraints. AI
+must not invent completed sets. AI must not recommend aggressive progression
+when readiness is low. AI output must be structured and locally validated. No
+real AI calls in E2E tests.
 
 ## UX rules
 
-Mobile-first. Gym-friendly. Fast logging. Minimal typing. Large touch targets.
-Dark mode friendly. A user should be able to log a normal set in under 3 taps.
-Do not make the app feel like a spreadsheet.
+No unlabeled numeric fields. No internal/debug copy. No "V3" or "rules
+suggestion" in user-facing UI. The user should always know:
 
-## Training rules
+- what to do now
+- why
+- how hard
+- what to avoid
+- how to log it
 
-The user’s main goal is strength, health, fat loss, and consistency. Do not
-optimize primarily for bodybuilding size. During a cut, prioritize strength
-preservation, enough accessory volume, and manageable fatigue. Most cardio
-should be easy/moderate. Only one hard conditioning session per week by default.
-Avoid hard cardio collisions with heavy lower-body days. Sauna/cold exposure is
-recovery tracking, not magic.
-
-## Safety rules
-
-This is not medical advice. Pain flags matter. Dizziness, chest pain, severe
-pain, unusual symptoms, or heat/cold intolerance should trigger conservative
-guidance. Short cold showers under 1 minute should not trigger exaggerated
-warnings. Long aggressive cold exposure immediately after priority
-strength/hypertrophy sessions may receive a cautious note.
-
-## Data rules
-
-Local-first IndexedDB persistence. No demo data should auto-load for new users.
-Import/export backup compatibility must be preserved. No API keys in browser
-code.
+Mobile gym usability matters more than dashboard density.

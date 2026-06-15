@@ -91,7 +91,7 @@ export async function POST(request: NextRequest) {
   }
 
   const apiKey = process.env.OPENAI_API_KEY;
-  const localFallback = buildRulesFallbackResponse(body.request, "Rules-only draft active. No live AI call was made.");
+  const localFallback = buildRulesFallbackResponse(body.request, "Rules-based plan active. No live AI call was made.");
 
   if (!apiKey || body.mode === "rulesOnly") {
     return NextResponse.json({ ok: true, response: localFallback, configured: Boolean(apiKey) });
@@ -114,7 +114,7 @@ export async function POST(request: NextRequest) {
           {
             role: "system",
             content:
-              "You are a cautious strength training assistant. Refine wording, tradeoffs, substitutions, and non-aggressive draft details only. The deterministic rules draft is the source of truth; do not increase risk, diagnose injuries, or override pain/fatigue reductions. Return workoutDraft as null unless you can make a safe, validation-friendly improvement."
+              "You are a cautious personal strength coach for one known user. Return a review-only CoachProposal plus optional conservative wording/substitution refinements. The local safety plan is the source of truth; do not increase risk, invent completed sets, diagnose injuries, recommend max attempts when readiness is low, or override pain/fatigue reductions. shouldApplyAutomatically must always be false. Return workoutDraft as null unless you can make a safe, validation-friendly improvement."
           },
           {
             role: "user",
@@ -138,7 +138,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({
         ok: true,
         configured: true,
-        response: buildRulesFallbackResponse(body.request, "AI assist was unavailable, so the rules draft stayed active.")
+        response: buildRulesFallbackResponse(body.request, "AI coach unavailable; using rules-based plan.")
       });
     }
 
@@ -151,7 +151,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({
         ok: true,
         configured: true,
-        response: buildRulesFallbackResponse(body.request, "AI response did not pass local validation, so the rules draft stayed active.")
+        response: buildRulesFallbackResponse(body.request, "AI coach unavailable; using rules-based plan.")
       });
     }
 
@@ -160,7 +160,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({
       ok: true,
       configured: true,
-      response: buildRulesFallbackResponse(body.request, "AI assist timed out or failed, so the rules draft stayed active.")
+      response: buildRulesFallbackResponse(body.request, "AI coach unavailable; using rules-based plan.")
     });
   } finally {
     clearTimeout(timeout);
