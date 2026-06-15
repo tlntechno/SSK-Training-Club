@@ -2843,6 +2843,35 @@ function countLoggedSets(workout: WorkoutSession) {
   return workout.exercises.reduce((total, entry) => total + entry.sets.filter((set) => set.reps > 0).length, 0);
 }
 
+function formatHistorySetSummary(set: SetEntry) {
+  const parts: string[] = [set.type];
+  if (set.durationMin) {
+    parts.push(`${set.durationMin} min`);
+  }
+  if (set.weightKg !== undefined) {
+    parts.push(`${set.weightKg} kg`);
+  }
+  if (set.reps) {
+    parts.push(`${set.reps} reps`);
+  }
+  if (set.rir !== undefined) {
+    parts.push(`${set.rir} RIR`);
+  }
+  if (set.rpe !== undefined) {
+    parts.push(`RPE ${set.rpe}`);
+  }
+  if (set.watts) {
+    parts.push(`${set.watts} W`);
+  }
+  if (set.calories) {
+    parts.push(`${set.calories} kcal`);
+  }
+  if (set.pain) {
+    parts.push("pain flagged");
+  }
+  return parts.join(" · ");
+}
+
 function estimateReadinessFromCheckIn(checkIn: ReadinessCheckIn) {
   const positive = (checkIn.sleepQuality - 3) * 7 + ((checkIn.energy ?? 3) - 3) * 6 + (checkIn.motivation - 3) * 6;
   const negative = (checkIn.soreness - 3) * 6 + (checkIn.stress - 3) * 6 + (checkIn.pain ? 20 : 0);
@@ -2956,6 +2985,40 @@ function WorkoutHistory({ workouts }: { workouts: WorkoutSession[] }) {
                 {workout.postSession?.energyAfter ? <span>energy after {workout.postSession.energyAfter}/5</span> : null}
                 {workout.postSession?.pain ? <span data-tone="warning">pain flagged</span> : null}
               </div>
+              <details className="training-history-details">
+                <summary>Show exercise details</summary>
+                <div className="training-history-exercise-list">
+                  {workout.exercises.map((entry) => {
+                    const exercise = exerciseById.get(entry.exerciseId);
+                    const loggedSets = entry.sets.filter((set) => set.reps > 0 || set.durationMin);
+                    return (
+                      <article key={entry.id} className="training-history-exercise">
+                        <div>
+                          <span className="training-label">{exercise?.movementPattern ?? entry.trainingFocus ?? "exercise"}</span>
+                          <h4>{exercise?.name ?? entry.exerciseId}</h4>
+                          <p>{entry.plannedSets} planned · {entry.targetRepRange[0]}-{entry.targetRepRange[1]} reps{entry.trainingFocus ? ` · ${entry.trainingFocus}` : ""}</p>
+                        </div>
+                        {entry.whyIncluded || entry.progressionRule ? (
+                          <p>{[entry.whyIncluded, entry.progressionRule].filter(Boolean).join(" ")}</p>
+                        ) : null}
+                        <div className="training-history-set-list">
+                          {loggedSets.length > 0 ? (
+                            loggedSets.map((set, index) => (
+                              <div key={set.id} className="training-history-set-row">
+                                <span>Set {index + 1}</span>
+                                <strong>{formatHistorySetSummary(set)}</strong>
+                              </div>
+                            ))
+                          ) : (
+                            <p>No logged sets.</p>
+                          )}
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+                {workout.postSession?.note ? <p>{workout.postSession.note}</p> : null}
+              </details>
             </article>
           );
         })}

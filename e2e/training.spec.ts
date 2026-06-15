@@ -75,7 +75,10 @@ test.describe("Adaptive AI Training Coach", () => {
     await page.getByRole("button", { name: "Workouts" }).click();
     await expect(page.getByRole("heading", { name: /completed workouts/i })).toContainText("2 completed workouts");
     await expect(page.getByText(/logged sets/).first()).toBeVisible();
-    await expect(page.getByText(/Bench press/)).toBeVisible();
+    await expect(page.getByText(/Bench press/).first()).toBeVisible();
+    await page.locator(".training-history-details summary").first().click();
+    await expect(page.locator(".training-history-exercise").first()).toBeVisible();
+    await expect(page.locator(".training-history-set-row").first()).toBeVisible();
   });
 
   test("50-minute plan fits time, logs balanced sets, and suggests the next set", async ({ page }) => {
