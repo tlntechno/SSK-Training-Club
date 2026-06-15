@@ -8,7 +8,7 @@ const DB_NAME = "ssk-training-companion";
 const DB_VERSION = 2;
 const PROFILE_KEY = "local-user";
 const STORE_NAMES = ["profile", "workouts", "cardio", "recovery", "metrics", "readiness", "coachNotes", "coachProvider"] as const;
-const AI_TIMEOUT_DEFAULT_MS = 20000;
+const AI_TIMEOUT_DEFAULT_MS = 40000;
 const AI_TIMEOUT_MIN_MS = 10000;
 const AI_TIMEOUT_MAX_MS = 45000;
 

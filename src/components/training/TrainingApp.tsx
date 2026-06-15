@@ -154,7 +154,7 @@ type WorkoutFlowState = {
   lastUpdatedAt?: string;
 };
 
-const AI_TIMEOUT_DEFAULT_MS = 20000;
+const AI_TIMEOUT_DEFAULT_MS = 40000;
 const AI_TIMEOUT_MIN_MS = 10000;
 const AI_TIMEOUT_MAX_MS = 45000;
 const REST_TIMER_STORAGE_KEY = "ssk-training-active-rest-timer";

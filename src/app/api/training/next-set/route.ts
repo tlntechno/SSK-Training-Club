@@ -74,8 +74,24 @@ function extractOutputText(payload: unknown) {
   return "";
 }
 
+function logNextSetEvent(level: "info" | "warn" | "error", event: string, details: Record<string, unknown>) {
+  const logger = level === "info" ? console.log : level === "warn" ? console.warn : console.error;
+  logger(`[training-next-set] ${event}`, details);
+}
+
+function errorDetails(error: unknown) {
+  return {
+    name: error instanceof Error ? error.name : "unknown",
+    message: error instanceof Error ? error.message : String(error)
+  };
+}
+
 export async function POST(request: NextRequest) {
+  const requestId = request.headers.get("x-nf-request-id") ?? crypto.randomUUID();
+  const startedAt = Date.now();
+
   if (!checkRateLimit(clientIp(request))) {
+    logNextSetEvent("warn", "rate_limited", { requestId });
     return NextResponse.json({ ok: false, message: "Too many next-set requests right now. Try again shortly." }, { status: 429 });
   }
 
@@ -84,25 +100,31 @@ export async function POST(request: NextRequest) {
   try {
     body = (await request.json()) as IncomingPayload;
   } catch {
+    logNextSetEvent("warn", "invalid_json", { requestId });
     return NextResponse.json({ ok: false, message: "Invalid next-set request JSON." }, { status: 400 });
   }
 
   if (!isNextSetRequest(body.request)) {
+    logNextSetEvent("warn", "missing_context", { requestId });
     return NextResponse.json({ ok: false, message: "Missing next-set request context." }, { status: 400 });
   }
 
+  const nextSetRequest = body.request;
   const apiKey = process.env.OPENAI_API_KEY;
-  const fallback = { ...body.request.deterministic, source: "rules" as const };
+  const fallback = { ...nextSetRequest.deterministic, source: "rules" as const };
 
   if (!apiKey || body.mode === "rulesOnly") {
+    logNextSetEvent("info", "rules_fallback", { requestId, hasApiKey: Boolean(apiKey), mode: body.mode });
     return NextResponse.json({ ok: true, configured: Boolean(apiKey), response: fallback });
   }
 
   if (!trainingAuthConfigured()) {
+    logNextSetEvent("warn", "auth_not_configured", { requestId });
     return authNotConfiguredResponse();
   }
 
   if (!isTrainingSessionValid(request)) {
+    logNextSetEvent("warn", "unauthorized", { requestId });
     return unauthorizedTrainingResponse("Sign in to use AI next-set suggestions.");
   }
 
@@ -110,6 +132,14 @@ export async function POST(request: NextRequest) {
   const timeout = setTimeout(() => controller.abort(), OPENAI_TIMEOUT_MS);
 
   try {
+    logNextSetEvent("info", "openai_request_start", {
+      requestId,
+      model: getCoachModelForMode(body.mode),
+      exerciseId: nextSetRequest.exercise.id,
+      currentSetCount: nextSetRequest.currentSets.length,
+      timeoutMs: OPENAI_TIMEOUT_MS
+    });
+
     const response = await fetch("https://api.openai.com/v1/responses", {
       method: "POST",
       headers: {
@@ -127,7 +157,7 @@ export async function POST(request: NextRequest) {
           },
           {
             role: "user",
-            content: JSON.stringify(sanitizeNextSetCoachRequest(body.request))
+            content: JSON.stringify(sanitizeNextSetCoachRequest(nextSetRequest))
           }
         ],
         text: {
@@ -144,15 +174,45 @@ export async function POST(request: NextRequest) {
     });
 
     if (!response.ok) {
+      const errorText = await response.text().catch(() => "");
+      logNextSetEvent("error", "openai_non_ok", {
+        requestId,
+        status: response.status,
+        durationMs: Date.now() - startedAt,
+        bodyPreview: errorText.slice(0, 500)
+      });
       return NextResponse.json({ ok: true, configured: true, response: fallback });
     }
 
     const payload = await response.json();
-    const parsed = JSON.parse(extractOutputText(payload)) as unknown;
-    const validated = validateNextSetCoachResponse(parsed, body.request.deterministic);
+    const outputText = extractOutputText(payload);
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(outputText) as unknown;
+    } catch (error) {
+      logNextSetEvent("error", "parse_failed", {
+        requestId,
+        durationMs: Date.now() - startedAt,
+        outputTextLength: outputText.length,
+        outputPreview: outputText.slice(0, 300),
+        error: errorDetails(error)
+      });
+      return NextResponse.json({ ok: true, configured: true, response: fallback });
+    }
+    const validated = validateNextSetCoachResponse(parsed, nextSetRequest.deterministic);
 
+    logNextSetEvent(validated ? "info" : "warn", validated ? "success" : "validation_failed", {
+      requestId,
+      durationMs: Date.now() - startedAt,
+      usedFallback: !validated
+    });
     return NextResponse.json({ ok: true, configured: true, response: validated ?? fallback });
-  } catch {
+  } catch (error) {
+    logNextSetEvent("error", "request_failed", {
+      requestId,
+      durationMs: Date.now() - startedAt,
+      error: errorDetails(error)
+    });
     return NextResponse.json({ ok: true, configured: true, response: fallback });
   } finally {
     clearTimeout(timeout);

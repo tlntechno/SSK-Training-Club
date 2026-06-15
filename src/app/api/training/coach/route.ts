@@ -8,7 +8,7 @@ export const runtime = "nodejs";
 const rateLimit = new Map<string, { count: number; resetAt: number }>();
 const WINDOW_MS = 10 * 60 * 1000;
 const MAX_REQUESTS = 12;
-const OPENAI_TIMEOUT_MS = 30000;
+const OPENAI_TIMEOUT_MS = 40000;
 
 type IncomingPayload = {
   mode?: CoachProviderMode;
@@ -42,7 +42,7 @@ function isCoachRequest(value: unknown): value is CoachDraftRequest {
   }
 
   const request = value as Partial<CoachDraftRequest>;
-  return Boolean(request.profile && request.readiness && Array.isArray(request.recentWorkouts) && Array.isArray(request.availableExerciseCatalog) && request.localDecision);
+  return Boolean(request.profile && request.readiness && Array.isArray(request.recentWorkouts) && Array.isArray(request.availableExerciseCatalog) && request.localDecision && request.deterministicDraft);
 }
 
 function extractOutputText(payload: unknown) {
@@ -74,8 +74,58 @@ function extractOutputText(payload: unknown) {
   return "";
 }
 
+function logCoachEvent(level: "info" | "warn" | "error", event: string, details: Record<string, unknown>) {
+  const logger = level === "info" ? console.log : level === "warn" ? console.warn : console.error;
+  logger(`[training-coach] ${event}`, details);
+}
+
+function errorDetails(error: unknown) {
+  return {
+    name: error instanceof Error ? error.name : "unknown",
+    message: error instanceof Error ? error.message : String(error)
+  };
+}
+
+function summarizeParsedDraft(value: unknown) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return { kind: typeof value };
+  }
+
+  const record = value as {
+    source?: unknown;
+    proposal?: unknown;
+    workoutDraft?: {
+      durationMin?: unknown;
+      exercises?: unknown;
+    } | null;
+  };
+  const exercises = Array.isArray(record.workoutDraft?.exercises) ? record.workoutDraft.exercises : [];
+
+  return {
+    source: record.source,
+    hasProposal: Boolean(record.proposal),
+    hasWorkoutDraft: Boolean(record.workoutDraft),
+    durationMin: record.workoutDraft?.durationMin,
+    exerciseCount: exercises.length,
+    exerciseIds: exercises
+      .map((entry) => (typeof entry === "object" && entry !== null && "exerciseId" in entry ? String(entry.exerciseId) : "unknown"))
+      .slice(0, 8),
+    completedSetCount: exercises.reduce((total, entry) => {
+      if (typeof entry !== "object" || entry === null || !("sets" in entry) || !Array.isArray(entry.sets)) {
+        return total;
+      }
+
+      return total + entry.sets.length;
+    }, 0)
+  };
+}
+
 export async function POST(request: NextRequest) {
+  const requestId = request.headers.get("x-nf-request-id") ?? crypto.randomUUID();
+  const startedAt = Date.now();
+
   if (!checkRateLimit(clientIp(request))) {
+    logCoachEvent("warn", "rate_limited", { requestId });
     return NextResponse.json({ ok: false, message: "Too many coach requests right now. Try again shortly." }, { status: 429 });
   }
 
@@ -84,25 +134,37 @@ export async function POST(request: NextRequest) {
   try {
     body = (await request.json()) as IncomingPayload;
   } catch {
+    logCoachEvent("warn", "invalid_json", { requestId });
     return NextResponse.json({ ok: false, message: "Invalid coach request JSON." }, { status: 400 });
   }
 
   if (!isCoachRequest(body.request)) {
+    logCoachEvent("warn", "missing_context", { requestId });
     return NextResponse.json({ ok: false, message: "Missing local coach request context." }, { status: 400 });
   }
 
+  const coachRequest = body.request;
+  const deterministicDraft = coachRequest.deterministicDraft;
+  if (!deterministicDraft) {
+    logCoachEvent("warn", "missing_deterministic_draft", { requestId });
+    return NextResponse.json({ ok: false, message: "Missing deterministic workout draft." }, { status: 400 });
+  }
+
   const apiKey = process.env.OPENAI_API_KEY;
-  const localFallback = buildRulesFallbackResponse(body.request, "Prebuilt plan is active. No AI plan was generated.");
+  const localFallback = buildRulesFallbackResponse(coachRequest, "Prebuilt plan is active. No AI plan was generated.");
 
   if (!apiKey || body.mode === "rulesOnly") {
+    logCoachEvent("info", "rules_fallback", { requestId, hasApiKey: Boolean(apiKey), mode: body.mode });
     return NextResponse.json({ ok: true, response: localFallback, configured: Boolean(apiKey) });
   }
 
   if (!trainingAuthConfigured()) {
+    logCoachEvent("warn", "auth_not_configured", { requestId });
     return authNotConfiguredResponse();
   }
 
   if (!isTrainingSessionValid(request)) {
+    logCoachEvent("warn", "unauthorized", { requestId });
     return unauthorizedTrainingResponse("Sign in to generate AI training plans.");
   }
 
@@ -110,6 +172,16 @@ export async function POST(request: NextRequest) {
   const timeout = setTimeout(() => controller.abort(), OPENAI_TIMEOUT_MS);
 
   try {
+    logCoachEvent("info", "openai_request_start", {
+      requestId,
+      model: getCoachModelForMode(body.mode),
+      mode: body.mode,
+      catalogCount: coachRequest.availableExerciseCatalog.length,
+      deterministicExerciseCount: deterministicDraft.exercises.length,
+      deterministicDurationMin: deterministicDraft.durationMin,
+      timeoutMs: OPENAI_TIMEOUT_MS
+    });
+
     const response = await fetch("https://api.openai.com/v1/responses", {
       method: "POST",
       headers: {
@@ -127,7 +199,7 @@ export async function POST(request: NextRequest) {
           },
           {
             role: "user",
-            content: JSON.stringify(sanitizeCoachDraftRequest(body.request))
+            content: JSON.stringify(sanitizeCoachDraftRequest(coachRequest))
           }
         ],
         text: {
@@ -138,38 +210,85 @@ export async function POST(request: NextRequest) {
             schema: TRAINING_COACH_RESPONSE_SCHEMA
           }
         },
-        max_output_tokens: 2200
+        max_output_tokens: 5000
       }),
       signal: controller.signal
     });
 
     if (!response.ok) {
+      const errorText = await response.text().catch(() => "");
+      logCoachEvent("error", "openai_non_ok", {
+        requestId,
+        status: response.status,
+        durationMs: Date.now() - startedAt,
+        bodyPreview: errorText.slice(0, 500)
+      });
       return NextResponse.json({
         ok: true,
         configured: true,
-        response: buildRulesFallbackResponse(body.request, "AI unavailable; using the prebuilt plan.")
+        response: buildRulesFallbackResponse(coachRequest, "AI unavailable; using the prebuilt plan.")
       });
     }
 
     const payload = await response.json();
     const outputText = extractOutputText(payload);
-    const parsed = JSON.parse(outputText) as unknown;
-    const validated = validateCoachDraftResponse(parsed, body.request.deterministicDraft, body.request.availableExerciseCatalog);
+    logCoachEvent("info", "openai_response_ok", {
+      requestId,
+      durationMs: Date.now() - startedAt,
+      outputTextLength: outputText.length,
+      status: typeof payload === "object" && payload !== null && "status" in payload ? payload.status : undefined
+    });
 
-    if (!validated || !validated.workoutDraft) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(outputText) as unknown;
+    } catch (error) {
+      logCoachEvent("error", "parse_failed", {
+        requestId,
+        durationMs: Date.now() - startedAt,
+        outputTextLength: outputText.length,
+        outputPreview: outputText.slice(0, 500),
+        error: errorDetails(error)
+      });
       return NextResponse.json({
         ok: true,
         configured: true,
-        response: buildRulesFallbackResponse(body.request, "AI plan unavailable; using the prebuilt plan.")
+        response: buildRulesFallbackResponse(coachRequest, "AI unavailable; using the prebuilt plan.")
       });
     }
 
+    const validated = validateCoachDraftResponse(parsed, deterministicDraft, coachRequest.availableExerciseCatalog);
+
+    if (!validated || !validated.workoutDraft) {
+      logCoachEvent("warn", "validation_failed", {
+        requestId,
+        durationMs: Date.now() - startedAt,
+        parsed: summarizeParsedDraft(parsed)
+      });
+      return NextResponse.json({
+        ok: true,
+        configured: true,
+        response: buildRulesFallbackResponse(coachRequest, "AI plan unavailable; using the prebuilt plan.")
+      });
+    }
+
+    logCoachEvent("info", "success", {
+      requestId,
+      durationMs: Date.now() - startedAt,
+      exerciseCount: validated.workoutDraft.exercises.length,
+      durationMin: validated.workoutDraft.durationMin
+    });
     return NextResponse.json({ ok: true, configured: true, response: validated });
-  } catch {
+  } catch (error) {
+    logCoachEvent("error", "request_failed", {
+      requestId,
+      durationMs: Date.now() - startedAt,
+      error: errorDetails(error)
+    });
     return NextResponse.json({
         ok: true,
         configured: true,
-        response: buildRulesFallbackResponse(body.request, "AI unavailable; using the prebuilt plan.")
+        response: buildRulesFallbackResponse(coachRequest, "AI unavailable; using the prebuilt plan.")
       });
   } finally {
     clearTimeout(timeout);
