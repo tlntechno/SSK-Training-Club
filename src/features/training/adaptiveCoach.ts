@@ -126,7 +126,7 @@ export function createDefaultCoachProviderConfig(now = new Date()): CoachProvide
 
 export function getTodaysReadiness(readiness: ReadinessCheckIn[], now = new Date()) {
   const key = dateKey(now);
-  return readiness.find((item) => dateKey(item.date) === key) ?? createDefaultReadinessCheckIn(now);
+  return [...readiness].filter((item) => dateKey(item.date) === key).sort((a, b) => b.date.localeCompare(a.date))[0] ?? createDefaultReadinessCheckIn(now);
 }
 
 export function getTodaysCoachNote(notes: CoachNote[], now = new Date()) {

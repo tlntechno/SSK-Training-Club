@@ -1082,13 +1082,12 @@ export function TrainingApp() {
   };
 
   const persistReadiness = async (checkIn: ReadinessCheckIn) => {
-    const key = localDateKey();
-    const saved = { ...checkIn, id: `readiness-${key}`, date: new Date().toISOString() };
+    const saved = { ...checkIn, id: newId("readiness"), date: new Date().toISOString() };
     setData((current) =>
       current
         ? {
             ...current,
-            readiness: [saved, ...current.readiness.filter((item) => item.id !== saved.id && localDateKey(new Date(item.date)) !== key)]
+            readiness: [saved, ...current.readiness].sort((a, b) => b.date.localeCompare(a.date))
           }
         : current
     );
@@ -2829,7 +2828,32 @@ function HeatmapScreen({ scores }: { scores: ReturnType<typeof scoreMuscleStimul
   );
 }
 
+type ProgressView = "overview" | "checkins" | "workouts";
+
+function formatHistoryDate(value: string) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return value;
+  }
+
+  return date.toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+}
+
+function countLoggedSets(workout: WorkoutSession) {
+  return workout.exercises.reduce((total, entry) => total + entry.sets.filter((set) => set.reps > 0).length, 0);
+}
+
+function estimateReadinessFromCheckIn(checkIn: ReadinessCheckIn) {
+  const positive = (checkIn.sleepQuality - 3) * 7 + ((checkIn.energy ?? 3) - 3) * 6 + (checkIn.motivation - 3) * 6;
+  const negative = (checkIn.soreness - 3) * 6 + (checkIn.stress - 3) * 6 + (checkIn.pain ? 20 : 0);
+  return Math.max(0, Math.min(100, Math.round(70 + positive - negative)));
+}
+
 function ProgressScreen({ data, scores }: { data: TrainingBackup; scores: ReturnType<typeof scoreMuscleStimulus> }) {
+  const [view, setView] = useState<ProgressView>("overview");
+  const checkIns = [...data.readiness].sort((a, b) => b.date.localeCompare(a.date));
+  const completedWorkouts = [...data.workouts].filter((workout) => workout.completed).sort((a, b) => b.date.localeCompare(a.date));
+
   return (
     <section className="training-screen">
       <div className="training-section-heading">
@@ -2838,23 +2862,104 @@ function ProgressScreen({ data, scores }: { data: TrainingBackup; scores: Return
           <h2>Strength while cutting, cardio mostly easy, recovery visible</h2>
         </div>
       </div>
-      <TrendCards workouts={data.workouts} metrics={data.metrics} />
-      <section className="training-panel">
-        <h2>Weekly cardio</h2>
-        <CardioBars cardio={data.cardio} />
-      </section>
-      <section className="training-panel">
-        <h2>Hard sets by muscle</h2>
-        <MiniBarChart scores={scores} />
-      </section>
-      <section className="training-panel">
-        <h2>Gamification</h2>
-        <div className="training-achievements">
-          <Achievement icon={Zap} title="Balanced week" progress={Math.min(100, scores.filter((score) => score.status === "productive").length * 10)} />
-          <Achievement icon={Flame} title="Sauna recovery streak" progress={data.recovery.length >= 1 ? 66 : 10} />
-          <Achievement icon={CheckCircle2} title="Did the boring stuff" progress={scores.find((score) => score.muscle === "rotatorCuffScapula")?.hardSets ? 75 : 25} />
+      <div className="training-progress-menu" aria-label="Progress sections">
+        <button type="button" className={view === "overview" ? "is-active" : ""} onClick={() => setView("overview")}>Overview</button>
+        <button type="button" className={view === "checkins" ? "is-active" : ""} onClick={() => setView("checkins")}>Check-ins</button>
+        <button type="button" className={view === "workouts" ? "is-active" : ""} onClick={() => setView("workouts")}>Workouts</button>
+      </div>
+
+      {view === "overview" ? (
+        <>
+          <TrendCards workouts={data.workouts} metrics={data.metrics} />
+          <section className="training-panel">
+            <h2>Weekly cardio</h2>
+            <CardioBars cardio={data.cardio} />
+          </section>
+          <section className="training-panel">
+            <h2>Hard sets by muscle</h2>
+            <MiniBarChart scores={scores} />
+          </section>
+          <section className="training-panel">
+            <h2>Gamification</h2>
+            <div className="training-achievements">
+              <Achievement icon={Zap} title="Balanced week" progress={Math.min(100, scores.filter((score) => score.status === "productive").length * 10)} />
+              <Achievement icon={Flame} title="Sauna recovery streak" progress={data.recovery.length >= 1 ? 66 : 10} />
+              <Achievement icon={CheckCircle2} title="Did the boring stuff" progress={scores.find((score) => score.muscle === "rotatorCuffScapula")?.hardSets ? 75 : 25} />
+            </div>
+          </section>
+        </>
+      ) : null}
+
+      {view === "checkins" ? <CheckInHistory checkIns={checkIns} workouts={completedWorkouts} /> : null}
+      {view === "workouts" ? <WorkoutHistory workouts={completedWorkouts} /> : null}
+    </section>
+  );
+}
+
+function CheckInHistory({ checkIns, workouts }: { checkIns: ReadinessCheckIn[]; workouts: WorkoutSession[] }) {
+  return (
+    <section className="training-panel training-history-panel">
+      <div className="training-section-heading">
+        <div>
+          <span className="training-label">Readiness history</span>
+          <h2>{checkIns.length} saved check-in{checkIns.length === 1 ? "" : "s"}</h2>
         </div>
-      </section>
+      </div>
+      {checkIns.length === 0 ? <p>No check-ins saved yet.</p> : null}
+      <div className="training-history-list">
+        {checkIns.map((checkIn) => {
+          const nextWorkout = workouts.find((workout) => new Date(workout.date) >= new Date(checkIn.date));
+          return (
+            <article key={checkIn.id} className="training-history-item">
+              <div>
+                <span className="training-label">{formatHistoryDate(checkIn.date)}</span>
+                <h3>{estimateReadinessFromCheckIn(checkIn)}/100 · {checkIn.sessionSlot ?? "session"} check-in</h3>
+                <p>Sleep {checkIn.sleepQuality}/5 · soreness {checkIn.soreness}/5 · focus {checkIn.motivation}/5 · stress {checkIn.stress}/5 · energy {checkIn.energy ?? 3}/5 · {checkIn.timeAvailableMin ?? 60} min</p>
+                {checkIn.note ? <p>{checkIn.note}</p> : null}
+              </div>
+              <div className="training-chip-row">
+                <span data-tone={checkIn.pain ? "warning" : undefined}>{checkIn.pain ? "pain flagged" : "no pain"}</span>
+                {nextWorkout?.postSession ? <span>after: RPE {nextWorkout.postSession.sessionRpe ?? "?"} · energy {nextWorkout.postSession.energyAfter ?? "?"}/5</span> : null}
+              </div>
+            </article>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+function WorkoutHistory({ workouts }: { workouts: WorkoutSession[] }) {
+  return (
+    <section className="training-panel training-history-panel">
+      <div className="training-section-heading">
+        <div>
+          <span className="training-label">Workout history</span>
+          <h2>{workouts.length} completed workout{workouts.length === 1 ? "" : "s"}</h2>
+        </div>
+      </div>
+      {workouts.length === 0 ? <p>No completed workouts logged yet.</p> : null}
+      <div className="training-history-list">
+        {workouts.map((workout) => {
+          const exerciseNames = workout.exercises.map((entry) => exerciseById.get(entry.exerciseId)?.name ?? entry.exerciseId).slice(0, 5);
+          return (
+            <article key={workout.id} className="training-history-item">
+              <div>
+                <span className="training-label">{formatHistoryDate(workout.date)}</span>
+                <h3>{workout.sessionType} · {workout.durationMin ?? "?"} min</h3>
+                <p>{exerciseNames.join(" · ")}</p>
+              </div>
+              <div className="training-chip-row">
+                <span>{workout.sessionSlot ?? "session"}</span>
+                <span>{countLoggedSets(workout)} logged sets</span>
+                {workout.postSession?.sessionRpe ? <span>RPE {workout.postSession.sessionRpe}/10</span> : null}
+                {workout.postSession?.energyAfter ? <span>energy after {workout.postSession.energyAfter}/5</span> : null}
+                {workout.postSession?.pain ? <span data-tone="warning">pain flagged</span> : null}
+              </div>
+            </article>
+          );
+        })}
+      </div>
     </section>
   );
 }

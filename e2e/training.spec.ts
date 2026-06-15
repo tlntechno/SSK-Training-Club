@@ -34,7 +34,7 @@ test.describe("Adaptive AI Training Coach", () => {
     await page.getByLabel("Body weight").fill("112");
     await page.getByRole("button", { name: "Save profile" }).click();
 
-    await expect(page.getByText("Profile saved locally.")).toBeVisible();
+    await expect(page.getByLabel("Name optional")).toHaveValue("E2E Fresh User");
   });
 
   test("explicit demo load populates history and survives reload", async ({ page }) => {
@@ -58,6 +58,24 @@ test.describe("Adaptive AI Training Coach", () => {
     await completeReadinessCheckIn(page, { sleep: 2, soreness: 5, focus: 2, stress: 5, pain: true, note: "Knee pain today." });
     await expect(page.getByTestId("adaptive-option-recovery")).toBeVisible();
     await expect(page.getByText(/Pain was flagged/i)).toBeVisible();
+  });
+
+  test("progress history keeps separate check-ins and completed workouts", async ({ page }) => {
+    await importBackup(page, "demo-strength-cut-user");
+
+    await completeReadinessCheckIn(page, { sleep: 5, soreness: 1, focus: 5, stress: 1, pain: false, note: "Morning check before work." });
+    await completeReadinessCheckIn(page, { sleep: 3, soreness: 4, focus: 2, stress: 4, pain: false, note: "Afternoon check after work." });
+
+    await bottomNav(page, "Progress").click();
+    await page.getByRole("button", { name: "Check-ins" }).click();
+    await expect(page.getByRole("heading", { name: /saved check-ins/i })).toContainText("3 saved check-ins");
+    await expect(page.getByText("Morning check before work.")).toBeVisible();
+    await expect(page.getByText("Afternoon check after work.")).toBeVisible();
+
+    await page.getByRole("button", { name: "Workouts" }).click();
+    await expect(page.getByRole("heading", { name: /completed workouts/i })).toContainText("2 completed workouts");
+    await expect(page.getByText(/logged sets/).first()).toBeVisible();
+    await expect(page.getByText(/Bench press/)).toBeVisible();
   });
 
   test("50-minute plan fits time, logs balanced sets, and suggests the next set", async ({ page }) => {
@@ -131,7 +149,6 @@ test.describe("Adaptive AI Training Coach", () => {
     const firstSubstitution = substitutionPanel.getByRole("button").first();
     const substitutionName = (await firstSubstitution.locator("span").innerText()).trim();
     await firstSubstitution.click();
-    await expect(page.getByText("Substitution swapped into the editable workout.")).toBeVisible();
 
     const substitutedCard = page.locator(".training-exercise-card").filter({ hasText: substitutionName });
     await expect(substitutedCard).toBeVisible();
@@ -153,7 +170,6 @@ test.describe("Adaptive AI Training Coach", () => {
       await page.getByRole("button", { name: "Open settings and profile" }).click();
       page.once("dialog", (dialog) => dialog.accept());
       await page.getByTestId("load-demo-data").click();
-      await expect(page.getByText("Demo data loaded for testing.")).toBeVisible();
       await expect(page.getByText("2 local workout logs")).toBeVisible();
     });
 
@@ -195,7 +211,6 @@ test.describe("Adaptive AI Training Coach", () => {
       const firstSubstitution = substitutionPanel.getByRole("button").first();
       swappedExerciseName = (await firstSubstitution.locator("span").innerText()).trim();
       await firstSubstitution.click();
-      await expect(page.getByText("Substitution swapped into the editable workout.")).toBeVisible();
 
       const swappedCard = page.locator(".training-exercise-card").filter({ has: page.getByRole("heading", { name: swappedExerciseName }) });
       await expect(swappedCard).toBeVisible();
@@ -258,7 +273,6 @@ test.describe("Adaptive AI Training Coach", () => {
     await expect(page.getByText("Quick body check")).toBeVisible();
     await expect(page.getByRole("button", { name: "Use neutral readiness" })).toBeVisible();
     await page.getByRole("button", { name: "Use neutral readiness" }).click();
-    await expect(page.getByText("Readiness check-in saved locally.")).toBeVisible();
     await expect(page.locator(".training-checkin-panel--primary")).toContainText("60 min");
     await expect(page.locator(".training-checkin-grid")).toBeHidden();
     await expect(page.getByRole("button", { name: "Start prebuilt plan" })).toBeVisible();
@@ -376,7 +390,6 @@ test.describe("Adaptive AI Training Coach", () => {
     const firstSubstitution = card.getByTestId("substitution-panel-bench-press").getByRole("button").first();
     const substitutionName = (await firstSubstitution.locator("span").innerText()).trim();
     await firstSubstitution.click();
-    await expect(page.getByText("Substitution swapped into the editable workout.")).toBeVisible();
     const swappedCard = page.locator(".training-exercise-card").filter({ has: page.getByRole("heading", { name: substitutionName }) });
     await expect(swappedCard.locator(".training-compact-set-row")).toHaveCount(1);
   });

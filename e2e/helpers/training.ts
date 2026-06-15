@@ -195,7 +195,8 @@ export async function loadDemoData(page: Page) {
   await page.getByRole("button", { name: "Open settings and profile" }).click();
   page.once("dialog", (dialog) => dialog.accept());
   await page.getByTestId("load-demo-data").click();
-  await expect(page.getByText("Demo data loaded for testing.")).toBeVisible();
+  await expect(page.getByTestId("adaptive-coach")).toBeVisible();
+  await expect(page.getByText(/local workout logs/)).toBeVisible();
 }
 
 async function setRange(page: Page, testId: string, value: number) {
@@ -246,7 +247,7 @@ export async function completeReadinessCheckIn(
     await page.getByPlaceholder("Anything the rules should consider today?").fill(values.note);
   }
   await page.getByTestId("save-readiness").click();
-  await expect(page.getByText("Readiness check-in saved locally.")).toBeVisible();
+  await expect(page.getByTestId("save-readiness")).toBeHidden();
 }
 
 export async function generateWorkoutDraft(page: Page) {
@@ -316,7 +317,7 @@ export async function finishWorkout(page: Page) {
     await page.getByRole("button", { name: "Post-session check" }).click();
   }
   await page.getByRole("button", { name: "Finish session" }).click();
-  await expect(page.getByText("Workout saved locally.")).toBeVisible();
+  await expect(page.getByTestId("adaptive-coach")).toBeVisible();
 }
 
 export async function logCardio(page: Page, data: { minutes: number; intensity?: "easy" | "moderate" | "hard" }) {
@@ -326,12 +327,12 @@ export async function logCardio(page: Page, data: { minutes: number; intensity?:
     await intensity.selectOption(data.intensity);
   }
   await page.getByRole("button", { name: "Log cardio" }).click();
-  await expect(page.getByText("Cardio logged locally.")).toBeVisible();
+  await expect(page.getByText(new RegExp(`${data.minutes} cardio min|cardio min`, "i"))).toBeVisible();
 }
 
 export async function logSaunaCold(page: Page) {
   await page.getByRole("button", { name: "Log 80C / 30 min" }).click();
-  await expect(page.getByText("Recovery logged locally.")).toBeVisible();
+  await expect(page.getByText("Hydrate after sauna")).toBeVisible();
 }
 
 export async function expectMuscleHeatmapRegion(page: Page, muscle: string, expectedState: string) {

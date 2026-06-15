@@ -2333,6 +2333,7 @@
 
 .training-trends,
 .training-achievements,
+.training-history-list,
 .training-quick-log__grid,
 .training-form-grid {
 	display: grid;
@@ -2371,6 +2372,54 @@
 	grid-template-columns: 24px minmax(0, 1fr) 42px;
 	gap: 9px;
 	align-items: center;
+}
+
+.training-progress-menu {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 8px;
+}
+
+.training-progress-menu button {
+	min-height: 44px;
+	border: 1px solid var(--training-border);
+	border-radius: 8px;
+	background: rgba(255, 255, 255, 0.04);
+	color: var(--training-muted);
+	font-size: 13px;
+	font-weight: 900;
+}
+
+.training-progress-menu button.is-active {
+	border-color: rgba(49, 245, 138, 0.65);
+	background: rgba(49, 245, 138, 0.12);
+	color: var(--training-green-soft);
+}
+
+.training-history-panel {
+	display: grid;
+	gap: 12px;
+}
+
+.training-history-item {
+	display: grid;
+	gap: 9px;
+	border: 1px solid var(--training-border);
+	border-radius: 8px;
+	padding: 12px;
+	background: rgba(255, 255, 255, 0.035);
+}
+
+.training-history-item h3 {
+	margin: 3px 0 0;
+	font-size: 18px;
+	line-height: 1.1;
+}
+
+.training-history-item p {
+	margin-top: 6px;
+	font-size: 13px;
+	line-height: 1.4;
 }
 
 .training-achievements svg {
