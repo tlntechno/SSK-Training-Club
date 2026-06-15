@@ -1,5 +1,5 @@
 import { exerciseById } from "./seed";
-import type { CoachDraftRequest, CoachDraftResponse, CoachProposal, CoachProviderMode, ExerciseEntry, SetEntry, WorkoutSession } from "./types";
+import type { CoachDraftRequest, CoachDraftResponse, CoachProposal, CoachProviderMode, ExerciseEntry, NextSetCoachRequest, NextSetCoachResponse, SetEntry, WorkoutSession } from "./types";
 
 const nullableString = { anyOf: [{ type: "string" }, { type: "null" }] } as const;
 const nullableNumber = { anyOf: [{ type: "number" }, { type: "null" }] } as const;
@@ -45,7 +45,12 @@ const EXERCISE_ENTRY_SCHEMA = {
     "whyIncluded",
     "whyReduced",
     "progressionRule",
-    "alternativeExerciseIds"
+    "alternativeExerciseIds",
+    "trainingFocus",
+    "supersetGroupId",
+    "supersetRole",
+    "supersetReason",
+    "supersetRestSeconds"
   ],
   properties: {
     id: { type: "string" },
@@ -65,7 +70,12 @@ const EXERCISE_ENTRY_SCHEMA = {
     whyIncluded: nullableString,
     whyReduced: nullableString,
     progressionRule: nullableString,
-    alternativeExerciseIds: { anyOf: [{ type: "array", maxItems: 4, items: { type: "string" } }, { type: "null" }] }
+    alternativeExerciseIds: { anyOf: [{ type: "array", maxItems: 4, items: { type: "string" } }, { type: "null" }] },
+    trainingFocus: { anyOf: [{ type: "string", enum: ["strength", "hypertrophy", "explosive", "endurance", "prehab", "recovery"] }, { type: "null" }] },
+    supersetGroupId: nullableString,
+    supersetRole: { anyOf: [{ type: "string", enum: ["primary", "secondary"] }, { type: "null" }] },
+    supersetReason: nullableString,
+    supersetRestSeconds: nullableNumber
   }
 } as const;
 
@@ -158,6 +168,24 @@ export const TRAINING_COACH_RESPONSE_SCHEMA = {
   }
 } as const;
 
+export const NEXT_SET_RESPONSE_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["recommendedWeightKg", "targetReps", "targetRir", "targetRpe", "setType", "restSeconds", "reason", "caution", "confidence", "shouldApplyAutomatically"],
+  properties: {
+    recommendedWeightKg: nullableNumber,
+    targetReps: { type: "number", minimum: 1, maximum: 60 },
+    targetRir: nullableNumber,
+    targetRpe: nullableNumber,
+    setType: { type: "string", enum: ["warmup", "working", "backoff", "dropset", "superset", "amrap", "explosive", "prehab"] },
+    restSeconds: { type: "number", minimum: 15, maximum: 360 },
+    reason: { type: "string", maxLength: 220 },
+    caution: nullableString,
+    confidence: { type: "string", enum: ["low", "medium", "high"] },
+    shouldApplyAutomatically: { type: "boolean", const: false }
+  }
+} as const;
+
 export function getCoachModelForMode(mode?: CoachProviderMode) {
   return mode === "aiAssistQuality" ? "gpt-5.4-mini" : "gpt-5.4-nano";
 }
@@ -207,7 +235,9 @@ export function sanitizeCoachDraftRequest(request: CoachDraftRequest) {
       soreness: request.readiness.soreness,
       motivation: request.readiness.motivation,
       stress: request.readiness.stress,
-      pain: request.readiness.pain
+      pain: request.readiness.pain,
+      energy: request.readiness.energy,
+      timeAvailableMin: request.readiness.timeAvailableMin
     },
     trainingPhilosophy: request.trainingPhilosophy?.slice(0, 6),
     currentCycle: request.currentCycle
@@ -385,6 +415,11 @@ function normalizeAiExerciseEntry(entry: ExerciseEntry): ExerciseEntry {
     whyReduced: normalizeNullableText(entry.whyReduced),
     progressionRule: normalizeNullableText(entry.progressionRule),
     alternativeExerciseIds: Array.isArray(entry.alternativeExerciseIds) ? entry.alternativeExerciseIds : undefined,
+    trainingFocus: entry.trainingFocus ?? undefined,
+    supersetGroupId: normalizeNullableText(entry.supersetGroupId),
+    supersetRole: entry.supersetRole ?? undefined,
+    supersetReason: normalizeNullableText(entry.supersetReason),
+    supersetRestSeconds: normalizeNullableNumber(entry.supersetRestSeconds),
     sets: entry.sets.map(normalizeAiSet)
   };
 }
@@ -478,6 +513,81 @@ export function validateCoachDraftResponse(value: unknown, deterministicDraft?: 
     substitutions: Array.isArray(value.substitutions) ? (value.substitutions as CoachDraftResponse["substitutions"]) : [],
     unchangedRuleAcknowledgements: value.unchangedRuleAcknowledgements as string[],
     proposal,
+    source: "ai"
+  };
+}
+
+export function sanitizeNextSetCoachRequest(request: NextSetCoachRequest) {
+  return {
+    exercise: request.exercise,
+    trainingFocus: request.trainingFocus,
+    targetRepRange: request.targetRepRange,
+    plannedSets: request.plannedSets,
+    currentSets: request.currentSets.slice(-6).map((set) => ({
+      type: set.type,
+      weightKg: set.weightKg,
+      reps: set.reps,
+      rir: set.rir,
+      rpe: set.rpe,
+      pain: set.pain
+    })),
+    previousSets: request.previousSets.slice(-6).map((set) => ({
+      type: set.type,
+      weightKg: set.weightKg,
+      reps: set.reps,
+      rir: set.rir,
+      rpe: set.rpe,
+      pain: set.pain
+    })),
+    readiness: request.readiness,
+    deterministic: request.deterministic
+  };
+}
+
+export function validateNextSetCoachResponse(value: unknown, deterministic: NextSetCoachResponse): NextSetCoachResponse | null {
+  if (!isRecord(value)) {
+    return null;
+  }
+
+  if (value.shouldApplyAutomatically !== false || !["low", "medium", "high"].includes(String(value.confidence)) || !["warmup", "working", "backoff", "dropset", "superset", "amrap", "explosive", "prehab"].includes(String(value.setType))) {
+    return null;
+  }
+
+  if (typeof value.targetReps !== "number" || value.targetReps < 1 || value.targetReps > 60 || typeof value.restSeconds !== "number" || value.restSeconds < 15 || value.restSeconds > 360 || typeof value.reason !== "string") {
+    return null;
+  }
+
+  const targetRir = normalizeNullableNumber(value.targetRir as number | null | undefined);
+  const targetRpe = normalizeNullableNumber(value.targetRpe as number | null | undefined);
+  const recommendedWeightKg = normalizeNullableNumber(value.recommendedWeightKg as number | null | undefined);
+
+  if (recommendedWeightKg !== undefined && recommendedWeightKg < 0) {
+    return null;
+  }
+
+  if (targetRir !== undefined && (targetRir < 0 || targetRir > 6)) {
+    return null;
+  }
+
+  if (targetRpe !== undefined && (targetRpe < 4 || targetRpe > 10)) {
+    return null;
+  }
+
+  if (deterministic.caution && targetRir !== undefined && deterministic.targetRir !== undefined && targetRir < deterministic.targetRir) {
+    return null;
+  }
+
+  return {
+    recommendedWeightKg,
+    targetReps: Math.round(value.targetReps),
+    targetRir,
+    targetRpe,
+    setType: value.setType as NextSetCoachResponse["setType"],
+    restSeconds: Math.round(value.restSeconds),
+    reason: value.reason.slice(0, 220),
+    caution: normalizeNullableText(value.caution as string | null | undefined),
+    confidence: value.confidence as NextSetCoachResponse["confidence"],
+    shouldApplyAutomatically: false,
     source: "ai"
   };
 }

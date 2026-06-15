@@ -85,6 +85,7 @@ export type MovementPattern =
 export type ExerciseGoal = "strength" | "hypertrophy" | "explosive" | "endurance" | "prehab" | "recovery";
 export type ExerciseDifficulty = "easy" | "medium" | "hard" | "technical";
 export type RiskLevel = "low" | "medium" | "high";
+export type TrainingFocus = "strength" | "hypertrophy" | "explosive" | "endurance" | "prehab" | "recovery";
 
 export interface UserProfile {
   id: string;
@@ -158,6 +159,7 @@ export interface SetEntry {
   pain: boolean;
   notes?: string;
   pairedWithExerciseId?: string;
+  completedAt?: string;
 }
 
 export interface ExerciseEntry {
@@ -179,6 +181,11 @@ export interface ExerciseEntry {
   whyReduced?: string;
   progressionRule?: string;
   alternativeExerciseIds?: string[];
+  trainingFocus?: TrainingFocus;
+  supersetGroupId?: string;
+  supersetRole?: "primary" | "secondary";
+  supersetReason?: string;
+  supersetRestSeconds?: number;
 }
 
 export type SessionType =
@@ -458,6 +465,50 @@ export interface CoachDraftResponse {
   proposal?: CoachProposal;
   source: "rules" | "ai";
   fallback?: boolean;
+  message?: string;
+}
+
+export interface NextSetCoachRequest {
+  exercise: Pick<Exercise, "id" | "name" | "movementPattern" | "mainLift" | "riskLevel" | "goals">;
+  trainingFocus?: TrainingFocus;
+  targetRepRange: [number, number];
+  plannedSets: number;
+  currentSets: SetEntry[];
+  previousSets: SetEntry[];
+  readiness: Pick<ReadinessCheckIn, "sleepQuality" | "soreness" | "motivation" | "stress" | "pain" | "energy" | "timeAvailableMin">;
+  deterministic: NextSetCoachResponse;
+}
+
+export interface NextSetCoachResponse {
+  recommendedWeightKg?: number;
+  targetReps: number;
+  targetRir?: number;
+  targetRpe?: number;
+  setType: SetType;
+  restSeconds: number;
+  reason: string;
+  caution?: string;
+  confidence: "low" | "medium" | "high";
+  shouldApplyAutomatically: false;
+  source?: "rules" | "ai";
+}
+
+export interface ExercisePreview {
+  exerciseId: string;
+  source: "wger" | "local";
+  title: string;
+  videoUrl?: string;
+  imageUrl?: string;
+  instructions: string[];
+  licenseTitle?: string;
+  licenseUrl?: string;
+  licenseAuthor?: string;
+  attribution?: string;
+}
+
+export interface ExercisePreviewResponse {
+  ok: boolean;
+  preview?: ExercisePreview;
   message?: string;
 }
 

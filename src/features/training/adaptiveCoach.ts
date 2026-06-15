@@ -384,10 +384,25 @@ function getRecommendedOptionId(score: number, pain: boolean): AdaptivePlanOptio
   return "planned";
 }
 
+function fitDuration(templateMin: number, timeAvailableMin?: number) {
+  if (!timeAvailableMin || timeAvailableMin < 15) {
+    return templateMin;
+  }
+
+  return Math.max(20, Math.min(templateMin, Math.round(timeAvailableMin)));
+}
+
 function buildPlanOptions(input: BuildAdaptiveCoachDecisionInput, recommendedOptionId: AdaptivePlanOption["id"], sameDayCompletedCount = 0) {
   const currentDay = input.plan.days[0];
   const plannedTitle = currentDay ? titleCase(currentDay.type) : "Planned session";
   const hasSameDaySession = sameDayCompletedCount > 0;
+  const plannedDuration = fitDuration(currentDay?.estimatedDurationMin ?? 70, input.readiness.timeAvailableMin);
+  const easierDuration = fitDuration(Math.max(35, (currentDay?.estimatedDurationMin ?? 65) - 20), input.readiness.timeAvailableMin);
+  const addonDuration = fitDuration(25, input.readiness.timeAvailableMin);
+  const recoveryDuration = fitDuration(30, input.readiness.timeAvailableMin);
+  const timeFitAction = input.readiness.timeAvailableMin
+    ? `Fit the work into ${plannedDuration} min by trimming accessories, rest, or pairing compatible work.`
+    : "Use planned exercises and sets.";
   const options: AdaptivePlanOption[] = [
     {
       id: "planned",
@@ -395,12 +410,12 @@ function buildPlanOptions(input: BuildAdaptiveCoachDecisionInput, recommendedOpt
       summary: currentDay?.mainGoal ?? "Run the planned strength session.",
       intensity: input.readiness.pain ? "caution" : input.readiness.stress >= 4 ? "caution" : "normal",
       sessionType: currentDay?.type ?? "upper strength",
-      estimatedDurationMin: currentDay?.estimatedDurationMin ?? 70,
+      estimatedDurationMin: plannedDuration,
       fatigueCost: currentDay?.fatigueRating ?? 4,
       bestTime: input.readiness.sessionSlot ?? "any",
       avoidToday: hasSameDaySession ? ["Hard intervals", "Extra failure sets"] : ["Random fatigue"],
       actions: [
-        "Use planned exercises and sets.",
+        timeFitAction,
         hasSameDaySession ? "Session two: trim volume and stop before fatigue piles up." : "No earlier workout logged today.",
         input.readiness.stress >= 4 ? "Keep 1-3 RIR and avoid ego sets." : "Use normal intensity on main lifts.",
         currentDay?.cardioAddon ?? "Keep cardio easy if you add it."
@@ -413,7 +428,7 @@ function buildPlanOptions(input: BuildAdaptiveCoachDecisionInput, recommendedOpt
       summary: hasSameDaySession ? "Second-session version: keep the pattern, trim fatigue." : "Lower-fatigue version of today with the same main pattern.",
       intensity: "easy",
       sessionType: currentDay?.type === "cardio" || currentDay?.type === "recovery" ? "full body" : currentDay?.type ?? "full body",
-      estimatedDurationMin: Math.max(35, (currentDay?.estimatedDurationMin ?? 65) - 20),
+      estimatedDurationMin: easierDuration,
       fatigueCost: 2,
       bestTime: input.readiness.sessionSlot ?? "any",
       avoidToday: ["Dropsets", "AMRAPs", "Hard cardio"],
@@ -426,7 +441,7 @@ function buildPlanOptions(input: BuildAdaptiveCoachDecisionInput, recommendedOpt
       summary: hasSameDaySession ? "Small second-session lift: a few useful sets, no grind." : "Short strength top-up if time is tight.",
       intensity: "easy",
       sessionType: currentDay?.type === "cardio" || currentDay?.type === "recovery" ? "full body" : currentDay?.type ?? "full body",
-      estimatedDurationMin: 25,
+      estimatedDurationMin: addonDuration,
       fatigueCost: 2,
       bestTime: input.readiness.sessionSlot ?? "any",
       avoidToday: ["Heavy lower-body loading", "Failure work", "Hard intervals"],
@@ -439,7 +454,7 @@ function buildPlanOptions(input: BuildAdaptiveCoachDecisionInput, recommendedOpt
       summary: "Low day: keep the streak without loading joints or nervous system.",
       intensity: "recovery",
       sessionType: "recovery",
-      estimatedDurationMin: 30,
+      estimatedDurationMin: recoveryDuration,
       fatigueCost: 1,
       bestTime: input.readiness.sessionSlot ?? "any",
       avoidToday: ["Intervals", "Heavy squats or hinges", "Long cold exposure after priority strength"],
@@ -487,6 +502,10 @@ export function buildAdaptiveCoachDecision(input: BuildAdaptiveCoachDecisionInpu
 
   explanation.push(`${readiness.label} readiness at ${readiness.value}/100 from check-in plus local training load.`);
   explanation.push(currentDay ? `Today's planned session is ${currentDay.type}: ${currentDay.mainGoal}.` : "No planned session was found, so the coach falls back to conservative recovery guidance.");
+
+  if (input.readiness.timeAvailableMin && currentDay && input.readiness.timeAvailableMin < currentDay.estimatedDurationMin) {
+    explanation.push(`You entered ${input.readiness.timeAvailableMin} min, so the plan is fitted by trimming volume and pairing compatible work.`);
+  }
 
   if (sameDayWorkouts.length > 0) {
     explanation.push(`You already logged ${sameDayWorkouts.length} session${sameDayWorkouts.length === 1 ? "" : "s"} and ${sameDayHardSets} hard set${sameDayHardSets === 1 ? "" : "s"} today, so the next plan trims fatigue.`);

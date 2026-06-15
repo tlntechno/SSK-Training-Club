@@ -207,7 +207,7 @@ async function setRange(page: Page, testId: string, value: number) {
 
 export async function completeReadinessCheckIn(
   page: Page,
-  values: Partial<{ sleep: number; soreness: number; focus: number; stress: number; pain: boolean; note: string }>
+  values: Partial<{ sleep: number; soreness: number; focus: number; stress: number; pain: boolean; time: number; note: string }>
 ) {
   const sleepSlider = page.getByTestId("readiness-sleep");
   if (!(await sleepSlider.isVisible())) {
@@ -234,6 +234,9 @@ export async function completeReadinessCheckIn(
       await painFlag.uncheck();
     }
   }
+  if (values.time !== undefined) {
+    await page.getByLabel("Time available in minutes").fill(String(values.time));
+  }
   if (values.note !== undefined) {
     await page.getByPlaceholder("Anything the rules should consider today?").fill(values.note);
   }
@@ -248,6 +251,24 @@ export async function generateWorkoutDraft(page: Page) {
 export async function acceptWorkoutDraft(page: Page) {
   await page.getByRole("button", { name: "Start workout" }).click();
   await expect(page.getByTestId("workout-screen")).toBeVisible();
+  const workoutScreen = page.getByTestId("workout-screen");
+  await workoutScreen.getByRole("button", { name: "Start workout" }).click();
+  await expect(page.getByTestId("guided-warmup")).toBeVisible();
+  await page.getByRole("button", { name: "I'm done with warmup" }).click();
+  await expect(page.locator(".training-exercise-card").first()).toBeVisible();
+}
+
+export async function openExercise(page: Page, exerciseName: string) {
+  const timeline = page.locator(".training-flow-timeline");
+  await expect(timeline).toBeVisible();
+  await timeline.getByRole("button", { name: new RegExp(exerciseName, "i") }).click();
+  const exerciseId = exerciseIdsByName[exerciseName];
+  if (!exerciseId) {
+    throw new Error(`Unknown exercise fixture mapping for ${exerciseName}`);
+  }
+  const card = page.getByTestId(`exercise-card-${exerciseId}`);
+  await expect(card).toBeVisible();
+  return card;
 }
 
 export async function logExerciseSet(
@@ -260,10 +281,9 @@ export async function logExerciseSet(
     throw new Error(`Unknown exercise fixture mapping for ${exerciseName}`);
   }
 
-  const card = page.getByTestId(`exercise-card-${exerciseId}`);
-  await expect(card).toBeVisible();
+  const card = await openExercise(page, exerciseName);
   await card.getByTestId(`add-set-${exerciseId}`).click();
-  const setNumber = await card.locator(".training-set-row").count();
+  const setNumber = (await card.locator(".training-compact-set-row").count()) + (await card.locator(".training-set-row").count());
 
   if (set.type) {
     await card.getByLabel(`Set ${setNumber} type`).selectOption(set.type);
@@ -275,9 +295,15 @@ export async function logExerciseSet(
   if (set.rir !== undefined) {
     await card.getByLabel(`Set ${setNumber} reps in reserve`).fill(String(set.rir));
   }
+  await card.getByRole("button", { name: `Save set ${setNumber}` }).click();
+  await expect(card.getByTestId(`compact-set-${setNumber}`)).toBeVisible();
 }
 
 export async function finishWorkout(page: Page) {
+  const finishButton = page.getByRole("button", { name: "Finish session" });
+  if (!(await finishButton.isVisible())) {
+    await page.getByRole("button", { name: "Post-session check" }).click();
+  }
   await page.getByRole("button", { name: "Finish session" }).click();
   await expect(page.getByText("Workout saved locally.")).toBeVisible();
 }

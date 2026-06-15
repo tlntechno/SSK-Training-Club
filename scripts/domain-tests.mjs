@@ -57,11 +57,11 @@ if (tsc.status !== 0) {
 const require = createRequire(import.meta.url);
 const { exercises, exerciseById } = require(join(buildDir, "seed.js"));
 const { scoreMuscleStimulus } = require(join(buildDir, "scoring.js"));
-const { buildPersonalizedWorkoutDraft, buildWeeklyPlan, generateWarmupSets, recommendProgression, suggestRestSeconds } = require(join(buildDir, "planner.js"));
+const { buildDeterministicNextSetSuggestion, buildPersonalizedWorkoutDraft, buildWeeklyPlan, generateWarmupSets, recommendProgression, suggestRestSeconds } = require(join(buildDir, "planner.js"));
 const { suggestSubstitutions } = require(join(buildDir, "substitutions.js"));
 const { buildAdaptiveCoachDecision, normalizeTrainingBackup } = require(join(buildDir, "adaptiveCoach.js"));
 const { createFreshTrainingData } = require(join(buildDir, "storage.js"));
-const { buildRulesFallbackResponse, sanitizeCoachDraftRequest, validateCoachDraftResponse, TRAINING_COACH_RESPONSE_SCHEMA } = require(join(buildDir, "aiCoach.js"));
+const { buildRulesFallbackResponse, sanitizeCoachDraftRequest, sanitizeNextSetCoachRequest, validateCoachDraftResponse, validateNextSetCoachResponse, NEXT_SET_RESPONSE_SCHEMA, TRAINING_COACH_RESPONSE_SCHEMA } = require(join(buildDir, "aiCoach.js"));
 
 const bench = exerciseById.get("bench-press");
 const legPress = exerciseById.get("leg-press");
@@ -197,6 +197,32 @@ const freshFullBodyDraft = buildPersonalizedWorkoutDraft({
 const freshMainLiftCount = freshFullBodyDraft.exercises.filter((entry) => exerciseById.get(entry.exerciseId)?.mainLift).length;
 assert.ok(freshMainLiftCount <= 3, "Fresh full-body drafts use accessories after the main lower/push/pull anchors");
 
+const fiftyMinuteDecision = buildAdaptiveCoachDecision({
+  ...adaptiveInput,
+  readiness: readiness({ sleepQuality: 5, soreness: 1, motivation: 5, stress: 1, timeAvailableMin: 50 })
+});
+const fiftyMinutePlanned = fiftyMinuteDecision.options.find((option) => option.id === "planned");
+assert.equal(fiftyMinutePlanned?.estimatedDurationMin, 50, "Available time caps the planned recommendation duration");
+assert.match(fiftyMinuteDecision.explanation.join(" "), /50 min/i, "Time-fitted recommendation explains the session cap");
+const fiftyMinuteDraft = buildPersonalizedWorkoutDraft({
+  ...adaptiveInput,
+  blockId: "cutRecomp",
+  option: fiftyMinutePlanned,
+  readiness: readiness({ sleepQuality: 5, soreness: 1, motivation: 5, stress: 1, timeAvailableMin: 50 }),
+  readinessScore: fiftyMinuteDecision.readiness
+});
+assert.equal(fiftyMinuteDraft.durationMin, 50, "Workout draft duration follows the check-in time cap");
+assert.ok(fiftyMinuteDraft.exercises.length <= 4, "50-minute draft trims exercise count before changing the session goal");
+assert.ok(fiftyMinuteDraft.exercises.every((entry) => entry.trainingFocus), "Draft entries expose exercise training focus");
+const fiftySupersetEntries = fiftyMinuteDraft.exercises.filter((entry) => entry.supersetGroupId);
+assert.ok(fiftySupersetEntries.length === 0 || fiftySupersetEntries.length === 2, "Time-fitted draft creates at most one superset pair");
+if (fiftySupersetEntries.length === 2) {
+  const first = exerciseById.get(fiftySupersetEntries[0].exerciseId);
+  const second = exerciseById.get(fiftySupersetEntries[1].exerciseId);
+  assert.ok(!(first?.mainLift && second?.mainLift), "Moderate supersets never pair two demanding main lifts");
+  assert.ok(fiftySupersetEntries.every((entry) => entry.supersetRestSeconds === 75), "Superset metadata carries the paired rest target");
+}
+
 const mostlyCoveredScores = emptyScores.map((score) => ({
   ...score,
   hardSets: score.muscle === "sideDelts" ? 0 : 7,
@@ -307,6 +333,34 @@ const painDraft = buildPersonalizedWorkoutDraft({
 });
 const painBench = painDraft.exercises.find((entry) => entry.exerciseId === "bench-press");
 assert.ok(!painBench || !painBench.recommendedWeightKg || painBench.recommendedWeightKg <= 95, "Pain flags block aggressive load progression");
+
+const cleanNextSet = buildDeterministicNextSetSuggestion(bench, {
+  ...recentBenchDraft.exercises.find((entry) => entry.exerciseId === "bench-press"),
+  exerciseId: "bench-press",
+  plannedSets: 4,
+  targetRepRange: [3, 6],
+  recommendedWeightKg: 102.5,
+  targetRir: 1,
+  targetRpe: 8.5,
+  trainingFocus: "strength",
+  sets: [{ id: "clean", type: "working", weightKg: 100, reps: 6, rir: 2, rpe: 8, pain: false }]
+});
+assert.ok(cleanNextSet.recommendedWeightKg >= 100, "Next-set fallback uses previous set data to keep or progress load");
+assert.equal(cleanNextSet.shouldApplyAutomatically, false, "Next-set fallback is review-only");
+
+const painNextSet = buildDeterministicNextSetSuggestion(bench, {
+  ...recentBenchDraft.exercises.find((entry) => entry.exerciseId === "bench-press"),
+  exerciseId: "bench-press",
+  plannedSets: 4,
+  targetRepRange: [3, 6],
+  recommendedWeightKg: 102.5,
+  targetRir: 1,
+  targetRpe: 8.5,
+  trainingFocus: "strength",
+  sets: [{ id: "pain-next", type: "working", weightKg: 100, reps: 3, rir: 0, rpe: 10, pain: true }]
+});
+assert.ok(painNextSet.recommendedWeightKg <= 90, "Pain next-set fallback reduces load");
+assert.match(painNextSet.caution, /stop|swap/i, "Pain next-set fallback includes a caution");
 
 const recoveryDraft = buildPersonalizedWorkoutDraft({
   ...adaptiveInput,
@@ -423,6 +477,63 @@ const unsafeAi = validateCoachDraftResponse(
 );
 assert.equal(unsafeAi, null, "AI schema validation rejects unsafe workout drafts");
 
+const nextSetRequest = sanitizeNextSetCoachRequest({
+  exercise: {
+    id: bench.id,
+    name: bench.name,
+    movementPattern: bench.movementPattern,
+    mainLift: bench.mainLift,
+    riskLevel: bench.riskLevel,
+    goals: bench.goals
+  },
+  trainingFocus: "strength",
+  targetRepRange: [3, 6],
+  plannedSets: 4,
+  currentSets: [
+    { id: "set-a", type: "working", weightKg: 100, reps: 6, rir: 2, rpe: 8, pain: false },
+    { id: "set-b", type: "working", weightKg: 102.5, reps: 5, rir: 1, rpe: 8.5, pain: false }
+  ],
+  previousSets: workout.exercises[0].sets,
+  readiness: readiness({ timeAvailableMin: 50 }),
+  deterministic: cleanNextSet
+});
+assert.equal(nextSetRequest.exercise.name, "Bench press", "Next-set sanitizer keeps the exercise identity");
+assert.ok(nextSetRequest.currentSets.every((set) => !("id" in set)), "Next-set sanitizer strips set ids");
+
+const validNextSetAi = validateNextSetCoachResponse(
+  {
+    recommendedWeightKg: 102.5,
+    targetReps: 5,
+    targetRir: 2,
+    targetRpe: 8,
+    setType: "working",
+    restSeconds: 180,
+    reason: "Hold the load after a good but not effortless set.",
+    caution: null,
+    confidence: "medium",
+    shouldApplyAutomatically: false
+  },
+  cleanNextSet
+);
+assert.equal(validNextSetAi?.source, "ai", "Valid next-set AI schema is accepted");
+
+const unsafeNextSetAi = validateNextSetCoachResponse(
+  {
+    recommendedWeightKg: 120,
+    targetReps: 8,
+    targetRir: 0,
+    targetRpe: 10,
+    setType: "working",
+    restSeconds: 180,
+    reason: "Go harder.",
+    caution: null,
+    confidence: "high",
+    shouldApplyAutomatically: true
+  },
+  painNextSet
+);
+assert.equal(unsafeNextSetAi, null, "Next-set AI schema rejects unsafe or auto-apply output");
+
 const fallback = buildRulesFallbackResponse({ localDecision: highDecision, deterministicDraft: freshDraft }, "No key configured.");
 assert.equal(fallback.source, "rules", "No-key AI path falls back to rules");
 assert.equal(fallback.fallback, true, "Fallback response is explicit");
@@ -444,6 +555,7 @@ assert.match(aiCoachSource, /validateCoachDraftResponse/, "AI validation helper 
 assert.match(aiCoachSource, /sanitizeCoachDraftRequest/, "AI request sanitizer exists");
 assert.match(aiCoachSource, /gpt-5\.4-nano/, "Cheap AI assist uses the requested nano model");
 assert.deepEqual([...TRAINING_COACH_RESPONSE_SCHEMA.required].sort(), Object.keys(TRAINING_COACH_RESPONSE_SCHEMA.properties).sort(), "Strict AI response schema requires every top-level field");
+assert.deepEqual([...NEXT_SET_RESPONSE_SCHEMA.required].sort(), Object.keys(NEXT_SET_RESPONSE_SCHEMA.properties).sort(), "Strict next-set schema requires every top-level field");
 
 const apiRouteSource = readFileSync(join(rootDir, "src", "app", "api", "training", "coach", "route.ts"), "utf8");
 assert.match(apiRouteSource, /OPENAI_API_KEY/, "AI coach route reads the server-only OpenAI key");
@@ -451,8 +563,14 @@ assert.match(apiRouteSource, /store: false/, "AI coach route disables response s
 assert.match(apiRouteSource, /json_schema/, "AI coach route requests structured JSON");
 assert.doesNotMatch(apiRouteSource, /NEXT_PUBLIC_OPENAI/, "AI coach route does not expose a frontend API-key path");
 
+const nextSetRouteSource = readFileSync(join(rootDir, "src", "app", "api", "training", "next-set", "route.ts"), "utf8");
+assert.match(nextSetRouteSource, /OPENAI_API_KEY/, "Next-set route reads the server-only OpenAI key");
+assert.match(nextSetRouteSource, /NEXT_SET_RESPONSE_SCHEMA/, "Next-set route uses structured JSON schema");
+assert.doesNotMatch(nextSetRouteSource, /NEXT_PUBLIC_OPENAI/, "Next-set route does not expose a frontend API-key path");
+
 const trainingAppSource = readFileSync(join(rootDir, "src", "components", "training", "TrainingApp.tsx"), "utf8");
 assert.match(trainingAppSource, /fetch\("\/api\/training\/coach"/, "Training app can call the AI coach route");
+assert.match(trainingAppSource, /fetch\("\/api\/training\/next-set"/, "Training app can call the live next-set route");
 assert.match(trainingAppSource, /readDailyAiRequestCount/, "Training app enforces local daily AI request guardrails");
 assert.doesNotMatch(trainingAppSource, /process\.env\.OPENAI_API_KEY|NEXT_PUBLIC_OPENAI/, "Training app client code never reads the server OpenAI key");
 
