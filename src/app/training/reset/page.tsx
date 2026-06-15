@@ -32,10 +32,57 @@ const resetScript = `
       };
     });
 
+  const freshTrainingBackup = () => {
+    const now = new Date().toISOString();
+    return {
+      version: 2,
+      exportedAt: now,
+      profile: {
+        id: "local-user",
+        name: "",
+        heightCm: 0,
+        weightKg: 0,
+        estimatedBodyFatRange: "",
+        primaryGoals: ["strength", "health"],
+        bodyCompMode: "maintenance",
+        weeklyTrainingAvailability: 3,
+        preferredTrainingSplit: "3-day full body",
+        cardioPreferences: ["crosstrainer", "walking"],
+        recoveryPreferences: ["rest days"],
+        injuryNotes: "",
+        updatedAt: now
+      },
+      workouts: [],
+      cardio: [],
+      recovery: [],
+      metrics: [],
+      readiness: [],
+      coachNotes: [],
+      coachProviderConfig: {
+        id: "coach-provider",
+        mode: "rulesOnly",
+        enabled: false,
+        providerName: "Rules only",
+        model: "rules",
+        dailyRequestLimit: 0,
+        timeoutMs: 0,
+        updatedAt: now
+      }
+    };
+  };
+
   try {
     localStorage.removeItem("ssk-training-active-workout");
+    localStorage.removeItem("ssk-training-workout-flow");
     localStorage.removeItem("ssk-training-active-tab");
     sessionStorage.removeItem("ssk-training-active-rest-timer");
+
+    setStatus("Clearing server training sync if signed in...");
+    await fetch("/api/training/sync", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ backup: freshTrainingBackup() })
+    }).catch(() => undefined);
 
     setStatus("Clearing local training database...");
     await deleteTrainingDb();

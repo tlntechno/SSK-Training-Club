@@ -424,6 +424,10 @@ function syncContentHash(data: TrainingBackup) {
   });
 }
 
+function shouldShowTopNotice(message: string) {
+  return /offline|failed|unavailable|IndexedDB|kept in memory|not configured|sign in to sync|reset failed/i.test(message);
+}
+
 async function fetchTrainingAuthStatus(): Promise<TrainingAuthState> {
   const response = await fetch("/api/training/auth/status", { cache: "no-store" });
   const body = (await response.json()) as { configured?: boolean; authenticated?: boolean; message?: string };
@@ -743,7 +747,7 @@ export function TrainingApp() {
     setAuthState({ status: "authenticated", configured: true });
     setSyncState({ status: "syncing", message: "Signing in and checking server copy..." });
     syncReadyRef.current = false;
-    setNotice("Signed in. Server sync enabled.");
+    setNotice("");
   };
 
   const continueOffline = () => {
@@ -1242,23 +1246,34 @@ export function TrainingApp() {
 
   const resetLocalData = async () => {
     setNotice("Deleting local training data...");
+    const fresh = createFreshTrainingData();
 
     try {
       await clearTrainingRuntimeState();
+      if (authState.status === "authenticated") {
+        const record = await pushServerTrainingBackup(fresh);
+        lastSyncHashRef.current = syncContentHash(fresh);
+        setSyncState({ status: "synced", message: "Server copy reset.", lastSyncedAt: record.updatedAt });
+      }
       await deleteTrainingDatabase();
       window.location.replace(`/training?fresh=${Date.now()}`);
     } catch {
       try {
-        const fresh = await resetTrainingData();
-        setData(fresh);
+        const resetFresh = await resetTrainingData();
+        if (authState.status === "authenticated") {
+          const record = await pushServerTrainingBackup(resetFresh);
+          lastSyncHashRef.current = syncContentHash(resetFresh);
+          setSyncState({ status: "synced", message: "Server copy reset.", lastSyncedAt: record.updatedAt });
+        }
+        setData(resetFresh);
         setAiCoachResponse(null);
         setAiCoachNotice(null);
         setActiveRestTimer(null);
         setNextSetSuggestions({});
         clearWorkoutFlow();
-        const recommended = recommendTrainingBlock(fresh.profile, fresh.workouts);
+        const recommended = recommendTrainingBlock(resetFresh.profile, resetFresh.workouts);
         setActiveBlockId(recommended);
-        setDraftWorkout(createPersonalizedDraftFromData(fresh, recommended));
+        setDraftWorkout(createPersonalizedDraftFromData(resetFresh, recommended));
         setActiveTab("dashboard");
         setNotice("Local training data reset. Reload if cached data appears again.");
       } catch {
@@ -1291,6 +1306,15 @@ export function TrainingApp() {
     }
   };
 
+  const topStatusMessage =
+    syncState.status === "offline" || syncState.status === "error"
+      ? syncState.message
+      : authState.status === "offline" || authState.status === "offlineOnly"
+        ? authState.message ?? syncState.message
+        : notice && shouldShowTopNotice(notice)
+          ? notice
+          : "";
+
   return (
     <main id="main-content" className="training-app">
       <TrainingPwaRegistrar />
@@ -1309,10 +1333,10 @@ export function TrainingApp() {
           </button>
         </header>
 
-        {notice ? (
+        {topStatusMessage ? (
           <div className="training-status" role="status">
             <WifiOff size={16} />
-            <span>{notice}</span>
+            <span>{topStatusMessage}</span>
           </div>
         ) : null}
 
