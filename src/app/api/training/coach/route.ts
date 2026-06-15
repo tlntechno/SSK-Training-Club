@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { buildRulesFallbackResponse, getCoachModelForMode, sanitizeCoachDraftRequest, TRAINING_COACH_RESPONSE_SCHEMA, validateCoachDraftResponse } from "@/features/training/aiCoach";
+import { authNotConfiguredResponse, isTrainingSessionValid, trainingAuthConfigured, unauthorizedTrainingResponse } from "@/features/training/serverAuth";
 import type { CoachDraftRequest, CoachProviderMode } from "@/features/training/types";
 
 export const runtime = "nodejs";
@@ -41,7 +42,7 @@ function isCoachRequest(value: unknown): value is CoachDraftRequest {
   }
 
   const request = value as Partial<CoachDraftRequest>;
-  return Boolean(request.profile && request.readiness && Array.isArray(request.recentWorkouts) && request.localDecision);
+  return Boolean(request.profile && request.readiness && Array.isArray(request.recentWorkouts) && Array.isArray(request.availableExerciseCatalog) && request.localDecision);
 }
 
 function extractOutputText(payload: unknown) {
@@ -91,10 +92,18 @@ export async function POST(request: NextRequest) {
   }
 
   const apiKey = process.env.OPENAI_API_KEY;
-  const localFallback = buildRulesFallbackResponse(body.request, "Rules-based plan active. No live AI call was made.");
+  const localFallback = buildRulesFallbackResponse(body.request, "Prebuilt plan is active. No AI plan was generated.");
 
   if (!apiKey || body.mode === "rulesOnly") {
     return NextResponse.json({ ok: true, response: localFallback, configured: Boolean(apiKey) });
+  }
+
+  if (!trainingAuthConfigured()) {
+    return authNotConfiguredResponse();
+  }
+
+  if (!isTrainingSessionValid(request)) {
+    return unauthorizedTrainingResponse("Sign in to generate AI training plans.");
   }
 
   const controller = new AbortController();
@@ -114,7 +123,7 @@ export async function POST(request: NextRequest) {
           {
             role: "system",
             content:
-              "You are a cautious personal strength coach for one known user. Return a review-only CoachProposal plus optional conservative wording/substitution refinements. The local safety plan is the source of truth; do not increase risk, invent completed sets, diagnose injuries, recommend max attempts when readiness is low, or override pain/fatigue reductions. shouldApplyAutomatically must always be false. Return workoutDraft as null unless you can make a safe, validation-friendly improvement."
+              "You are an AI-first personal training planner for one known user. Build a complete review-only workoutDraft for today using only exercise IDs from availableExerciseCatalog. You may change exercises, order, muscles emphasized, sets, reps, intensity, rest targets, and moderate supersets when that improves the plan. Local deterministic rules are safety guardrails: respect pain, fatigue, same-day training, protected muscles, time cap, recovery days, and exercise risk. Never invent completed sets or saved logs; every exercise sets array should be empty. Do not diagnose injuries or recommend max attempts when readiness is low. shouldApplyAutomatically must always be false. If you cannot safely improve the draft, return the safest valid workoutDraft close to the deterministic draft and explain why."
           },
           {
             role: "user",
@@ -129,7 +138,7 @@ export async function POST(request: NextRequest) {
             schema: TRAINING_COACH_RESPONSE_SCHEMA
           }
         },
-        max_output_tokens: 1200
+        max_output_tokens: 2200
       }),
       signal: controller.signal
     });
@@ -138,30 +147,30 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({
         ok: true,
         configured: true,
-        response: buildRulesFallbackResponse(body.request, "AI coach unavailable; using rules-based plan.")
+        response: buildRulesFallbackResponse(body.request, "AI unavailable; using the prebuilt plan.")
       });
     }
 
     const payload = await response.json();
     const outputText = extractOutputText(payload);
     const parsed = JSON.parse(outputText) as unknown;
-    const validated = validateCoachDraftResponse(parsed, body.request.deterministicDraft);
+    const validated = validateCoachDraftResponse(parsed, body.request.deterministicDraft, body.request.availableExerciseCatalog);
 
-    if (!validated) {
+    if (!validated || !validated.workoutDraft) {
       return NextResponse.json({
         ok: true,
         configured: true,
-        response: buildRulesFallbackResponse(body.request, "AI coach unavailable; using rules-based plan.")
+        response: buildRulesFallbackResponse(body.request, "AI plan unavailable; using the prebuilt plan.")
       });
     }
 
     return NextResponse.json({ ok: true, configured: true, response: validated });
   } catch {
     return NextResponse.json({
-      ok: true,
-      configured: true,
-      response: buildRulesFallbackResponse(body.request, "AI coach unavailable; using rules-based plan.")
-    });
+        ok: true,
+        configured: true,
+        response: buildRulesFallbackResponse(body.request, "AI unavailable; using the prebuilt plan.")
+      });
   } finally {
     clearTimeout(timeout);
   }

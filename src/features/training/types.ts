@@ -137,6 +137,23 @@ export interface Exercise {
   riskLevel: RiskLevel;
 }
 
+export interface CoachExerciseCatalogItem {
+  id: string;
+  name: string;
+  category: ExerciseCategory;
+  movementPattern: MovementPattern;
+  primaryMuscles: MuscleGroup[];
+  secondaryMuscles: MuscleGroup[];
+  equipment: string[];
+  riskLevel: RiskLevel;
+  mainLift: boolean;
+  goals: ExerciseGoal[];
+  suggestedRepRange: [number, number];
+  suggestedRestSeconds: [number, number];
+  suitableForDropsets: boolean;
+  suitableForSupersets: boolean;
+}
+
 export type SetType =
   | "warmup"
   | "working"
@@ -160,6 +177,10 @@ export interface SetEntry {
   notes?: string;
   pairedWithExerciseId?: string;
   completedAt?: string;
+  durationMin?: number;
+  effort?: number;
+  watts?: number;
+  calories?: number;
 }
 
 export interface ExerciseEntry {
@@ -435,6 +456,7 @@ export interface CoachDraftRequest {
   recentCardio: CardioSession[];
   recentRecovery: RecoverySession[];
   recentMetrics: BodyMetric[];
+  availableExerciseCatalog: CoachExerciseCatalogItem[];
   localDecision: CoachDecision;
   deterministicDraft?: WorkoutSession;
   userRequest?: string;

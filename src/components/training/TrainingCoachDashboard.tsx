@@ -4,7 +4,7 @@ import { useState, type ComponentType, type ReactNode } from "react";
 import { Activity, AlertTriangle, Brain, CheckCircle2, ChevronRight, Dumbbell, Flame, HeartPulse, Save, ShieldAlert, Snowflake, Zap } from "lucide-react";
 import { MiniBarChart } from "./TrainingCharts";
 import { TrainingHeatmap } from "./TrainingHeatmap";
-import { exerciseById, getBlock, trainingBlocks } from "@/features/training/seed";
+import { exerciseById, getBlock } from "@/features/training/seed";
 import { muscleLabels } from "@/features/training/types";
 import type {
   AdaptivePlanOption,
@@ -24,7 +24,6 @@ interface TrainingCoachDashboardProps {
   data: TrainingBackup;
   plan: WorkoutPlan;
   activeBlockId: TrainingBlockId;
-  onBlockChange: (blockId: TrainingBlockId) => void;
   decision: CoachDecision;
   recommendedDraft: WorkoutSession | null;
   providerConfig: CoachProviderConfig;
@@ -53,6 +52,7 @@ interface TrainingCoachDashboardProps {
   onSaveReadiness: (checkIn: ReadinessCheckIn) => void;
   onSaveCoachNote: (note: CoachNote) => void;
   onAcceptOption: (option: AdaptivePlanOption) => void;
+  onAcceptRulesOption: (option: AdaptivePlanOption) => void;
   onRefineWithAi: () => void;
   quickLog: ReactNode;
 }
@@ -149,7 +149,6 @@ export function TrainingCoachDashboard({
   data,
   plan,
   activeBlockId,
-  onBlockChange,
   decision,
   recommendedDraft,
   providerConfig,
@@ -164,11 +163,13 @@ export function TrainingCoachDashboard({
   onSaveReadiness,
   onSaveCoachNote,
   onAcceptOption,
+  onAcceptRulesOption,
   onRefineWithAi,
   quickLog
 }: TrainingCoachDashboardProps) {
   const [draftCheckIn, setDraftCheckIn] = useState(readinessCheckIn);
   const [noteBody, setNoteBody] = useState(coachNote.body);
+  const [checkInOpenOverride, setCheckInOpenOverride] = useState<boolean | null>(null);
   const nextDay = plan.days[1];
   const recommended = decision.options.find((option) => option.id === decision.recommendedOptionId) ?? decision.options[0];
   const draftExercises = recommendedDraft?.exercises
@@ -178,7 +179,6 @@ export function TrainingCoachDashboard({
   const protectedMuscles = decision.fatigueMuscles.slice(0, 5);
   const easierOption = decision.options.find((option) => option.id === "easier");
   const aiEnabled = providerConfig.mode !== "rulesOnly";
-  const coachEngineTitle = providerConfig.mode === "aiAssistQuality" ? "AI assist: higher quality" : providerConfig.mode === "aiAssistCheap" ? "AI assist: cheap" : "Rules only";
   const coachEngineModel = providerConfig.model ?? (providerConfig.mode === "aiAssistQuality" ? "gpt-5.4-mini" : providerConfig.mode === "aiAssistCheap" ? "gpt-5.4-nano" : "rules");
   const hasSavedCheckIn = data.readiness.some((item) => new Date(item.date).toISOString().slice(0, 10) === new Date().toISOString().slice(0, 10));
   const sameDayWorkouts = data.workouts.filter((workout) => workout.completed && new Date(workout.date).toISOString().slice(0, 10) === new Date().toISOString().slice(0, 10));
@@ -197,8 +197,19 @@ export function TrainingCoachDashboard({
   const readinessSummary = hasSavedCheckIn
     ? `${readinessCheckIn.sessionSlot ?? "session"} · energy ${readinessCheckIn.energy ?? 3}/5 · ${readinessCheckIn.timeAvailableMin ?? recommended.estimatedDurationMin} min`
     : "Save a check-in or use neutral readiness.";
+  const checkInOpen = checkInOpenOverride ?? !hasSavedCheckIn;
+  const aiPlanReady = aiCoachResponse?.source === "ai" && Boolean(aiCoachResponse.workoutDraft);
+  const planSourceLabel = aiPlanReady ? "AI plan preview" : "Prebuilt plan preview";
+  const planContext = [
+    `${decision.readiness.value}/100 readiness`,
+    `${readinessCheckIn.timeAvailableMin ?? recommended.estimatedDurationMin} min`,
+    sameDayWorkouts.length > 0 ? `${sameDayWorkouts.length} earlier session${sameDayWorkouts.length === 1 ? "" : "s"} today` : "first session today",
+    targetMuscles.length > 0 ? `focus ${targetMuscles.map((muscle) => muscleLabels[muscle]).join(", ")}` : currentCycleLabel,
+    protectedMuscles.length > 0 ? `protect ${protectedMuscles.map((muscle) => muscleLabels[muscle]).join(", ")}` : "no protected muscles"
+  ];
 
   const saveCheckIn = () => {
+    setCheckInOpenOverride(false);
     onSaveReadiness({
       ...draftCheckIn,
       date: new Date().toISOString()
@@ -221,7 +232,7 @@ export function TrainingCoachDashboard({
         <span className={loggedTodayCount ? "is-done" : ""}>3 Log</span>
       </nav>
 
-      <details className="training-panel training-checkin-panel training-checkin-panel--primary" open={!hasSavedCheckIn}>
+      <details className="training-panel training-checkin-panel training-checkin-panel--primary" open={checkInOpen} onToggle={(event) => setCheckInOpenOverride(event.currentTarget.open)}>
         <summary>
           <div>
             <span className="training-label">1 · How do you feel today?</span>
@@ -292,26 +303,29 @@ export function TrainingCoachDashboard({
             <span><HeartPulse size={16} /> {recommended.intensity}</span>
             <span><Flame size={16} /> fatigue {recommended.fatigueCost ?? 3}/5</span>
           </div>
-          <div className="training-ai-inline">
+          <div className="training-ai-inline training-ai-inline--planner">
             <div>
-              <span>{coachEngineTitle}</span>
-              <strong>{coachEngineModel}</strong>
-              <small>AI suggests only. You approve.</small>
+              <span>{aiEnabled ? "Tailored AI planner" : "Prebuilt planner"}</span>
+              <strong>{aiEnabled ? coachEngineModel : "Offline plan"}</strong>
+              <small>Uses your check-in, recent logs, weekly gaps, and current exercise library. You approve before logging.</small>
             </div>
-            <button type="button" data-testid="refine-with-ai" className="training-ghost-button" onClick={onRefineWithAi} disabled={!aiEnabled || aiCoachBusy}>
+            <button type="button" data-testid="generate-ai-plan" className="training-ghost-button" onClick={onRefineWithAi} disabled={!aiEnabled || aiCoachBusy}>
               <Zap size={17} />
-              {aiCoachBusy ? "Reviewing..." : "Refine with AI"}
+              {aiCoachBusy ? "Generating..." : aiPlanReady ? "Regenerate AI plan" : "Generate AI plan"}
             </button>
           </div>
+          <div className="training-plan-context" aria-label="Plan inputs">
+            {planContext.slice(0, 5).map((item) => <span key={item}>{item}</span>)}
+          </div>
           {aiCoachNotice ? (
-            <div className="training-ai-status" data-tone={aiCoachResponse?.source === "ai" ? "success" : "neutral"}>
-              {aiCoachResponse?.source === "ai" ? <CheckCircle2 size={16} /> : <AlertTriangle size={16} />}
+            <div className="training-ai-status" data-tone={aiPlanReady ? "success" : "neutral"}>
+              {aiPlanReady ? <CheckCircle2 size={16} /> : <AlertTriangle size={16} />}
               <span>{aiCoachNotice}</span>
             </div>
           ) : null}
           {aiCoachResponse?.source === "ai" ? (
             <div className="training-ai-response">
-              <strong>{aiCoachResponse.proposal ? `AI proposal · ${aiCoachResponse.proposal.confidence} confidence` : `Confidence ${Math.round((aiCoachResponse.confidence ?? 0) * 100)}%`}</strong>
+              <strong>{aiCoachResponse.proposal ? `AI plan · ${aiCoachResponse.proposal.confidence} confidence` : `Confidence ${Math.round((aiCoachResponse.confidence ?? 0) * 100)}%`}</strong>
               {aiCoachResponse.proposal ? (
                 <>
                   <p>{aiCoachResponse.proposal.summary}</p>
@@ -331,7 +345,7 @@ export function TrainingCoachDashboard({
           </div>
           {recommendedDraft ? (
             <div className="training-session-preview">
-              <strong>Session draft</strong>
+              <strong>{planSourceLabel}</strong>
               <div>
                 {draftExercises.slice(0, 5).map(({ entry, exercise }) => (
                   <span key={entry.id}>
@@ -343,8 +357,11 @@ export function TrainingCoachDashboard({
           ) : null}
           <div className="training-recommendation-actions">
             <button type="button" data-testid={`adaptive-option-${recommended.id}`} className="training-primary-button training-primary-button--wide" onClick={() => onAcceptOption(recommended)}>
-              Start workout
+              {aiPlanReady ? "Start AI plan" : "Start prebuilt plan"}
               <ChevronRight size={18} />
+            </button>
+            <button type="button" data-testid="use-prebuilt-plan" className="training-ghost-button" onClick={() => onAcceptRulesOption(recommended)}>
+              Use prebuilt plan
             </button>
             {easierOption ? (
               <button type="button" className="training-ghost-button" onClick={() => onAcceptOption(easierOption)}>
@@ -546,17 +563,10 @@ export function TrainingCoachDashboard({
           <strong>{getBlock(activeBlockId).emphasis.strength}% strength</strong>
         </div>
         <div className="training-cycle-status" data-testid="cycle-status">
+          <span>Auto-selected from profile goals, recent completed workouts, pain flags, and recovery load.</span>
           <span>Weekly focus: {plan.days[0]?.mainGoal ?? "Train the useful minimums"}</span>
           <span>Next transition: Strength Cut/Recomp -&gt; Strength Intensification -&gt; Explosive/Athletic + Work Capacity -&gt; Deload/Recovery</span>
           <span>{deloadHint ? "Recovery flag: watch fatigue and pain." : "Recovery flag: no deload needed yet."}</span>
-        </div>
-        <div className="training-block-picker">
-          {trainingBlocks.map((block) => (
-            <button key={block.id} type="button" className={block.id === activeBlockId ? "is-active" : ""} onClick={() => onBlockChange(block.id)}>
-              <span>{block.name}</span>
-              <small>{block.summary}</small>
-            </button>
-          ))}
         </div>
       </section>
 

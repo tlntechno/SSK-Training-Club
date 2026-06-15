@@ -23,6 +23,7 @@ const exerciseIdsByName: Record<string, string> = {
   "Cable row": "cable-row",
   "Chest-supported row": "chest-supported-row",
   "Conventional deadlift": "conventional-deadlift",
+  "Crosstrainer easy": "crosstrainer-easy",
   "Face pull": "face-pull",
   "Hack squat": "hack-squat",
   "Lateral raise": "lateral-raise",
@@ -77,6 +78,10 @@ export async function readAiFixture(name: AiFixtureName): Promise<TrainingFixtur
 }
 
 async function waitForTrainingApp(page: Page) {
+  const offlineButton = page.getByRole("button", { name: "Continue offline" });
+  if (await offlineButton.isVisible({ timeout: 4000 }).catch(() => false)) {
+    await offlineButton.click();
+  }
   await expect(page.getByTestId("adaptive-coach")).toBeVisible();
 }
 
@@ -245,11 +250,11 @@ export async function completeReadinessCheckIn(
 }
 
 export async function generateWorkoutDraft(page: Page) {
-  await expect(page.getByText("Session draft")).toBeVisible();
+  await expect(page.locator(".training-session-preview")).toBeVisible();
 }
 
 export async function acceptWorkoutDraft(page: Page) {
-  await page.getByRole("button", { name: "Start workout" }).click();
+  await page.getByRole("button", { name: /Start (prebuilt|AI) plan/ }).click();
   await expect(page.getByTestId("workout-screen")).toBeVisible();
   const workoutScreen = page.getByTestId("workout-screen");
   await workoutScreen.getByRole("button", { name: "Start workout" }).click();
@@ -267,6 +272,12 @@ export async function openExercise(page: Page, exerciseName: string) {
     throw new Error(`Unknown exercise fixture mapping for ${exerciseName}`);
   }
   const card = page.getByTestId(`exercise-card-${exerciseId}`);
+  if (!(await card.isVisible())) {
+    const supersetLeg = page.locator(".training-superset-leg-list").getByRole("button", { name: new RegExp(exerciseName, "i") });
+    if (await supersetLeg.count()) {
+      await supersetLeg.click();
+    }
+  }
   await expect(card).toBeVisible();
   return card;
 }

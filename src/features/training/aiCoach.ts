@@ -1,5 +1,5 @@
 import { exerciseById } from "./seed";
-import type { CoachDraftRequest, CoachDraftResponse, CoachProposal, CoachProviderMode, ExerciseEntry, NextSetCoachRequest, NextSetCoachResponse, SetEntry, WorkoutSession } from "./types";
+import type { CoachDraftRequest, CoachDraftResponse, CoachExerciseCatalogItem, CoachProposal, CoachProviderMode, ExerciseEntry, NextSetCoachRequest, NextSetCoachResponse, SetEntry, WorkoutSession } from "./types";
 
 const nullableString = { anyOf: [{ type: "string" }, { type: "null" }] } as const;
 const nullableNumber = { anyOf: [{ type: "number" }, { type: "null" }] } as const;
@@ -298,6 +298,22 @@ export function sanitizeCoachDraftRequest(request: CoachDraftRequest) {
       sleepHours: metric.sleepHours,
       recoveryRating: metric.recoveryRating
     })),
+    availableExerciseCatalog: request.availableExerciseCatalog.slice(0, 120).map((exercise) => ({
+      id: exercise.id,
+      name: exercise.name,
+      category: exercise.category,
+      movementPattern: exercise.movementPattern,
+      primaryMuscles: exercise.primaryMuscles,
+      secondaryMuscles: exercise.secondaryMuscles,
+      equipment: exercise.equipment,
+      riskLevel: exercise.riskLevel,
+      mainLift: exercise.mainLift,
+      goals: exercise.goals,
+      suggestedRepRange: exercise.suggestedRepRange,
+      suggestedRestSeconds: exercise.suggestedRestSeconds,
+      suitableForDropsets: exercise.suitableForDropsets,
+      suitableForSupersets: exercise.suitableForSupersets
+    })),
     localDecision: request.localDecision,
     deterministicDraft: request.deterministicDraft,
     userRequest: request.userRequest
@@ -312,8 +328,70 @@ function isStringArray(value: unknown, maxItems = 8) {
   return Array.isArray(value) && value.length <= maxItems && value.every((item) => typeof item === "string");
 }
 
-function entryIsSafe(entry: ExerciseEntry, localEntry?: ExerciseEntry) {
-  if (!exerciseById.has(entry.exerciseId)) {
+function defaultCatalogById() {
+  const catalog = new Map<string, CoachExerciseCatalogItem>();
+  exerciseById.forEach((exercise) => {
+    catalog.set(exercise.id, {
+      id: exercise.id,
+      name: exercise.name,
+      category: exercise.category,
+      movementPattern: exercise.movementPattern,
+      primaryMuscles: exercise.primaryMuscles,
+      secondaryMuscles: exercise.secondaryMuscles,
+      equipment: exercise.equipment,
+      riskLevel: exercise.riskLevel,
+      mainLift: exercise.mainLift,
+      goals: exercise.goals,
+      suggestedRepRange: exercise.suggestedRepRange,
+      suggestedRestSeconds: exercise.suggestedRestSeconds,
+      suitableForDropsets: exercise.suitableForDropsets,
+      suitableForSupersets: exercise.suitableForSupersets
+    });
+  });
+  return catalog;
+}
+
+function buildCatalogById(availableExerciseCatalog?: CoachExerciseCatalogItem[]) {
+  if (!availableExerciseCatalog?.length) {
+    return defaultCatalogById();
+  }
+
+  const catalog = new Map<string, CoachExerciseCatalogItem>();
+  for (const exercise of availableExerciseCatalog) {
+    if (
+      typeof exercise.id === "string" &&
+      typeof exercise.name === "string" &&
+      Array.isArray(exercise.primaryMuscles) &&
+      exercise.primaryMuscles.length > 0 &&
+      Array.isArray(exercise.secondaryMuscles) &&
+      Array.isArray(exercise.equipment) &&
+      Array.isArray(exercise.goals) &&
+      Array.isArray(exercise.suggestedRepRange) &&
+      exercise.suggestedRepRange.length === 2 &&
+      Array.isArray(exercise.suggestedRestSeconds) &&
+      exercise.suggestedRestSeconds.length === 2
+    ) {
+      catalog.set(exercise.id, exercise);
+    }
+  }
+  return catalog.size > 0 ? catalog : defaultCatalogById();
+}
+
+function catalogItemForExerciseId(exerciseId: string, catalogById: Map<string, CoachExerciseCatalogItem>) {
+  return catalogById.get(exerciseId) ?? (exerciseById.has(exerciseId) ? defaultCatalogById().get(exerciseId) : undefined);
+}
+
+function exerciseHasInventedLog(entry: ExerciseEntry) {
+  return entry.sets.some((set) => Boolean(set.completedAt) || set.reps > 0 || typeof set.weightKg === "number" || set.pain);
+}
+
+function entryIsSafe(entry: ExerciseEntry, catalogById: Map<string, CoachExerciseCatalogItem>, localEntry?: ExerciseEntry) {
+  const exercise = catalogById.get(entry.exerciseId);
+  if (!exercise) {
+    return false;
+  }
+
+  if (entry.sets.length > 0 && exerciseHasInventedLog(entry)) {
     return false;
   }
 
@@ -334,6 +412,10 @@ function entryIsSafe(entry: ExerciseEntry, localEntry?: ExerciseEntry) {
   }
 
   if (typeof entry.targetRpe === "number" && (entry.targetRpe < 5 || entry.targetRpe > 9.5)) {
+    return false;
+  }
+
+  if (entry.alternativeExerciseIds?.some((id) => !catalogById.has(id))) {
     return false;
   }
 
@@ -358,8 +440,12 @@ function entryIsSafe(entry: ExerciseEntry, localEntry?: ExerciseEntry) {
   return true;
 }
 
-function workoutDraftIsSafe(value: unknown, localDraft?: WorkoutSession): value is WorkoutSession {
+function workoutDraftIsSafe(value: unknown, localDraft: WorkoutSession | undefined, catalogById: Map<string, CoachExerciseCatalogItem>): value is WorkoutSession {
   if (!isRecord(value)) {
+    return false;
+  }
+
+  if (value.completed !== false) {
     return false;
   }
 
@@ -367,6 +453,26 @@ function workoutDraftIsSafe(value: unknown, localDraft?: WorkoutSession): value 
     return false;
   }
 
+  if (typeof value.durationMin === "number" && typeof localDraft?.durationMin === "number" && value.durationMin > localDraft.durationMin + 5) {
+    return false;
+  }
+
+  const localTotalSets = localDraft?.exercises.reduce((total, entry) => total + entry.plannedSets, 0) ?? 0;
+  const aiTotalSets = value.exercises.reduce((total, entry) => total + (isRecord(entry) && typeof entry.plannedSets === "number" ? entry.plannedSets : 0), 0);
+  const localLowDay = localDraft?.sessionType === "recovery" || localDraft?.exercises.every((entry) => entry.intensityZone === "easy" || entry.intensityZone === "recovery") === true;
+  if (localTotalSets > 0 && aiTotalSets > Math.max(18, localTotalSets + 4)) {
+    return false;
+  }
+
+  if (localLowDay && aiTotalSets > Math.max(8, localTotalSets + 2)) {
+    return false;
+  }
+
+  const protectedMuscles = new Set(
+    localDraft?.exercises
+      .filter((entry) => entry.whyReduced || entry.musclePriority === "protected")
+      .flatMap((entry) => catalogItemForExerciseId(entry.exerciseId, catalogById)?.primaryMuscles ?? []) ?? []
+  );
   const localEntries = new Map(localDraft?.exercises.map((entry) => [entry.exerciseId, entry]) ?? []);
 
   return value.exercises.every((entry) => {
@@ -374,7 +480,21 @@ function workoutDraftIsSafe(value: unknown, localDraft?: WorkoutSession): value 
       return false;
     }
 
-    return entryIsSafe(entry as unknown as ExerciseEntry, localEntries.get(entry.exerciseId));
+    const exercise = catalogById.get(entry.exerciseId);
+    if (!exercise) {
+      return false;
+    }
+
+    const candidate = entry as unknown as ExerciseEntry;
+    if (localLowDay && (exercise.mainLift || exercise.riskLevel === "high" || candidate.intensityZone === "heavy" || (candidate.targetRpe ?? 7) > 7.5 || (candidate.targetRir ?? 3) < 3)) {
+      return false;
+    }
+
+    if (exercise.primaryMuscles.some((muscle) => protectedMuscles.has(muscle)) && (candidate.intensityZone === "heavy" || (candidate.targetRpe ?? 7) > 7 || candidate.plannedSets > 2)) {
+      return false;
+    }
+
+    return entryIsSafe(candidate, catalogById, localEntries.get(entry.exerciseId));
   });
 }
 
@@ -467,7 +587,7 @@ function validateCoachProposal(value: unknown): CoachProposal | undefined {
   };
 }
 
-export function validateCoachDraftResponse(value: unknown, deterministicDraft?: WorkoutSession): CoachDraftResponse | null {
+export function validateCoachDraftResponse(value: unknown, deterministicDraft?: WorkoutSession, availableExerciseCatalog?: CoachExerciseCatalogItem[]): CoachDraftResponse | null {
   if (!isRecord(value)) {
     return null;
   }
@@ -489,15 +609,24 @@ export function validateCoachDraftResponse(value: unknown, deterministicDraft?: 
     return null;
   }
 
+  const catalogById = buildCatalogById(availableExerciseCatalog);
+
   if (value.substitutions !== undefined) {
-    if (!Array.isArray(value.substitutions) || value.substitutions.some((item) => !isRecord(item) || typeof item.exerciseId !== "string" || !exerciseById.has(item.exerciseId) || !isStringArray(item.alternativeExerciseIds, 4))) {
+    if (!Array.isArray(value.substitutions) || value.substitutions.some((item) => {
+      if (!isRecord(item) || typeof item.exerciseId !== "string" || !catalogById.has(item.exerciseId) || !isStringArray(item.alternativeExerciseIds, 4)) {
+        return true;
+      }
+
+      const alternatives = item.alternativeExerciseIds as string[];
+      return alternatives.some((id) => !catalogById.has(id));
+    })) {
       return null;
     }
   }
 
   let workoutDraft: WorkoutSession | undefined;
   if (value.workoutDraft !== undefined && value.workoutDraft !== null) {
-    if (!workoutDraftIsSafe(value.workoutDraft, deterministicDraft)) {
+    if (!workoutDraftIsSafe(value.workoutDraft, deterministicDraft, catalogById)) {
       return null;
     }
 

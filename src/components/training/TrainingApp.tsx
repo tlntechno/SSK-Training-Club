@@ -8,6 +8,7 @@ import {
   Brain,
   CheckCircle2,
   Clock3,
+  Cloud,
   Copy,
   Download,
   Dumbbell,
@@ -15,7 +16,9 @@ import {
   EyeOff,
   Flame,
   HeartPulse,
+  KeyRound,
   Library,
+  LogOut,
   Plus,
   PlayCircle,
   RotateCcw,
@@ -63,6 +66,7 @@ import type {
   CardioSession,
   CoachDraftRequest,
   CoachDraftResponse,
+  CoachExerciseCatalogItem,
   CoachNote,
   CoachProviderConfig,
   CardioType,
@@ -112,6 +116,20 @@ type NextSetRouteResult = {
   message?: string;
 };
 
+type TrainingAuthState =
+  | { status: "checking"; configured?: boolean; message?: string }
+  | { status: "authenticated"; configured: true; message?: string }
+  | { status: "unauthenticated"; configured: true; message?: string }
+  | { status: "unconfigured"; configured: false; message?: string }
+  | { status: "offline"; configured?: boolean; message?: string }
+  | { status: "offlineOnly"; configured?: boolean; message?: string };
+
+type TrainingSyncState = {
+  status: "idle" | "syncing" | "synced" | "offline" | "error";
+  message: string;
+  lastSyncedAt?: string;
+};
+
 type NextSetSuggestionState = {
   busy: boolean;
   response?: NextSetCoachResponse;
@@ -143,6 +161,8 @@ const REST_TIMER_STORAGE_KEY = "ssk-training-active-rest-timer";
 const WORKOUT_DRAFT_STORAGE_KEY = "ssk-training-active-workout";
 const WORKOUT_FLOW_STORAGE_KEY = "ssk-training-workout-flow";
 const ACTIVE_TAB_STORAGE_KEY = "ssk-training-active-tab";
+const AUTH_MARKER_STORAGE_KEY = "ssk-training-authenticated";
+const OFFLINE_MODE_STORAGE_KEY = "ssk-training-offline-mode";
 
 const tabs: { id: Tab; label: string; icon: React.ComponentType<{ size?: number }> }[] = [
   { id: "dashboard", label: "Dashboard", icon: Activity },
@@ -332,8 +352,146 @@ async function clearTrainingRuntimeState() {
   }
 }
 
+function hasStoredAuthMarker() {
+  return typeof localStorage !== "undefined" && localStorage.getItem(AUTH_MARKER_STORAGE_KEY) === "true";
+}
+
+function setStoredAuthMarker(value: boolean) {
+  if (typeof localStorage === "undefined") {
+    return;
+  }
+
+  if (value) {
+    localStorage.setItem(AUTH_MARKER_STORAGE_KEY, "true");
+  } else {
+    localStorage.removeItem(AUTH_MARKER_STORAGE_KEY);
+  }
+}
+
+function hasStoredOfflineMode() {
+  if (typeof localStorage === "undefined") {
+    return false;
+  }
+
+  return localStorage.getItem(OFFLINE_MODE_STORAGE_KEY) === "true";
+}
+
+function setStoredOfflineMode(value: boolean) {
+  if (typeof localStorage === "undefined") {
+    return;
+  }
+
+  if (value) {
+    localStorage.setItem(OFFLINE_MODE_STORAGE_KEY, "true");
+  } else {
+    localStorage.removeItem(OFFLINE_MODE_STORAGE_KEY);
+  }
+}
+
+function hasMeaningfulTrainingData(data: TrainingBackup) {
+  return Boolean(
+    data.workouts.length ||
+      data.cardio.length ||
+      data.recovery.length ||
+      data.metrics.length ||
+      data.readiness.length ||
+      data.coachNotes.length ||
+      data.profile.heightCm ||
+      data.profile.weightKg ||
+      data.profile.name
+  );
+}
+
+function trainingDataRecordCount(data: TrainingBackup) {
+  return data.workouts.length + data.cardio.length + data.recovery.length + data.metrics.length + data.readiness.length + data.coachNotes.length;
+}
+
+function toSyncBackup(data: TrainingBackup): TrainingBackup {
+  return { ...data, exportedAt: new Date().toISOString() };
+}
+
+function syncContentHash(data: TrainingBackup) {
+  return JSON.stringify({
+    version: data.version,
+    profile: data.profile,
+    workouts: data.workouts,
+    cardio: data.cardio,
+    recovery: data.recovery,
+    metrics: data.metrics,
+    readiness: data.readiness,
+    coachNotes: data.coachNotes,
+    coachProviderConfig: data.coachProviderConfig
+  });
+}
+
+async function fetchTrainingAuthStatus(): Promise<TrainingAuthState> {
+  const response = await fetch("/api/training/auth/status", { cache: "no-store" });
+  const body = (await response.json()) as { configured?: boolean; authenticated?: boolean; message?: string };
+
+  if (body.authenticated && body.configured) {
+    setStoredAuthMarker(true);
+    return { status: "authenticated", configured: true };
+  }
+
+  if (body.configured === false) {
+    return { status: "unconfigured", configured: false, message: body.message ?? "Training auth is not configured on this server." };
+  }
+
+  return { status: "unauthenticated", configured: true, message: body.message };
+}
+
+async function loginTraining(code: string) {
+  const response = await fetch("/api/training/auth/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ code })
+  });
+  const body = (await response.json()) as { ok?: boolean; authenticated?: boolean; configured?: boolean; message?: string };
+
+  if (!response.ok || !body.authenticated) {
+    throw new Error(body.message ?? "Sign-in failed.");
+  }
+
+  setStoredAuthMarker(true);
+}
+
+async function logoutTraining() {
+  await fetch("/api/training/auth/logout", { method: "POST" });
+  setStoredAuthMarker(false);
+}
+
+async function fetchServerTrainingBackup() {
+  const response = await fetch("/api/training/sync", { cache: "no-store" });
+  const body = (await response.json()) as { ok?: boolean; record?: { updatedAt: string; backup: TrainingBackup } | null; message?: string };
+
+  if (!response.ok || !body.ok) {
+    throw new Error(body.message ?? "Server sync pull failed.");
+  }
+
+  return body.record ?? null;
+}
+
+async function pushServerTrainingBackup(data: TrainingBackup) {
+  const response = await fetch("/api/training/sync", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ backup: toSyncBackup(data) })
+  });
+  const body = (await response.json()) as { ok?: boolean; record?: { updatedAt: string; backup: TrainingBackup }; message?: string };
+
+  if (!response.ok || !body.ok || !body.record) {
+    throw new Error(body.message ?? "Server sync push failed.");
+  }
+
+  return body.record;
+}
+
 export function TrainingApp() {
   const [data, setData] = useState<TrainingBackup | null>(null);
+  const [authState, setAuthState] = useState<TrainingAuthState>({ status: "checking" });
+  const [syncState, setSyncState] = useState<TrainingSyncState>({ status: "idle", message: "Local first. Sign in to sync." });
+  const syncReadyRef = useRef(false);
+  const lastSyncHashRef = useRef("");
   const [activeTab, setActiveTab] = useState<Tab>("dashboard");
   const [activeBlockId, setActiveBlockId] = useState<TrainingBlockId>("cutRecomp");
   const [draftWorkout, setDraftWorkout] = useState<WorkoutSession>(() => createDraftWorkout("cutRecomp"));
@@ -348,6 +506,33 @@ export function TrainingApp() {
 
   useEffect(() => {
     let mounted = true;
+
+    if (hasStoredOfflineMode()) {
+      window.setTimeout(() => {
+        if (!mounted) {
+          return;
+        }
+
+        setAuthState({ status: "offlineOnly", message: "Offline-only mode. AI and sync are locked." });
+        setSyncState({ status: "offline", message: "Offline-only mode. Local data stays on this device." });
+      }, 0);
+    } else {
+      fetchTrainingAuthStatus()
+        .then((state) => {
+          if (mounted) {
+            setAuthState(state);
+          }
+        })
+        .catch(() => {
+          if (!mounted) {
+            return;
+          }
+
+          setAuthState(hasStoredAuthMarker() ? { status: "offline", message: "Offline. Using local training data." } : { status: "unauthenticated", configured: true, message: "Sign in when online to sync and use AI." });
+          setSyncState({ status: "offline", message: "Offline. Local data stays available." });
+        });
+    }
+
     loadTrainingData()
       .then((loaded) => {
         if (!mounted) {
@@ -381,6 +566,87 @@ export function TrainingApp() {
       mounted = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (!data || authState.status !== "authenticated" || syncReadyRef.current) {
+      return;
+    }
+
+    let cancelled = false;
+    setSyncState({ status: "syncing", message: "Checking server copy..." });
+
+    fetchServerTrainingBackup()
+      .then(async (record) => {
+        if (cancelled) {
+          return;
+        }
+
+        if (record?.backup && (!hasMeaningfulTrainingData(data) || trainingDataRecordCount(record.backup) > trainingDataRecordCount(data))) {
+          await importTrainingBackup(record.backup);
+          const loaded = await loadTrainingData();
+          if (cancelled) {
+            return;
+          }
+
+          setData(loaded);
+          const recommended = recommendTrainingBlock(loaded.profile, loaded.workouts);
+          setActiveBlockId(recommended);
+          setDraftWorkout(createPersonalizedDraftFromData(loaded, recommended));
+          setActiveTab(readStoredTab(Boolean(readStoredDraftWorkout())));
+          lastSyncHashRef.current = syncContentHash(loaded);
+          setSyncState({ status: "synced", message: "Pulled latest server copy.", lastSyncedAt: record.updatedAt });
+        } else {
+          const pushed = await pushServerTrainingBackup(data);
+          if (cancelled) {
+            return;
+          }
+
+          lastSyncHashRef.current = syncContentHash(data);
+          setSyncState({ status: "synced", message: record ? "Server copy is up to date." : "Created server copy.", lastSyncedAt: pushed.updatedAt });
+        }
+        syncReadyRef.current = true;
+      })
+      .catch((error: Error) => {
+        if (!cancelled) {
+          syncReadyRef.current = true;
+          setSyncState({ status: "error", message: error.message || "Server sync failed. Local data is still safe." });
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authState.status, data]);
+
+  useEffect(() => {
+    if (!data || authState.status !== "authenticated" || !syncReadyRef.current) {
+      return;
+    }
+
+    const syncHash = syncContentHash(data);
+    if (syncHash === lastSyncHashRef.current) {
+      return;
+    }
+
+    const timeout = window.setTimeout(() => {
+      if (typeof navigator !== "undefined" && !navigator.onLine) {
+        setSyncState({ status: "offline", message: "Offline. Changes will sync when you are back online." });
+        return;
+      }
+
+      setSyncState({ status: "syncing", message: "Syncing server copy..." });
+      pushServerTrainingBackup(data)
+        .then((record) => {
+          lastSyncHashRef.current = syncContentHash(data);
+          setSyncState({ status: "synced", message: "Synced to server.", lastSyncedAt: record.updatedAt });
+        })
+        .catch((error: Error) => {
+          setSyncState({ status: "error", message: error.message || "Server sync failed. Local data is still safe." });
+        });
+    }, 1400);
+
+    return () => window.clearTimeout(timeout);
+  }, [authState.status, data]);
 
   useEffect(() => {
     if (typeof sessionStorage === "undefined") {
@@ -471,15 +737,67 @@ export function TrainingApp() {
     );
   }
 
-  const handleBlockChange = (blockId: TrainingBlockId) => {
-    setAiCoachResponse(null);
-    setAiCoachNotice(null);
-    setActiveRestTimer(null);
-    setNextSetSuggestions({});
-    clearWorkoutFlow();
-    setActiveBlockId(blockId);
-    setDraftWorkout(createPersonalizedDraftFromData(data, blockId));
+  const signIn = async (code: string) => {
+    await loginTraining(code);
+    setStoredOfflineMode(false);
+    setAuthState({ status: "authenticated", configured: true });
+    setSyncState({ status: "syncing", message: "Signing in and checking server copy..." });
+    syncReadyRef.current = false;
+    setNotice("Signed in. Server sync enabled.");
   };
+
+  const continueOffline = () => {
+    setStoredOfflineMode(true);
+    setAuthState({ status: "offlineOnly", message: "Offline-only mode. AI and sync are locked." });
+    setSyncState({ status: "offline", message: "Offline-only mode. Local data stays on this device." });
+    setNotice("Offline-only mode. Sign in from Profile to sync or use AI.");
+  };
+
+  const signOut = async () => {
+    await logoutTraining();
+    setStoredOfflineMode(false);
+    syncReadyRef.current = false;
+    lastSyncHashRef.current = "";
+    setAuthState({ status: "unauthenticated", configured: true, message: "Signed out." });
+    setSyncState({ status: "idle", message: "Signed out. Local data remains on this device." });
+    setNotice("Signed out. AI and server sync are locked.");
+  };
+
+  const syncNow = async () => {
+    if (authState.status !== "authenticated") {
+      setNotice("Sign in to sync with the server.");
+      return;
+    }
+
+    setSyncState({ status: "syncing", message: "Syncing server copy..." });
+    const record = await pushServerTrainingBackup(data);
+    lastSyncHashRef.current = syncContentHash(data);
+    setSyncState({ status: "synced", message: "Synced to server.", lastSyncedAt: record.updatedAt });
+  };
+
+  if (authState.status === "checking") {
+    return (
+      <main id="main-content" className="training-app training-app--loading">
+        <TrainingPwaRegistrar />
+        <div className="training-loading">
+          <KeyRound size={34} />
+          <h1>Training Companion</h1>
+          <p>Checking training access...</p>
+        </div>
+      </main>
+    );
+  }
+
+  if (authState.status === "unauthenticated" || authState.status === "unconfigured") {
+    return (
+      <AuthScreen
+        authState={authState}
+        syncState={syncState}
+        onSignIn={signIn}
+        onContinueOffline={continueOffline}
+      />
+    );
+  }
 
   const persistWorkout = async (postSession?: WorkoutSession["postSession"]) => {
     const now = new Date();
@@ -503,7 +821,9 @@ export function TrainingApp() {
     clearWorkoutFlow();
     setActiveTab("dashboard");
     setNotice("Workout saved locally.");
-    setDraftWorkout(createPersonalizedDraftFromData(nextData, activeBlockId));
+    const nextBlockId = recommendTrainingBlock(nextData.profile, nextData.workouts);
+    setActiveBlockId(nextBlockId);
+    setDraftWorkout(createPersonalizedDraftFromData(nextData, nextBlockId));
     try {
       await saveWorkout(workout);
     } catch {
@@ -556,6 +876,9 @@ export function TrainingApp() {
   const requestNextSetSuggestion = async (entry: ExerciseEntry) => {
     const exercise = exerciseById.get(entry.exerciseId);
     if (!exercise || !data) {
+      return;
+    }
+    if (exercise.category === "cardio" || exercise.category === "recovery") {
       return;
     }
 
@@ -628,6 +951,11 @@ export function TrainingApp() {
       rir: suggestion.targetRir,
       rpe: suggestion.targetRpe,
       restSeconds: suggestion.restSeconds
+    });
+    setNextSetSuggestions((current) => {
+      const next = { ...current };
+      delete next[entryId];
+      return next;
     });
     setNotice("Next set suggestion added as an editable set.");
     return setId;
@@ -802,14 +1130,14 @@ export function TrainingApp() {
     }
   };
 
-  const acceptAdaptiveOption = (option: AdaptivePlanOption) => {
-    const aiDraft = option.id === adaptiveDecision.recommendedOptionId ? aiCoachResponse?.workoutDraft : undefined;
+  const acceptAdaptiveOption = (option: AdaptivePlanOption, source: "ai-if-ready" | "rules" = "ai-if-ready") => {
+    const aiDraft = source === "ai-if-ready" && option.id === adaptiveDecision.recommendedOptionId ? aiCoachResponse?.workoutDraft : undefined;
     setDraftWorkout(aiDraft ? createAcceptedAiWorkout(aiDraft, activeBlockId, data, option, adaptiveDecision.id) : createPersonalizedDraftFromData(data, activeBlockId, option));
     setActiveRestTimer(null);
     setNextSetSuggestions({});
     clearWorkoutFlow();
     setActiveTab("workout");
-    setNotice(`${option.title} loaded as an editable workout${aiDraft ? " with an AI note to review" : ""}.`);
+    setNotice(`${option.title} loaded as an editable workout${aiDraft ? " from the AI plan" : " from the prebuilt plan"}.`);
   };
 
   const refineRecommendedDraftWithAi = async () => {
@@ -837,7 +1165,7 @@ export function TrainingApp() {
 
     setAiCoachBusy(true);
     setAiCoachNotice(null);
-    setNotice("AI assist is reviewing today's workout note...");
+    setNotice("AI is building a tailored workout from your check-in and recent training...");
 
     try {
       const response = await fetch("/api/training/coach", {
@@ -862,11 +1190,11 @@ export function TrainingApp() {
       setAiCoachResponse(result.response);
 
       if (result.response.source === "ai") {
-        const draftMessage = result.response.workoutDraft ? "AI suggestion is ready. Review it before starting." : "AI coach note is ready; your workout plan stayed active.";
+        const draftMessage = result.response.workoutDraft ? "AI plan is ready; review it below, then start." : "AI returned notes only, so the prebuilt plan stayed active.";
         setAiCoachNotice(draftMessage);
-        setNotice("AI assist reviewed today's workout note.");
+        setNotice(result.response.workoutDraft ? "AI tailored workout is ready to review." : "Prebuilt workout stayed active.");
       } else if (result.configured === false) {
-        setAiCoachNotice("AI is not configured on the server yet, so the local plan stayed active.");
+        setAiCoachNotice("AI is not configured yet, so the prebuilt plan stayed active.");
         setNotice("AI assist needs the server key before it can run.");
       } else {
         const fallbackMessage = result.response.message ?? "Local workout plan stayed active.";
@@ -874,7 +1202,7 @@ export function TrainingApp() {
         setNotice(fallbackMessage);
       }
     } catch {
-      const message = "AI coach unavailable; using rules-based plan.";
+      const message = "AI unavailable; using the prebuilt plan.";
       setAiCoachResponse(null);
       setAiCoachNotice(message);
       setNotice(message);
@@ -971,6 +1299,10 @@ export function TrainingApp() {
           <div>
             <span>Adaptive Coach</span>
             <h1>{plan.days[0]?.type ?? "Today"} · {activeBlock.name}</h1>
+            <small className="training-sync-pill" data-status={syncState.status}>
+              <Cloud size={14} />
+              {authState.status === "authenticated" ? syncState.message : authState.status === "offline" || authState.status === "offlineOnly" ? "Local-only mode" : "Signed out"}
+            </small>
           </div>
           <button type="button" className="training-icon-button" onClick={() => setActiveTab("profile")} aria-label="Open settings and profile">
             <Settings2 size={20} />
@@ -989,7 +1321,6 @@ export function TrainingApp() {
             data={data}
             plan={plan}
             activeBlockId={activeBlockId}
-            onBlockChange={handleBlockChange}
             decision={adaptiveDecision}
             recommendedDraft={effectiveRecommendedDraft}
             providerConfig={data.coachProviderConfig}
@@ -1004,6 +1335,7 @@ export function TrainingApp() {
             onSaveReadiness={persistReadiness}
             onSaveCoachNote={persistCoachNote}
             onAcceptOption={acceptAdaptiveOption}
+            onAcceptRulesOption={(option) => acceptAdaptiveOption(option, "rules")}
             onRefineWithAi={refineRecommendedDraftWithAi}
             quickLog={<QuickLogPanel onSaveCardio={saveQuickCardio} onSaveRecovery={saveQuickRecovery} onSaveMetric={saveQuickMetric} />}
           />
@@ -1071,6 +1403,12 @@ export function TrainingApp() {
             onImport={importBackup}
             onResetData={resetLocalData}
             onLoadDemoData={loadDemoData}
+            authState={authState}
+            syncState={syncState}
+            onSignIn={signIn}
+            onSignOut={signOut}
+            onSyncNow={syncNow}
+            onContinueOffline={continueOffline}
           />
         ) : null}
       </div>
@@ -1109,8 +1447,10 @@ function formatTrainingFocus(focus?: ExerciseEntry["trainingFocus"]) {
   return focus === "prehab" ? "prehab" : focus;
 }
 
-function groupWorkoutEntries(entries: ExerciseEntry[]) {
-  const groups: { id: string; type: "single" | "superset"; entries: ExerciseEntry[]; reason?: string }[] = [];
+type WorkoutEntryGroup = { id: string; type: "single" | "superset"; entries: ExerciseEntry[]; reason?: string };
+
+function groupWorkoutEntries(entries: ExerciseEntry[]): WorkoutEntryGroup[] {
+  const groups: WorkoutEntryGroup[] = [];
   const seen = new Set<string>();
 
   for (const entry of entries) {
@@ -1139,10 +1479,51 @@ function groupWorkoutEntries(entries: ExerciseEntry[]) {
   return groups;
 }
 
+function getEntryLoggedCount(entry: ExerciseEntry) {
+  return entry.sets.filter(setIsLogged).length;
+}
+
+function getWorkoutGroupProgress(group: WorkoutEntryGroup) {
+  return {
+    logged: group.entries.reduce((total, entry) => total + getEntryLoggedCount(entry), 0),
+    planned: group.entries.reduce((total, entry) => total + entry.plannedSets, 0)
+  };
+}
+
+function getPreferredGroupEntry(group: WorkoutEntryGroup | undefined, activeEntryId?: string | null) {
+  if (!group) {
+    return undefined;
+  }
+
+  return (
+    group.entries.find((entry) => entry.id === activeEntryId) ??
+    group.entries.find((entry) => getEntryLoggedCount(entry) < entry.plannedSets) ??
+    group.entries[0]
+  );
+}
+
+function getNextWorkoutGroup(groups: WorkoutEntryGroup[], activeEntryId?: string | null) {
+  const index = groups.findIndex((group) => group.entries.some((entry) => entry.id === activeEntryId));
+  return index >= 0 ? groups[index + 1] : undefined;
+}
+
 function formatSetSummary(set: SetEntry) {
   const load = typeof set.weightKg === "number" ? `${set.weightKg} kg` : "bodyweight";
   const rir = typeof set.rir === "number" ? `${set.rir} RIR` : "RIR not set";
   return `${load} x ${set.reps} · ${rir}${set.pain ? " · pain flagged" : ""}`;
+}
+
+function formatCardioSummary(set: SetEntry) {
+  const duration = set.durationMin ?? set.reps;
+  const effort = set.effort ?? set.rpe ?? 5;
+  const details = [`${duration} min`, `effort ${effort}/10`];
+  if (set.watts) {
+    details.push(`${set.watts} W`);
+  }
+  if (set.calories) {
+    details.push(`${set.calories} kcal`);
+  }
+  return details.join(" · ");
 }
 
 function getEntryLabel(entry: ExerciseEntry) {
@@ -1151,12 +1532,6 @@ function getEntryLabel(entry: ExerciseEntry) {
 
 function getVisibleEntries(workout: WorkoutSession) {
   return workout.exercises.filter((entry) => !entry.skipped && exerciseById.has(entry.exerciseId));
-}
-
-function getNextVisibleEntry(workout: WorkoutSession, entryId: string) {
-  const visible = getVisibleEntries(workout);
-  const index = visible.findIndex((entry) => entry.id === entryId);
-  return index >= 0 ? visible[index + 1] : visible[0];
 }
 
 function getSupersetEntries(workout: WorkoutSession, entry: ExerciseEntry) {
@@ -1179,7 +1554,7 @@ function getNextSupersetLeg(workout: WorkoutSession, entry: ExerciseEntry) {
 }
 
 function setIsLogged(set: SetEntry) {
-  return Boolean(set.completedAt) || set.reps > 0;
+  return Boolean(set.completedAt);
 }
 
 function WorkoutScreen({
@@ -1556,14 +1931,18 @@ function GuidedWorkoutScreen({
   const [previewStates, setPreviewStates] = useState<Record<string, ExercisePreviewState>>({});
   const previewRequestTokens = useRef<Record<string, string>>({});
   const visibleEntries = getVisibleEntries(workout);
-  const activeEntry = visibleEntries.find((entry) => entry.id === flow.activeEntryId) ?? visibleEntries[0];
+  const flowUnits = groupWorkoutEntries(visibleEntries);
+  const activeUnit = flowUnits.find((unit) => unit.entries.some((entry) => entry.id === flow.activeEntryId)) ?? flowUnits[0];
+  const activeEntry = getPreferredGroupEntry(activeUnit, flow.activeEntryId);
   const activeExercise = activeEntry ? exerciseById.get(activeEntry.exerciseId) : undefined;
   const activePreviewState = activeExercise ? previewStates[activeExercise.id] : undefined;
-  const activeEntryIndex = activeEntry ? visibleEntries.findIndex((entry) => entry.id === activeEntry.id) : -1;
-  const activeGroup = activeEntry ? getSupersetEntries(workout, activeEntry) : [];
+  const activeIsCardio = activeExercise?.category === "cardio";
+  const activeUnitIndex = activeUnit ? flowUnits.findIndex((unit) => unit.id === activeUnit.id) : -1;
+  const activeGroup = activeUnit?.type === "superset" ? activeUnit.entries : [];
   const nextSupersetLeg = activeEntry ? getNextSupersetLeg(workout, activeEntry) : undefined;
-  const nextVisibleEntry = activeEntry ? getNextVisibleEntry(workout, activeEntry.id) : undefined;
+  const nextVisibleEntry = getPreferredGroupEntry(getNextWorkoutGroup(flowUnits, activeEntry?.id));
   const allWorkDone = visibleEntries.every((entry) => entry.sets.filter(setIsLogged).length >= entry.plannedSets);
+  const firstFlowEntryId = flowUnits[0]?.entries[0]?.id;
 
   useEffect(() => {
     writeWorkoutFlow(flow);
@@ -1581,7 +1960,7 @@ function GuidedWorkoutScreen({
   const startWorkout = () => {
     updateFlow({
       phase: "warmup",
-      activeEntryId: visibleEntries[0]?.id,
+      activeEntryId: firstFlowEntryId,
       expandedSetId: null,
       startedAt: new Date().toISOString(),
       warmupDone: false
@@ -1591,7 +1970,7 @@ function GuidedWorkoutScreen({
   const completeWarmup = () => {
     updateFlow({
       phase: "exercise",
-      activeEntryId: visibleEntries[0]?.id,
+      activeEntryId: firstFlowEntryId,
       expandedSetId: null,
       warmupDone: true
     });
@@ -1605,8 +1984,27 @@ function GuidedWorkoutScreen({
     });
   };
 
+  const startFlowUnit = (unit: WorkoutEntryGroup) => {
+    const entry = getPreferredGroupEntry(unit, flow.activeEntryId);
+    if (entry) {
+      startEntry(entry.id);
+    }
+  };
+
   const startEditableSet = (entry: ExerciseEntry, initial?: Partial<SetEntry>) => {
-    const setId = onAddSet(entry.id, initial?.type ?? "working", initial);
+    const exercise = exerciseById.get(entry.exerciseId);
+    const cardioDefaults =
+      exercise?.category === "cardio"
+        ? {
+            durationMin: initial?.durationMin ?? entry.targetRepRange[0],
+            reps: initial?.reps ?? initial?.durationMin ?? entry.targetRepRange[0],
+            effort: initial?.effort ?? Math.round(entry.targetRpe ?? 5),
+            rpe: initial?.rpe ?? Math.round(entry.targetRpe ?? 5),
+            rir: undefined,
+            weightKg: undefined
+          }
+        : {};
+    const setId = onAddSet(entry.id, initial?.type ?? "working", { ...cardioDefaults, ...initial });
     if (setId) {
       updateFlow({ phase: "exercise", activeEntryId: entry.id, expandedSetId: setId });
     }
@@ -1628,7 +2026,9 @@ function GuidedWorkoutScreen({
 
     onUpdateSet(entry.id, set.id, { completedAt });
     updateFlow({ activeEntryId: entry.id, expandedSetId: null });
-    onSuggestNextSet(nextEntry);
+    if (exerciseById.get(entry.exerciseId)?.category !== "cardio") {
+      onSuggestNextSet(nextEntry);
+    }
   };
 
   const editSet = (entryId: string, setId: string) => {
@@ -1644,7 +2044,7 @@ function GuidedWorkoutScreen({
 
   const startNextSuperset = (entry: ExerciseEntry) => {
     const next = getNextSupersetLeg(workout, entry);
-    if (next) {
+    if (next && getEntryLoggedCount(next) < next.plannedSets) {
       startEditableSet(next, { type: "superset" });
     }
   };
@@ -1661,7 +2061,7 @@ function GuidedWorkoutScreen({
       return;
     }
 
-    const next = getNextVisibleEntry(workout, activeEntry.id);
+    const next = getPreferredGroupEntry(getNextWorkoutGroup(flowUnits, activeEntry.id));
     if (next) {
       startEntry(next.id);
       return;
@@ -1726,14 +2126,71 @@ function GuidedWorkoutScreen({
 
   const renderSet = (entry: ExerciseEntry, set: SetEntry, index: number) => {
     const editable = flow.expandedSetId === set.id;
+    const exercise = exerciseById.get(entry.exerciseId);
+    const isCardio = exercise?.category === "cardio";
 
     if (!editable) {
       return (
         <div className="training-compact-set-row" key={set.id} data-testid={`compact-set-${index + 1}`}>
-          <span>Set {index + 1}</span>
-          <strong>{formatSetSummary(set)}</strong>
+          <span>{isCardio ? "Cardio" : `Set ${index + 1}`}</span>
+          <strong>{isCardio ? formatCardioSummary(set) : formatSetSummary(set)}</strong>
           <button type="button" onClick={() => editSet(entry.id, set.id)}>
             Edit
+          </button>
+        </div>
+      );
+    }
+
+    if (isCardio) {
+      const duration = set.durationMin ?? set.reps;
+      const effort = set.effort ?? set.rpe ?? Math.round(entry.targetRpe ?? 5);
+
+      return (
+        <div className="training-set-row training-cardio-log-row" key={set.id}>
+          <div className="training-set-number" aria-label={`Cardio log ${index + 1}`}>
+            <small>Log</small>
+            <strong>{index + 1}</strong>
+          </div>
+          <label className="training-set-field training-set-field--duration">
+            <small>Minutes</small>
+            <input
+              inputMode="numeric"
+              aria-label={`Cardio log ${index + 1} minutes`}
+              value={duration}
+              onFocus={selectNumericInput}
+              onClick={selectNumericInput}
+              onChange={(event) => {
+                const nextDuration = Number(event.target.value) || 0;
+                onUpdateSet(entry.id, set.id, { durationMin: nextDuration, reps: nextDuration });
+              }}
+            />
+          </label>
+          <label className="training-set-field training-cardio-effort">
+            <small>Effort</small>
+            <span>{effort}/10</span>
+            <input
+              type="range"
+              min="1"
+              max="10"
+              aria-label={`Cardio log ${index + 1} effort`}
+              value={effort}
+              onChange={(event) => {
+                const nextEffort = Math.max(1, Math.min(10, Number(event.target.value) || effort));
+                onUpdateSet(entry.id, set.id, { effort: nextEffort, rpe: nextEffort });
+              }}
+            />
+          </label>
+          <label className="training-set-field training-set-field--watts">
+            <small>Watts</small>
+            <input inputMode="numeric" aria-label={`Cardio log ${index + 1} watts`} value={set.watts ?? ""} onFocus={selectNumericInput} onClick={selectNumericInput} onChange={(event) => onUpdateSet(entry.id, set.id, { watts: Number(event.target.value) || undefined })} />
+          </label>
+          <label className="training-set-field training-set-field--calories">
+            <small>Calories</small>
+            <input inputMode="numeric" aria-label={`Cardio log ${index + 1} calories`} value={set.calories ?? ""} onFocus={selectNumericInput} onClick={selectNumericInput} onChange={(event) => onUpdateSet(entry.id, set.id, { calories: Number(event.target.value) || undefined })} />
+          </label>
+          <button type="button" className="training-set-rest-button" onClick={() => saveSet(entry, set)} aria-label={`Save cardio log ${index + 1}`}>
+            <CheckCircle2 size={16} />
+            Save cardio
           </button>
         </div>
       );
@@ -1852,15 +2309,22 @@ function GuidedWorkoutScreen({
 
       <div className="training-flow-shell">
         <aside className="training-flow-timeline" aria-label="Workout exercise flow">
-          {visibleEntries.map((entry, index) => {
-            const exercise = exerciseById.get(entry.exerciseId);
-            const logged = entry.sets.filter(setIsLogged).length;
-            const active = flow.phase === "exercise" && activeEntry?.id === entry.id;
+          {flowUnits.map((unit, index) => {
+            const primaryEntry = unit.entries[0];
+            const exercise = exerciseById.get(primaryEntry.exerciseId);
+            const progress = getWorkoutGroupProgress(unit);
+            const active = flow.phase === "exercise" && activeUnit?.id === unit.id;
+            const label = unit.type === "superset" ? "Superset" : exercise?.name ?? "Exercise";
+            const detail =
+              unit.type === "superset"
+                ? `${unit.entries.map(getEntryLabel).join(" + ")} · ${progress.logged}/${progress.planned} sets`
+                : `${progress.logged}/${primaryEntry.plannedSets} ${exercise?.category === "cardio" ? "logs" : "sets"}`;
+
             return (
-              <button key={entry.id} type="button" className={active ? "is-active" : ""} onClick={() => startEntry(entry.id)}>
+              <button key={unit.id} type="button" className={active ? "is-active" : ""} onClick={() => startFlowUnit(unit)}>
                 <span>{index + 1}</span>
-                <strong>{exercise?.name ?? "Exercise"}</strong>
-                <small>{logged}/{entry.plannedSets} sets{entry.supersetGroupId ? " · superset" : ""}</small>
+                <strong>{label}</strong>
+                <small>{detail}</small>
               </button>
             );
           })}
@@ -1878,7 +2342,7 @@ function GuidedWorkoutScreen({
                   <button type="button" className="training-primary-button" onClick={completeWarmup}>
                     I&apos;m done with warmup
                   </button>
-                  <button type="button" onClick={() => updateFlow({ phase: "exercise", warmupDone: false, activeEntryId: visibleEntries[0]?.id })}>
+                  <button type="button" onClick={() => updateFlow({ phase: "exercise", warmupDone: false, activeEntryId: firstFlowEntryId })}>
                     Skip warmup
                   </button>
                 </div>
@@ -1890,13 +2354,19 @@ function GuidedWorkoutScreen({
             <article className={`training-exercise-card training-exercise-card--active ${activeEntry.skipped ? "is-skipped" : ""}`} data-testid={`exercise-card-${activeExercise.id}`} data-exercise-id={activeExercise.id}>
               <div className="training-exercise-card__top">
                 <div>
-                  <span>{activeExercise.category}</span>
+                  <span>{activeGroup.length > 1 ? "exercise: superset" : activeExercise.category}</span>
                   <h3>{activeExercise.name}</h3>
-                  <p>{activeEntry.plannedSets} sets · {activeEntry.targetRepRange[0]}-{activeEntry.targetRepRange[1]} reps · rest {activeEntry.supersetRestSeconds ?? suggestRestSeconds(activeExercise, "working", activeEntry.trainingFocus)} sec</p>
+                  <p>
+                    {activeGroup.length > 1
+                      ? `Part of ${activeGroup.map(getEntryLabel).join(" + ")} · current leg ${activeEntry.plannedSets} sets · ${activeEntry.targetRepRange[0]}-${activeEntry.targetRepRange[1]} reps`
+                      : activeIsCardio
+                      ? `${activeEntry.plannedSets} cardio log · ${activeEntry.targetRepRange[0]}-${activeEntry.targetRepRange[1]} min · effort ${Math.round(activeEntry.targetRpe ?? 5)}/10`
+                      : `${activeEntry.plannedSets} sets · ${activeEntry.targetRepRange[0]}-${activeEntry.targetRepRange[1]} reps · rest ${activeEntry.supersetRestSeconds ?? suggestRestSeconds(activeExercise, "working", activeEntry.trainingFocus)} sec`}
+                  </p>
                   <div className="training-focus-row">
                     <span>{formatTrainingFocus(activeEntry.trainingFocus)}</span>
                     {activeEntry.supersetGroupId ? <span>paired work</span> : null}
-                    <span>{activeEntryIndex + 1}/{visibleEntries.length}</span>
+                    <span>{activeUnitIndex + 1}/{flowUnits.length}</span>
                   </div>
                 </div>
                 <div className="training-exercise-card__tools">
@@ -1912,12 +2382,28 @@ function GuidedWorkoutScreen({
               </div>
 
               {activeGroup.length > 1 ? (
-                <div className="training-superset-heading training-superset-heading--inline" data-testid="superset-group">
+                <div className="training-superset-flow-card" data-testid="superset-group">
                   <div>
-                    <span className="training-label">Superset</span>
+                    <span className="training-label">Exercise: superset</span>
                     <strong>{activeGroup.map(getEntryLabel).join(" + ")}</strong>
                   </div>
-                  <p>{activeEntry.supersetReason ?? "Alternate the pair. Log each exercise separately; rest after the last exercise in the round."}</p>
+                  <p>{activeEntry.supersetReason ?? "Alternate the pair. Log each exercise separately and rest between legs as needed."}</p>
+                  <div className="training-superset-leg-list" aria-label="Superset exercises">
+                    {activeGroup.map((entry) => {
+                      const legExercise = exerciseById.get(entry.exerciseId);
+                      const logged = getEntryLoggedCount(entry);
+                      const isCurrent = entry.id === activeEntry.id;
+
+                      return (
+                        <button key={entry.id} type="button" className={isCurrent ? "is-active" : ""} onClick={() => startEntry(entry.id)}>
+                          <span>{legExercise?.name ?? "Exercise"}</span>
+                          <small>
+                            {logged}/{entry.plannedSets} sets · {entry.targetRepRange[0]}-{entry.targetRepRange[1]} reps
+                          </small>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               ) : null}
 
@@ -1926,8 +2412,15 @@ function GuidedWorkoutScreen({
               <div className="training-exercise-recommendation" data-priority={activeEntry.musclePriority ?? "maintenance"}>
                 <div>
                   <span>Suggested today</span>
-                  <strong>{activeEntry.recommendedWeightKg ? `${activeEntry.recommendedWeightKg} kg` : "Choose by feel"} · {activeEntry.targetRepRange[0]}-{activeEntry.targetRepRange[1]} reps</strong>
-                  <small>{activeExercise.primaryMuscles.map((muscle) => muscleLabels[muscle]).slice(0, 3).join(" / ") || "General conditioning"} · {activeEntry.intensityZone ?? "moderate"} · target {activeEntry.targetRir ?? 2} RIR / RPE {activeEntry.targetRpe ?? 8}</small>
+                  <strong>
+                    {activeIsCardio
+                      ? `${activeEntry.targetRepRange[0]}-${activeEntry.targetRepRange[1]} min · effort ${Math.round(activeEntry.targetRpe ?? 5)}/10`
+                      : `${activeEntry.recommendedWeightKg ? `${activeEntry.recommendedWeightKg} kg` : "Choose by feel"} · ${activeEntry.targetRepRange[0]}-${activeEntry.targetRepRange[1]} reps`}
+                  </strong>
+                  <small>
+                    {activeExercise.primaryMuscles.map((muscle) => muscleLabels[muscle]).slice(0, 3).join(" / ") || "General conditioning"} · {activeEntry.intensityZone ?? "moderate"}
+                    {activeIsCardio ? "" : ` · target ${activeEntry.targetRir ?? 2} RIR / RPE ${activeEntry.targetRpe ?? 8}`}
+                  </small>
                 </div>
                 <div>
                   <span>{activeEntry.musclePriority === "gap" ? "Coverage gap" : activeEntry.musclePriority === "protected" ? "Protected" : activeEntry.musclePriority === "anchor" ? "Anchor" : "Why included"}</span>
@@ -1944,8 +2437,8 @@ function GuidedWorkoutScreen({
               ) : null}
 
               <div className="training-set-list">
-                <p className="training-rir-help">RIR = reps left in reserve. Saved sets collapse; tap Edit to change one.</p>
-                {activeEntry.sets.length === 0 ? <p className="training-empty">No sets logged yet. Start the first working set from the suggested load, reps, and target RIR.</p> : null}
+                <p className="training-rir-help">{activeIsCardio ? "Log cardio once with minutes, effort, and optional watts or calories." : "RIR = reps left in reserve. Saved sets collapse; tap Edit to change one."}</p>
+                {activeEntry.sets.length === 0 ? <p className="training-empty">{activeIsCardio ? "No cardio logged yet. Add one simple effort log when finished." : "No sets logged yet. Start the first working set from the suggested load, reps, and target RIR."}</p> : null}
                 {activeEntry.sets.map((set, index) => renderSet(activeEntry, set, index))}
               </div>
 
@@ -1968,6 +2461,7 @@ function GuidedWorkoutScreen({
                 expandedSetId={flow.expandedSetId}
                 allWorkDone={allWorkDone}
                 nextSetState={nextSetSuggestions[activeEntry.id]}
+                isCardio={activeIsCardio}
                 onStartSet={() => startEditableSet(activeEntry)}
                 onDuplicate={() => duplicateLastSet(activeEntry)}
                 onRestLast={() => {
@@ -2025,6 +2519,7 @@ function WorkoutNextActions({
   expandedSetId,
   allWorkDone,
   nextSetState,
+  isCardio,
   onStartSet,
   onDuplicate,
   onRestLast,
@@ -2043,6 +2538,7 @@ function WorkoutNextActions({
   expandedSetId?: string | null;
   allWorkDone: boolean;
   nextSetState?: NextSetSuggestionState;
+  isCardio?: boolean;
   onStartSet: () => void;
   onDuplicate: () => void;
   onRestLast: () => void;
@@ -2058,18 +2554,29 @@ function WorkoutNextActions({
   const hasOpenSet = Boolean(expandedSetId);
   const lastSet = entry.sets.at(-1);
   const nextSet = nextSetState?.response;
-  const nextSupersetIsBehind = nextSupersetLeg ? entry.sets.length > nextSupersetLeg.sets.length : false;
+  const nextSupersetLoggedSets = nextSupersetLeg ? getEntryLoggedCount(nextSupersetLeg) : 0;
+  const nextSupersetIsBehind = nextSupersetLeg ? loggedSets > nextSupersetLoggedSets && nextSupersetLoggedSets < nextSupersetLeg.plannedSets : false;
   const firstSupersetLeg = getSupersetEntries(workout, entry)[0];
-  const canStartNextRound = Boolean(!nextSupersetLeg && firstSupersetLeg && firstSupersetLeg.sets.length < firstSupersetLeg.plannedSets && loggedSets > 0);
+  const canStartNextRound = Boolean(!nextSupersetLeg && firstSupersetLeg && getEntryLoggedCount(firstSupersetLeg) < firstSupersetLeg.plannedSets && loggedSets > 0);
 
   return (
     <div className="training-flow-actions">
       {!hasOpenSet ? (
         <div className="training-flow-actions__primary">
-          {loggedSets < entry.plannedSets ? (
+          {nextSupersetLeg && nextSupersetIsBehind ? (
+            <button type="button" className="training-primary-button" onClick={onStartNextSuperset}>
+              <Shuffle size={17} />
+              Start next
+            </button>
+          ) : canStartNextRound && firstSupersetLeg ? (
+            <button type="button" className="training-primary-button" onClick={onStartNextRound}>
+              <Shuffle size={17} />
+              Start next round
+            </button>
+          ) : loggedSets < entry.plannedSets ? (
             <button type="button" className="training-primary-button" data-testid={`add-set-${getEntryLabel(entry).toLowerCase().replace(/[^a-z0-9]+/g, "-")}`} onClick={onStartSet}>
               <Plus size={17} />
-              Set {entry.sets.length + 1}
+              {isCardio ? "Log cardio" : `Set ${entry.sets.length + 1}`}
             </button>
           ) : allWorkDone ? (
             <button type="button" className="training-primary-button" onClick={onPostSession}>
@@ -2084,19 +2591,13 @@ function WorkoutNextActions({
 
           {nextSupersetLeg && nextSupersetIsBehind ? (
             <div className="training-flow-next">
-              <span>Next exercise: {getEntryLabel(nextSupersetLeg)}</span>
-              <button type="button" onClick={onStartNextSuperset}>
-                Start next
-              </button>
+              <span>Next in superset: {getEntryLabel(nextSupersetLeg)}</span>
             </div>
           ) : null}
 
           {canStartNextRound && firstSupersetLeg ? (
             <div className="training-flow-next">
               <span>Next round: {getEntryLabel(firstSupersetLeg)}</span>
-              <button type="button" onClick={onStartNextRound}>
-                Start next round
-              </button>
             </div>
           ) : null}
 
@@ -2112,29 +2613,35 @@ function WorkoutNextActions({
       ) : null}
 
       <div className="training-card-actions">
-        <button type="button" onClick={onDuplicate} disabled={entry.sets.length === 0}>
-          <Copy size={17} />
-          Duplicate last
-        </button>
-        <button type="button" data-testid={`start-rest-${getEntryLabel(entry).toLowerCase().replace(/[^a-z0-9]+/g, "-")}`} onClick={onRestLast} disabled={!lastSet}>
-          <TimerReset size={17} />
-          Rest last
-        </button>
+        {!isCardio ? (
+          <>
+            <button type="button" onClick={onDuplicate} disabled={entry.sets.length === 0}>
+              <Copy size={17} />
+              Duplicate last
+            </button>
+            <button type="button" data-testid={`start-rest-${getEntryLabel(entry).toLowerCase().replace(/[^a-z0-9]+/g, "-")}`} onClick={onRestLast} disabled={!lastSet}>
+              <TimerReset size={17} />
+              Rest last
+            </button>
+          </>
+        ) : null}
         <button type="button" onClick={onSkip}>
           <SkipForward size={17} />
           Skip exercise
         </button>
-        <button type="button" data-testid={`suggest-next-set-${getEntryLabel(entry).toLowerCase().replace(/[^a-z0-9]+/g, "-")}`} onClick={onSuggestNext}>
-          <Zap size={17} />
-          Suggest next set
-        </button>
+        {!isCardio ? (
+          <button type="button" data-testid={`suggest-next-set-${getEntryLabel(entry).toLowerCase().replace(/[^a-z0-9]+/g, "-")}`} onClick={onSuggestNext}>
+            <Zap size={17} />
+            Suggest next set
+          </button>
+        ) : null}
         <button type="button" onClick={onPostSession}>
           <CheckCircle2 size={17} />
           Post-session check
         </button>
       </div>
 
-      {nextSetState ? (
+      {!isCardio && nextSetState ? (
         <div className="training-next-set-panel" data-testid={`next-set-suggestion-${getEntryLabel(entry).toLowerCase().replace(/[^a-z0-9]+/g, "-")}`} data-source={nextSet?.source ?? "rules"}>
           <div>
             <span className="training-label">Next set suggestion</span>
@@ -2158,23 +2665,24 @@ function WorkoutNextActions({
 function ExercisePreviewPanel({ state, fallbackExercise }: { state: ExercisePreviewState; fallbackExercise: Exercise }) {
   const preview = state.response?.preview;
   const instructions = preview?.instructions.length ? preview.instructions : fallbackExercise.techniqueCues;
+  const hasMedia = Boolean(state.busy || preview?.videoUrl || preview?.imageUrl);
 
   return (
-    <section className="training-preview-panel" data-testid={`exercise-preview-${fallbackExercise.id}`}>
-      <div className="training-preview-panel__media">
-        {state.busy ? (
-          <div className="training-preview-panel__placeholder">Loading preview...</div>
-        ) : preview?.videoUrl ? (
-          <video src={preview.videoUrl} controls preload="metadata" playsInline poster={preview.imageUrl} />
-        ) : preview?.imageUrl ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img src={preview.imageUrl} alt={`${preview.title} exercise preview`} loading="lazy" />
-        ) : (
-          <div className="training-preview-panel__placeholder">No video available</div>
-        )}
-      </div>
+    <section className={`training-preview-panel ${hasMedia ? "" : "training-preview-panel--text-only"}`} data-testid={`exercise-preview-${fallbackExercise.id}`}>
+      {hasMedia ? (
+        <div className="training-preview-panel__media">
+          {state.busy ? (
+            <div className="training-preview-panel__placeholder">Loading preview...</div>
+          ) : preview?.videoUrl ? (
+            <video src={preview.videoUrl} controls preload="metadata" playsInline poster={preview.imageUrl} />
+          ) : preview?.imageUrl ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={preview.imageUrl} alt={`${preview.title} exercise preview`} loading="lazy" />
+          ) : null}
+        </div>
+      ) : null}
       <div>
-        <span className="training-label">{preview?.source === "wger" ? "Open preview" : "Local cues"}</span>
+        <span className="training-label">{preview?.source === "wger" && hasMedia ? "Open preview" : "Technique cues"}</span>
         <strong>{preview?.title ?? fallbackExercise.name}</strong>
         <ul>
           {instructions.slice(0, 4).map((line) => (
@@ -2327,30 +2835,119 @@ function ProgressScreen({ data, scores }: { data: TrainingBackup; scores: Return
   );
 }
 
+function AuthScreen({
+  authState,
+  syncState,
+  onSignIn,
+  onContinueOffline
+}: {
+  authState: TrainingAuthState;
+  syncState: TrainingSyncState;
+  onSignIn: (code: string) => Promise<void>;
+  onContinueOffline: () => void;
+}) {
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState(authState.message ?? syncState.message);
+
+  return (
+    <main id="main-content" className="training-app training-auth-screen">
+      <TrainingPwaRegistrar />
+      <section className="training-auth-card">
+        <div>
+          <span className="training-label">Private training app</span>
+          <h1>Sign in to sync and use AI</h1>
+          <p>Local training data stays on this device first. Signing in unlocks server sync and protects the OpenAI route from unauthorized use.</p>
+        </div>
+        {authState.status === "unconfigured" ? (
+          <div className="training-auth-warning">
+            <AlertTriangle size={18} />
+            <span>Add `TRAINING_ACCESS_CODE` and `TRAINING_AUTH_SECRET` to the server environment, then redeploy.</span>
+          </div>
+        ) : (
+          <form
+            className="training-auth-form"
+            onSubmit={async (event) => {
+              event.preventDefault();
+              setBusy(true);
+              setMessage("Checking access...");
+              try {
+                await onSignIn(code);
+              } catch (error) {
+                setMessage(error instanceof Error ? error.message : "Sign-in failed.");
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            <label>
+              Training access code
+              <input
+                value={code}
+                onChange={(event) => setCode(event.target.value)}
+                type="password"
+                autoComplete="current-password"
+                inputMode="text"
+                placeholder="Enter private code"
+              />
+            </label>
+            <button type="submit" className="training-primary-button" disabled={busy || !code.trim()}>
+              <KeyRound size={18} />
+              {busy ? "Signing in..." : "Sign in"}
+            </button>
+          </form>
+        )}
+        <div className="training-card-actions training-card-actions--wide">
+          <button type="button" className="training-ghost-button" onClick={onContinueOffline}>
+            <WifiOff size={17} />
+            Continue offline
+          </button>
+        </div>
+        {message ? <p className="training-auth-message">{message}</p> : null}
+      </section>
+    </main>
+  );
+}
+
 function ProfileScreen({
   profile,
   providerConfig,
+  authState,
+  syncState,
   onSave,
   onSaveProvider,
   onExport,
   onImport,
   onResetData,
-  onLoadDemoData
+  onLoadDemoData,
+  onSignIn,
+  onSignOut,
+  onSyncNow,
+  onContinueOffline
 }: {
   profile: UserProfile;
   providerConfig: CoachProviderConfig;
+  authState: TrainingAuthState;
+  syncState: TrainingSyncState;
   onSave: (profile: UserProfile) => void;
   onSaveProvider: (config: CoachProviderConfig) => void;
   onExport: () => void;
   onImport: (file: File) => void;
   onResetData: () => Promise<void>;
   onLoadDemoData: () => Promise<void>;
+  onSignIn: (code: string) => Promise<void>;
+  onSignOut: () => Promise<void>;
+  onSyncNow: () => Promise<void>;
+  onContinueOffline: () => void;
 }) {
   const [draft, setDraft] = useState(profile);
   const [providerDraft, setProviderDraft] = useState(providerConfig);
   const [deletePhrase, setDeletePhrase] = useState("");
   const [resetBusy, setResetBusy] = useState(false);
   const [demoBusy, setDemoBusy] = useState(false);
+  const [syncBusy, setSyncBusy] = useState(false);
+  const [accessCode, setAccessCode] = useState("");
+  const [authMessage, setAuthMessage] = useState("");
 
   const deleteReady = deletePhrase === "DELETE";
 
@@ -2403,6 +3000,75 @@ function ProfileScreen({
           Injury/limitation notes
           <textarea value={draft.injuryNotes} onChange={(event) => setDraft({ ...draft, injuryNotes: event.target.value })} />
         </label>
+      </section>
+
+      <section className="training-panel training-sync-panel">
+        <div className="training-section-heading">
+          <div>
+            <span className="training-label">Access and sync</span>
+            <h2>{authState.status === "authenticated" ? "Signed in" : "Local-only"}</h2>
+            <p>{syncState.message}</p>
+          </div>
+          <Cloud size={22} />
+        </div>
+        {authState.status === "authenticated" ? (
+          <div className="training-card-actions training-card-actions--wide">
+            <button
+              type="button"
+              onClick={async () => {
+                setSyncBusy(true);
+                try {
+                  await onSyncNow();
+                } finally {
+                  setSyncBusy(false);
+                }
+              }}
+              disabled={syncBusy}
+            >
+              <Cloud size={17} />
+              {syncBusy ? "Syncing..." : "Sync now"}
+            </button>
+            <button type="button" className="training-ghost-button" onClick={onSignOut}>
+              <LogOut size={17} />
+              Sign out
+            </button>
+          </div>
+        ) : (
+          <div className="training-form-grid">
+            <label>
+              Training access code
+              <input type="password" value={accessCode} onChange={(event) => setAccessCode(event.target.value)} placeholder="Enter private code" />
+            </label>
+            <div className="training-card-actions training-card-actions--wide">
+              <button
+                type="button"
+                onClick={async () => {
+                  setSyncBusy(true);
+                  setAuthMessage("Checking access...");
+                  try {
+                    await onSignIn(accessCode);
+                    setAccessCode("");
+                    setAuthMessage("Signed in. Server sync enabled.");
+                  } catch (error) {
+                    setAuthMessage(error instanceof Error ? error.message : "Sign-in failed.");
+                  } finally {
+                    setSyncBusy(false);
+                  }
+                }}
+                disabled={syncBusy || !accessCode.trim() || authState.status === "unconfigured"}
+              >
+                <KeyRound size={17} />
+                {syncBusy ? "Signing in..." : "Sign in"}
+              </button>
+              <button type="button" className="training-ghost-button" onClick={onContinueOffline}>
+                <WifiOff size={17} />
+                Stay offline
+              </button>
+            </div>
+            {authState.status === "unconfigured" ? <p>Add `TRAINING_ACCESS_CODE` and `TRAINING_AUTH_SECRET` on the server to enable sync and AI access.</p> : null}
+            {authMessage ? <p>{authMessage}</p> : null}
+          </div>
+        )}
       </section>
 
       <section className="training-panel training-data-panel">
@@ -2702,6 +3368,25 @@ function createPersonalizedDraftFromData(data: TrainingBackup, blockId: Training
   return enrichWorkoutForToday(draft, data, selectedOption, decision.id);
 }
 
+function buildCoachExerciseCatalog(activeExercises: Exercise[]): CoachExerciseCatalogItem[] {
+  return activeExercises.map((exercise) => ({
+    id: exercise.id,
+    name: exercise.name,
+    category: exercise.category,
+    movementPattern: exercise.movementPattern,
+    primaryMuscles: exercise.primaryMuscles,
+    secondaryMuscles: exercise.secondaryMuscles,
+    equipment: exercise.equipment,
+    riskLevel: exercise.riskLevel,
+    mainLift: exercise.mainLift,
+    goals: exercise.goals,
+    suggestedRepRange: exercise.suggestedRepRange,
+    suggestedRestSeconds: exercise.suggestedRestSeconds,
+    suitableForDropsets: exercise.suitableForDropsets,
+    suitableForSupersets: exercise.suitableForSupersets
+  }));
+}
+
 function buildCoachDraftRequest(data: TrainingBackup, readiness: ReadinessCheckIn, localDecision: CoachDraftRequest["localDecision"], deterministicDraft: WorkoutSession): CoachDraftRequest {
   const todayKey = localDateKey();
   const sameDaySessions = data.workouts.filter((workout) => workout.completed && localDateKey(new Date(workout.date)) === todayKey);
@@ -2782,6 +3467,7 @@ function buildCoachDraftRequest(data: TrainingBackup, readiness: ReadinessCheckI
     recentCardio,
     recentRecovery,
     recentMetrics: data.metrics.slice(-8),
+    availableExerciseCatalog: buildCoachExerciseCatalog(exercises),
     localDecision,
     deterministicDraft,
     userRequest: sameDaySessions.length > 0 ? "I want to train again later today. Keep it conservative." : "Generate today's plan."

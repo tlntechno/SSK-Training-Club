@@ -64,11 +64,30 @@ const { createFreshTrainingData } = require(join(buildDir, "storage.js"));
 const { buildRulesFallbackResponse, sanitizeCoachDraftRequest, sanitizeNextSetCoachRequest, validateCoachDraftResponse, validateNextSetCoachResponse, NEXT_SET_RESPONSE_SCHEMA, TRAINING_COACH_RESPONSE_SCHEMA } = require(join(buildDir, "aiCoach.js"));
 
 const bench = exerciseById.get("bench-press");
+const deadlift = exerciseById.get("conventional-deadlift");
 const legPress = exerciseById.get("leg-press");
 const lateralRaise = exerciseById.get("lateral-raise");
 assert.ok(bench, "Bench press seed exists");
+assert.ok(deadlift, "Conventional deadlift seed exists");
 assert.ok(legPress, "Leg press seed exists");
 assert.ok(lateralRaise, "Lateral raise seed exists");
+
+const aiCatalog = exercises.map((exercise) => ({
+  id: exercise.id,
+  name: exercise.name,
+  category: exercise.category,
+  movementPattern: exercise.movementPattern,
+  primaryMuscles: exercise.primaryMuscles,
+  secondaryMuscles: exercise.secondaryMuscles,
+  equipment: exercise.equipment,
+  riskLevel: exercise.riskLevel,
+  mainLift: exercise.mainLift,
+  goals: exercise.goals,
+  suggestedRepRange: exercise.suggestedRepRange,
+  suggestedRestSeconds: exercise.suggestedRestSeconds,
+  suitableForDropsets: exercise.suitableForDropsets,
+  suitableForSupersets: exercise.suitableForSupersets
+}));
 
 const workout = {
   id: "test-workout",
@@ -348,6 +367,32 @@ const cleanNextSet = buildDeterministicNextSetSuggestion(bench, {
 assert.ok(cleanNextSet.recommendedWeightKg >= 100, "Next-set fallback uses previous set data to keep or progress load");
 assert.equal(cleanNextSet.shouldApplyAutomatically, false, "Next-set fallback is review-only");
 
+const easyDeadliftNextSet = buildDeterministicNextSetSuggestion(deadlift, {
+  exerciseId: "conventional-deadlift",
+  plannedSets: 3,
+  targetRepRange: [3, 6],
+  recommendedWeightKg: 100,
+  targetRir: 1,
+  targetRpe: 8.5,
+  trainingFocus: "strength",
+  sets: [{ id: "easy-dl", type: "working", weightKg: 100, reps: 6, rir: 4, rpe: 6, pain: false }]
+});
+assert.equal(easyDeadliftNextSet.recommendedWeightKg, 110, "High-reserve heavy hinge sets get a meaningful percentage-aware jump");
+assert.equal(easyDeadliftNextSet.targetReps, 6, "High-reserve heavy hinge sets keep reps instead of dropping to triples");
+
+const lightAccessoryNextSet = buildDeterministicNextSetSuggestion(lateralRaise, {
+  exerciseId: "lateral-raise",
+  plannedSets: 3,
+  targetRepRange: [12, 25],
+  recommendedWeightKg: 8,
+  targetRir: 2,
+  targetRpe: 8,
+  trainingFocus: "hypertrophy",
+  sets: [{ id: "easy-lateral", type: "working", weightKg: 8, reps: 25, rir: 4, rpe: 6.5, pain: false }]
+});
+assert.equal(lightAccessoryNextSet.recommendedWeightKg, 9, "Light isolation work uses the smallest practical jump when reserve is high");
+assert.ok((lightAccessoryNextSet.recommendedWeightKg - 8) / 8 <= 0.14, "Light isolation jumps are capped by percentage change");
+
 const painNextSet = buildDeterministicNextSetSuggestion(bench, {
   ...recentBenchDraft.exercises.find((entry) => entry.exerciseId === "bench-press"),
   exerciseId: "bench-press",
@@ -409,38 +454,64 @@ const sanitized = sanitizeCoachDraftRequest({
   recentCardio: [],
   recentRecovery: [],
   recentMetrics: [],
+  availableExerciseCatalog: aiCatalog,
   localDecision: highDecision,
   deterministicDraft: freshDraft
 });
 assert.equal(sanitized.profile.name, undefined, "AI request context omits optional personal name");
 assert.equal(sanitized.profile.injuryNotes, undefined, "AI request context omits raw injury notes");
 assert.equal(sanitized.profile.hasInjuryNotes, true, "AI request context keeps only minimal limitation signal");
+assert.ok(Array.isArray(sanitized.availableExerciseCatalog), "AI request context includes the active exercise catalog");
+assert.ok(sanitized.availableExerciseCatalog.every((exercise) => typeof exercise.id === "string" && typeof exercise.name === "string"), "AI exercise catalog stays compact and ID-based");
 
 const validAi = validateCoachDraftResponse(
   {
     source: "ai",
     confidence: 0.7,
-    explanation: ["Local safety plan looks appropriate."],
+    explanation: ["AI changed the exercise mix within the catalog."],
     warnings: [],
     unchangedRuleAcknowledgements: ["Kept local fatigue reductions."],
     substitutions: [],
-    workoutDraft: null,
+    workoutDraft: {
+      ...freshDraft,
+      id: "ai-catalog-draft",
+      completed: false,
+      exercises: [
+        {
+          ...freshDraft.exercises[0],
+          id: "ai-catalog-entry",
+          exerciseId: "lat-pulldown",
+          plannedSets: 3,
+          targetRepRange: [8, 12],
+          sets: [],
+          recommendedWeightKg: 72.5,
+          targetRir: 2,
+          targetRpe: 8,
+          intensityZone: "moderate",
+          musclePriority: "gap",
+          whyIncluded: "Lats are under target this week.",
+          alternativeExerciseIds: ["chest-supported-row"]
+        }
+      ]
+    },
     proposal: {
-      summary: "Local plan is appropriate.",
+      summary: "Changed the plan inside the catalog.",
       confidence: "high",
       recommendedAction: "start_plan",
       planEdits: [],
       alternativeOptions: [],
-      explanation: ["Local plan is appropriate."],
+      explanation: ["Changed the plan inside the catalog."],
       cautions: [],
       motivation: "Log the session cleanly.",
       followUpQuestion: null,
       shouldApplyAutomatically: false
     }
   },
-  easierDraft
+  freshDraft,
+  aiCatalog
 );
 assert.equal(validAi?.source, "ai", "Valid AI schema is accepted");
+assert.equal(validAi?.workoutDraft?.exercises[0]?.exerciseId, "lat-pulldown", "AI can return a changed workout draft using catalog exercise IDs");
 
 const unsafeAi = validateCoachDraftResponse(
   {
@@ -473,9 +544,140 @@ const unsafeAi = validateCoachDraftResponse(
       ]
     }
   },
-  easierDraft
+  easierDraft,
+  aiCatalog
 );
 assert.equal(unsafeAi, null, "AI schema validation rejects unsafe workout drafts");
+
+const unknownExerciseAi = validateCoachDraftResponse(
+  {
+    source: "ai",
+    confidence: 0.8,
+    explanation: ["Use a fake exercise."],
+    warnings: [],
+    unchangedRuleAcknowledgements: [],
+    substitutions: [],
+    proposal: {
+      summary: "Fake exercise.",
+      confidence: "high",
+      recommendedAction: "start_plan",
+      planEdits: [],
+      alternativeOptions: [],
+      explanation: ["Fake exercise."],
+      cautions: [],
+      motivation: "No.",
+      followUpQuestion: null,
+      shouldApplyAutomatically: false
+    },
+    workoutDraft: {
+      ...freshDraft,
+      completed: false,
+      exercises: [{ ...freshDraft.exercises[0], exerciseId: "invented-super-lift", sets: [] }]
+    }
+  },
+  freshDraft,
+  aiCatalog
+);
+assert.equal(unknownExerciseAi, null, "AI drafts with unknown exercise IDs are rejected");
+
+const customCatalog = [
+  ...aiCatalog,
+  {
+    id: "pontus-favorite-supported-row",
+    name: "Pontus favorite supported row",
+    category: "horizontal pull",
+    movementPattern: "horizontalPull",
+    primaryMuscles: ["upperBackTraps", "lats"],
+    secondaryMuscles: ["biceps"],
+    equipment: ["machine"],
+    riskLevel: "low",
+    mainLift: false,
+    goals: ["hypertrophy", "strength"],
+    suggestedRepRange: [8, 15],
+    suggestedRestSeconds: [90, 150],
+    suitableForDropsets: true,
+    suitableForSupersets: true
+  }
+];
+const customExerciseAi = validateCoachDraftResponse(
+  {
+    source: "ai",
+    confidence: 0.8,
+    explanation: ["Use the custom favorite row."],
+    warnings: [],
+    unchangedRuleAcknowledgements: ["No safety rule bypassed."],
+    substitutions: [],
+    proposal: {
+      summary: "Use the custom favorite row.",
+      confidence: "medium",
+      recommendedAction: "start_plan",
+      planEdits: [],
+      alternativeOptions: [],
+      explanation: ["Use the custom favorite row."],
+      cautions: [],
+      motivation: "Keep it clean.",
+      followUpQuestion: null,
+      shouldApplyAutomatically: false
+    },
+    workoutDraft: {
+      ...freshDraft,
+      completed: false,
+      exercises: [
+        {
+          ...freshDraft.exercises[0],
+          id: "custom-catalog-entry",
+          exerciseId: "pontus-favorite-supported-row",
+          plannedSets: 3,
+          targetRepRange: [8, 15],
+          sets: [],
+          intensityZone: "moderate",
+          targetRir: 2,
+          targetRpe: 8,
+          alternativeExerciseIds: ["chest-supported-row"]
+        }
+      ]
+    }
+  },
+  freshDraft,
+  customCatalog
+);
+assert.equal(customExerciseAi?.workoutDraft?.exercises[0]?.exerciseId, "pontus-favorite-supported-row", "Future custom catalog exercise IDs validate when metadata is complete");
+
+const inventedSetAi = validateCoachDraftResponse(
+  {
+    source: "ai",
+    confidence: 0.8,
+    explanation: ["Pretend a set happened."],
+    warnings: [],
+    unchangedRuleAcknowledgements: [],
+    substitutions: [],
+    proposal: {
+      summary: "Pretend a set happened.",
+      confidence: "high",
+      recommendedAction: "start_plan",
+      planEdits: [],
+      alternativeOptions: [],
+      explanation: ["Pretend a set happened."],
+      cautions: [],
+      motivation: "No.",
+      followUpQuestion: null,
+      shouldApplyAutomatically: false
+    },
+    workoutDraft: {
+      ...freshDraft,
+      completed: false,
+      exercises: [
+        {
+          ...freshDraft.exercises[0],
+          sets: [{ id: "fake-set", type: "working", reps: 8, weightKg: 100, rir: 2, rpe: 8, restSeconds: 120, pain: false }]
+        }
+      ]
+    }
+  },
+  freshDraft,
+  aiCatalog
+);
+assert.equal(inventedSetAi, null, "AI drafts cannot invent completed set logs");
 
 const nextSetRequest = sanitizeNextSetCoachRequest({
   exercise: {
@@ -575,8 +777,8 @@ assert.match(trainingAppSource, /readDailyAiRequestCount/, "Training app enforce
 assert.doesNotMatch(trainingAppSource, /process\.env\.OPENAI_API_KEY|NEXT_PUBLIC_OPENAI/, "Training app client code never reads the server OpenAI key");
 
 const dashboardSource = readFileSync(join(rootDir, "src", "components", "training", "TrainingCoachDashboard.tsx"), "utf8");
-assert.match(dashboardSource, /data-testid="refine-with-ai"/, "Coach dashboard exposes an AI refinement action");
-assert.match(dashboardSource, /AI suggests only\. You approve\./, "Coach dashboard explains AI as assistant-only");
+assert.match(dashboardSource, /data-testid="generate-ai-plan"/, "Coach dashboard exposes an AI plan generation action");
+assert.match(dashboardSource, /Uses your check-in, recent logs, weekly gaps, and current exercise library/, "Coach dashboard explains the AI plan inputs");
 
 const envExampleSource = readFileSync(join(rootDir, ".env.example"), "utf8");
 assert.match(envExampleSource, /OPENAI_API_KEY=/, "Environment example includes the server-only OpenAI key");

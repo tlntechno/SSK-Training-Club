@@ -16,11 +16,13 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@netlify/blobs": "^10.7.9",
     "lucide-react": "latest",
     "next": "latest",
     "nodemailer": "latest",
     "react": "latest",
-    "react-dom": "latest"
+    "react-dom": "latest",
+    "react-muscle-highlighter": "^1.2.0"
   },
   "devDependencies": {
     "@eslint/eslintrc": "latest",

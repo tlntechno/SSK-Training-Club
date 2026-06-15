@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getCoachModelForMode, NEXT_SET_RESPONSE_SCHEMA, sanitizeNextSetCoachRequest, validateNextSetCoachResponse } from "@/features/training/aiCoach";
+import { authNotConfiguredResponse, isTrainingSessionValid, trainingAuthConfigured, unauthorizedTrainingResponse } from "@/features/training/serverAuth";
 import type { CoachProviderMode, NextSetCoachRequest } from "@/features/training/types";
 
 export const runtime = "nodejs";
@@ -97,6 +98,14 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ ok: true, configured: Boolean(apiKey), response: fallback });
   }
 
+  if (!trainingAuthConfigured()) {
+    return authNotConfiguredResponse();
+  }
+
+  if (!isTrainingSessionValid(request)) {
+    return unauthorizedTrainingResponse("Sign in to use AI next-set suggestions.");
+  }
+
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), OPENAI_TIMEOUT_MS);
 
@@ -114,7 +123,7 @@ export async function POST(request: NextRequest) {
           {
             role: "system",
             content:
-              "You are a conservative live set coach. Return one next-set suggestion only. The deterministic suggestion is the safety floor. Do not increase risk after pain, missed reps, or high effort. Never auto-apply. No diagnosis, no max attempts."
+              "You are a calibrated live set coach. Return one next-set suggestion only. The deterministic suggestion is the safety floor. If a top-range set had high reps in reserve, suggest a meaningful percentage-aware load jump instead of a token increase. Do not increase risk after pain, missed reps, or high effort. Never auto-apply. No diagnosis, no max attempts."
           },
           {
             role: "user",

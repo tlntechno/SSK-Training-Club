@@ -1,15 +1,62 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import Body, { type ExtendedBodyPart, type Slug } from "react-muscle-highlighter";
 import { muscleLabels } from "@/features/training/types";
 import type { MuscleGroup, MuscleStimulusScore } from "@/features/training/types";
 
-const statusClass: Record<MuscleStimulusScore["status"], string> = {
-  undertrained: "training-heatmap__region--under",
-  minimum: "training-heatmap__region--minimum",
-  productive: "training-heatmap__region--productive",
-  highFatigue: "training-heatmap__region--high",
-  overdoing: "training-heatmap__region--over"
+const statusColor: Record<MuscleStimulusScore["status"], string> = {
+  undertrained: "#3e4a4b",
+  minimum: "#6d8e73",
+  productive: "#31f58a",
+  highFatigue: "#ffb020",
+  overdoing: "#ff5c5c"
+};
+
+const statusIntensity: Record<MuscleStimulusScore["status"], number> = {
+  undertrained: 1,
+  minimum: 2,
+  productive: 3,
+  highFatigue: 4,
+  overdoing: 5
+};
+
+const muscleBodyParts: Record<MuscleGroup, Slug[]> = {
+  chest: ["chest"],
+  frontDelts: ["deltoids"],
+  sideDelts: ["deltoids"],
+  rearDelts: ["deltoids"],
+  upperBackTraps: ["upper-back", "trapezius"],
+  lats: ["upper-back"],
+  biceps: ["biceps"],
+  triceps: ["triceps"],
+  forearmsGrip: ["forearm", "hands"],
+  abs: ["abs"],
+  obliques: ["obliques"],
+  lowerBack: ["lower-back"],
+  glutes: ["gluteal"],
+  quads: ["quadriceps"],
+  hamstrings: ["hamstring"],
+  calves: ["calves"],
+  rotatorCuffScapula: ["deltoids", "upper-back"]
+};
+
+const bodyPartPrimaryMuscles: Partial<Record<Slug, MuscleGroup[]>> = {
+  abs: ["abs"],
+  biceps: ["biceps"],
+  calves: ["calves"],
+  chest: ["chest"],
+  deltoids: ["frontDelts", "sideDelts", "rearDelts", "rotatorCuffScapula"],
+  forearm: ["forearmsGrip"],
+  gluteal: ["glutes"],
+  hamstring: ["hamstrings"],
+  hands: ["forearmsGrip"],
+  "lower-back": ["lowerBack"],
+  obliques: ["obliques"],
+  quadriceps: ["quads"],
+  trapezius: ["upperBackTraps"],
+  triceps: ["triceps"],
+  "upper-back": ["upperBackTraps", "lats", "rotatorCuffScapula"]
 };
 
 interface TrainingHeatmapProps {
@@ -22,91 +69,55 @@ export function TrainingHeatmap({ scores, compact = false }: TrainingHeatmapProp
   const scoreByMuscle = useMemo(() => new Map(scores.map((score) => [score.muscle, score])), [scores]);
   const selectedScore = scoreByMuscle.get(selected);
 
-  const regionProps = (muscle: MuscleGroup) => {
-    const score = scoreByMuscle.get(muscle);
-
-    return {
-    tabIndex: 0,
-    role: "button",
-    "aria-label": `${muscleLabels[muscle]} heatmap region: ${score?.status ?? "undertrained"}`,
-    "data-testid": `heatmap-region-${muscle}`,
-    "data-muscle": muscle,
-    "data-status": score?.status ?? "undertrained",
-    className: `training-heatmap__region ${statusClass[score?.status ?? "undertrained"]}`,
-    onClick: () => setSelected(muscle),
-    onKeyDown: (event: React.KeyboardEvent<SVGElement>) => {
-      if (event.key === "Enter" || event.key === " ") {
-        event.preventDefault();
-        setSelected(muscle);
-      }
-    }
-  };
-  };
+  const bodyData = useMemo(() => buildBodyData(scores), [scores]);
 
   return (
     <div className={`training-heatmap ${compact ? "training-heatmap--compact" : ""}`}>
       <div className="training-heatmap__figures" aria-label="Weekly muscle stimulus heatmap">
-        <svg viewBox="0 0 180 320" aria-label="Front muscle coverage">
-          <title>Front muscle coverage</title>
-          <ellipse cx="90" cy="28" rx="22" ry="24" className="training-heatmap__base" />
-          <rect x="68" y="54" width="44" height="22" rx="11" className="training-heatmap__base" />
-          <path d="M55 78h70l14 86H41Z" className="training-heatmap__base" />
-          <rect x="38" y="82" width="22" height="98" rx="11" className="training-heatmap__base" />
-          <rect x="120" y="82" width="22" height="98" rx="11" className="training-heatmap__base" />
-          <rect x="55" y="166" width="28" height="116" rx="14" className="training-heatmap__base" />
-          <rect x="97" y="166" width="28" height="116" rx="14" className="training-heatmap__base" />
-          <rect x="62" y="270" width="18" height="38" rx="9" className="training-heatmap__base" />
-          <rect x="100" y="270" width="18" height="38" rx="9" className="training-heatmap__base" />
+        <div className="training-heatmap__figure" aria-label="Front muscle coverage">
+          <Body
+            data={bodyData}
+            side="front"
+            gender="male"
+            scale={compact ? 1.05 : 1.2}
+            colors={["#3e4a4b", "#6d8e73", "#31f58a", "#ffb020", "#ff5c5c"]}
+            defaultFill="rgba(255, 255, 255, 0.07)"
+            defaultStroke="rgba(255, 255, 255, 0.16)"
+            defaultStrokeWidth={0.7}
+            border="none"
+            onBodyPartPress={(part) => selectBodyPart(part.slug, scoreByMuscle, setSelected)}
+          />
+        </div>
 
-          <path d="M61 82h58l-10 40H71Z" {...regionProps("chest")} />
-          <path d="M57 78h25l-9 31H45Z" {...regionProps("frontDelts")} />
-          <path d="M98 78h25l12 31h-28Z" {...regionProps("frontDelts")} />
-          <rect x="37" y="105" width="18" height="38" rx="9" {...regionProps("biceps")} />
-          <rect x="125" y="105" width="18" height="38" rx="9" {...regionProps("biceps")} />
-          <rect x="35" y="144" width="20" height="38" rx="10" {...regionProps("forearmsGrip")} />
-          <rect x="125" y="144" width="20" height="38" rx="10" {...regionProps("forearmsGrip")} />
-          <path d="M73 123h34l8 41H65Z" {...regionProps("abs")} />
-          <path d="M59 124h14l-8 40H49Z" {...regionProps("obliques")} />
-          <path d="M107 124h14l10 40h-16Z" {...regionProps("obliques")} />
-          <rect x="55" y="170" width="29" height="78" rx="13" {...regionProps("quads")} />
-          <rect x="96" y="170" width="29" height="78" rx="13" {...regionProps("quads")} />
-          <rect x="62" y="250" width="19" height="56" rx="9" {...regionProps("calves")} />
-          <rect x="99" y="250" width="19" height="56" rx="9" {...regionProps("calves")} />
-          <circle cx="55" cy="74" r="10" {...regionProps("rotatorCuffScapula")} />
-          <circle cx="125" cy="74" r="10" {...regionProps("rotatorCuffScapula")} />
-        </svg>
+        <div className="training-heatmap__figure" aria-label="Back muscle coverage">
+          <Body
+            data={bodyData}
+            side="back"
+            gender="male"
+            scale={compact ? 1.05 : 1.2}
+            colors={["#3e4a4b", "#6d8e73", "#31f58a", "#ffb020", "#ff5c5c"]}
+            defaultFill="rgba(255, 255, 255, 0.07)"
+            defaultStroke="rgba(255, 255, 255, 0.16)"
+            defaultStrokeWidth={0.7}
+            border="none"
+            onBodyPartPress={(part) => selectBodyPart(part.slug, scoreByMuscle, setSelected)}
+          />
+        </div>
+      </div>
 
-        <svg viewBox="0 0 180 320" aria-label="Back muscle coverage">
-          <title>Back muscle coverage</title>
-          <ellipse cx="90" cy="28" rx="22" ry="24" className="training-heatmap__base" />
-          <rect x="68" y="54" width="44" height="22" rx="11" className="training-heatmap__base" />
-          <path d="M55 78h70l14 86H41Z" className="training-heatmap__base" />
-          <rect x="38" y="82" width="22" height="98" rx="11" className="training-heatmap__base" />
-          <rect x="120" y="82" width="22" height="98" rx="11" className="training-heatmap__base" />
-          <rect x="55" y="166" width="28" height="116" rx="14" className="training-heatmap__base" />
-          <rect x="97" y="166" width="28" height="116" rx="14" className="training-heatmap__base" />
-          <rect x="62" y="270" width="18" height="38" rx="9" className="training-heatmap__base" />
-          <rect x="100" y="270" width="18" height="38" rx="9" className="training-heatmap__base" />
-
-          <path d="M66 77h48l-9 35H75Z" {...regionProps("upperBackTraps")} />
-          <path d="M55 99h35l-14 64H42Z" {...regionProps("lats")} />
-          <path d="M90 99h35l13 64h-34Z" {...regionProps("lats")} />
-          <path d="M73 116h34l8 48H65Z" {...regionProps("lowerBack")} />
-          <rect x="38" y="101" width="18" height="44" rx="9" {...regionProps("triceps")} />
-          <rect x="124" y="101" width="18" height="44" rx="9" {...regionProps("triceps")} />
-          <rect x="36" y="145" width="20" height="37" rx="10" {...regionProps("forearmsGrip")} />
-          <rect x="124" y="145" width="20" height="37" rx="10" {...regionProps("forearmsGrip")} />
-          <ellipse cx="70" cy="176" rx="16" ry="18" {...regionProps("glutes")} />
-          <ellipse cx="110" cy="176" rx="16" ry="18" {...regionProps("glutes")} />
-          <rect x="56" y="197" width="27" height="55" rx="13" {...regionProps("hamstrings")} />
-          <rect x="97" y="197" width="27" height="55" rx="13" {...regionProps("hamstrings")} />
-          <rect x="62" y="250" width="19" height="56" rx="9" {...regionProps("calves")} />
-          <rect x="99" y="250" width="19" height="56" rx="9" {...regionProps("calves")} />
-          <path d="M53 76h20l-12 30H42Z" {...regionProps("rearDelts")} />
-          <path d="M107 76h20l11 30h-19Z" {...regionProps("rearDelts")} />
-          <circle cx="55" cy="74" r="10" {...regionProps("rotatorCuffScapula")} />
-          <circle cx="125" cy="74" r="10" {...regionProps("rotatorCuffScapula")} />
-        </svg>
+      <div className="training-heatmap__data-controls" aria-label="Detailed muscle heatmap controls">
+        {scores.map((score) => (
+          <button
+            key={score.muscle}
+            type="button"
+            data-testid={`heatmap-region-${score.muscle}`}
+            data-muscle={score.muscle}
+            data-status={score.status}
+            onClick={() => setSelected(score.muscle)}
+          >
+            {muscleLabels[score.muscle]}
+          </button>
+        ))}
       </div>
 
       {!compact && selectedScore ? (
@@ -118,6 +129,46 @@ export function TrainingHeatmap({ scores, compact = false }: TrainingHeatmapProp
       ) : null}
     </div>
   );
+}
+
+function buildBodyData(scores: MuscleStimulusScore[]): readonly ExtendedBodyPart[] {
+  const bodyParts = new Map<Slug, { status: MuscleStimulusScore["status"]; hardSets: number }>();
+
+  for (const score of scores) {
+    for (const slug of muscleBodyParts[score.muscle]) {
+      const current = bodyParts.get(slug);
+      if (!current || statusIntensity[score.status] > statusIntensity[current.status] || (score.status === current.status && score.hardSets > current.hardSets)) {
+        bodyParts.set(slug, { status: score.status, hardSets: score.hardSets });
+      }
+    }
+  }
+
+  return Array.from(bodyParts.entries()).map(([slug, score]) => ({
+    slug,
+    intensity: statusIntensity[score.status],
+    color: statusColor[score.status],
+    styles: {
+      fill: statusColor[score.status],
+      stroke: score.status === "highFatigue" || score.status === "overdoing" ? "rgba(255, 255, 255, 0.8)" : "rgba(9, 13, 16, 0.75)",
+      strokeWidth: score.status === "highFatigue" || score.status === "overdoing" ? 1.1 : 0.65
+    }
+  }));
+}
+
+function selectBodyPart(slug: Slug | undefined, scoreByMuscle: Map<MuscleGroup, MuscleStimulusScore>, setSelected: (muscle: MuscleGroup) => void) {
+  if (!slug) {
+    return;
+  }
+
+  const candidates = bodyPartPrimaryMuscles[slug] ?? [];
+  const best = candidates
+    .map((muscle) => scoreByMuscle.get(muscle))
+    .filter((score): score is MuscleStimulusScore => Boolean(score))
+    .sort((a, b) => statusIntensity[b.status] - statusIntensity[a.status] || b.hardSets - a.hardSets)[0];
+
+  if (best) {
+    setSelected(best.muscle);
+  }
 }
 
 function statusText(status: MuscleStimulusScore["status"]) {

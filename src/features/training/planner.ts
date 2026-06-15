@@ -262,11 +262,18 @@ export function buildDeterministicNextSetSuggestion(exercise: Exercise, entry: E
     targetRpe = Math.min(defaultRpe, 8);
     reason = missed ? "Last set missed the lower rep target. Hold or trim slightly." : "Last set was high effort. Keep the next one controlled.";
     confidence = "high";
-  } else if (cleanTop && focus === "strength" && exercise.mainLift) {
-    recommendedWeightKg = lastWeight ? roundLoad(lastWeight + getLoadIncrement(exercise)) : defaultWeight;
-    targetReps = targetLow;
-    targetRir = Math.max(1, defaultRir);
-    reason = "Top of the range was clean with reserve. A small jump is reasonable if warmups felt good.";
+  } else if (cleanTop && lastWeight) {
+    const progression = getCleanTopSetProgression(exercise, entry, lastSet, lastWeight, targetLow, targetHigh, defaultRir);
+    if (progression) {
+      recommendedWeightKg = progression.recommendedWeightKg;
+      targetReps = progression.targetReps;
+      targetRir = progression.targetRir;
+      reason = progression.reason;
+    } else {
+      targetReps = targetHigh;
+      targetRir = defaultRir;
+      reason = "Top of the range was clean. Repeat the load and keep quality high.";
+    }
   } else if (cleanTop) {
     targetReps = targetHigh;
     targetRir = defaultRir;
@@ -336,6 +343,104 @@ function roundLoad(value: number) {
 
   const increment = value >= 20 ? 2.5 : 1;
   return Math.max(increment, Math.round(value / increment) * increment);
+}
+
+function roundLoadToStep(value: number, step: number) {
+  if (value <= 0) {
+    return undefined;
+  }
+
+  return Math.max(step, Math.round(value / step) * step);
+}
+
+function getPracticalLoadStep(exercise: Exercise, weightKg: number) {
+  if (exercise.mainLift || weightKg >= 20) {
+    return 2.5;
+  }
+
+  return 1;
+}
+
+function getMeaningfulLoadJump(exercise: Exercise, weightKg: number, targetPercent: number, maxPracticalPercent: number) {
+  const step = getPracticalLoadStep(exercise, weightKg);
+  const stepPercent = step / weightKg;
+
+  if (stepPercent > maxPracticalPercent) {
+    return undefined;
+  }
+
+  const roundedTarget = roundLoadToStep(weightKg * (1 + targetPercent), step);
+  const minimumJump = roundLoadToStep(weightKg + step, step);
+
+  if (!roundedTarget || !minimumJump) {
+    return undefined;
+  }
+
+  return Math.max(minimumJump, roundedTarget);
+}
+
+function getCleanTopSetProgression(exercise: Exercise, entry: ExerciseEntry, lastSet: SetEntry, weightKg: number, targetLow: number, targetHigh: number, defaultRir: number) {
+  const reserve = lastSet.rir ?? Math.max(0, Math.round(10 - (lastSet.rpe ?? 8)));
+  const isHeavyLower = exercise.mainLift && (exercise.movementPattern === "squat" || exercise.movementPattern === "hinge");
+  const isMainLift = exercise.mainLift;
+  const isLightAccessory = !exercise.mainLift && weightKg < 20;
+  const veryHighReserve = reserve >= 4;
+  const solidReserve = reserve >= 3;
+
+  let targetPercent = 0;
+  let maxPracticalPercent = 0.08;
+  let reason = "Top of the range was clean. Repeat the load and keep quality high.";
+
+  if (veryHighReserve && isHeavyLower) {
+    targetPercent = 0.1;
+    maxPracticalPercent = 0.125;
+    reason = `Top of the range with ${reserve} RIR on a heavy ${exercise.movementPattern}. A meaningful jump is appropriate; keep the reps and aim closer to the planned effort.`;
+  } else if (solidReserve && isHeavyLower) {
+    targetPercent = 0.075;
+    maxPracticalPercent = 0.1;
+    reason = `Top of the range with ${reserve} RIR on a heavy ${exercise.movementPattern}. Add a real load jump, not just the smallest plate.`;
+  } else if (veryHighReserve && isMainLift) {
+    targetPercent = 0.075;
+    maxPracticalPercent = 0.1;
+    reason = `Top of the range with ${reserve} RIR on a main lift. Use a meaningful jump and keep the reps controlled.`;
+  } else if (solidReserve && isMainLift) {
+    targetPercent = 0.05;
+    maxPracticalPercent = 0.08;
+    reason = `Top of the range with ${reserve} RIR. Add load and keep one or two reps in reserve.`;
+  } else if (veryHighReserve && isLightAccessory) {
+    targetPercent = 0.1;
+    maxPracticalPercent = 0.14;
+    reason = `Top of the range with ${reserve} RIR. Use one small load jump; on light cable or dumbbell work that is already a meaningful percentage increase.`;
+  } else if (solidReserve && isLightAccessory) {
+    targetPercent = 0.075;
+    maxPracticalPercent = 0.125;
+    reason = `Top of the range with reserve. Take the smallest load jump only if it is not a huge percentage jump.`;
+  } else if (entry.trainingFocus === "strength" && isMainLift) {
+    targetPercent = getLoadIncrement(exercise) / weightKg;
+    maxPracticalPercent = 0.06;
+    reason = "Top of the range was clean with some reserve. A small load jump is reasonable if warmups felt good.";
+  }
+
+  if (targetPercent <= 0) {
+    return undefined;
+  }
+
+  const recommendedWeightKg = getMeaningfulLoadJump(exercise, weightKg, targetPercent, maxPracticalPercent);
+  if (!recommendedWeightKg) {
+    return {
+      recommendedWeightKg: weightKg,
+      targetReps: targetHigh,
+      targetRir: defaultRir,
+      reason: "The next available load jump is large as a percentage. Repeat the load and make the reps cleaner before adding weight."
+    };
+  }
+
+  return {
+    recommendedWeightKg,
+    targetReps: veryHighReserve ? targetHigh : Math.max(targetLow, Math.min(targetHigh, lastSet.reps)),
+    targetRir: veryHighReserve ? Math.max(1, Math.min(defaultRir, 2)) : defaultRir,
+    reason
+  };
 }
 
 function formatMuscles(muscles: MuscleGroup[]) {

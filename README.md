@@ -86,7 +86,9 @@ Copy `.env.example` to `.env.local` and fill in:
 - `CONTACT_EMAIL`
 - optional `SMTP_*` values for production email delivery
 - optional server-only `OPENAI_API_KEY` for the `/training` AI coach route. Keep it out of browser env names; do not prefix it with `NEXT_PUBLIC_`.
+- `TRAINING_ACCESS_CODE` for the private `/training` sign-in screen.
+- `TRAINING_AUTH_SECRET`, a long random server-only string used to sign the private training session cookie.
 
 When Instagram credentials are missing or expired, the site renders curated fallback posts and shows a page-level note. In development, the membership form logs email payloads if SMTP is not configured.
 
-The training coach works in rules-only mode without an OpenAI key. To enable AI assist locally, add `OPENAI_API_KEY=...` to `.env.local` and restart the dev server. In Netlify, add the same variable under site environment variables, then redeploy.
+The training coach works in offline/local mode without an OpenAI key or sign-in. To enable AI assist and server sync, add `OPENAI_API_KEY`, `TRAINING_ACCESS_CODE`, and `TRAINING_AUTH_SECRET` to `.env.local` and restart the dev server. In Netlify, add the same variables under site environment variables, then redeploy. The access code gates AI calls and `/api/training/sync` so anonymous visitors cannot spend the server OpenAI balance.
