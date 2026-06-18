@@ -18,6 +18,10 @@ export const muscleGroups = [
   "rotatorCuffScapula"
 ] as const;
 
+export const AI_TIMEOUT_DEFAULT_MS = 40000;
+export const AI_TIMEOUT_MIN_MS = 10000;
+export const AI_TIMEOUT_MAX_MS = 45000;
+
 export type MuscleGroup = (typeof muscleGroups)[number];
 
 export const muscleLabels: Record<MuscleGroup, string> = {

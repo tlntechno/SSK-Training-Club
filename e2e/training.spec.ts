@@ -82,6 +82,17 @@ test.describe("Adaptive AI Training Coach", () => {
   });
 
   test("50-minute plan fits time, logs balanced sets, and suggests the next set", async ({ page }) => {
+    let nextSetPayload: Record<string, unknown> | undefined;
+    await page.route("**/api/training/next-set", async (route) => {
+      nextSetPayload = route.request().postDataJSON() as Record<string, unknown>;
+      const request = nextSetPayload.request as { deterministic?: Record<string, unknown> };
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ ok: true, configured: true, response: { ...request.deterministic, source: "rules" } })
+      });
+    });
+
     await importBackup(page, "demo-strength-cut-user");
     await completeReadinessCheckIn(page, { sleep: 5, soreness: 1, focus: 5, stress: 1, pain: false, time: 50 });
 
@@ -113,11 +124,24 @@ test.describe("Adaptive AI Training Coach", () => {
     await firstCard.getByLabel("Set 1 reps in reserve").fill("2");
     await firstCard.getByRole("button", { name: "Save set 1" }).click();
     await expect(firstCard.locator(".training-next-set-panel")).toContainText("Next set suggestion");
+    expect(nextSetPayload?.timeoutMs).toBe(20000);
     await firstCard.locator(".training-next-set-panel").getByRole("button", { name: "Apply" }).click();
     await expect(firstCard.locator(".training-next-set-panel")).toHaveCount(0);
     await expect(firstCard.locator(".training-compact-set-row")).toHaveCount(1);
     await expect(firstCard.locator(".training-set-row")).toHaveCount(1);
     await expect(firstCard.getByRole("button", { name: "+ set" })).toHaveCount(0);
+    const plannedSetsText = await firstCard.locator(".training-exercise-card__top p").first().innerText();
+    const plannedSets = Number(plannedSetsText.match(/current leg (\d+) sets/)?.[1] ?? plannedSetsText.match(/(\d+) sets/)?.[1] ?? "2");
+    for (let setNumber = 2; setNumber <= plannedSets; setNumber += 1) {
+      await firstCard.getByRole("button", { name: `Save set ${setNumber}` }).click();
+      if (setNumber < plannedSets) {
+        await expect(firstCard.locator(".training-next-set-panel")).toContainText("Next set suggestion");
+        await firstCard.locator(".training-next-set-panel").getByRole("button", { name: "Apply" }).click();
+        await expect(firstCard.locator(".training-next-set-panel")).toHaveCount(0);
+      }
+    }
+    await expect(firstCard.locator(".training-next-set-panel")).toHaveCount(0);
+    await expect(firstCard.getByRole("button", { name: "Suggest next set" })).toHaveCount(0);
 
     await firstCard.getByRole("button", { name: "Post-session check" }).click();
     await expect(page.getByLabel("Post-session effort RPE")).toHaveAttribute("type", "range");
@@ -142,16 +166,17 @@ test.describe("Adaptive AI Training Coach", () => {
     await expect(firstCard.locator(".training-set-row")).toHaveCount(1);
     await firstCard.getByRole("button", { name: "Save set 2" }).click();
 
-    await firstCard.getByRole("button", { name: "Rest last" }).click();
     await expect(firstCard.getByText(`Resting after ${firstExerciseName} - Set 2`)).toBeVisible();
     await firstCard.locator(".training-rest-timer").getByRole("button", { name: "Skip" }).click();
 
     await firstCard.getByTestId(`machine-taken-${firstExerciseId}`).click();
-    const substitutionPanel = firstCard.getByTestId(`substitution-panel-${firstExerciseId}`);
-    await expect(substitutionPanel).toBeVisible();
-    const firstSubstitution = substitutionPanel.getByRole("button").first();
-    const substitutionName = (await firstSubstitution.locator("span").innerText()).trim();
+    const picker = page.getByTestId("exercise-picker-modal");
+    await expect(picker).toBeVisible();
+    await expect(firstCard.getByTestId(`substitution-panel-${firstExerciseId}`)).toHaveCount(0);
+    const firstSubstitution = picker.locator("button.training-picker-option:not(:disabled)").first();
+    const substitutionName = (await firstSubstitution.locator("strong").innerText()).trim();
     await firstSubstitution.click();
+    await expect(picker).toHaveCount(0);
 
     const substitutedCard = page.locator(".training-exercise-card").filter({ hasText: substitutionName });
     await expect(substitutedCard).toBeVisible();
@@ -204,16 +229,16 @@ test.describe("Adaptive AI Training Coach", () => {
       await rowCard.getByRole("button", { name: "Save set 3" }).click();
       await expect(rowCard.locator(".training-compact-set-row")).toHaveCount(3);
 
-      await rowCard.getByRole("button", { name: "Rest last" }).click();
       await expect(rowCard.getByText("Resting after Chest-supported row - Set 3")).toBeVisible();
       await rowCard.locator(".training-rest-timer").getByRole("button", { name: "Skip" }).click();
 
       await rowCard.getByTestId("machine-taken-chest-supported-row").click();
-      const substitutionPanel = rowCard.getByTestId("substitution-panel-chest-supported-row");
-      await expect(substitutionPanel).toBeVisible();
-      const firstSubstitution = substitutionPanel.getByRole("button").first();
-      swappedExerciseName = (await firstSubstitution.locator("span").innerText()).trim();
+      const picker = page.getByTestId("exercise-picker-modal");
+      await expect(picker).toBeVisible();
+      const firstSubstitution = picker.locator("button.training-picker-option:not(:disabled)").first();
+      swappedExerciseName = (await firstSubstitution.locator("strong").innerText()).trim();
       await firstSubstitution.click();
+      await expect(picker).toHaveCount(0);
 
       const swappedCard = page.locator(".training-exercise-card").filter({ has: page.getByRole("heading", { name: swappedExerciseName }) });
       await expect(swappedCard).toBeVisible();
@@ -331,7 +356,6 @@ test.describe("Adaptive AI Training Coach", () => {
     await firstCard.getByLabel("Set 1 reps", { exact: true }).fill("6");
     await firstCard.getByLabel("Set 1 reps in reserve").fill("2");
     await firstCard.getByRole("button", { name: "Save set 1" }).click();
-    await firstCard.getByRole("button", { name: "Rest last" }).click();
     await expect(firstCard.getByText(`Resting after ${exerciseName} - Set 1`)).toBeVisible();
 
     await page.reload();
@@ -357,8 +381,9 @@ test.describe("Adaptive AI Training Coach", () => {
     await finishWorkout(page);
 
     await bottomNav(page, "Dashboard").click();
-    const recommendation = page.locator(".training-recommendation-main");
-    await expect(recommendation).toContainText("Easier strength variant");
+    await expect(page.locator(".training-recommendation-main")).toContainText("Low-interference strength");
+    await expect(page.getByRole("button", { name: /Conditioning \/ carry finisher/i })).toBeVisible();
+    await expect(page.getByRole("button", { name: /Recovery \/ mobility/i })).toBeVisible();
     await expect(page.locator(".training-coach-explain")).toContainText(/already logged .* today/);
     await expect(page.getByTestId("cycle-fit")).toContainText("already trained today");
     await expect(page.getByTestId("completed-today")).toContainText("session done today");
@@ -372,7 +397,6 @@ test.describe("Adaptive AI Training Coach", () => {
 
     const benchCard = await openExercise(page, "Bench press");
     await logExerciseSet(page, "Bench press", { weightKg: 100, reps: 6, rir: 2 });
-    await benchCard.getByRole("button", { name: "Rest last" }).click();
     await expect(benchCard.getByText("Resting after Bench press - Set 1")).toBeVisible();
     await expect(page.getByTestId("sticky-rest-timer")).toContainText("Bench press set 1");
 
@@ -388,13 +412,26 @@ test.describe("Adaptive AI Training Coach", () => {
 
     const card = await openExercise(page, "Bench press");
     await logExerciseSet(page, "Bench press", { weightKg: 100, reps: 6, rir: 2 });
-    await expect(card.getByRole("button", { name: /machine taken/i })).toBeVisible();
-    await card.getByRole("button", { name: /machine taken/i }).click();
-    const firstSubstitution = card.getByTestId("substitution-panel-bench-press").getByRole("button").first();
-    const substitutionName = (await firstSubstitution.locator("span").innerText()).trim();
+    await expect(card.getByTestId("machine-taken-bench-press")).toBeVisible();
+    await card.getByTestId("machine-taken-bench-press").click();
+    const picker = page.getByTestId("exercise-picker-modal");
+    await expect(picker).toBeVisible();
+    await expect(picker.getByTestId("exercise-picker-tab-similar")).toHaveAttribute("aria-selected", "true");
+    const firstSubstitution = picker.locator("button.training-picker-option:not(:disabled)").first();
+    const substitutionName = (await firstSubstitution.locator("strong").innerText()).trim();
     await firstSubstitution.click();
+    await expect(picker).toHaveCount(0);
     const swappedCard = page.locator(".training-exercise-card").filter({ has: page.getByRole("heading", { name: substitutionName }) });
     await expect(swappedCard.locator(".training-compact-set-row")).toHaveCount(1);
+
+    await page.getByTestId("add-exercise").click();
+    const addPicker = page.getByTestId("exercise-picker-modal");
+    await expect(addPicker).toBeVisible();
+    await addPicker.getByTestId("exercise-picker-tab-all").click();
+    await addPicker.getByLabel("Search exercises").fill("farmer");
+    await addPicker.getByTestId("exercise-picker-option-farmer-s-walk").click();
+    await expect(addPicker).toHaveCount(0);
+    await expect(page.locator(".training-flow-timeline").getByRole("button", { name: /Farmer's walk/i })).toBeVisible();
   });
 
   test("dropset caution appears for heavy and non-dropset exercises", async ({ page }) => {
@@ -503,6 +540,7 @@ test.describe("Adaptive AI Training Coach", () => {
     await page.getByTestId("generate-ai-plan").click();
     await expect(page.getByText(/AI plan · high confidence/)).toBeVisible();
     expect(payload).toBeTruthy();
+    expect(payload?.timeoutMs).toBe(20000);
     const request = payload?.request as Record<string, unknown>;
     expect(request.staticUserContext).toBeTruthy();
     expect(request.currentCycle).toBeTruthy();

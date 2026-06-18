@@ -57,7 +57,7 @@ if (tsc.status !== 0) {
 const require = createRequire(import.meta.url);
 const { exercises, exerciseById } = require(join(buildDir, "seed.js"));
 const { scoreMuscleStimulus } = require(join(buildDir, "scoring.js"));
-const { buildDeterministicNextSetSuggestion, buildPersonalizedWorkoutDraft, buildWeeklyPlan, generateWarmupSets, recommendProgression, suggestRestSeconds } = require(join(buildDir, "planner.js"));
+const { buildDeterministicNextSetSuggestion, buildPersonalizedWorkoutDraft, buildWeeklyPlan, createManualExerciseEntry, generateWarmupSets, recommendProgression, suggestRestSeconds } = require(join(buildDir, "planner.js"));
 const { suggestSubstitutions } = require(join(buildDir, "substitutions.js"));
 const { buildAdaptiveCoachDecision, normalizeTrainingBackup } = require(join(buildDir, "adaptiveCoach.js"));
 const { createFreshTrainingData } = require(join(buildDir, "storage.js"));
@@ -67,10 +67,16 @@ const bench = exerciseById.get("bench-press");
 const deadlift = exerciseById.get("conventional-deadlift");
 const legPress = exerciseById.get("leg-press");
 const lateralRaise = exerciseById.get("lateral-raise");
+const farmerWalk = exerciseById.get("farmer-s-walk");
+const crosstrainer = exerciseById.get("crosstrainer-easy");
+const facePull = exerciseById.get("face-pull");
 assert.ok(bench, "Bench press seed exists");
 assert.ok(deadlift, "Conventional deadlift seed exists");
 assert.ok(legPress, "Leg press seed exists");
 assert.ok(lateralRaise, "Lateral raise seed exists");
+assert.ok(farmerWalk, "Farmer's walk seed exists");
+assert.ok(crosstrainer, "Crosstrainer seed exists");
+assert.ok(facePull, "Face pull seed exists");
 
 const aiCatalog = exercises.map((exercise) => ({
   id: exercise.id,
@@ -393,6 +399,17 @@ const lightAccessoryNextSet = buildDeterministicNextSetSuggestion(lateralRaise, 
 assert.equal(lightAccessoryNextSet.recommendedWeightKg, 9, "Light isolation work uses the smallest practical jump when reserve is high");
 assert.ok((lightAccessoryNextSet.recommendedWeightKg - 8) / 8 <= 0.14, "Light isolation jumps are capped by percentage change");
 
+const manualBench = createManualExerciseEntry(bench, "cutRecomp");
+const manualCarry = createManualExerciseEntry(farmerWalk, "cutRecomp");
+const manualCardio = createManualExerciseEntry(crosstrainer, "cutRecomp");
+const manualPrehab = createManualExerciseEntry(facePull, "cutRecomp");
+assert.equal(manualBench.plannedSets, 3, "Manual main lifts default to three working sets");
+assert.equal(manualCarry.plannedSets, 2, "Manual carries default to two sets");
+assert.equal(manualCardio.plannedSets, 1, "Manual cardio defaults to one simple log");
+assert.equal(manualPrehab.plannedSets, 2, "Manual prehab defaults to two low-fatigue sets");
+assert.equal(manualCardio.trainingFocus, "endurance", "Manual cardio gets endurance focus");
+assert.equal(manualPrehab.trainingFocus, "prehab", "Manual prehab keeps prehab focus");
+
 const painNextSet = buildDeterministicNextSetSuggestion(bench, {
   ...recentBenchDraft.exercises.find((entry) => entry.exerciseId === "bench-press"),
   exerciseId: "bench-press",
@@ -406,6 +423,64 @@ const painNextSet = buildDeterministicNextSetSuggestion(bench, {
 });
 assert.ok(painNextSet.recommendedWeightKg <= 90, "Pain next-set fallback reduces load");
 assert.match(painNextSet.caution, /stop|swap/i, "Pain next-set fallback includes a caution");
+
+const morningSameDay = {
+  id: "morning-same-day",
+  date: now.toISOString(),
+  sessionType: "full body",
+  blockId: "cutRecomp",
+  completed: true,
+  exercises: [
+    {
+      id: "morning-deadlift",
+      exerciseId: "conventional-deadlift",
+      plannedSets: 3,
+      targetRepRange: [3, 6],
+      sets: [
+        { id: "m-dl-1", type: "working", weightKg: 100, reps: 6, rir: 2, rpe: 8, pain: false },
+        { id: "m-dl-2", type: "working", weightKg: 100, reps: 5, rir: 1, rpe: 9, pain: false },
+        { id: "m-dl-3", type: "working", weightKg: 100, reps: 5, rir: 1, rpe: 9, pain: false }
+      ]
+    },
+    {
+      id: "morning-face-pull",
+      exerciseId: "face-pull",
+      plannedSets: 2,
+      targetRepRange: [15, 25],
+      sets: [
+        { id: "m-fp-1", type: "working", weightKg: 20, reps: 20, rir: 2, rpe: 7, pain: false },
+        { id: "m-fp-2", type: "working", weightKg: 20, reps: 18, rir: 2, rpe: 7, pain: false }
+      ]
+    }
+  ]
+};
+const sameDayScores = scoreMuscleStimulus([morningSameDay], exercises, now);
+const sameDayDecision = buildAdaptiveCoachDecision({
+  ...adaptiveInput,
+  workouts: [morningSameDay],
+  muscleScores: sameDayScores
+});
+assert.ok(sameDayDecision.options.some((option) => option.title === "Low-interference strength"), "Same-day menu offers low-interference strength");
+assert.ok(sameDayDecision.options.some((option) => option.title === "Conditioning / carry finisher"), "Same-day menu offers a useful sweat/carry finisher");
+const sameDayAddonOption = sameDayDecision.options.find((option) => option.id === "addon");
+assert.ok(sameDayAddonOption, "Same-day add-on option exists");
+const sameDayAddonDraft = buildPersonalizedWorkoutDraft({
+  ...adaptiveInput,
+  option: sameDayAddonOption,
+  workouts: [morningSameDay],
+  muscleScores: sameDayScores,
+  readinessScore: sameDayDecision.readiness
+});
+const sameDayAddonIds = sameDayAddonDraft.exercises.map((entry) => entry.exerciseId);
+assert.ok(!sameDayAddonIds.includes("conventional-deadlift"), "Same-day add-on avoids repeating the morning deadlift");
+assert.ok(!sameDayAddonIds.includes("face-pull"), "Same-day add-on avoids repeating the morning cuff/shoulder exercise");
+assert.ok(
+  sameDayAddonDraft.exercises.some((entry) => {
+    const exercise = exerciseById.get(entry.exerciseId);
+    return exercise && ["carry", "core", "armIsolation", "shoulderIsolation", "calf", "prehab"].includes(exercise.movementPattern);
+  }),
+  "Same-day add-on steers toward low-interference work"
+);
 
 const recoveryDraft = buildPersonalizedWorkoutDraft({
   ...adaptiveInput,

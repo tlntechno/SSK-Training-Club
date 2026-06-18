@@ -16,6 +16,7 @@ type TrainingFixture = Record<string, unknown>;
 const DB_NAME = "ssk-training-companion";
 const DB_VERSION = 2;
 const STORE_NAMES = ["profile", "workouts", "cardio", "recovery", "metrics", "readiness", "coachNotes", "coachProvider"] as const;
+const OFFLINE_MODE_STORAGE_KEY = "ssk-training-offline-mode";
 
 const exerciseIdsByName: Record<string, string> = {
   "Barbell row": "barbell-row",
@@ -25,6 +26,7 @@ const exerciseIdsByName: Record<string, string> = {
   "Conventional deadlift": "conventional-deadlift",
   "Crosstrainer easy": "crosstrainer-easy",
   "Face pull": "face-pull",
+  "Farmer's walk": "farmer-s-walk",
   "Hack squat": "hack-squat",
   "Lateral raise": "lateral-raise",
   "Leg press": "leg-press",
@@ -40,7 +42,7 @@ function fixturePath(name: string) {
 function isoForDaysAgo(daysAgo: number) {
   const date = new Date();
   date.setDate(date.getDate() - daysAgo);
-  date.setHours(12, 0, 0, 0);
+  date.setHours(0, 0, 0, 0);
   return date.toISOString();
 }
 
@@ -78,11 +80,19 @@ export async function readAiFixture(name: AiFixtureName): Promise<TrainingFixtur
 }
 
 async function waitForTrainingApp(page: Page) {
+  const coach = page.getByTestId("adaptive-coach");
   const offlineButton = page.getByRole("button", { name: "Continue offline" });
   if (await offlineButton.isVisible({ timeout: 4000 }).catch(() => false)) {
     await offlineButton.click();
+    await expect(offlineButton).toBeHidden({ timeout: 4000 }).catch(() => undefined);
   }
-  await expect(page.getByTestId("adaptive-coach")).toBeVisible();
+
+  if (!(await coach.isVisible({ timeout: 4000 }).catch(() => false))) {
+    await page.evaluate((storageKey) => localStorage.setItem(storageKey, "true"), OFFLINE_MODE_STORAGE_KEY);
+    await page.reload();
+  }
+
+  await expect(coach).toBeVisible();
 }
 
 export async function clearTrainingData(page: Page) {
@@ -200,24 +210,24 @@ export async function loadDemoData(page: Page) {
 }
 
 async function setRange(page: Page, testId: string, value: number) {
-  await page.getByTestId(testId).evaluate(
-    (element, nextValue) => {
-      const input = element as HTMLInputElement;
-      input.value = String(nextValue);
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-      input.dispatchEvent(new Event("change", { bubbles: true }));
-    },
-    value
-  );
+  const input = page.getByTestId(testId);
+  await input.focus();
+  await page.keyboard.press("Home");
+  for (let step = 1; step < value; step += 1) {
+    await page.keyboard.press("ArrowRight");
+  }
+  await expect(input).toHaveValue(String(value));
 }
 
 export async function completeReadinessCheckIn(
   page: Page,
   values: Partial<{ sleep: number; soreness: number; focus: number; stress: number; pain: boolean; time: number; note: string }>
 ) {
-  const sleepSlider = page.getByTestId("readiness-sleep");
-  if (!(await sleepSlider.isVisible())) {
-    await page.locator(".training-checkin-panel summary").click();
+  const checkInPanel = page.locator(".training-checkin-panel");
+  const isOpen = await checkInPanel.evaluate((element) => (element as HTMLDetailsElement).open);
+  if (!isOpen) {
+    await checkInPanel.locator("summary").click();
+    await expect(checkInPanel).toHaveJSProperty("open", true);
   }
 
   if (values.sleep !== undefined) {

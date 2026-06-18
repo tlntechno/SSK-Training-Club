@@ -259,18 +259,18 @@ export function TrainingCoachDashboard({
           </div>
         ) : null}
         <div className="training-checkin-grid">
-          <ReadinessSlider testId="readiness-sleep" label="Sleep" value={draftCheckIn.sleepQuality} low="Poor" high="Great" onChange={(value) => setDraftCheckIn({ ...draftCheckIn, sleepQuality: value })} />
-          <ReadinessSlider testId="readiness-soreness" label="Soreness" value={draftCheckIn.soreness} low="Fresh" high="Very sore" onChange={(value) => setDraftCheckIn({ ...draftCheckIn, soreness: value })} />
-          <ReadinessSlider testId="readiness-focus" label="Focus" value={draftCheckIn.motivation} low="Flat" high="Locked in" onChange={(value) => setDraftCheckIn({ ...draftCheckIn, motivation: value })} />
-          <ReadinessSlider testId="readiness-stress" label="Stress" value={draftCheckIn.stress} low="Calm" high="High" onChange={(value) => setDraftCheckIn({ ...draftCheckIn, stress: value })} />
-          <ReadinessSlider testId="readiness-energy" label="Energy" value={draftCheckIn.energy ?? 3} low="Flat" high="Charged" onChange={(value) => setDraftCheckIn({ ...draftCheckIn, energy: value })} />
+          <ReadinessSlider testId="readiness-sleep" label="Sleep" value={draftCheckIn.sleepQuality} low="Poor" high="Great" onChange={(value) => setDraftCheckIn((current) => ({ ...current, sleepQuality: value }))} />
+          <ReadinessSlider testId="readiness-soreness" label="Soreness" value={draftCheckIn.soreness} low="Fresh" high="Very sore" onChange={(value) => setDraftCheckIn((current) => ({ ...current, soreness: value }))} />
+          <ReadinessSlider testId="readiness-focus" label="Focus" value={draftCheckIn.motivation} low="Flat" high="Locked in" onChange={(value) => setDraftCheckIn((current) => ({ ...current, motivation: value }))} />
+          <ReadinessSlider testId="readiness-stress" label="Stress" value={draftCheckIn.stress} low="Calm" high="High" onChange={(value) => setDraftCheckIn((current) => ({ ...current, stress: value }))} />
+          <ReadinessSlider testId="readiness-energy" label="Energy" value={draftCheckIn.energy ?? 3} low="Flat" high="Charged" onChange={(value) => setDraftCheckIn((current) => ({ ...current, energy: value }))} />
           <label className="training-set-field">
             <small>Time</small>
-            <input type="number" inputMode="numeric" min="15" max="150" aria-label="Time available in minutes" value={draftCheckIn.timeAvailableMin ?? ""} onChange={(event) => setDraftCheckIn({ ...draftCheckIn, timeAvailableMin: Number(event.target.value) || undefined })} placeholder="Minutes" />
+            <input type="number" inputMode="numeric" min="15" max="150" aria-label="Time available in minutes" value={draftCheckIn.timeAvailableMin ?? ""} onChange={(event) => setDraftCheckIn((current) => ({ ...current, timeAvailableMin: Number(event.target.value) || undefined }))} placeholder="Minutes" />
           </label>
           <label className="training-set-field">
             <small>Slot</small>
-            <select aria-label="Session slot" value={draftCheckIn.sessionSlot ?? "afternoon"} onChange={(event) => setDraftCheckIn({ ...draftCheckIn, sessionSlot: event.target.value as typeof draftCheckIn.sessionSlot })}>
+            <select aria-label="Session slot" value={draftCheckIn.sessionSlot ?? "afternoon"} onChange={(event) => setDraftCheckIn((current) => ({ ...current, sessionSlot: event.target.value as typeof draftCheckIn.sessionSlot }))}>
               <option value="morning">Morning</option>
               <option value="midday">Midday</option>
               <option value="afternoon">Afternoon</option>
@@ -278,12 +278,12 @@ export function TrainingCoachDashboard({
             </select>
           </label>
           <label className="training-pain-toggle">
-            <input type="checkbox" checked={draftCheckIn.pain} onChange={(event) => setDraftCheckIn({ ...draftCheckIn, pain: event.target.checked })} />
+            <input type="checkbox" checked={draftCheckIn.pain} onChange={(event) => setDraftCheckIn((current) => ({ ...current, pain: event.target.checked }))} />
             <span><ShieldAlert size={18} /> Pain flag</span>
           </label>
           <label className="training-checkin-note">
             Optional note
-            <textarea value={draftCheckIn.note ?? ""} onChange={(event) => setDraftCheckIn({ ...draftCheckIn, note: event.target.value })} placeholder="Anything the rules should consider today?" />
+            <textarea value={draftCheckIn.note ?? ""} onChange={(event) => setDraftCheckIn((current) => ({ ...current, note: event.target.value }))} placeholder="Anything the rules should consider today?" />
           </label>
         </div>
         <button type="button" className="training-ghost-button training-checkin-save" data-testid="save-readiness" onClick={saveCheckIn}>

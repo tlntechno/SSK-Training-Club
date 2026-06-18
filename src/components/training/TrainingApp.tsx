@@ -38,7 +38,7 @@ import { TrainingCoachDashboard } from "./TrainingCoachDashboard";
 import { TrainingHeatmap } from "./TrainingHeatmap";
 import { TrainingPwaRegistrar } from "./TrainingPwaRegistrar";
 import { buildAdaptiveCoachDecision, getTodaysCoachNote, getTodaysReadiness, normalizeTrainingBackup } from "@/features/training/adaptiveCoach";
-import { buildDeterministicNextSetSuggestion, buildPersonalizedWorkoutDraft, buildWeeklyPlan, generateWarmupSets, getDefaultWorkoutEntries, recommendProgression, recommendTrainingBlock, suggestRestSeconds } from "@/features/training/planner";
+import { buildDeterministicNextSetSuggestion, buildPersonalizedWorkoutDraft, buildWeeklyPlan, createManualExerciseEntry, generateWarmupSets, getDefaultWorkoutEntries, recommendProgression, recommendTrainingBlock, suggestRestSeconds } from "@/features/training/planner";
 import { exerciseById, exercises, getBlock } from "@/features/training/seed";
 import { scoreMuscleStimulus, summarizeRecovery, summarizeWeeklyCardio } from "@/features/training/scoring";
 import { suggestSubstitutions } from "@/features/training/substitutions";
@@ -141,6 +141,22 @@ type ExercisePreviewState = {
   response?: ExercisePreviewResponse;
   message?: string;
 };
+
+type ExercisePickerTab = "similar" | "all";
+
+type ExercisePickerState =
+  | {
+      mode: "replace";
+      entryId: string;
+      sourceExerciseId: string;
+      initialTab: ExercisePickerTab;
+    }
+  | {
+      mode: "add";
+      afterEntryId?: string;
+      sourceExerciseId?: string;
+      initialTab: ExercisePickerTab;
+    };
 
 type WorkoutFlowPhase = "idle" | "warmup" | "exercise" | "postSession";
 
@@ -501,7 +517,7 @@ export function TrainingApp() {
   const [draftWorkout, setDraftWorkout] = useState<WorkoutSession>(() => createDraftWorkout("cutRecomp"));
   const [activeRestTimer, setActiveRestTimer] = useState<ActiveRestTimer | null>(() => readStoredRestTimer());
   const [restClockNow, setRestClockNow] = useState(() => Date.now());
-  const [machineTakenEntryId, setMachineTakenEntryId] = useState<string | null>(null);
+  const [exercisePicker, setExercisePicker] = useState<ExercisePickerState | null>(null);
   const [notice, setNotice] = useState("Loading local training data...");
   const [aiCoachResponse, setAiCoachResponse] = useState<CoachDraftResponse | null>(null);
   const [aiCoachBusy, setAiCoachBusy] = useState(false);
@@ -842,6 +858,83 @@ export function TrainingApp() {
     }));
   };
 
+  const clearNextSetSuggestion = (entryId: string) => {
+    setNextSetSuggestions((current) => {
+      if (!current[entryId]) {
+        return current;
+      }
+
+      const next = { ...current };
+      delete next[entryId];
+      return next;
+    });
+  };
+
+  const replaceDraftExercise = (entryId: string, exerciseId: string) => {
+    const nextExercise = exerciseById.get(exerciseId);
+    if (!nextExercise) {
+      return;
+    }
+
+    const defaults = createManualExerciseEntry(nextExercise, activeBlockId, "replace");
+    updateDraftEntry(entryId, (entry) => ({
+      ...entry,
+      exerciseId,
+      machineTaken: false,
+      plannedSets: Math.max(entry.sets.filter(setIsLogged).length, defaults.plannedSets),
+      targetRepRange: defaults.targetRepRange,
+      recommendedWeightKg: defaults.recommendedWeightKg,
+      weightReason: defaults.weightReason,
+      targetRir: defaults.targetRir,
+      targetRpe: defaults.targetRpe,
+      intensityZone: defaults.intensityZone,
+      musclePriority: defaults.musclePriority,
+      whyIncluded: `Swapped to ${nextExercise.name}. Defaults were recalculated from the active exercise library.`,
+      whyReduced: undefined,
+      progressionRule: defaults.progressionRule,
+      alternativeExerciseIds: defaults.alternativeExerciseIds,
+      trainingFocus: defaults.trainingFocus,
+      notes: defaults.notes
+    }));
+    clearNextSetSuggestion(entryId);
+    setExercisePicker(null);
+    setNotice(`${nextExercise.name} swapped into the editable workout.`);
+  };
+
+  const addExerciseToDraft = (exerciseId: string, afterEntryId?: string) => {
+    const exercise = exerciseById.get(exerciseId);
+    if (!exercise) {
+      return;
+    }
+
+    const newEntry = createManualExerciseEntry(exercise, activeBlockId, "manual");
+    setDraftWorkout((current) => {
+      const insertAfterIndex = afterEntryId ? current.exercises.findIndex((entry) => entry.id === afterEntryId) : -1;
+      const exercisesNext = [...current.exercises];
+      exercisesNext.splice(insertAfterIndex >= 0 ? insertAfterIndex + 1 : exercisesNext.length, 0, newEntry);
+      return {
+        ...current,
+        durationMin: Math.max(current.durationMin ?? 0, estimateWorkoutDuration({ ...current, exercises: exercisesNext })),
+        exercises: exercisesNext
+      };
+    });
+    setExercisePicker(null);
+    setNotice(`${exercise.name} added to this workout.`);
+  };
+
+  const handleExercisePickerSelect = (exerciseId: string) => {
+    if (!exercisePicker) {
+      return;
+    }
+
+    if (exercisePicker.mode === "replace") {
+      replaceDraftExercise(exercisePicker.entryId, exerciseId);
+      return;
+    }
+
+    addExerciseToDraft(exerciseId, exercisePicker.afterEntryId);
+  };
+
   const addSet = (entryId: string, type: SetType = "working", initial?: Partial<SetEntry>) => {
     const setId = newId("set");
     updateDraftEntry(entryId, (entry) => {
@@ -885,6 +978,10 @@ export function TrainingApp() {
     if (exercise.category === "cardio" || exercise.category === "recovery") {
       return;
     }
+    if (entry.sets.filter(setIsLogged).length >= entry.plannedSets) {
+      clearNextSetSuggestion(entry.id);
+      return;
+    }
 
     const deterministic = buildDeterministicNextSetSuggestion(exercise, entry);
     setNextSetSuggestions((current) => ({
@@ -915,6 +1012,7 @@ export function TrainingApp() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           mode: data.coachProviderConfig.mode,
+          timeoutMs,
           request: buildNextSetCoachRequest(data, todaysReadiness, exercise, entry, deterministic)
         }),
         signal: controller.signal
@@ -978,7 +1076,11 @@ export function TrainingApp() {
       startedAt: Date.now(),
       status: "running"
     });
-    void requestNextSetSuggestion(entry);
+    if (entry.sets.filter(setIsLogged).length < entry.plannedSets) {
+      void requestNextSetSuggestion(entry);
+    } else {
+      clearNextSetSuggestion(entry.id);
+    }
   };
 
   const pauseRestTimer = () => {
@@ -1176,6 +1278,7 @@ export function TrainingApp() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           mode: data.coachProviderConfig.mode,
+          timeoutMs,
           request: requestPayload
         }),
         signal: controller.signal
@@ -1341,6 +1444,7 @@ export function TrainingApp() {
 
         {activeTab === "dashboard" ? (
           <TrainingCoachDashboard
+            key={`${todaysReadiness.id}-${todaysReadiness.date}`}
             data={data}
             plan={plan}
             activeBlockId={activeBlockId}
@@ -1370,44 +1474,27 @@ export function TrainingApp() {
             workout={draftWorkout}
             activeRestTimer={activeRestTimer}
             activeRestRemainingSec={activeRestRemainingSec}
-            machineTakenEntryId={machineTakenEntryId}
             nextSetSuggestions={nextSetSuggestions}
             onAddSet={addSet}
             onDuplicateSet={duplicateSet}
             onUpdateSet={updateSet}
             onStartRest={startRest}
             onSuggestNextSet={requestNextSetSuggestion}
+            onClearNextSet={clearNextSetSuggestion}
             onApplyNextSet={applyNextSetSuggestion}
             onPauseRest={pauseRestTimer}
             onSkipRest={() => setActiveRestTimer(null)}
             onAddRestTime={addRestTime}
             onCompleteRest={() => setActiveRestTimer(null)}
-            onMachineTaken={(entryId) => setMachineTakenEntryId((current) => (current === entryId ? null : entryId))}
-            onReplaceExercise={(entryId, exerciseId) => {
-              updateDraftEntry(entryId, (entry) => {
-                const nextExercise = exerciseById.get(exerciseId);
-                if (!nextExercise) {
-                  return entry;
-                }
-
-                return {
-                  ...entry,
-                  exerciseId,
-                  machineTaken: false,
-                  targetRepRange: nextExercise.suggestedRepRange,
-                  alternativeExerciseIds: nextExercise.substitutions.slice(0, 4),
-                  whyIncluded: `${nextExercise.name} keeps the same training pattern while the original station is unavailable.`
-                };
-              });
-              setMachineTakenEntryId(null);
-              setNotice("Substitution swapped into the editable workout.");
-            }}
+            onOpenReplaceExercise={(entry, sourceExercise, initialTab = "similar") => setExercisePicker({ mode: "replace", entryId: entry.id, sourceExerciseId: sourceExercise.id, initialTab })}
+            onOpenAddExercise={(afterEntryId, sourceExerciseId) => setExercisePicker({ mode: "add", afterEntryId, sourceExerciseId, initialTab: sourceExerciseId ? "similar" : "all" })}
             onSkip={(entryId) => updateDraftEntry(entryId, (entry) => ({ ...entry, skipped: !entry.skipped }))}
             onFinish={persistWorkout}
             onReset={() => {
               clearWorkoutFlow();
               setDraftWorkout(createPersonalizedDraftFromData(data, activeBlockId));
               setNextSetSuggestions({});
+              setExercisePicker(null);
             }}
           />
         ) : null}
@@ -1453,6 +1540,14 @@ export function TrainingApp() {
           <strong>{formatRestTime(activeRestRemainingSec)}</strong>
           <button type="button" onClick={() => setActiveRestTimer(null)}>Skip</button>
         </div>
+      ) : null}
+      {exercisePicker ? (
+        <ExercisePickerModal
+          state={exercisePicker}
+          workout={draftWorkout}
+          onClose={() => setExercisePicker(null)}
+          onSelect={handleExercisePickerSelect}
+        />
       ) : null}
     </main>
   );
@@ -1905,20 +2000,20 @@ type GuidedWorkoutScreenProps = {
   workout: WorkoutSession;
   activeRestTimer: ActiveRestTimer | null;
   activeRestRemainingSec: number;
-  machineTakenEntryId: string | null;
   nextSetSuggestions: Record<string, NextSetSuggestionState>;
   onAddSet: (entryId: string, type?: SetType, initial?: Partial<SetEntry>) => string | undefined;
   onDuplicateSet: (entryId: string) => string | undefined;
   onUpdateSet: (entryId: string, setId: string, patch: Partial<SetEntry>) => void;
   onStartRest: (entry: ExerciseEntry, set: SetEntry, setNumber: number) => void;
   onSuggestNextSet: (entry: ExerciseEntry) => void;
+  onClearNextSet: (entryId: string) => void;
   onApplyNextSet: (entryId: string, suggestion: NextSetCoachResponse) => string | undefined;
   onPauseRest: () => void;
   onSkipRest: () => void;
   onAddRestTime: (seconds: number) => void;
   onCompleteRest: () => void;
-  onMachineTaken: (entryId: string) => void;
-  onReplaceExercise: (entryId: string, exerciseId: string) => void;
+  onOpenReplaceExercise: (entry: ExerciseEntry, sourceExercise: Exercise, initialTab?: ExercisePickerTab) => void;
+  onOpenAddExercise: (afterEntryId?: string, sourceExerciseId?: string) => void;
   onSkip: (entryId: string) => void;
   onFinish: (postSession?: WorkoutSession["postSession"]) => void;
   onReset: () => void;
@@ -1928,20 +2023,20 @@ function GuidedWorkoutScreen({
   workout,
   activeRestTimer,
   activeRestRemainingSec,
-  machineTakenEntryId,
   nextSetSuggestions,
   onAddSet,
   onDuplicateSet,
   onUpdateSet,
   onStartRest,
   onSuggestNextSet,
+  onClearNextSet,
   onApplyNextSet,
   onPauseRest,
   onSkipRest,
   onAddRestTime,
   onCompleteRest,
-  onMachineTaken,
-  onReplaceExercise,
+  onOpenReplaceExercise,
+  onOpenAddExercise,
   onSkip,
   onFinish,
   onReset
@@ -2040,17 +2135,24 @@ function GuidedWorkoutScreen({
     }
   };
 
-  const saveSet = (entry: ExerciseEntry, set: SetEntry) => {
+  const saveSet = (entry: ExerciseEntry, set: SetEntry, setNumber: number) => {
     const completedAt = new Date().toISOString();
+    const completedSet = { ...set, completedAt };
     const nextEntry = {
       ...entry,
-      sets: entry.sets.map((item) => (item.id === set.id ? { ...item, completedAt } : item))
+      sets: entry.sets.map((item) => (item.id === set.id ? completedSet : item))
     };
+    const isCardioEntry = exerciseById.get(entry.exerciseId)?.category === "cardio";
 
     onUpdateSet(entry.id, set.id, { completedAt });
     updateFlow({ activeEntryId: entry.id, expandedSetId: null });
-    if (exerciseById.get(entry.exerciseId)?.category !== "cardio") {
+
+    if (!isCardioEntry) {
+      onStartRest(nextEntry, completedSet, setNumber);
+    } else if (nextEntry.sets.filter(setIsLogged).length < nextEntry.plannedSets) {
       onSuggestNextSet(nextEntry);
+    } else {
+      onClearNextSet(entry.id);
     }
   };
 
@@ -2211,7 +2313,7 @@ function GuidedWorkoutScreen({
             <small>Calories</small>
             <input inputMode="numeric" aria-label={`Cardio log ${index + 1} calories`} value={set.calories ?? ""} onFocus={selectNumericInput} onClick={selectNumericInput} onChange={(event) => onUpdateSet(entry.id, set.id, { calories: Number(event.target.value) || undefined })} />
           </label>
-          <button type="button" className="training-set-rest-button" onClick={() => saveSet(entry, set)} aria-label={`Save cardio log ${index + 1}`}>
+          <button type="button" className="training-set-rest-button" onClick={() => saveSet(entry, set, index + 1)} aria-label={`Save cardio log ${index + 1}`}>
             <CheckCircle2 size={16} />
             Save cardio
           </button>
@@ -2256,7 +2358,7 @@ function GuidedWorkoutScreen({
           <small>Pain</small>
           <span>{set.pain ? "Pain" : "No pain"}</span>
         </button>
-        <button type="button" className="training-set-rest-button" onClick={() => saveSet(entry, set)} aria-label={`Save set ${index + 1}`}>
+        <button type="button" className="training-set-rest-button" onClick={() => saveSet(entry, set, index + 1)} aria-label={`Save set ${index + 1}`}>
           <CheckCircle2 size={16} />
           Save set
         </button>
@@ -2310,10 +2412,16 @@ function GuidedWorkoutScreen({
             <span>{workout.sessionIntent ?? "strength"}</span>
           </div>
         </div>
-        <button type="button" className="training-ghost-button" onClick={resetWorkout}>
-          <RotateCcw size={17} />
-          Reset
-        </button>
+        <div className="training-heading-actions">
+          <button type="button" className="training-ghost-button" data-testid="add-exercise" onClick={() => onOpenAddExercise(activeEntry?.id, activeExercise?.id)}>
+            <Plus size={17} />
+            Add exercise
+          </button>
+          <button type="button" className="training-ghost-button" onClick={resetWorkout}>
+            <RotateCcw size={17} />
+            Reset
+          </button>
+        </div>
       </div>
 
       {flow.phase === "idle" ? (
@@ -2397,9 +2505,9 @@ function GuidedWorkoutScreen({
                     {activePreviewState ? <EyeOff size={18} /> : <Eye size={18} />}
                     <span>{activePreviewState ? "Hide preview" : "Preview"}</span>
                   </button>
-                  <button type="button" className="training-swap-button" data-testid={`machine-taken-${activeExercise.id}`} onClick={() => onMachineTaken(activeEntry.id)} aria-label={`Machine taken: show substitutions for ${activeExercise.name}`}>
+                  <button type="button" className="training-swap-button" data-testid={`machine-taken-${activeExercise.id}`} onClick={() => onOpenReplaceExercise(activeEntry, activeExercise, "similar")} aria-label={`Change ${activeExercise.name}`}>
                     <Shuffle size={18} />
-                    <span>Machine taken</span>
+                    <span>Change exercise</span>
                   </button>
                 </div>
               </div>
@@ -2505,18 +2613,6 @@ function GuidedWorkoutScreen({
                 onPostSession={() => updateFlow({ phase: "postSession", expandedSetId: null })}
               />
 
-              {machineTakenEntryId === activeEntry.id ? (
-                <div className="training-substitution-panel" data-testid={`substitution-panel-${activeExercise.id}`}>
-                  <strong>Machine taken</strong>
-                  {suggestSubstitutions(activeExercise, exercises, { fatigued: activeEntry.sets.length >= activeEntry.plannedSets, goal: "strength" }).slice(0, 4).map((suggestion) => (
-                    <button key={suggestion.exercise.id} type="button" data-testid={`substitute-${activeExercise.id}-${suggestion.exercise.id}`} onClick={() => onReplaceExercise(activeEntry.id, suggestion.exercise.id)}>
-                      <span>{suggestion.exercise.name}</span>
-                      <small>{suggestion.reason} Use {suggestion.adjustedRepRange[0]}-{suggestion.adjustedRepRange[1]} reps.</small>
-                    </button>
-                  ))}
-                </div>
-              ) : null}
-
               {activeEntry.sets.some((set) => set.type === "dropset") && !activeExercise.suitableForDropsets ? (
                 <p className="training-set-warning" data-testid={`dropset-warning-${activeExercise.id}`}>
                   Dropsets are better kept for low-risk accessories. Treat this as optional caution and keep the main lift clean.
@@ -2531,6 +2627,133 @@ function GuidedWorkoutScreen({
         </div>
       </div>
     </section>
+  );
+}
+
+function ExercisePickerModal({
+  state,
+  workout,
+  onClose,
+  onSelect
+}: {
+  state: ExercisePickerState;
+  workout: WorkoutSession;
+  onClose: () => void;
+  onSelect: (exerciseId: string) => void;
+}) {
+  const [activeTab, setActiveTab] = useState<ExercisePickerTab>(state.initialTab);
+  const [query, setQuery] = useState("");
+  const sourceExercise = state.sourceExerciseId ? exerciseById.get(state.sourceExerciseId) : undefined;
+  const currentExerciseIds = new Set(workout.exercises.map((entry) => entry.exerciseId));
+  const similarContext = sourceExercise?.goals.includes("strength") ? { preferSameEquipment: true, goal: "strength" as const } : { preferSameEquipment: true };
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        onClose();
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [onClose]);
+
+  const similarOptions = sourceExercise
+    ? suggestSubstitutions(sourceExercise, exercises, similarContext).map((suggestion) => ({
+        exercise: suggestion.exercise,
+        reason: `${suggestion.reason} Use ${suggestion.adjustedRepRange[0]}-${suggestion.adjustedRepRange[1]} reps.`
+      }))
+    : [];
+  const normalizedQuery = query.trim().toLowerCase();
+  const allOptions = exercises
+    .filter((exercise) => {
+      if (!normalizedQuery) {
+        return true;
+      }
+
+      return `${exercise.name} ${exercise.category} ${exercise.movementPattern} ${exercise.primaryMuscles.join(" ")} ${exercise.secondaryMuscles.join(" ")} ${exercise.equipment.join(" ")}`
+        .toLowerCase()
+        .includes(normalizedQuery);
+    })
+    .map((exercise) => ({
+      exercise,
+      reason: `${exercise.category} · ${exercise.suggestedRepRange[0]}-${exercise.suggestedRepRange[1]} reps · ${exercise.equipment.join(", ")}`
+    }));
+  const options = activeTab === "similar" ? similarOptions : allOptions;
+  const title = state.mode === "replace" ? "Change exercise" : "Add exercise";
+  const subtitle =
+    state.mode === "replace"
+      ? sourceExercise
+        ? `Replace ${sourceExercise.name}. Similar keeps the pattern; All lets you choose anything.`
+        : "Choose a replacement from the active exercise library."
+      : "Add any exercise from the active library. Favorites added later will appear here too.";
+
+  return (
+    <div className="training-picker-overlay" role="presentation" onMouseDown={(event) => {
+      if (event.currentTarget === event.target) {
+        onClose();
+      }
+    }}>
+      <section className="training-picker-dialog" role="dialog" aria-modal="true" aria-labelledby="exercise-picker-title" data-testid="exercise-picker-modal">
+        <div className="training-picker-header">
+          <div>
+            <span className="training-label">{state.mode === "replace" ? "Swap" : "Workout builder"}</span>
+            <h2 id="exercise-picker-title">{title}</h2>
+            <p>{subtitle}</p>
+          </div>
+          <button type="button" className="training-ghost-button" onClick={onClose}>
+            Close
+          </button>
+        </div>
+
+        <div className="training-picker-tabs" role="tablist" aria-label="Exercise picker mode">
+          <button type="button" role="tab" aria-selected={activeTab === "similar"} className={activeTab === "similar" ? "is-active" : ""} data-testid="exercise-picker-tab-similar" onClick={() => setActiveTab("similar")} disabled={!sourceExercise}>
+            Similar
+          </button>
+          <button type="button" role="tab" aria-selected={activeTab === "all"} className={activeTab === "all" ? "is-active" : ""} data-testid="exercise-picker-tab-all" onClick={() => setActiveTab("all")}>
+            All
+          </button>
+        </div>
+
+        {activeTab === "all" ? (
+          <label className="training-picker-search">
+            <span>Search exercises</span>
+            <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Exercise, muscle, equipment" aria-label="Search exercises" />
+          </label>
+        ) : null}
+
+        <div className="training-picker-list">
+          {options.length === 0 ? (
+            <p className="training-empty">{activeTab === "similar" ? "No close substitutions found. Use All to choose freely." : "No exercises match that search."}</p>
+          ) : null}
+          {options.slice(0, 80).map(({ exercise, reason }) => {
+            const isSource = sourceExercise?.id === exercise.id;
+            const alreadyInWorkout = currentExerciseIds.has(exercise.id);
+
+            return (
+              <button
+                key={exercise.id}
+                type="button"
+                className="training-picker-option"
+                data-testid={`exercise-picker-option-${exercise.id}`}
+                onClick={() => onSelect(exercise.id)}
+                disabled={state.mode === "replace" && isSource}
+              >
+                <span>
+                  <strong>{exercise.name}</strong>
+                  <small>{reason}</small>
+                </span>
+                <span className="training-picker-option__meta">
+                  {alreadyInWorkout ? <em>in workout</em> : null}
+                  {exercise.mainLift ? <em>main</em> : null}
+                  <em>{exercise.riskLevel}</em>
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+    </div>
   );
 }
 
@@ -2577,6 +2800,7 @@ function WorkoutNextActions({
   const hasOpenSet = Boolean(expandedSetId);
   const lastSet = entry.sets.at(-1);
   const nextSet = nextSetState?.response;
+  const canSuggestNextSet = !isCardio && loggedSets < entry.plannedSets;
   const nextSupersetLoggedSets = nextSupersetLeg ? getEntryLoggedCount(nextSupersetLeg) : 0;
   const nextSupersetIsBehind = nextSupersetLeg ? loggedSets > nextSupersetLoggedSets && nextSupersetLoggedSets < nextSupersetLeg.plannedSets : false;
   const firstSupersetLeg = getSupersetEntries(workout, entry)[0];
@@ -2652,7 +2876,7 @@ function WorkoutNextActions({
           <SkipForward size={17} />
           Skip exercise
         </button>
-        {!isCardio ? (
+        {canSuggestNextSet ? (
           <button type="button" data-testid={`suggest-next-set-${getEntryLabel(entry).toLowerCase().replace(/[^a-z0-9]+/g, "-")}`} onClick={onSuggestNext}>
             <Zap size={17} />
             Suggest next set
@@ -2664,7 +2888,7 @@ function WorkoutNextActions({
         </button>
       </div>
 
-      {!isCardio && nextSetState ? (
+      {canSuggestNextSet && nextSetState ? (
         <div className="training-next-set-panel" data-testid={`next-set-suggestion-${getEntryLabel(entry).toLowerCase().replace(/[^a-z0-9]+/g, "-")}`} data-source={nextSet?.source ?? "rules"}>
           <div>
             <span className="training-label">Next set suggestion</span>
@@ -3662,7 +3886,10 @@ function buildCoachDraftRequest(data: TrainingBackup, readiness: ReadinessCheckI
     availableExerciseCatalog: buildCoachExerciseCatalog(exercises),
     localDecision,
     deterministicDraft,
-    userRequest: sameDaySessions.length > 0 ? "I want to train again later today. Keep it conservative." : "Generate today's plan."
+    userRequest:
+      sameDaySessions.length > 0
+        ? "I want a useful second session today. Avoid repeating exercises and muscles already hit; offer low-interference strength, carries/core/arms, or conditioning if recovery-only would be too easy."
+        : "Generate today's plan."
   };
 }
 

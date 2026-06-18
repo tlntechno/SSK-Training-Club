@@ -424,41 +424,47 @@ function buildPlanOptions(input: BuildAdaptiveCoachDecisionInput, recommendedOpt
     },
     {
       id: "easier",
-      title: "Easier strength variant",
-      summary: hasSameDaySession ? "Second-session version: keep the pattern, trim fatigue." : "Lower-fatigue version of today with the same main pattern.",
+      title: hasSameDaySession ? "Low-interference strength" : "Easier strength variant",
+      summary: hasSameDaySession ? "Second-session lift: useful work away from what you already hit." : "Lower-fatigue version of today with the same main pattern.",
       intensity: "easy",
       sessionType: currentDay?.type === "cardio" || currentDay?.type === "recovery" ? "full body" : currentDay?.type ?? "full body",
       estimatedDurationMin: easierDuration,
       fatigueCost: 2,
       bestTime: input.readiness.sessionSlot ?? "any",
       avoidToday: ["Dropsets", "AMRAPs", "Hard cardio"],
-      actions: ["Remove dropsets and AMRAPs.", "Cut one accessory set per exercise.", "Keep cardio conversational only."],
+      actions: hasSameDaySession
+        ? ["Pick non-overlapping accessories.", "Keep 2-3 RIR.", "No heavy repeats from the earlier session."]
+        : ["Remove dropsets and AMRAPs.", "Cut one accessory set per exercise.", "Keep cardio conversational only."],
       recommended: recommendedOptionId === "easier"
     },
     {
       id: "addon",
-      title: "Short add-on",
-      summary: hasSameDaySession ? "Small second-session lift: a few useful sets, no grind." : "Short strength top-up if time is tight.",
+      title: hasSameDaySession ? "Conditioning / carry finisher" : "Short add-on",
+      summary: hasSameDaySession ? "Sweat a bit with carries, core, arms, or easy/moderate conditioning without repeating the morning." : "Short strength top-up if time is tight.",
       intensity: "easy",
       sessionType: currentDay?.type === "cardio" || currentDay?.type === "recovery" ? "full body" : currentDay?.type ?? "full body",
       estimatedDurationMin: addonDuration,
       fatigueCost: 2,
       bestTime: input.readiness.sessionSlot ?? "any",
       avoidToday: ["Heavy lower-body loading", "Failure work", "Hard intervals"],
-      actions: ["Pick 2-3 movements.", "Leave 3 RIR.", "Stop before it becomes a full session."],
+      actions: hasSameDaySession
+        ? ["Pick 2-3 low-interference movements.", "Use carries, core, arms, or easy/moderate conditioning.", "Avoid repeating exercises from the earlier session."]
+        : ["Pick 2-3 movements.", "Leave 3 RIR.", "Stop before it becomes a full session."],
       recommended: recommendedOptionId === "addon"
     },
     {
       id: "recovery",
-      title: "Cardio / recovery only",
-      summary: "Low day: keep the streak without loading joints or nervous system.",
+      title: hasSameDaySession ? "Recovery / mobility" : "Cardio / recovery only",
+      summary: hasSameDaySession ? "Easy mobility and low-stress cardio if the earlier session already did enough." : "Low day: keep the streak without loading joints or nervous system.",
       intensity: "recovery",
       sessionType: "recovery",
       estimatedDurationMin: recoveryDuration,
       fatigueCost: 1,
       bestTime: input.readiness.sessionSlot ?? "any",
       avoidToday: ["Intervals", "Heavy squats or hinges", "Long cold exposure after priority strength"],
-      actions: ["Walk or easy crosstrainer 20-40 min.", "Add mobility, cuff, and light core.", "Use sauna only if hydrated and symptom-free."],
+      actions: hasSameDaySession
+        ? ["Walk or easy crosstrainer 20-40 min.", "Mobility or easy core only.", "Use sauna only if hydrated and symptom-free."]
+        : ["Walk or easy crosstrainer 20-40 min.", "Add mobility, cuff, and light core.", "Use sauna only if hydrated and symptom-free."],
       recommended: recommendedOptionId === "recovery"
     }
   ];

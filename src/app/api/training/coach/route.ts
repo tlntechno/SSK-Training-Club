@@ -1,18 +1,18 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { buildRulesFallbackResponse, getCoachModelForMode, sanitizeCoachDraftRequest, TRAINING_COACH_RESPONSE_SCHEMA, validateCoachDraftResponse } from "@/features/training/aiCoach";
 import { authNotConfiguredResponse, isTrainingSessionValid, trainingAuthConfigured, unauthorizedTrainingResponse } from "@/features/training/serverAuth";
-import type { CoachDraftRequest, CoachProviderMode } from "@/features/training/types";
+import { AI_TIMEOUT_DEFAULT_MS, AI_TIMEOUT_MAX_MS, AI_TIMEOUT_MIN_MS, type CoachDraftRequest, type CoachProviderMode } from "@/features/training/types";
 
 export const runtime = "nodejs";
 
 const rateLimit = new Map<string, { count: number; resetAt: number }>();
 const WINDOW_MS = 10 * 60 * 1000;
 const MAX_REQUESTS = 12;
-const OPENAI_TIMEOUT_MS = 40000;
 
 type IncomingPayload = {
   mode?: CoachProviderMode;
   request?: CoachDraftRequest;
+  timeoutMs?: number;
 };
 
 function clientIp(request: NextRequest): string {
@@ -86,6 +86,11 @@ function errorDetails(error: unknown) {
   };
 }
 
+function resolveTimeoutMs(value: unknown) {
+  const requested = typeof value === "number" && Number.isFinite(value) ? value : AI_TIMEOUT_DEFAULT_MS;
+  return Math.max(AI_TIMEOUT_MIN_MS, Math.min(AI_TIMEOUT_MAX_MS, Math.round(requested)));
+}
+
 function summarizeParsedDraft(value: unknown) {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return { kind: typeof value };
@@ -145,6 +150,7 @@ export async function POST(request: NextRequest) {
 
   const coachRequest = body.request;
   const deterministicDraft = coachRequest.deterministicDraft;
+  const timeoutMs = resolveTimeoutMs(body.timeoutMs);
   if (!deterministicDraft) {
     logCoachEvent("warn", "missing_deterministic_draft", { requestId });
     return NextResponse.json({ ok: false, message: "Missing deterministic workout draft." }, { status: 400 });
@@ -169,7 +175,7 @@ export async function POST(request: NextRequest) {
   }
 
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), OPENAI_TIMEOUT_MS);
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
     logCoachEvent("info", "openai_request_start", {
@@ -179,7 +185,7 @@ export async function POST(request: NextRequest) {
       catalogCount: coachRequest.availableExerciseCatalog.length,
       deterministicExerciseCount: deterministicDraft.exercises.length,
       deterministicDurationMin: deterministicDraft.durationMin,
-      timeoutMs: OPENAI_TIMEOUT_MS
+      timeoutMs
     });
 
     const response = await fetch("https://api.openai.com/v1/responses", {

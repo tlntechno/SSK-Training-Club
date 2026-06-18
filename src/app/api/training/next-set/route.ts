@@ -1,18 +1,18 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getCoachModelForMode, NEXT_SET_RESPONSE_SCHEMA, sanitizeNextSetCoachRequest, validateNextSetCoachResponse } from "@/features/training/aiCoach";
 import { authNotConfiguredResponse, isTrainingSessionValid, trainingAuthConfigured, unauthorizedTrainingResponse } from "@/features/training/serverAuth";
-import type { CoachProviderMode, NextSetCoachRequest } from "@/features/training/types";
+import { AI_TIMEOUT_DEFAULT_MS, AI_TIMEOUT_MAX_MS, AI_TIMEOUT_MIN_MS, type CoachProviderMode, type NextSetCoachRequest } from "@/features/training/types";
 
 export const runtime = "nodejs";
 
 const rateLimit = new Map<string, { count: number; resetAt: number }>();
 const WINDOW_MS = 10 * 60 * 1000;
 const MAX_REQUESTS = 30;
-const OPENAI_TIMEOUT_MS = 12000;
 
 type IncomingPayload = {
   mode?: CoachProviderMode;
   request?: NextSetCoachRequest;
+  timeoutMs?: number;
 };
 
 function clientIp(request: NextRequest): string {
@@ -86,6 +86,11 @@ function errorDetails(error: unknown) {
   };
 }
 
+function resolveTimeoutMs(value: unknown) {
+  const requested = typeof value === "number" && Number.isFinite(value) ? value : AI_TIMEOUT_DEFAULT_MS;
+  return Math.max(AI_TIMEOUT_MIN_MS, Math.min(AI_TIMEOUT_MAX_MS, Math.round(requested)));
+}
+
 export async function POST(request: NextRequest) {
   const requestId = request.headers.get("x-nf-request-id") ?? crypto.randomUUID();
   const startedAt = Date.now();
@@ -110,6 +115,7 @@ export async function POST(request: NextRequest) {
   }
 
   const nextSetRequest = body.request;
+  const timeoutMs = resolveTimeoutMs(body.timeoutMs);
   const apiKey = process.env.OPENAI_API_KEY;
   const fallback = { ...nextSetRequest.deterministic, source: "rules" as const };
 
@@ -129,7 +135,7 @@ export async function POST(request: NextRequest) {
   }
 
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), OPENAI_TIMEOUT_MS);
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
     logNextSetEvent("info", "openai_request_start", {
@@ -137,7 +143,7 @@ export async function POST(request: NextRequest) {
       model: getCoachModelForMode(body.mode),
       exerciseId: nextSetRequest.exercise.id,
       currentSetCount: nextSetRequest.currentSets.length,
-      timeoutMs: OPENAI_TIMEOUT_MS
+      timeoutMs
     });
 
     const response = await fetch("https://api.openai.com/v1/responses", {
