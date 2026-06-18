@@ -326,6 +326,10 @@ export async function finishWorkout(page: Page) {
   if (!(await finishButton.isVisible())) {
     await page.getByRole("button", { name: "Post-session check" }).click();
   }
+  const stickyRest = page.getByTestId("sticky-rest-timer");
+  if (await stickyRest.isVisible().catch(() => false)) {
+    await stickyRest.getByRole("button", { name: "Skip" }).click();
+  }
   await page.getByRole("button", { name: "Finish session" }).click();
   await expect(page.getByTestId("adaptive-coach")).toBeVisible();
 }

@@ -56,12 +56,12 @@ if (tsc.status !== 0) {
 
 const require = createRequire(import.meta.url);
 const { exercises, exerciseById } = require(join(buildDir, "seed.js"));
-const { scoreMuscleStimulus } = require(join(buildDir, "scoring.js"));
+const { buildRecentMuscleRecovery, scoreMuscleStimulus } = require(join(buildDir, "scoring.js"));
 const { buildDeterministicNextSetSuggestion, buildPersonalizedWorkoutDraft, buildWeeklyPlan, createManualExerciseEntry, generateWarmupSets, recommendProgression, suggestRestSeconds } = require(join(buildDir, "planner.js"));
 const { suggestSubstitutions } = require(join(buildDir, "substitutions.js"));
 const { buildAdaptiveCoachDecision, normalizeTrainingBackup } = require(join(buildDir, "adaptiveCoach.js"));
 const { createFreshTrainingData } = require(join(buildDir, "storage.js"));
-const { buildRulesFallbackResponse, sanitizeCoachDraftRequest, sanitizeNextSetCoachRequest, validateCoachDraftResponse, validateNextSetCoachResponse, NEXT_SET_RESPONSE_SCHEMA, TRAINING_COACH_RESPONSE_SCHEMA } = require(join(buildDir, "aiCoach.js"));
+const { buildRulesFallbackResponse, getCoachDraftValidationIssue, sanitizeCoachDraftRequest, sanitizeNextSetCoachRequest, validateCoachDraftResponse, validateNextSetCoachResponse, NEXT_SET_RESPONSE_SCHEMA, TRAINING_COACH_RESPONSE_SCHEMA } = require(join(buildDir, "aiCoach.js"));
 
 const bench = exerciseById.get("bench-press");
 const deadlift = exerciseById.get("conventional-deadlift");
@@ -482,6 +482,103 @@ assert.ok(
   "Same-day add-on steers toward low-interference work"
 );
 
+const yesterdayHardDeadlift = {
+  id: "yesterday-hard-deadlift",
+  date: new Date("2026-06-14T17:00:00Z").toISOString(),
+  sessionType: "full body",
+  blockId: "cutRecomp",
+  completed: true,
+  durationMin: 75,
+  postSession: { sessionRpe: 9, energyAfter: 2, pain: false },
+  exercises: [
+    {
+      id: "yesterday-deadlift-entry",
+      exerciseId: "conventional-deadlift",
+      plannedSets: 3,
+      targetRepRange: [3, 6],
+      sets: [
+        { id: "ydl-1", type: "working", weightKg: 150, reps: 6, rir: 1, rpe: 9, pain: false },
+        { id: "ydl-2", type: "working", weightKg: 150, reps: 5, rir: 1, rpe: 9, pain: false },
+        { id: "ydl-3", type: "working", weightKg: 150, reps: 4, rir: 0, rpe: 10, pain: false }
+      ]
+    },
+    {
+      id: "yesterday-ohp-entry",
+      exerciseId: "overhead-press",
+      plannedSets: 3,
+      targetRepRange: [5, 8],
+      sets: [
+        { id: "yohp-1", type: "working", weightKg: 60, reps: 8, rir: 2, rpe: 8, pain: false },
+        { id: "yohp-2", type: "working", weightKg: 60, reps: 7, rir: 1, rpe: 9, pain: false }
+      ]
+    }
+  ]
+};
+const nextDayNow = new Date("2026-06-15T12:00:00Z");
+const recentRecovery = buildRecentMuscleRecovery([yesterdayHardDeadlift], readiness({ date: nextDayNow.toISOString(), soreness: 3 }), exercises, nextDayNow);
+assert.ok(recentRecovery.protectedMuscles.includes("hamstrings"), "Hard deadlift yesterday protects hamstrings");
+assert.ok(recentRecovery.protectedMuscles.includes("glutes"), "Hard deadlift yesterday protects glutes");
+assert.ok(recentRecovery.protectedMuscles.includes("lowerBack"), "Hard deadlift yesterday protects lower back");
+assert.ok(recentRecovery.protectedMuscles.includes("forearmsGrip"), "Hard deadlift yesterday protects grip/forearms");
+
+const nextDayScores = scoreMuscleStimulus([yesterdayHardDeadlift], exercises, nextDayNow);
+const nextDayDecision = buildAdaptiveCoachDecision({
+  ...adaptiveInput,
+  workouts: [yesterdayHardDeadlift],
+  muscleScores: nextDayScores,
+  recentMuscleRecovery: recentRecovery,
+  now: nextDayNow,
+  readiness: readiness({ date: nextDayNow.toISOString(), sleepQuality: 4, soreness: 3, motivation: 4, stress: 2 })
+});
+assert.ok(nextDayDecision.fatigueMuscles.includes("hamstrings"), "Recent protected muscles appear in coach protection chips");
+assert.match(nextDayDecision.explanation.join(" "), /last 72 hours/i, "Coach explains recent-muscle recovery constraints");
+const nextDayDraft = buildPersonalizedWorkoutDraft({
+  ...adaptiveInput,
+  option: { ...plannedOption, sessionType: "full body" },
+  workouts: [yesterdayHardDeadlift],
+  muscleScores: nextDayScores,
+  recentMuscleRecovery: recentRecovery,
+  readinessScore: nextDayDecision.readiness,
+  readiness: readiness({ date: nextDayNow.toISOString(), sleepQuality: 4, soreness: 3, motivation: 4, stress: 2 }),
+  now: nextDayNow
+});
+const nextDayExerciseIds = nextDayDraft.exercises.map((entry) => entry.exerciseId);
+assert.ok(!nextDayExerciseIds.includes("conventional-deadlift"), "Next-day draft avoids repeating yesterday's deadlift anchor");
+assert.ok(!nextDayDraft.exercises.some((entry) => exerciseById.get(entry.exerciseId)?.movementPattern === "hinge" && exerciseById.get(entry.exerciseId)?.mainLift), "Next-day draft avoids heavy hinge anchors");
+assert.ok(
+  nextDayDraft.exercises.some((entry) => {
+    const exercise = exerciseById.get(entry.exerciseId);
+    return exercise && ["horizontalPush", "armIsolation", "core", "calf", "shoulderIsolation"].includes(exercise.movementPattern);
+  }),
+  "Next-day draft steers toward non-overlapping chest, arms, core, calves, or delts"
+);
+
+const soreHamstringsRecovery = buildRecentMuscleRecovery(
+  [],
+  readiness({
+    muscleSoreness: [
+      { muscle: "hamstrings", severity: "verySore" },
+      { muscle: "glutes", severity: "sore" }
+    ]
+  }),
+  exercises,
+  nextDayNow
+);
+assert.ok(soreHamstringsRecovery.protectedMuscles.includes("hamstrings"), "Very sore muscle-specific check-in protects that muscle");
+const soreDraft = buildPersonalizedWorkoutDraft({
+  ...adaptiveInput,
+  option: { ...plannedOption, sessionType: "full body" },
+  recentMuscleRecovery: soreHamstringsRecovery,
+  readiness: readiness({
+    muscleSoreness: [
+      { muscle: "hamstrings", severity: "verySore" },
+      { muscle: "glutes", severity: "sore" }
+    ]
+  }),
+  readinessScore: highDecision.readiness
+});
+assert.ok(!soreDraft.exercises.some((entry) => exerciseById.get(entry.exerciseId)?.primaryMuscles.includes("hamstrings")), "Muscle-specific soreness blocks aggressive hamstring work");
+
 const recoveryDraft = buildPersonalizedWorkoutDraft({
   ...adaptiveInput,
   blockId: "cutRecomp",
@@ -588,6 +685,62 @@ const validAi = validateCoachDraftResponse(
 assert.equal(validAi?.source, "ai", "Valid AI schema is accepted");
 assert.equal(validAi?.workoutDraft?.exercises[0]?.exerciseId, "lat-pulldown", "AI can return a changed workout draft using catalog exercise IDs");
 
+const validRecoveryAi = validateCoachDraftResponse(
+  {
+    source: "ai",
+    confidence: 0.78,
+    explanation: ["Keep the second session easy and useful."],
+    warnings: [],
+    unchangedRuleAcknowledgements: ["Kept the recovery-day safety ceiling."],
+    substitutions: [],
+    workoutDraft: {
+      ...recoveryDraft,
+      id: "ai-recovery-draft",
+      completed: false,
+      durationMin: 30,
+      exercises: [
+        {
+          ...recoveryDraft.exercises[0],
+          id: "ai-recovery-cardio",
+          exerciseId: "crosstrainer-easy",
+          plannedSets: 1,
+          targetRepRange: [20, 40],
+          sets: [],
+          targetRir: 4,
+          targetRpe: 4,
+          intensityZone: "recovery",
+          musclePriority: "recovery",
+          trainingFocus: "recovery",
+          whyIncluded: "Easy cardio gives a sweat without loading the earlier session.",
+          whyReduced: null,
+          recommendedWeightKg: null,
+          weightReason: null,
+          alternativeExerciseIds: ["walking"],
+          supersetGroupId: null,
+          supersetRole: null,
+          supersetReason: null,
+          supersetRestSeconds: null
+        }
+      ]
+    },
+    proposal: {
+      summary: "Easy recovery session.",
+      confidence: "high",
+      recommendedAction: "cardio_recovery",
+      planEdits: [],
+      alternativeOptions: [],
+      explanation: ["Easy recovery session."],
+      cautions: [],
+      motivation: "Keep it conversational.",
+      followUpQuestion: null,
+      shouldApplyAutomatically: false
+    }
+  },
+  recoveryDraft,
+  aiCatalog
+);
+assert.equal(validRecoveryAi?.workoutDraft?.exercises[0]?.targetRpe, 4, "AI recovery/cardio drafts can validate with genuinely easy RPE");
+
 const unsafeAi = validateCoachDraftResponse(
   {
     source: "ai",
@@ -654,6 +807,50 @@ const unknownExerciseAi = validateCoachDraftResponse(
   aiCatalog
 );
 assert.equal(unknownExerciseAi, null, "AI drafts with unknown exercise IDs are rejected");
+
+const protectedDeadliftAiPayload = {
+  source: "ai",
+  confidence: 0.85,
+  explanation: ["Try deadlifts again."],
+  warnings: [],
+  unchangedRuleAcknowledgements: [],
+  substitutions: [],
+  proposal: {
+    summary: "Reload posterior chain.",
+    confidence: "high",
+    recommendedAction: "start_plan",
+    planEdits: [],
+    alternativeOptions: [],
+    explanation: ["Try deadlifts again."],
+    cautions: [],
+    motivation: "No.",
+    followUpQuestion: null,
+    shouldApplyAutomatically: false
+  },
+  workoutDraft: {
+    ...nextDayDraft,
+    completed: false,
+    exercises: [
+      {
+        ...nextDayDraft.exercises[0],
+        id: "ai-repeat-deadlift",
+        exerciseId: "conventional-deadlift",
+        plannedSets: 3,
+        targetRepRange: [3, 6],
+        sets: [],
+        intensityZone: "heavy",
+        targetRir: 1,
+        targetRpe: 8.5
+      }
+    ]
+  }
+};
+assert.equal(
+  getCoachDraftValidationIssue(protectedDeadliftAiPayload, nextDayDraft, aiCatalog, recentRecovery),
+  "protected_muscle_loaded",
+  "AI validation exposes a reject code when it reloads protected posterior-chain muscles"
+);
+assert.equal(validateCoachDraftResponse(protectedDeadliftAiPayload, nextDayDraft, aiCatalog, recentRecovery), null, "AI validation rejects drafts that reload recently protected muscles");
 
 const customCatalog = [
   ...aiCatalog,
@@ -845,10 +1042,19 @@ assert.match(nextSetRouteSource, /OPENAI_API_KEY/, "Next-set route reads the ser
 assert.match(nextSetRouteSource, /NEXT_SET_RESPONSE_SCHEMA/, "Next-set route uses structured JSON schema");
 assert.doesNotMatch(nextSetRouteSource, /NEXT_PUBLIC_OPENAI/, "Next-set route does not expose a frontend API-key path");
 
+const exercisePreviewRouteSource = readFileSync(join(rootDir, "src", "app", "api", "training", "exercise-preview", "route.ts"), "utf8");
+assert.match(exercisePreviewRouteSource, /free-exercise-db/, "Exercise preview route can use the public-domain Free Exercise DB fallback");
+assert.match(exercisePreviewRouteSource, /scoreFreeDbItem/, "Exercise preview route scores external matches before displaying them");
+assert.match(exercisePreviewRouteSource, /language === 2/, "Exercise preview route prefers English wger translations");
+assert.match(exercisePreviewRouteSource, /looksEnglishEnough/, "Exercise preview route filters non-English external instructions");
+assert.match(exercisePreviewRouteSource, /localInstructionLines/, "Exercise preview route falls back to local English cues");
+
 const trainingAppSource = readFileSync(join(rootDir, "src", "components", "training", "TrainingApp.tsx"), "utf8");
 assert.match(trainingAppSource, /fetch\("\/api\/training\/coach"/, "Training app can call the AI coach route");
 assert.match(trainingAppSource, /fetch\("\/api\/training\/next-set"/, "Training app can call the live next-set route");
 assert.match(trainingAppSource, /readDailyAiRequestCount/, "Training app enforces local daily AI request guardrails");
+assert.match(trainingAppSource, /data-testid="workout-ai-check"/, "Workout screen exposes an AI review action");
+assert.match(trainingAppSource, /Apply AI edits/, "Workout AI edits require explicit user approval");
 assert.doesNotMatch(trainingAppSource, /process\.env\.OPENAI_API_KEY|NEXT_PUBLIC_OPENAI/, "Training app client code never reads the server OpenAI key");
 
 const dashboardSource = readFileSync(join(rootDir, "src", "components", "training", "TrainingCoachDashboard.tsx"), "utf8");

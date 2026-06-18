@@ -26,7 +26,10 @@ export default defineConfig({
     command: `npm run build && npx next start -p ${PORT}`,
     url: baseURL,
     reuseExistingServer: !isCI,
-    timeout: 120_000
+    timeout: 120_000,
+    env: {
+      NEXT_PUBLIC_TRAINING_DEV_TOOLS: "true"
+    }
   },
   projects: [
     {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ComponentType, type ReactNode } from "react";
+import { useState, type ComponentType, type ReactNode, type ToggleEvent } from "react";
 import { Activity, AlertTriangle, Brain, CheckCircle2, ChevronRight, Dumbbell, Flame, HeartPulse, Save, ShieldAlert, Snowflake, Zap } from "lucide-react";
 import { MiniBarChart } from "./TrainingCharts";
 import { TrainingHeatmap } from "./TrainingHeatmap";
@@ -12,6 +12,8 @@ import type {
   CoachDecision,
   CoachNote,
   CoachProviderConfig,
+  MuscleGroup,
+  MuscleSorenessSeverity,
   MuscleStimulusScore,
   ReadinessCheckIn,
   TrainingBackup,
@@ -22,6 +24,7 @@ import type {
 
 interface TrainingCoachDashboardProps {
   data: TrainingBackup;
+  currentDate: Date;
   plan: WorkoutPlan;
   activeBlockId: TrainingBlockId;
   decision: CoachDecision;
@@ -77,6 +80,29 @@ function formatImpact(impact: number) {
 }
 
 const largerMuscles = new Set(["chest", "upperBackTraps", "lats", "quads", "hamstrings", "glutes", "lowerBack"]);
+const sorenessGroups: { title: string; muscles: MuscleGroup[] }[] = [
+  { title: "Upper", muscles: ["chest", "frontDelts", "sideDelts", "rearDelts", "upperBackTraps", "lats", "biceps", "triceps", "forearmsGrip", "rotatorCuffScapula"] },
+  { title: "Lower", muscles: ["quads", "hamstrings", "glutes", "lowerBack", "calves"] },
+  { title: "Core", muscles: ["abs", "obliques"] }
+];
+const sorenessCycle: (MuscleSorenessSeverity | undefined)[] = [undefined, "mild", "sore", "verySore"];
+
+function nextSorenessSeverity(current?: MuscleSorenessSeverity) {
+  const index = sorenessCycle.indexOf(current);
+  return sorenessCycle[(index + 1) % sorenessCycle.length];
+}
+
+function sorenessSummary(checkIn: ReadinessCheckIn) {
+  const sore = checkIn.muscleSoreness ?? [];
+  if (sore.length === 0) {
+    return "No specific sore areas selected.";
+  }
+
+  return sore
+    .slice(0, 4)
+    .map((item) => `${muscleLabels[item.muscle]} ${item.severity}`)
+    .join(" · ");
+}
 
 function coverageTarget(muscle: MuscleStimulusScore["muscle"]) {
   return largerMuscles.has(muscle) ? 8 : 6;
@@ -135,18 +161,19 @@ function cycleFitCopy(blockId: TrainingBlockId, sessionType: WorkoutPlan["days"]
   return "The plan matches the current block and adjusts for readiness.";
 }
 
-function cycleWeekNumber(data: TrainingBackup) {
+function cycleWeekNumber(data: TrainingBackup, currentDate: Date) {
   const firstWorkout = [...data.workouts].sort((a, b) => a.date.localeCompare(b.date))[0];
   if (!firstWorkout) {
     return 1;
   }
 
-  const days = Math.max(0, Math.floor((Date.now() - new Date(firstWorkout.date).getTime()) / (24 * 60 * 60 * 1000)));
+  const days = Math.max(0, Math.floor((currentDate.getTime() - new Date(firstWorkout.date).getTime()) / (24 * 60 * 60 * 1000)));
   return Math.min(24, Math.floor(days / 7) + 1);
 }
 
 export function TrainingCoachDashboard({
   data,
+  currentDate,
   plan,
   activeBlockId,
   decision,
@@ -180,12 +207,13 @@ export function TrainingCoachDashboard({
   const easierOption = decision.options.find((option) => option.id === "easier");
   const aiEnabled = providerConfig.mode !== "rulesOnly";
   const coachEngineModel = providerConfig.model ?? (providerConfig.mode === "aiAssistQuality" ? "gpt-5.4-mini" : providerConfig.mode === "aiAssistCheap" ? "gpt-5.4-nano" : "rules");
-  const hasSavedCheckIn = data.readiness.some((item) => new Date(item.date).toISOString().slice(0, 10) === new Date().toISOString().slice(0, 10));
-  const sameDayWorkouts = data.workouts.filter((workout) => workout.completed && new Date(workout.date).toISOString().slice(0, 10) === new Date().toISOString().slice(0, 10));
-  const sameDayCardio = data.cardio.filter((session) => new Date(session.date).toISOString().slice(0, 10) === new Date().toISOString().slice(0, 10));
-  const sameDayRecovery = data.recovery.filter((session) => new Date(session.date).toISOString().slice(0, 10) === new Date().toISOString().slice(0, 10));
+  const currentDateKey = currentDate.toISOString().slice(0, 10);
+  const hasSavedCheckIn = data.readiness.some((item) => new Date(item.date).toISOString().slice(0, 10) === currentDateKey);
+  const sameDayWorkouts = data.workouts.filter((workout) => workout.completed && new Date(workout.date).toISOString().slice(0, 10) === currentDateKey);
+  const sameDayCardio = data.cardio.filter((session) => new Date(session.date).toISOString().slice(0, 10) === currentDateKey);
+  const sameDayRecovery = data.recovery.filter((session) => new Date(session.date).toISOString().slice(0, 10) === currentDateKey);
   const currentCycleLabel = cycleLabel(activeBlockId);
-  const currentCycleWeek = cycleWeekNumber(data);
+  const currentCycleWeek = cycleWeekNumber(data, currentDate);
   const deloadHint = decision.readiness.band === "red" || protectedMuscles.length >= 3 || data.workouts.some((workout) => workout.postSession?.pain);
   const addonOption = decision.options.find((option) => option.id === "addon");
   const recoveryOption = decision.options.find((option) => option.id === "recovery");
@@ -204,15 +232,39 @@ export function TrainingCoachDashboard({
     `${decision.readiness.value}/100 readiness`,
     `${readinessCheckIn.timeAvailableMin ?? recommended.estimatedDurationMin} min`,
     sameDayWorkouts.length > 0 ? `${sameDayWorkouts.length} earlier session${sameDayWorkouts.length === 1 ? "" : "s"} today` : "first session today",
+    decision.recentMuscleRecovery?.trainedMuscles72h.length ? `trained recently ${decision.recentMuscleRecovery.trainedMuscles72h.slice(0, 3).map((muscle) => muscleLabels[muscle]).join(", ")}` : "",
     targetMuscles.length > 0 ? `focus ${targetMuscles.map((muscle) => muscleLabels[muscle]).join(", ")}` : currentCycleLabel,
     protectedMuscles.length > 0 ? `protect ${protectedMuscles.map((muscle) => muscleLabels[muscle]).join(", ")}` : "no protected muscles"
-  ];
+  ].filter(Boolean);
+
+  const toggleMuscleSoreness = (muscle: MuscleGroup) => {
+    setDraftCheckIn((current) => {
+      const existing = current.muscleSoreness?.find((item) => item.muscle === muscle);
+      const next = nextSorenessSeverity(existing?.severity);
+      const remaining = (current.muscleSoreness ?? []).filter((item) => item.muscle !== muscle);
+      return {
+        ...current,
+        muscleSoreness: next ? [...remaining, { muscle, severity: next }] : remaining
+      };
+    });
+  };
+
+  const handleSoreAreasToggle = (event: ToggleEvent<HTMLDetailsElement>) => {
+    if (!event.currentTarget.open || typeof window === "undefined") {
+      return;
+    }
+
+    const target = event.currentTarget;
+    window.requestAnimationFrame(() => {
+      target.scrollIntoView({ block: "center" });
+    });
+  };
 
   const saveCheckIn = () => {
     setCheckInOpenOverride(false);
     onSaveReadiness({
       ...draftCheckIn,
-      date: new Date().toISOString()
+      date: currentDate.toISOString()
     });
   };
 
@@ -220,7 +272,7 @@ export function TrainingCoachDashboard({
     onSaveCoachNote({
       ...coachNote,
       body: noteBody,
-      updatedAt: new Date().toISOString()
+      updatedAt: currentDate.toISOString()
     });
   };
 
@@ -286,6 +338,30 @@ export function TrainingCoachDashboard({
             <textarea value={draftCheckIn.note ?? ""} onChange={(event) => setDraftCheckIn((current) => ({ ...current, note: event.target.value }))} placeholder="Anything the rules should consider today?" />
           </label>
         </div>
+        <details className="training-sore-areas" onToggle={handleSoreAreasToggle}>
+          <summary>
+            <span>Sore areas</span>
+            <small>{sorenessSummary(draftCheckIn)}</small>
+          </summary>
+          <div className="training-sore-area-groups">
+            {sorenessGroups.map((group) => (
+              <div key={group.title} className="training-sore-area-group">
+                <strong>{group.title}</strong>
+                <div>
+                  {group.muscles.map((muscle) => {
+                    const severity = draftCheckIn.muscleSoreness?.find((item) => item.muscle === muscle)?.severity;
+                    return (
+                      <button key={muscle} type="button" className="training-sore-chip" data-severity={severity ?? "none"} onClick={() => toggleMuscleSoreness(muscle)}>
+                        {muscleLabels[muscle]}
+                        {severity ? <span>{severity}</span> : null}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </div>
+        </details>
         <button type="button" className="training-ghost-button training-checkin-save" data-testid="save-readiness" onClick={saveCheckIn}>
           <Save size={17} />
           Save check-in

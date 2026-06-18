@@ -1,5 +1,5 @@
 import { exerciseById } from "./seed";
-import type { CoachDraftRequest, CoachDraftResponse, CoachExerciseCatalogItem, CoachProposal, CoachProviderMode, ExerciseEntry, NextSetCoachRequest, NextSetCoachResponse, SetEntry, WorkoutSession } from "./types";
+import type { CoachDraftRequest, CoachDraftResponse, CoachExerciseCatalogItem, CoachProposal, CoachProviderMode, ExerciseEntry, NextSetCoachRequest, NextSetCoachResponse, RecentMuscleRecoverySummary, SetEntry, WorkoutSession } from "./types";
 
 const nullableString = { anyOf: [{ type: "string" }, { type: "null" }] } as const;
 const nullableNumber = { anyOf: [{ type: "number" }, { type: "null" }] } as const;
@@ -237,8 +237,23 @@ export function sanitizeCoachDraftRequest(request: CoachDraftRequest) {
       stress: request.readiness.stress,
       pain: request.readiness.pain,
       energy: request.readiness.energy,
-      timeAvailableMin: request.readiness.timeAvailableMin
+      timeAvailableMin: request.readiness.timeAvailableMin,
+      sessionSlot: request.readiness.sessionSlot,
+      note: request.readiness.note?.slice(0, 500),
+      muscleSoreness: request.readiness.muscleSoreness
     },
+    todayState: request.todayState
+      ? {
+          date: request.todayState.date,
+          sessionSlot: request.todayState.sessionSlot,
+          timeAvailableMin: request.todayState.timeAvailableMin,
+          readinessScore: request.todayState.readinessScore,
+          pain: request.todayState.pain,
+          note: request.todayState.note?.slice(0, 500),
+          completedSessionsToday: request.todayState.completedSessionsToday,
+          activeSession: request.todayState.activeSession
+        }
+      : undefined,
     trainingPhilosophy: request.trainingPhilosophy?.slice(0, 6),
     currentCycle: request.currentCycle
       ? {
@@ -362,7 +377,6 @@ function buildCatalogById(availableExerciseCatalog?: CoachExerciseCatalogItem[])
       typeof exercise.id === "string" &&
       typeof exercise.name === "string" &&
       Array.isArray(exercise.primaryMuscles) &&
-      exercise.primaryMuscles.length > 0 &&
       Array.isArray(exercise.secondaryMuscles) &&
       Array.isArray(exercise.equipment) &&
       Array.isArray(exercise.goals) &&
@@ -411,11 +425,7 @@ function entryIsSafe(entry: ExerciseEntry, catalogById: Map<string, CoachExercis
     return false;
   }
 
-  if (typeof entry.targetRpe === "number" && (entry.targetRpe < 5 || entry.targetRpe > 9.5)) {
-    return false;
-  }
-
-  if (entry.alternativeExerciseIds?.some((id) => !catalogById.has(id))) {
+  if (typeof entry.targetRpe === "number" && (entry.targetRpe < 1 || entry.targetRpe > 10)) {
     return false;
   }
 
@@ -440,32 +450,37 @@ function entryIsSafe(entry: ExerciseEntry, catalogById: Map<string, CoachExercis
   return true;
 }
 
-function workoutDraftIsSafe(value: unknown, localDraft: WorkoutSession | undefined, catalogById: Map<string, CoachExerciseCatalogItem>): value is WorkoutSession {
+function getWorkoutDraftSafetyIssue(
+  value: unknown,
+  localDraft: WorkoutSession | undefined,
+  catalogById: Map<string, CoachExerciseCatalogItem>,
+  recentMuscleRecovery?: RecentMuscleRecoverySummary
+): string | null {
   if (!isRecord(value)) {
-    return false;
+    return "draft_not_object";
   }
 
   if (value.completed !== false) {
-    return false;
+    return "invented_completed_workout";
   }
 
   if (!Array.isArray(value.exercises) || value.exercises.length === 0 || value.exercises.length > 6) {
-    return false;
+    return "invalid_exercise_count";
   }
 
   if (typeof value.durationMin === "number" && typeof localDraft?.durationMin === "number" && value.durationMin > localDraft.durationMin + 5) {
-    return false;
+    return "duration_exceeds_time_cap";
   }
 
   const localTotalSets = localDraft?.exercises.reduce((total, entry) => total + entry.plannedSets, 0) ?? 0;
   const aiTotalSets = value.exercises.reduce((total, entry) => total + (isRecord(entry) && typeof entry.plannedSets === "number" ? entry.plannedSets : 0), 0);
   const localLowDay = localDraft?.sessionType === "recovery" || localDraft?.exercises.every((entry) => entry.intensityZone === "easy" || entry.intensityZone === "recovery") === true;
   if (localTotalSets > 0 && aiTotalSets > Math.max(18, localTotalSets + 4)) {
-    return false;
+    return "excessive_volume";
   }
 
   if (localLowDay && aiTotalSets > Math.max(8, localTotalSets + 2)) {
-    return false;
+    return "excessive_low_day_volume";
   }
 
   const protectedMuscles = new Set(
@@ -473,29 +488,40 @@ function workoutDraftIsSafe(value: unknown, localDraft: WorkoutSession | undefin
       .filter((entry) => entry.whyReduced || entry.musclePriority === "protected")
       .flatMap((entry) => catalogItemForExerciseId(entry.exerciseId, catalogById)?.primaryMuscles ?? []) ?? []
   );
+  for (const muscle of recentMuscleRecovery?.protectedMuscles ?? []) {
+    protectedMuscles.add(muscle);
+  }
   const localEntries = new Map(localDraft?.exercises.map((entry) => [entry.exerciseId, entry]) ?? []);
 
-  return value.exercises.every((entry) => {
+  for (const entry of value.exercises) {
     if (!isRecord(entry) || typeof entry.exerciseId !== "string" || typeof entry.plannedSets !== "number" || !Array.isArray(entry.targetRepRange)) {
-      return false;
+      return "invalid_entry_shape";
     }
 
     const exercise = catalogById.get(entry.exerciseId);
     if (!exercise) {
-      return false;
+      return "unknown_exercise_id";
     }
 
     const candidate = entry as unknown as ExerciseEntry;
     if (localLowDay && (exercise.mainLift || exercise.riskLevel === "high" || candidate.intensityZone === "heavy" || (candidate.targetRpe ?? 7) > 7.5 || (candidate.targetRir ?? 3) < 3)) {
-      return false;
+      return "low_day_too_aggressive";
     }
 
     if (exercise.primaryMuscles.some((muscle) => protectedMuscles.has(muscle)) && (candidate.intensityZone === "heavy" || (candidate.targetRpe ?? 7) > 7 || candidate.plannedSets > 2)) {
-      return false;
+      return "protected_muscle_loaded";
     }
 
-    return entryIsSafe(candidate, catalogById, localEntries.get(entry.exerciseId));
-  });
+    if (!entryIsSafe(candidate, catalogById, localEntries.get(entry.exerciseId))) {
+      return "unsafe_entry_progression";
+    }
+  }
+
+  return null;
+}
+
+function workoutDraftIsSafe(value: unknown, localDraft: WorkoutSession | undefined, catalogById: Map<string, CoachExerciseCatalogItem>, recentMuscleRecovery?: RecentMuscleRecoverySummary): value is WorkoutSession {
+  return getWorkoutDraftSafetyIssue(value, localDraft, catalogById, recentMuscleRecovery) === null;
 }
 
 function normalizeNullableText(value: string | null | undefined) {
@@ -519,7 +545,11 @@ function normalizeAiSet(set: SetEntry): SetEntry {
   };
 }
 
-function normalizeAiExerciseEntry(entry: ExerciseEntry): ExerciseEntry {
+function normalizeAiExerciseEntry(entry: ExerciseEntry, catalogById?: Map<string, CoachExerciseCatalogItem>): ExerciseEntry {
+  const alternativeExerciseIds = Array.isArray(entry.alternativeExerciseIds)
+    ? entry.alternativeExerciseIds.filter((id) => !catalogById || catalogById.has(id)).slice(0, 4)
+    : undefined;
+
   return {
     ...entry,
     notes: normalizeNullableText(entry.notes),
@@ -534,7 +564,7 @@ function normalizeAiExerciseEntry(entry: ExerciseEntry): ExerciseEntry {
     whyIncluded: normalizeNullableText(entry.whyIncluded),
     whyReduced: normalizeNullableText(entry.whyReduced),
     progressionRule: normalizeNullableText(entry.progressionRule),
-    alternativeExerciseIds: Array.isArray(entry.alternativeExerciseIds) ? entry.alternativeExerciseIds : undefined,
+    alternativeExerciseIds: alternativeExerciseIds?.length ? alternativeExerciseIds : undefined,
     trainingFocus: entry.trainingFocus ?? undefined,
     supersetGroupId: normalizeNullableText(entry.supersetGroupId),
     supersetRole: entry.supersetRole ?? undefined,
@@ -544,12 +574,12 @@ function normalizeAiExerciseEntry(entry: ExerciseEntry): ExerciseEntry {
   };
 }
 
-function normalizeAiWorkoutDraft(draft: WorkoutSession): WorkoutSession {
+function normalizeAiWorkoutDraft(draft: WorkoutSession, catalogById?: Map<string, CoachExerciseCatalogItem>): WorkoutSession {
   return {
     ...draft,
     durationMin: normalizeNullableNumber(draft.durationMin),
     notes: normalizeNullableText(draft.notes),
-    exercises: draft.exercises.map(normalizeAiExerciseEntry)
+    exercises: draft.exercises.map((entry) => normalizeAiExerciseEntry(entry, catalogById))
   };
 }
 
@@ -587,7 +617,35 @@ function validateCoachProposal(value: unknown): CoachProposal | undefined {
   };
 }
 
-export function validateCoachDraftResponse(value: unknown, deterministicDraft?: WorkoutSession, availableExerciseCatalog?: CoachExerciseCatalogItem[]): CoachDraftResponse | null {
+export function getCoachDraftValidationIssue(value: unknown, deterministicDraft?: WorkoutSession, availableExerciseCatalog?: CoachExerciseCatalogItem[], recentMuscleRecovery?: RecentMuscleRecoverySummary): string {
+  if (!isRecord(value)) {
+    return "response_not_object";
+  }
+
+  if (value.source !== "ai") {
+    return "source_not_ai";
+  }
+
+  if (typeof value.confidence !== "number" || value.confidence < 0 || value.confidence > 1) {
+    return "invalid_confidence";
+  }
+
+  if (!isStringArray(value.explanation) || !isStringArray(value.warnings, 6) || !isStringArray(value.unchangedRuleAcknowledgements, 6)) {
+    return "invalid_explanation_shape";
+  }
+
+  if (!validateCoachProposal(value.proposal)) {
+    return "invalid_proposal";
+  }
+
+  if (value.workoutDraft === undefined || value.workoutDraft === null) {
+    return "missing_workout_draft";
+  }
+
+  return getWorkoutDraftSafetyIssue(value.workoutDraft, deterministicDraft, buildCatalogById(availableExerciseCatalog), recentMuscleRecovery) ?? "valid";
+}
+
+export function validateCoachDraftResponse(value: unknown, deterministicDraft?: WorkoutSession, availableExerciseCatalog?: CoachExerciseCatalogItem[], recentMuscleRecovery?: RecentMuscleRecoverySummary): CoachDraftResponse | null {
   if (!isRecord(value)) {
     return null;
   }
@@ -626,11 +684,11 @@ export function validateCoachDraftResponse(value: unknown, deterministicDraft?: 
 
   let workoutDraft: WorkoutSession | undefined;
   if (value.workoutDraft !== undefined && value.workoutDraft !== null) {
-    if (!workoutDraftIsSafe(value.workoutDraft, deterministicDraft, catalogById)) {
+    if (!workoutDraftIsSafe(value.workoutDraft, deterministicDraft, catalogById, recentMuscleRecovery)) {
       return null;
     }
 
-    workoutDraft = normalizeAiWorkoutDraft(value.workoutDraft);
+    workoutDraft = normalizeAiWorkoutDraft(value.workoutDraft, catalogById);
   }
 
   return {

@@ -22,6 +22,24 @@ function bottomNav(page: import("@playwright/test").Page, name: string) {
 }
 
 test.describe("Adaptive AI Training Coach", () => {
+  test("dev simulator can move the training date and slot", async ({ page }) => {
+    await clearTrainingData(page);
+
+    const simulated = new Date();
+    simulated.setDate(simulated.getDate() + 3);
+    simulated.setHours(18, 30, 0, 0);
+    const localValue = new Date(simulated.getTime() - simulated.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+
+    await expect(page.getByTestId("dev-training-time")).toBeVisible();
+    await page.getByLabel("Simulated training date and time").fill(localValue);
+    await expect(page.getByTestId("dev-training-time")).toContainText("Training saves use this simulated time.");
+
+    await completeReadinessCheckIn(page, { sleep: 4, soreness: 2, focus: 4, stress: 2, pain: false, time: 45 });
+
+    await expect(page.locator(".training-checkin-panel summary")).toContainText("evening");
+    await expect(page.locator(".training-checkin-panel summary")).toContainText("45 min");
+  });
+
   test("fresh user starts clean and can create a local profile", async ({ page }) => {
     await clearTrainingData(page);
 

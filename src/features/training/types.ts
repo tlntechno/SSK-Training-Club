@@ -90,6 +90,29 @@ export type ExerciseGoal = "strength" | "hypertrophy" | "explosive" | "endurance
 export type ExerciseDifficulty = "easy" | "medium" | "hard" | "technical";
 export type RiskLevel = "low" | "medium" | "high";
 export type TrainingFocus = "strength" | "hypertrophy" | "explosive" | "endurance" | "prehab" | "recovery";
+export type MuscleSorenessSeverity = "mild" | "sore" | "verySore";
+
+export interface MuscleSorenessEntry {
+  muscle: MuscleGroup;
+  severity: MuscleSorenessSeverity;
+}
+
+export interface RecentMuscleRecoveryItem {
+  muscle: MuscleGroup;
+  score: number;
+  status: "available" | "caution" | "protected";
+  reasons: string[];
+  lastTrainedAt?: string;
+}
+
+export interface RecentMuscleRecoverySummary {
+  generatedAt: string;
+  protectedMuscles: MuscleGroup[];
+  cautionMuscles: MuscleGroup[];
+  trainedMuscles24h: MuscleGroup[];
+  trainedMuscles72h: MuscleGroup[];
+  items: RecentMuscleRecoveryItem[];
+}
 
 export interface UserProfile {
   id: string;
@@ -339,6 +362,7 @@ export interface ReadinessCheckIn {
   timeAvailableMin?: number;
   sessionSlot?: SessionSlot;
   note?: string;
+  muscleSoreness?: MuscleSorenessEntry[];
 }
 
 export type ReadinessBand = "green" | "yellow" | "orange" | "red";
@@ -385,6 +409,7 @@ export interface CoachDecision {
   recoveryGuidance: string[];
   heatmapTargets: MuscleGroup[];
   fatigueMuscles: MuscleGroup[];
+  recentMuscleRecovery?: RecentMuscleRecoverySummary;
   conflict?: string;
 }
 
@@ -454,6 +479,8 @@ export interface CoachDraftRequest {
     hardSetsByMovement?: Partial<Record<MovementPattern, number>>;
     underTargetMuscles?: MuscleGroup[];
     protectedMuscles?: MuscleGroup[];
+    recentMuscleRecovery?: RecentMuscleRecoverySummary;
+    muscleSoreness?: MuscleSorenessEntry[];
     hardCardioCount?: number;
   };
   recentWorkouts: WorkoutSession[];
@@ -521,7 +548,7 @@ export interface NextSetCoachResponse {
 
 export interface ExercisePreview {
   exerciseId: string;
-  source: "wger" | "local";
+  source: "freeExerciseDb" | "wger" | "local";
   title: string;
   videoUrl?: string;
   imageUrl?: string;
@@ -530,6 +557,8 @@ export interface ExercisePreview {
   licenseUrl?: string;
   licenseAuthor?: string;
   attribution?: string;
+  externalUrl?: string;
+  externalLabel?: string;
 }
 
 export interface ExercisePreviewResponse {

@@ -4,8 +4,11 @@ import type {
   CardioSession,
   Exercise,
   ExerciseEntry,
+  MuscleSorenessSeverity,
   MuscleGroup,
   MuscleStimulusScore,
+  ReadinessCheckIn,
+  RecentMuscleRecoverySummary,
   RecoverySession,
   SetEntry,
   WorkoutSession
@@ -205,6 +208,157 @@ export function scoreMuscleStimulus(sessions: WorkoutSession[], exerciseList: Ex
     fatigueScore: Math.round(score.fatigueScore * 10) / 10,
     status: getMuscleStatus(score)
   }));
+}
+
+const HOUR_MS = 60 * 60 * 1000;
+const recentRecoveryThresholds = {
+  caution: 3,
+  protected: 6
+};
+
+function recentRecoveryWeight(hoursAgo: number) {
+  if (hoursAgo <= 24) {
+    return 1;
+  }
+
+  if (hoursAgo <= 36) {
+    return 0.85;
+  }
+
+  if (hoursAgo <= 48) {
+    return 0.6;
+  }
+
+  return 0.35;
+}
+
+function sorenessScore(severity: MuscleSorenessSeverity) {
+  if (severity === "verySore") {
+    return 8;
+  }
+
+  if (severity === "sore") {
+    return 5;
+  }
+
+  return 2.5;
+}
+
+function addRecentRecoveryReason(reasons: Map<MuscleGroup, Set<string>>, muscle: MuscleGroup, reason: string) {
+  const current = reasons.get(muscle) ?? new Set<string>();
+  current.add(reason);
+  reasons.set(muscle, current);
+}
+
+export function buildRecentMuscleRecovery(
+  sessions: WorkoutSession[],
+  readiness?: Pick<ReadinessCheckIn, "muscleSoreness" | "soreness" | "pain">,
+  exerciseList: Exercise[] = exercises,
+  now = new Date()
+): RecentMuscleRecoverySummary {
+  const index = new Map(exerciseList.map((exercise) => [exercise.id, exercise]));
+  const scores = new Map<MuscleGroup, number>(muscleGroups.map((muscle) => [muscle, 0]));
+  const reasons = new Map<MuscleGroup, Set<string>>();
+  const lastTrainedAt = new Map<MuscleGroup, string>();
+  const trained24h = new Set<MuscleGroup>();
+  const trained72h = new Set<MuscleGroup>();
+
+  for (const session of sessions) {
+    if (!session.completed) {
+      continue;
+    }
+
+    const sessionDate = new Date(session.date);
+    const hoursAgo = (now.getTime() - sessionDate.getTime()) / HOUR_MS;
+    if (hoursAgo < 0 || hoursAgo > 72) {
+      continue;
+    }
+
+    const timeWeight = recentRecoveryWeight(hoursAgo);
+    const sessionRpe = session.postSession?.sessionRpe ?? 6;
+    const energyAfter = session.postSession?.energyAfter ?? 3;
+    const sessionMultiplier = 1 + Math.max(0, sessionRpe - 7) * 0.25 + (energyAfter <= 2 ? 0.25 : 0) + (session.postSession?.pain ? 0.4 : 0);
+    const sessionReason = sessionRpe >= 8 ? `hard session RPE ${sessionRpe}` : "trained recently";
+
+    for (const entry of session.exercises) {
+      const exercise = index.get(entry.exerciseId);
+      if (!exercise || entry.skipped) {
+        continue;
+      }
+
+      const loggedSets = entry.sets.filter((set) => set.reps > 0 && set.type !== "warmup");
+      const hardSets = loggedSets.filter((set) => set.type !== "prehab" && !set.pain).length;
+      if (loggedSets.length === 0) {
+        continue;
+      }
+
+      const riskMultiplier = exercise.riskLevel === "high" ? 1.45 : exercise.riskLevel === "medium" ? 1.15 : 1;
+      const patternMultiplier = exercise.movementPattern === "hinge" || exercise.movementPattern === "squat" || exercise.movementPattern === "singleLeg" ? 1.15 : 1;
+      const grindMultiplier = loggedSets.some((set) => set.pain || (typeof set.rpe === "number" && set.rpe >= 9) || (typeof set.rir === "number" && set.rir <= 1)) ? 1.25 : 1;
+      const base = Math.max(1, hardSets) * timeWeight * sessionMultiplier * riskMultiplier * patternMultiplier * grindMultiplier;
+
+      const addMuscle = (muscle: MuscleGroup, multiplier: number) => {
+        scores.set(muscle, (scores.get(muscle) ?? 0) + base * multiplier);
+        lastTrainedAt.set(muscle, session.date);
+        trained72h.add(muscle);
+        if (hoursAgo <= 24) {
+          trained24h.add(muscle);
+        }
+        addRecentRecoveryReason(reasons, muscle, sessionReason);
+        if (exercise.riskLevel === "high") {
+          addRecentRecoveryReason(reasons, muscle, "high-risk lift");
+        }
+        if (session.postSession?.pain || loggedSets.some((set) => set.pain)) {
+          addRecentRecoveryReason(reasons, muscle, "pain logged");
+        }
+      };
+
+      for (const muscle of exercise.primaryMuscles) {
+        addMuscle(muscle, 1);
+      }
+
+      for (const muscle of exercise.secondaryMuscles) {
+        const gripHeavySecondary = exercise.mainLift && (exercise.movementPattern === "hinge" || exercise.movementPattern === "carry") && muscle === "forearmsGrip";
+        addMuscle(muscle, gripHeavySecondary ? 0.7 : 0.5);
+      }
+    }
+  }
+
+  for (const soreness of readiness?.muscleSoreness ?? []) {
+    const added = sorenessScore(soreness.severity);
+    scores.set(soreness.muscle, (scores.get(soreness.muscle) ?? 0) + added);
+    addRecentRecoveryReason(reasons, soreness.muscle, soreness.severity === "verySore" ? "very sore today" : `${soreness.severity} today`);
+  }
+
+  if (readiness?.pain) {
+    for (const soreness of readiness.muscleSoreness ?? []) {
+      scores.set(soreness.muscle, (scores.get(soreness.muscle) ?? 0) + 2);
+      addRecentRecoveryReason(reasons, soreness.muscle, "pain flag");
+    }
+  }
+
+  const items = muscleGroups
+    .map((muscle) => {
+      const score = Math.round((scores.get(muscle) ?? 0) * 10) / 10;
+      const status: "available" | "caution" | "protected" = score >= recentRecoveryThresholds.protected ? "protected" : score >= recentRecoveryThresholds.caution ? "caution" : "available";
+      return {
+        muscle,
+        score,
+        status,
+        reasons: Array.from(reasons.get(muscle) ?? []).slice(0, 4),
+        lastTrainedAt: lastTrainedAt.get(muscle)
+      };
+    })
+    .sort((a, b) => b.score - a.score);
+
+  return {
+    generatedAt: now.toISOString(),
+    protectedMuscles: items.filter((item) => item.status === "protected").map((item) => item.muscle),
+    cautionMuscles: items.filter((item) => item.status === "caution").map((item) => item.muscle),
+    trainedMuscles24h: Array.from(trained24h),
+    trainedMuscles72h: Array.from(trained72h),
+    items
+  };
 }
 
 export function getMuscleStatus(score: Pick<MuscleStimulusScore, "hardSets" | "fatigueScore">): MuscleStimulusScore["status"] {

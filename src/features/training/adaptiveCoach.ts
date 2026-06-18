@@ -6,6 +6,7 @@ import type {
   CoachNote,
   CoachProviderConfig,
   MuscleStimulusScore,
+  RecentMuscleRecoverySummary,
   ReadinessCheckIn,
   ReadinessFactor,
   ReadinessScore,
@@ -35,6 +36,7 @@ interface BuildAdaptiveCoachDecisionInput {
   metrics: BodyMetric[];
   readiness: ReadinessCheckIn;
   muscleScores: MuscleStimulusScore[];
+  recentMuscleRecovery?: RecentMuscleRecoverySummary;
   now?: Date;
 }
 
@@ -193,6 +195,7 @@ function buildReadinessScore(input: BuildAdaptiveCoachDecisionInput, now: Date):
   const sameDayPain = sameDayWorkouts.some((session) => session.exercises.some((entry) => entry.sets.some((set) => set.pain)));
   const latestMetric = [...metrics].sort((a, b) => b.date.localeCompare(a.date))[0];
   const fatigueMuscles = muscleScores.filter((score) => score.status === "highFatigue" || score.status === "overdoing");
+  const recentProtectedCount = input.recentMuscleRecovery?.protectedMuscles.length ?? 0;
   const hardSetTotal = muscleScores.reduce((total, score) => total + score.hardSets, 0);
   const hardCardioCount = recentCardio.filter((session) => session.intensity === "hard" || session.intervals || session.rpe >= 8).length;
   const hardCardioMinutes = recentCardio
@@ -294,6 +297,18 @@ function buildReadinessScore(input: BuildAdaptiveCoachDecisionInput, now: Date):
       impact,
       tone: fatigueMuscles.some((item) => item.status === "overdoing") ? "warning" : "caution",
       detail: `${fatigueMuscles.length} muscle zone${fatigueMuscles.length === 1 ? "" : "s"} already show high fatigue.`
+    });
+  }
+
+  if (recentProtectedCount > 0) {
+    const impact = -Math.min(12, recentProtectedCount * 3);
+    score += impact;
+    addFactor(factors, {
+      id: "recent-muscle-recovery",
+      label: "Recent muscle load",
+      impact,
+      tone: "caution",
+      detail: `${recentProtectedCount} muscle zone${recentProtectedCount === 1 ? "" : "s"} need short-term recovery from the last 72 hours.`
     });
   }
 
@@ -483,13 +498,17 @@ export function buildAdaptiveCoachDecision(input: BuildAdaptiveCoachDecisionInpu
   const recentCardio = input.cardio.filter((session) => isWithinRollingWeek(session.date, now));
   const hardCardioCount = recentCardio.filter((session) => session.intensity === "hard" || session.intervals || session.rpe >= 8).length;
   const lowerConflict = hardCardioCount > 0 && Boolean(nextDay && lowerBodyTypes.has(nextDay.type));
-  const fatigueMuscles = input.muscleScores
+  const weeklyFatigueMuscles = input.muscleScores
     .filter((score) => score.status === "highFatigue" || score.status === "overdoing")
     .sort((a, b) => b.fatigueScore - a.fatigueScore)
     .slice(0, 5)
     .map((score) => score.muscle);
+  const recentProtectedMuscles = input.recentMuscleRecovery?.protectedMuscles ?? [];
+  const recentCautionMuscles = input.recentMuscleRecovery?.cautionMuscles ?? [];
+  const fatigueMuscles = Array.from(new Set([...recentProtectedMuscles, ...weeklyFatigueMuscles])).slice(0, 7);
   const heatmapTargets = input.muscleScores
     .filter((score) => score.status === "undertrained" || score.status === "minimum")
+    .filter((score) => !recentProtectedMuscles.includes(score.muscle))
     .sort((a, b) => a.hardSets - b.hardSets)
     .slice(0, 5)
     .map((score) => score.muscle);
@@ -511,6 +530,13 @@ export function buildAdaptiveCoachDecision(input: BuildAdaptiveCoachDecisionInpu
 
   if (input.readiness.timeAvailableMin && currentDay && input.readiness.timeAvailableMin < currentDay.estimatedDurationMin) {
     explanation.push(`You entered ${input.readiness.timeAvailableMin} min, so the plan is fitted by trimming volume and pairing compatible work.`);
+  }
+
+  if (recentProtectedMuscles.length > 0) {
+    explanation.push(`The last 72 hours protect ${recentProtectedMuscles.slice(0, 4).map(titleCase).join(", ")}, so today's plan should bias away from those muscles.`);
+    warnings.push(`Protect recently loaded muscles: ${recentProtectedMuscles.slice(0, 5).map(titleCase).join(", ")}.`);
+  } else if (recentCautionMuscles.length > 0) {
+    explanation.push(`Recent training makes ${recentCautionMuscles.slice(0, 4).map(titleCase).join(", ")} caution zones rather than priority targets.`);
   }
 
   if (sameDayWorkouts.length > 0) {
@@ -579,6 +605,7 @@ export function buildAdaptiveCoachDecision(input: BuildAdaptiveCoachDecisionInpu
     recoveryGuidance,
     heatmapTargets,
     fatigueMuscles,
+    recentMuscleRecovery: input.recentMuscleRecovery,
     conflict: lowerConflict ? "Lower strength is next; avoid hard intervals today." : undefined
   };
 }

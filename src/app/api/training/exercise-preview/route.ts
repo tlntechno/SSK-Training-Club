@@ -1,10 +1,14 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { exerciseById } from "@/features/training/seed";
-import type { ExercisePreview, ExercisePreviewResponse } from "@/features/training/types";
+import { muscleLabels } from "@/features/training/types";
+import type { Exercise, ExercisePreview, ExercisePreviewResponse, MuscleGroup } from "@/features/training/types";
 
 export const runtime = "nodejs";
 
 const WGER_TIMEOUT_MS = 5000;
+const FREE_DB_TIMEOUT_MS = 5000;
+const FREE_DB_JSON_URL = "https://raw.githubusercontent.com/yuhonas/free-exercise-db/main/dist/exercises.json";
+const FREE_DB_IMAGE_BASE_URL = "https://raw.githubusercontent.com/yuhonas/free-exercise-db/main/exercises/";
 
 type WgerExerciseInfo = {
   translations?: {
@@ -42,6 +46,19 @@ type WgerSearchResponse = {
   results?: WgerExerciseInfo[];
 };
 
+type FreeExerciseDbItem = {
+  id: string;
+  name: string;
+  equipment?: string | null;
+  primaryMuscles?: string[];
+  secondaryMuscles?: string[];
+  instructions?: string[];
+  category?: string;
+  images?: string[];
+};
+
+let freeExerciseDbCache: Promise<FreeExerciseDbItem[]> | null = null;
+
 function plainText(value = "") {
   return value
     .replace(/<li>/gi, "\n- ")
@@ -54,6 +71,65 @@ function plainText(value = "") {
     .replace(/\s+\n/g, "\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
+}
+
+function normalizeText(value = "") {
+  return value
+    .toLowerCase()
+    .replace(/['’]/g, "")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+function tokenSet(value = "") {
+  return new Set(normalizeText(value).split(/\s+/).filter(Boolean));
+}
+
+function tokenOverlapScore(a: Set<string>, b: Set<string>) {
+  let score = 0;
+  for (const token of a) {
+    if (b.has(token)) {
+      score += token.length > 3 ? 2 : 1;
+    }
+  }
+  return score;
+}
+
+function looksEnglishEnough(value = "") {
+  const text = plainText(value);
+  if (!text) {
+    return false;
+  }
+
+  if (/[äöüßæøå]/i.test(text)) {
+    return false;
+  }
+
+  if (/\b(die|der|das|und|oder|nicht|dabei|ausfuhrung|ausführung|ubung|übung|seil|kabelzug|schulter)\b/i.test(text)) {
+    return false;
+  }
+
+  return true;
+}
+
+function guideSearchUrl(exercise: Exercise) {
+  return `https://www.youtube.com/results?search_query=${encodeURIComponent(`${exercise.name} exercise technique form`)}`;
+}
+
+function muscleGuideLine(exercise: Exercise) {
+  const muscles = exercise.primaryMuscles.map((muscle) => muscleLabels[muscle]).slice(0, 3);
+  return muscles.length ? `Primary focus: ${muscles.join(", ")}.` : "Keep the effort smooth and controlled.";
+}
+
+function localInstructionLines(exercise: Exercise) {
+  const cues = exercise.techniqueCues.filter(Boolean).slice(0, 4);
+  const defaults = [
+    muscleGuideLine(exercise),
+    exercise.mainLift ? "Use warmup ramps, keep bracing tight, and stop if technique changes." : "Use controlled reps and keep a rep or two in reserve unless planned.",
+    exercise.warnings[0] ?? "Pain or sharp discomfort means adjust the exercise."
+  ];
+
+  return Array.from(new Set([...cues, ...defaults])).slice(0, 5);
 }
 
 function instructionLines(text: string, fallback: string[]) {
@@ -78,10 +154,12 @@ function localPreview(exerciseId: string): ExercisePreviewResponse {
       exerciseId,
       source: "local",
       title: exercise.name,
-      instructions: exercise.techniqueCues,
-      attribution: "Local technique cues"
+      instructions: localInstructionLines(exercise),
+      attribution: "Local English technique cues",
+      externalUrl: guideSearchUrl(exercise),
+      externalLabel: "Search technique videos"
     },
-    message: "No external preview found; showing local cues."
+    message: "No licensed external preview matched well; showing local cues."
   };
 }
 
@@ -89,37 +167,177 @@ function pickMain<T extends { is_main?: boolean }>(items: T[] = []) {
   return items.find((item) => item.is_main) ?? items[0];
 }
 
-function toPreview(exerciseId: string, result: WgerExerciseInfo): ExercisePreview {
-  const local = exerciseById.get(exerciseId);
-  const translation = result.translations?.[0];
+function englishTranslation(result: WgerExerciseInfo, exercise: Exercise) {
+  const translations = result.translations ?? [];
+  const english = translations.filter((translation) => translation.language === 2);
+  return [...english, ...translations].find((translation) => {
+    const name = normalizeText(translation.name ?? "");
+    return name && tokenOverlapScore(tokenSet(exercise.name), tokenSet(name)) >= 2;
+  });
+}
+
+function scoreWgerResult(exercise: Exercise, result: WgerExerciseInfo) {
+  const translation = englishTranslation(result, exercise);
+  if (!translation?.name) {
+    return 0;
+  }
+
+  const localTokens = tokenSet(exercise.name);
+  const resultTokens = tokenSet(translation.name);
+  let score = tokenOverlapScore(localTokens, resultTokens);
+  if (normalizeText(translation.name) === normalizeText(exercise.name)) {
+    score += 8;
+  }
+  if (result.videos?.some((video) => video.video)) {
+    score += 3;
+  }
+  if (result.images?.some((image) => image.image)) {
+    score += 1;
+  }
+  return score;
+}
+
+function toWgerPreview(exercise: Exercise, result: WgerExerciseInfo): ExercisePreview {
+  const translation = englishTranslation(result, exercise);
   const image = pickMain(result.images);
   const video = pickMain(result.videos);
+  const externalDescription = translation?.description_source || translation?.description || "";
   const licenseTitle = video?.license_title || image?.license_title || translation?.license_title || result.license?.full_name || result.license?.short_name;
   const licenseUrl = video?.license_object_url || image?.license_object_url || translation?.license_object_url || result.license?.url;
   const licenseAuthor = video?.license_author || image?.license_author || translation?.license_author || result.license_author;
 
   return {
-    exerciseId,
+    exerciseId: exercise.id,
     source: "wger",
-    title: translation?.name || local?.name || "Exercise preview",
+    title: translation?.name || exercise.name,
     videoUrl: video?.video,
     imageUrl: image?.image,
-    instructions: instructionLines(translation?.description_source || translation?.description || "", local?.techniqueCues ?? []),
+    instructions: looksEnglishEnough(externalDescription) ? instructionLines(externalDescription, localInstructionLines(exercise)) : localInstructionLines(exercise),
     licenseTitle,
     licenseUrl,
     licenseAuthor,
-    attribution: licenseAuthor ? `wger exercise media by ${licenseAuthor}` : "wger exercise media"
+    attribution: licenseAuthor ? `wger exercise media by ${licenseAuthor}` : "wger exercise media",
+    externalUrl: guideSearchUrl(exercise),
+    externalLabel: "Search technique videos"
   };
 }
 
-export async function GET(request: NextRequest) {
-  const exerciseId = request.nextUrl.searchParams.get("exerciseId") ?? "";
-  const exercise = exerciseById.get(exerciseId);
+const freeDbMuscleAliases: Partial<Record<MuscleGroup, string[]>> = {
+  chest: ["chest"],
+  frontDelts: ["shoulders"],
+  sideDelts: ["shoulders"],
+  rearDelts: ["shoulders"],
+  upperBackTraps: ["traps", "middle back"],
+  lats: ["lats"],
+  biceps: ["biceps"],
+  triceps: ["triceps"],
+  forearmsGrip: ["forearms"],
+  abs: ["abdominals"],
+  obliques: ["abdominals"],
+  lowerBack: ["lower back"],
+  glutes: ["glutes"],
+  quads: ["quadriceps"],
+  hamstrings: ["hamstrings"],
+  calves: ["calves"]
+};
 
-  if (!exercise) {
-    return NextResponse.json({ ok: false, message: "Unknown exercise." } satisfies ExercisePreviewResponse, { status: 404 });
+function freeDbMuscleScore(exercise: Exercise, item: FreeExerciseDbItem) {
+  const itemMuscles = new Set([...(item.primaryMuscles ?? []), ...(item.secondaryMuscles ?? [])].map(normalizeText));
+  let score = 0;
+
+  for (const muscle of exercise.primaryMuscles) {
+    for (const alias of freeDbMuscleAliases[muscle] ?? [muscleLabels[muscle]]) {
+      if (itemMuscles.has(normalizeText(alias))) {
+        score += 2;
+      }
+    }
   }
 
+  for (const muscle of exercise.secondaryMuscles) {
+    for (const alias of freeDbMuscleAliases[muscle] ?? [muscleLabels[muscle]]) {
+      if (itemMuscles.has(normalizeText(alias))) {
+        score += 1;
+      }
+    }
+  }
+
+  return score;
+}
+
+function scoreFreeDbItem(exercise: Exercise, item: FreeExerciseDbItem) {
+  const localTokens = tokenSet(exercise.name);
+  const resultTokens = tokenSet(item.name);
+  let score = tokenOverlapScore(localTokens, resultTokens);
+  if (normalizeText(exercise.name) === normalizeText(item.name)) {
+    score += 10;
+  }
+  score += freeDbMuscleScore(exercise, item);
+  const equipment = normalizeText(exercise.equipment.join(" "));
+  if (item.equipment && equipment.includes(normalizeText(item.equipment))) {
+    score += 1;
+  }
+  if (item.images?.length) {
+    score += 1;
+  }
+  return score;
+}
+
+async function fetchFreeExerciseDb() {
+  if (!freeExerciseDbCache) {
+    freeExerciseDbCache = (async () => {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), FREE_DB_TIMEOUT_MS);
+      try {
+        const response = await fetch(FREE_DB_JSON_URL, {
+          headers: { Accept: "application/json" },
+          signal: controller.signal,
+          next: { revalidate: 60 * 60 * 24 * 14 }
+        });
+
+        if (!response.ok) {
+          return [];
+        }
+
+        const payload = (await response.json()) as unknown;
+        return Array.isArray(payload) ? (payload as FreeExerciseDbItem[]) : [];
+      } catch {
+        return [];
+      } finally {
+        clearTimeout(timeout);
+      }
+    })();
+  }
+
+  return freeExerciseDbCache;
+}
+
+async function findFreeExerciseDbPreview(exercise: Exercise): Promise<ExercisePreview | null> {
+  const items = await fetchFreeExerciseDb();
+  const best = items
+    .map((item) => ({ item, score: scoreFreeDbItem(exercise, item) }))
+    .filter(({ item, score }) => score >= 5 && Boolean(item.instructions?.length || item.images?.length))
+    .sort((a, b) => b.score - a.score)[0]?.item;
+
+  if (!best) {
+    return null;
+  }
+
+  const image = best.images?.[0];
+  return {
+    exerciseId: exercise.id,
+    source: "freeExerciseDb",
+    title: best.name,
+    imageUrl: image ? `${FREE_DB_IMAGE_BASE_URL}${image}` : undefined,
+    instructions: best.instructions?.filter(Boolean).slice(0, 5) ?? localInstructionLines(exercise),
+    licenseTitle: "Unlicense",
+    licenseUrl: "https://github.com/yuhonas/free-exercise-db/blob/main/LICENSE.md",
+    attribution: "Free Exercise DB public-domain exercise data",
+    externalUrl: `https://yuhonas.github.io/free-exercise-db/`,
+    externalLabel: "Open exercise library"
+  };
+}
+
+async function findWgerPreview(exercise: Exercise): Promise<ExercisePreview | null> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), WGER_TIMEOUT_MS);
 
@@ -136,20 +354,41 @@ export async function GET(request: NextRequest) {
     });
 
     if (!response.ok) {
-      return NextResponse.json(localPreview(exerciseId));
+      return null;
     }
 
     const payload = (await response.json()) as WgerSearchResponse;
-    const result = payload.results?.[0];
+    const result = (payload.results ?? [])
+      .map((item) => ({ item, score: scoreWgerResult(exercise, item) }))
+      .filter(({ score }) => score >= 5)
+      .sort((a, b) => b.score - a.score)[0]?.item;
 
     if (!result) {
-      return NextResponse.json(localPreview(exerciseId));
+      return null;
     }
 
-    return NextResponse.json({ ok: true, preview: toPreview(exerciseId, result) } satisfies ExercisePreviewResponse);
+    return toWgerPreview(exercise, result);
   } catch {
-    return NextResponse.json(localPreview(exerciseId));
+    return null;
   } finally {
     clearTimeout(timeout);
   }
+}
+
+export async function GET(request: NextRequest) {
+  const exerciseId = request.nextUrl.searchParams.get("exerciseId") ?? "";
+  const exercise = exerciseById.get(exerciseId);
+
+  if (!exercise) {
+    return NextResponse.json({ ok: false, message: "Unknown exercise." } satisfies ExercisePreviewResponse, { status: 404 });
+  }
+
+  const [wgerPreview, freeDbPreview] = await Promise.all([findWgerPreview(exercise), findFreeExerciseDbPreview(exercise)]);
+  const preview = wgerPreview?.videoUrl ? wgerPreview : freeDbPreview ?? wgerPreview;
+
+  if (preview) {
+    return NextResponse.json({ ok: true, preview } satisfies ExercisePreviewResponse);
+  }
+
+  return NextResponse.json(localPreview(exerciseId));
 }

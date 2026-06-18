@@ -12,6 +12,7 @@ import type {
   NextSetCoachResponse,
   ReadinessCheckIn,
   ReadinessScore,
+  RecentMuscleRecoverySummary,
   RecoverySession,
   SetEntry,
   SessionType,
@@ -61,6 +62,7 @@ interface BuildPersonalizedWorkoutDraftInput {
   recovery: RecoverySession[];
   metrics: BodyMetric[];
   muscleScores: MuscleStimulusScore[];
+  recentMuscleRecovery?: RecentMuscleRecoverySummary;
   now?: Date;
 }
 
@@ -469,12 +471,25 @@ function formatMuscles(muscles: MuscleGroup[]) {
     .join(", ");
 }
 
-function getGapMuscles(scores: MuscleStimulusScore[]) {
-  return scores.filter((score) => score.status === "undertrained" || score.status === "minimum").sort((a, b) => a.hardSets - b.hardSets).map((score) => score.muscle);
+function getRecentProtectedSet(recentMuscleRecovery?: RecentMuscleRecoverySummary) {
+  return new Set(recentMuscleRecovery?.protectedMuscles ?? []);
 }
 
-function getProtectedMuscles(scores: MuscleStimulusScore[]) {
-  return scores.filter((score) => score.status === "highFatigue" || score.status === "overdoing").sort((a, b) => b.fatigueScore - a.fatigueScore).map((score) => score.muscle);
+function getRecentCautionSet(recentMuscleRecovery?: RecentMuscleRecoverySummary) {
+  return new Set(recentMuscleRecovery?.cautionMuscles ?? []);
+}
+
+function getGapMuscles(scores: MuscleStimulusScore[], recentMuscleRecovery?: RecentMuscleRecoverySummary) {
+  const recentProtected = getRecentProtectedSet(recentMuscleRecovery);
+  return scores
+    .filter((score) => (score.status === "undertrained" || score.status === "minimum") && !recentProtected.has(score.muscle))
+    .sort((a, b) => a.hardSets - b.hardSets)
+    .map((score) => score.muscle);
+}
+
+function getProtectedMuscles(scores: MuscleStimulusScore[], recentMuscleRecovery?: RecentMuscleRecoverySummary) {
+  const weekly = scores.filter((score) => score.status === "highFatigue" || score.status === "overdoing").sort((a, b) => b.fatigueScore - a.fatigueScore).map((score) => score.muscle);
+  return Array.from(new Set([...(recentMuscleRecovery?.protectedMuscles ?? []), ...weekly]));
 }
 
 function getSameDayTrainingContext(workouts: WorkoutSession[], now = new Date()): SameDayTrainingContext {
@@ -893,6 +908,12 @@ function rankExercise(exercise: Exercise, input: BuildPersonalizedWorkoutDraftIn
   const summary = getRecentExerciseSummary(exercise.id, input.workouts);
   const sameDayContext = getSameDayTrainingContext(input.workouts, input.now);
   const hasSameDayTraining = sameDayContext.completedCount > 0;
+  const recentProtectedSet = getRecentProtectedSet(input.recentMuscleRecovery);
+  const recentCautionSet = getRecentCautionSet(input.recentMuscleRecovery);
+  const recentlyTrainedSet = new Set(input.recentMuscleRecovery?.trainedMuscles72h ?? []);
+  const recentProtectedPrimaryHits = exercise.primaryMuscles.filter((muscle) => recentProtectedSet.has(muscle)).length;
+  const recentCautionPrimaryHits = exercise.primaryMuscles.filter((muscle) => recentCautionSet.has(muscle)).length;
+  const recentTrainedPrimaryHits = exercise.primaryMuscles.filter((muscle) => recentlyTrainedSet.has(muscle)).length;
 
   if (!sessionAllowsExercise(input.option.sessionType, exercise, easy)) {
     score -= 30;
@@ -906,6 +927,14 @@ function rankExercise(exercise: Exercise, input: BuildPersonalizedWorkoutDraftIn
     if (protectedSet.has(muscle)) {
       score -= 24;
     }
+
+    if (recentProtectedSet.has(muscle)) {
+      score -= exercise.mainLift || exercise.riskLevel === "high" ? 34 : 26;
+    } else if (recentCautionSet.has(muscle)) {
+      score -= exercise.mainLift ? 14 : 8;
+    } else if (recentlyTrainedSet.has(muscle)) {
+      score -= 5;
+    }
   }
 
   for (const muscle of exercise.secondaryMuscles) {
@@ -916,6 +945,26 @@ function rankExercise(exercise: Exercise, input: BuildPersonalizedWorkoutDraftIn
     if (protectedSet.has(muscle)) {
       score -= 8;
     }
+
+    if (recentProtectedSet.has(muscle)) {
+      score -= 12;
+    } else if (recentCautionSet.has(muscle)) {
+      score -= 4;
+    } else if (recentlyTrainedSet.has(muscle)) {
+      score -= 2;
+    }
+  }
+
+  if (recentProtectedPrimaryHits > 0 && (exercise.mainLift || exercise.riskLevel === "high")) {
+    score -= 26;
+  }
+
+  if (recentCautionPrimaryHits > 0 && exercise.mainLift) {
+    score -= 8;
+  }
+
+  if (recentTrainedPrimaryHits > 0 && exercise.mainLift) {
+    score -= 5;
   }
 
   if (exercise.mainLift) {
@@ -975,10 +1024,11 @@ function rankExercise(exercise: Exercise, input: BuildPersonalizedWorkoutDraftIn
 }
 
 function pickPersonalizedExercises(input: BuildPersonalizedWorkoutDraftInput) {
-  const gapMuscles = getGapMuscles(input.muscleScores);
-  const protectedMuscles = getProtectedMuscles(input.muscleScores);
+  const gapMuscles = getGapMuscles(input.muscleScores, input.recentMuscleRecovery);
+  const protectedMuscles = getProtectedMuscles(input.muscleScores, input.recentMuscleRecovery);
   const gapSet = new Set(gapMuscles);
   const protectedSet = new Set(protectedMuscles);
+  const lowerProtected = ["quads", "hamstrings", "glutes", "lowerBack"].some((muscle) => protectedSet.has(muscle as MuscleGroup));
   const timeBudgetMin = getTimeBudget(input);
   const maxExercises = getDraftExerciseLimit(input.option, timeBudgetMin);
   const selected: Exercise[] = [];
@@ -995,10 +1045,19 @@ function pickPersonalizedExercises(input: BuildPersonalizedWorkoutDraftInput) {
         ? ["push", "pull"]
         : input.option.sessionType.includes("lower")
           ? ["lower"]
-          : ["lower", "push", "pull"];
+          : lowerProtected ? ["push", "pull"] : ["lower", "push", "pull"];
 
   const canAdd = (exercise: Exercise) => {
     if (selected.some((item) => item.id === exercise.id)) {
+      return false;
+    }
+
+    const protectedPrimaryHits = exercise.primaryMuscles.filter((muscle) => protectedSet.has(muscle)).length;
+    if (protectedPrimaryHits > 0 && (exercise.mainLift || exercise.riskLevel === "high")) {
+      return false;
+    }
+
+    if (protectedPrimaryHits >= 2 && !exercise.goals.includes("prehab") && !exercise.goals.includes("recovery")) {
       return false;
     }
 
@@ -1167,6 +1226,7 @@ function applyModerateSupersets(entries: ExerciseEntry[], exerciseMap: Map<strin
 
 function buildRecoveryDraft(input: BuildPersonalizedWorkoutDraftInput): WorkoutSession {
   const sameDayContext = getSameDayTrainingContext(input.workouts, input.now);
+  const recentProtectedSet = getRecentProtectedSet(input.recentMuscleRecovery);
   const preferredIds =
     sameDayContext.completedCount > 0
       ? ["crosstrainer-easy", "mobility", "farmer-s-walk", "pallof-press", "dead-hang", "cable-crunch", "face-pull", "band-external-rotation"]
@@ -1174,7 +1234,10 @@ function buildRecoveryDraft(input: BuildPersonalizedWorkoutDraftInput): WorkoutS
   const recoveryIds = [
     ...preferredIds.filter((exerciseId) => !sameDayContext.exerciseIds.has(exerciseId)),
     ...preferredIds.filter((exerciseId) => sameDayContext.exerciseIds.has(exerciseId))
-  ].slice(0, 4);
+  ].filter((exerciseId) => {
+    const exercise = getExercise(exerciseId);
+    return !exercise || exercise.goals.includes("recovery") || exercise.primaryMuscles.every((muscle) => !recentProtectedSet.has(muscle));
+  }).slice(0, 4);
   const effort = getTargetEffort(input.option, input.readiness, "recovery");
   const timeBudgetMin = getTimeBudget(input);
   const entries: ExerciseEntry[] = recoveryIds.flatMap((exerciseId, index) => {
@@ -1236,6 +1299,7 @@ export function buildPersonalizedWorkoutDraft(input: BuildPersonalizedWorkoutDra
     const primaryGapHits = exercise.primaryMuscles.filter((muscle) => gapSet.has(muscle));
     const secondaryGapHits = exercise.secondaryMuscles.filter((muscle) => gapSet.has(muscle));
     const protectedHits = [...exercise.primaryMuscles, ...exercise.secondaryMuscles].filter((muscle) => protectedSet.has(muscle));
+    const recentProtectedHits = protectedHits.filter((muscle) => input.recentMuscleRecovery?.protectedMuscles.includes(muscle));
     const priority: NonNullable<ExerciseEntry["musclePriority"]> = protectedHits.length > 0 ? "protected" : primaryGapHits.length > 0 || secondaryGapHits.length > 0 ? "gap" : index === 0 && exercise.mainLift ? "anchor" : "maintenance";
     const load = recommendNextWeight(exercise, targetRepRange, input.option, input.readiness, summary);
     const gapText = formatMuscles([...primaryGapHits, ...secondaryGapHits]);
@@ -1247,7 +1311,9 @@ export function buildPersonalizedWorkoutDraft(input: BuildPersonalizedWorkoutDra
           ? "Main lift anchor chosen to keep the strength signal developing over time."
           : "Maintenance slot chosen to balance the session without chasing random fatigue.";
     const whyReduced = protectedHits.length
-      ? `Reduced because ${protectedText} already show high fatigue.`
+      ? recentProtectedHits.length
+        ? `Reduced because ${formatMuscles(recentProtectedHits)} need short-term recovery from the last 72 hours.`
+        : `Reduced because ${protectedText} already show high fatigue.`
       : input.option.id === "easier"
         ? "Reduced because today's readiness calls for lower fatigue."
         : undefined;
