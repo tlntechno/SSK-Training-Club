@@ -39,6 +39,7 @@ interface ExercisePerformanceSummary {
   lastReps?: number;
   lastRir?: number;
   lastRpe?: number;
+  lastEstimatedOneRepMax?: number;
   hadPain: boolean;
   missedTarget: boolean;
   trend: ExerciseTrend;
@@ -663,6 +664,7 @@ function getRecentExerciseSummary(exerciseId: string, workouts: WorkoutSession[]
     lastReps: latest.bestSet.reps,
     lastRir: latest.bestSet.rir,
     lastRpe: latest.bestSet.rpe,
+    lastEstimatedOneRepMax: latest.estimate,
     hadPain,
     missedTarget,
     trend
@@ -844,7 +846,28 @@ function getLoadIncrement(exercise: Exercise) {
   return exercise.movementPattern === "squat" || exercise.movementPattern === "hinge" ? 2.5 : 2.5;
 }
 
-function recommendNextWeight(exercise: Exercise, repRange: [number, number], option: AdaptivePlanOption, readiness: ReadinessCheckIn, summary: ExercisePerformanceSummary) {
+function estimateLoadForRepTarget(summary: ExercisePerformanceSummary, targetReps: number, targetRir: number) {
+  if (!summary.lastEstimatedOneRepMax) {
+    return undefined;
+  }
+
+  const effectiveReps = Math.max(1, targetReps + Math.max(0, targetRir));
+  return summary.lastEstimatedOneRepMax / (1 + effectiveReps / 30);
+}
+
+function shouldCapLoadForTodaysFocus(repRange: [number, number], option: AdaptivePlanOption, focus: TrainingFocus, summary: ExercisePerformanceSummary) {
+  if (option.id === "easier" || option.id === "addon" || option.id === "recovery") {
+    return true;
+  }
+
+  if (focus === "hypertrophy" || focus === "endurance" || focus === "prehab" || focus === "recovery") {
+    return true;
+  }
+
+  return typeof summary.lastReps === "number" && repRange[1] >= summary.lastReps + 3;
+}
+
+function recommendNextWeight(exercise: Exercise, repRange: [number, number], option: AdaptivePlanOption, readiness: ReadinessCheckIn, summary: ExercisePerformanceSummary, focus: TrainingFocus, targetRir: number) {
   if (!summary.lastWeightKg || exercise.category === "cardio" || exercise.category === "recovery" || exercise.equipment.includes("bodyweight")) {
     return {
       recommendedWeightKg: undefined,
@@ -869,6 +892,18 @@ function recommendNextWeight(exercise: Exercise, repRange: [number, number], opt
     weightReason = `Last top set reached the rep target, so try a small jump to ${roundLoad(next) ?? next} kg if warmups move well.`;
   } else if (summary.trend === "progressing") {
     weightReason = "Trend is moving up. Repeat the load and try to add one rep before adding weight.";
+  }
+
+  const repAdjustedLoad = estimateLoadForRepTarget(summary, repRange[1], targetRir);
+  if (repAdjustedLoad && shouldCapLoadForTodaysFocus(repRange, option, focus, summary)) {
+    const capped = Math.min(next, repAdjustedLoad);
+    if (capped < next * 0.985) {
+      next = capped;
+      weightReason =
+        focus === "hypertrophy"
+          ? "Higher-rep hypertrophy work uses a lower estimate than your recent strength load; hit the target reps cleanly before adding weight."
+          : "Today's lower-fatigue target uses a reduced load estimate from your recent performance.";
+    }
   }
 
   return {
@@ -1301,7 +1336,7 @@ export function buildPersonalizedWorkoutDraft(input: BuildPersonalizedWorkoutDra
     const protectedHits = [...exercise.primaryMuscles, ...exercise.secondaryMuscles].filter((muscle) => protectedSet.has(muscle));
     const recentProtectedHits = protectedHits.filter((muscle) => input.recentMuscleRecovery?.protectedMuscles.includes(muscle));
     const priority: NonNullable<ExerciseEntry["musclePriority"]> = protectedHits.length > 0 ? "protected" : primaryGapHits.length > 0 || secondaryGapHits.length > 0 ? "gap" : index === 0 && exercise.mainLift ? "anchor" : "maintenance";
-    const load = recommendNextWeight(exercise, targetRepRange, input.option, input.readiness, summary);
+    const load = recommendNextWeight(exercise, targetRepRange, input.option, input.readiness, summary, trainingFocus, effort.rir);
     const gapText = formatMuscles([...primaryGapHits, ...secondaryGapHits]);
     const protectedText = formatMuscles(protectedHits);
     const whyIncluded =

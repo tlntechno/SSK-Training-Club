@@ -502,7 +502,7 @@ export interface CoachProposal {
   explanation: string[];
   cautions: string[];
   motivation: string;
-  followUpQuestion?: string;
+  followUpQuestion?: string | null;
   shouldApplyAutomatically: false;
 }
 
@@ -519,6 +519,25 @@ export interface CoachDraftResponse {
   source: "rules" | "ai";
   fallback?: boolean;
   message?: string;
+}
+
+export interface CoachChatRequest {
+  question: string;
+  context: CoachDraftRequest;
+  activeWorkout?: WorkoutSession;
+  activeExerciseId?: string;
+}
+
+export interface CoachChatResponse {
+  whatToDoNow: string;
+  why: string[];
+  howHard: string;
+  whatToAvoid: string[];
+  howToLog: string;
+  cautions: string[];
+  followUpQuestion?: string | null;
+  shouldApplyAutomatically: false;
+  source?: "rules" | "ai";
 }
 
 export interface NextSetCoachRequest {

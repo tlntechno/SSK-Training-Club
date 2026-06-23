@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { hasTrustedExternalExerciseNameMatch, normalizeExercisePreviewText, tokenOverlapScore, tokenSet } from "@/features/training/exercisePreview";
 import { exerciseById } from "@/features/training/seed";
 import { muscleLabels } from "@/features/training/types";
 import type { Exercise, ExercisePreview, ExercisePreviewResponse, MuscleGroup } from "@/features/training/types";
@@ -71,28 +72,6 @@ function plainText(value = "") {
     .replace(/\s+\n/g, "\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
-}
-
-function normalizeText(value = "") {
-  return value
-    .toLowerCase()
-    .replace(/['’]/g, "")
-    .replace(/[^a-z0-9]+/g, " ")
-    .trim();
-}
-
-function tokenSet(value = "") {
-  return new Set(normalizeText(value).split(/\s+/).filter(Boolean));
-}
-
-function tokenOverlapScore(a: Set<string>, b: Set<string>) {
-  let score = 0;
-  for (const token of a) {
-    if (b.has(token)) {
-      score += token.length > 3 ? 2 : 1;
-    }
-  }
-  return score;
 }
 
 function looksEnglishEnough(value = "") {
@@ -171,8 +150,8 @@ function englishTranslation(result: WgerExerciseInfo, exercise: Exercise) {
   const translations = result.translations ?? [];
   const english = translations.filter((translation) => translation.language === 2);
   return [...english, ...translations].find((translation) => {
-    const name = normalizeText(translation.name ?? "");
-    return name && tokenOverlapScore(tokenSet(exercise.name), tokenSet(name)) >= 2;
+    const name = translation.name ?? "";
+    return name && hasTrustedExternalExerciseNameMatch(exercise.name, name);
   });
 }
 
@@ -185,7 +164,7 @@ function scoreWgerResult(exercise: Exercise, result: WgerExerciseInfo) {
   const localTokens = tokenSet(exercise.name);
   const resultTokens = tokenSet(translation.name);
   let score = tokenOverlapScore(localTokens, resultTokens);
-  if (normalizeText(translation.name) === normalizeText(exercise.name)) {
+  if (normalizeExercisePreviewText(translation.name) === normalizeExercisePreviewText(exercise.name)) {
     score += 8;
   }
   if (result.videos?.some((video) => video.video)) {
@@ -242,12 +221,12 @@ const freeDbMuscleAliases: Partial<Record<MuscleGroup, string[]>> = {
 };
 
 function freeDbMuscleScore(exercise: Exercise, item: FreeExerciseDbItem) {
-  const itemMuscles = new Set([...(item.primaryMuscles ?? []), ...(item.secondaryMuscles ?? [])].map(normalizeText));
+  const itemMuscles = new Set([...(item.primaryMuscles ?? []), ...(item.secondaryMuscles ?? [])].map(normalizeExercisePreviewText));
   let score = 0;
 
   for (const muscle of exercise.primaryMuscles) {
     for (const alias of freeDbMuscleAliases[muscle] ?? [muscleLabels[muscle]]) {
-      if (itemMuscles.has(normalizeText(alias))) {
+      if (itemMuscles.has(normalizeExercisePreviewText(alias))) {
         score += 2;
       }
     }
@@ -255,7 +234,7 @@ function freeDbMuscleScore(exercise: Exercise, item: FreeExerciseDbItem) {
 
   for (const muscle of exercise.secondaryMuscles) {
     for (const alias of freeDbMuscleAliases[muscle] ?? [muscleLabels[muscle]]) {
-      if (itemMuscles.has(normalizeText(alias))) {
+      if (itemMuscles.has(normalizeExercisePreviewText(alias))) {
         score += 1;
       }
     }
@@ -265,21 +244,29 @@ function freeDbMuscleScore(exercise: Exercise, item: FreeExerciseDbItem) {
 }
 
 function scoreFreeDbItem(exercise: Exercise, item: FreeExerciseDbItem) {
+  if (!hasTrustedExternalExerciseNameMatch(exercise.name, item.name)) {
+    return 0;
+  }
+
   const localTokens = tokenSet(exercise.name);
   const resultTokens = tokenSet(item.name);
   let score = tokenOverlapScore(localTokens, resultTokens);
-  if (normalizeText(exercise.name) === normalizeText(item.name)) {
+  if (normalizeExercisePreviewText(exercise.name) === normalizeExercisePreviewText(item.name)) {
     score += 10;
   }
   score += freeDbMuscleScore(exercise, item);
-  const equipment = normalizeText(exercise.equipment.join(" "));
-  if (item.equipment && equipment.includes(normalizeText(item.equipment))) {
+  const equipment = normalizeExercisePreviewText(exercise.equipment.join(" "));
+  if (item.equipment && equipment.includes(normalizeExercisePreviewText(item.equipment))) {
     score += 1;
   }
   if (item.images?.length) {
     score += 1;
   }
   return score;
+}
+
+function freeDbSourceUrl(item: FreeExerciseDbItem) {
+  return `https://github.com/yuhonas/free-exercise-db/tree/main/exercises/${encodeURIComponent(item.id)}`;
 }
 
 async function fetchFreeExerciseDb() {
@@ -332,8 +319,8 @@ async function findFreeExerciseDbPreview(exercise: Exercise): Promise<ExercisePr
     licenseTitle: "Unlicense",
     licenseUrl: "https://github.com/yuhonas/free-exercise-db/blob/main/LICENSE.md",
     attribution: "Free Exercise DB public-domain exercise data",
-    externalUrl: `https://yuhonas.github.io/free-exercise-db/`,
-    externalLabel: "Open exercise library"
+    externalUrl: freeDbSourceUrl(best),
+    externalLabel: "Open exercise source"
   };
 }
 

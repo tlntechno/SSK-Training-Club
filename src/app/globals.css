@@ -1212,6 +1212,120 @@
 	align-items: center;
 }
 
+.training-coach-chat {
+	display: grid;
+	gap: 10px;
+	border: 1px solid rgba(88, 214, 141, 0.24);
+	border-radius: 8px;
+	padding: 12px;
+	background:
+		linear-gradient(135deg, rgba(88, 214, 141, 0.08), transparent 62%),
+		rgba(13, 22, 18, 0.88);
+}
+
+.training-coach-chat__heading {
+	display: flex;
+	gap: 12px;
+	align-items: flex-start;
+	justify-content: space-between;
+}
+
+.training-coach-chat__heading div {
+	display: grid;
+	gap: 4px;
+}
+
+.training-coach-chat__heading strong {
+	color: var(--training-text);
+	font-size: 17px;
+	line-height: 1.25;
+}
+
+.training-coach-chat__heading p,
+.training-coach-chat__notice {
+	margin: 0;
+	color: var(--training-muted);
+	font-size: 13px;
+	font-weight: 750;
+	line-height: 1.4;
+}
+
+.training-coach-chat__messages {
+	display: grid;
+	gap: 8px;
+}
+
+.training-coach-chat__messages article {
+	display: grid;
+	gap: 7px;
+	max-width: 92%;
+	border: 1px solid rgba(255, 255, 255, 0.08);
+	border-radius: 8px;
+	padding: 9px;
+	background: rgba(0, 0, 0, 0.2);
+}
+
+.training-coach-chat__messages article[data-role="user"] {
+	justify-self: end;
+	background: rgba(119, 215, 255, 0.1);
+}
+
+.training-coach-chat__messages strong {
+	color: var(--training-text);
+	font-size: 14px;
+	line-height: 1.35;
+}
+
+.training-coach-chat__messages p,
+.training-coach-chat__messages span {
+	margin: 0;
+	color: var(--training-muted);
+	font-size: 13px;
+	font-weight: 750;
+	line-height: 1.38;
+}
+
+.training-coach-chat__messages .is-warning {
+	color: var(--training-amber);
+}
+
+.training-coach-chat__answer-grid,
+.training-coach-chat__chips {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+}
+
+.training-coach-chat__answer-grid span,
+.training-coach-chat__chips span {
+	border-radius: 8px;
+	padding: 6px 8px;
+	background: rgba(255, 255, 255, 0.07);
+	color: var(--training-text);
+	font-size: 12px;
+}
+
+.training-coach-chat__form {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	gap: 9px;
+	align-items: end;
+}
+
+.training-coach-chat__form label {
+	display: grid;
+	gap: 6px;
+	color: var(--training-muted);
+	font-size: 12px;
+	font-weight: 850;
+	text-transform: uppercase;
+}
+
+.training-coach-chat__form textarea {
+	min-height: 54px;
+	resize: vertical;
+}
+
 .training-provider-panel {
 	display: grid;
 	gap: 12px;
@@ -3113,6 +3227,23 @@
 	}
 
 	.training-workout-ai-panel__actions .training-primary-button {
+		width: 100%;
+	}
+
+	.training-coach-chat__heading,
+	.training-coach-chat__form {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.training-coach-chat__heading {
+		display: grid;
+	}
+
+	.training-coach-chat__messages article {
+		max-width: 100%;
+	}
+
+	.training-coach-chat__form .training-primary-button {
 		width: 100%;
 	}
 

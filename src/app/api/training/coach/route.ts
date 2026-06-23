@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { buildRulesFallbackResponse, getCoachDraftValidationIssue, getCoachModelForMode, sanitizeCoachDraftRequest, TRAINING_COACH_RESPONSE_SCHEMA, validateCoachDraftResponse } from "@/features/training/aiCoach";
+import { buildRulesFallbackResponse, friendlyCoachDraftValidationMessage, getCoachDraftValidationIssue, getCoachModelForMode, sanitizeCoachDraftRequest, TRAINING_COACH_RESPONSE_SCHEMA, validateCoachAdviceResponse, validateCoachDraftResponse } from "@/features/training/aiCoach";
 import { authNotConfiguredResponse, isTrainingSessionValid, trainingAuthConfigured, unauthorizedTrainingResponse } from "@/features/training/serverAuth";
 import { AI_TIMEOUT_DEFAULT_MS, AI_TIMEOUT_MAX_MS, AI_TIMEOUT_MIN_MS, type CoachDraftRequest, type CoachProviderMode } from "@/features/training/types";
 
@@ -276,7 +276,29 @@ export async function POST(request: NextRequest) {
     const validationIssue = getCoachDraftValidationIssue(parsed, deterministicDraft, coachRequest.availableExerciseCatalog, recentMuscleRecovery);
     const validated = validateCoachDraftResponse(parsed, deterministicDraft, coachRequest.availableExerciseCatalog, recentMuscleRecovery);
 
-    if (!validated || !validated.workoutDraft) {
+    if (!validated) {
+      const adviceOnly = validateCoachAdviceResponse(parsed, coachRequest.availableExerciseCatalog);
+      if (adviceOnly) {
+        const detail = friendlyCoachDraftValidationMessage(validationIssue);
+        logCoachEvent("warn", "validation_advice_only", {
+          requestId,
+          durationMs: Date.now() - startedAt,
+          validationIssue,
+          protectedMuscles: recentMuscleRecovery?.protectedMuscles,
+          parsed: summarizeParsedDraft(parsed)
+        });
+        return NextResponse.json({
+          ok: true,
+          configured: true,
+          response: {
+            ...adviceOnly,
+            note: adviceOnly.note ?? detail,
+            message: detail,
+            warnings: Array.from(new Set([...(adviceOnly.warnings ?? []), detail])).slice(0, 6)
+          }
+        });
+      }
+
       logCoachEvent("warn", "validation_failed", {
         requestId,
         durationMs: Date.now() - startedAt,
@@ -284,14 +306,21 @@ export async function POST(request: NextRequest) {
         protectedMuscles: recentMuscleRecovery?.protectedMuscles,
         parsed: summarizeParsedDraft(parsed)
       });
-      return NextResponse.json(debugResponse(buildRulesFallbackResponse(coachRequest, `AI plan rejected (${validationIssue}); using the prebuilt plan.`), validationIssue, `AI plan rejected: ${validationIssue}.`));
+      const detail = friendlyCoachDraftValidationMessage(validationIssue);
+      return NextResponse.json(debugResponse(buildRulesFallbackResponse(coachRequest, detail), validationIssue, detail));
+    }
+
+    const workoutDraft = validated.workoutDraft;
+    if (!workoutDraft) {
+      const detail = friendlyCoachDraftValidationMessage("missing_workout_draft");
+      return NextResponse.json(debugResponse(buildRulesFallbackResponse(coachRequest, detail), "missing_workout_draft", detail));
     }
 
     logCoachEvent("info", "success", {
       requestId,
       durationMs: Date.now() - startedAt,
-      exerciseCount: validated.workoutDraft.exercises.length,
-      durationMin: validated.workoutDraft.durationMin
+      exerciseCount: workoutDraft.exercises.length,
+      durationMin: workoutDraft.durationMin
     });
     return NextResponse.json({ ok: true, configured: true, response: validated });
   } catch (error) {

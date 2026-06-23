@@ -1,5 +1,5 @@
 import { exerciseById } from "./seed";
-import type { CoachDraftRequest, CoachDraftResponse, CoachExerciseCatalogItem, CoachProposal, CoachProviderMode, ExerciseEntry, NextSetCoachRequest, NextSetCoachResponse, RecentMuscleRecoverySummary, SetEntry, WorkoutSession } from "./types";
+import type { CoachChatRequest, CoachChatResponse, CoachDraftRequest, CoachDraftResponse, CoachExerciseCatalogItem, CoachProposal, CoachProviderMode, ExerciseEntry, NextSetCoachRequest, NextSetCoachResponse, RecentMuscleRecoverySummary, SetEntry, WorkoutSession } from "./types";
 
 const nullableString = { anyOf: [{ type: "string" }, { type: "null" }] } as const;
 const nullableNumber = { anyOf: [{ type: "number" }, { type: "null" }] } as const;
@@ -186,8 +186,49 @@ export const NEXT_SET_RESPONSE_SCHEMA = {
   }
 } as const;
 
+export const COACH_CHAT_RESPONSE_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["whatToDoNow", "why", "howHard", "whatToAvoid", "howToLog", "cautions", "followUpQuestion", "shouldApplyAutomatically"],
+  properties: {
+    whatToDoNow: { type: "string", maxLength: 320 },
+    why: { type: "array", minItems: 1, maxItems: 4, items: { type: "string", maxLength: 220 } },
+    howHard: { type: "string", maxLength: 180 },
+    whatToAvoid: { type: "array", maxItems: 5, items: { type: "string", maxLength: 160 } },
+    howToLog: { type: "string", maxLength: 180 },
+    cautions: { type: "array", maxItems: 5, items: { type: "string", maxLength: 180 } },
+    followUpQuestion: nullableString,
+    shouldApplyAutomatically: { type: "boolean", const: false }
+  }
+} as const;
+
 export function getCoachModelForMode(mode?: CoachProviderMode) {
   return mode === "aiAssistQuality" ? "gpt-5.4-mini" : "gpt-5.4-nano";
+}
+
+export function friendlyCoachDraftValidationMessage(issue: string) {
+  switch (issue) {
+    case "excessive_low_day_volume":
+      return "AI suggested too much work for a low day, so the prebuilt plan stayed active.";
+    case "low_day_too_aggressive":
+      return "AI pushed the low-day intensity too high, so the prebuilt plan stayed active.";
+    case "protected_muscle_loaded":
+      return "AI tried to load a muscle that needs recovery, so the prebuilt plan stayed active.";
+    case "excessive_volume":
+      return "AI added too much total volume, so the prebuilt plan stayed active.";
+    case "unsafe_entry_progression":
+      return "AI suggested a progression that did not pass the local safety checks, so the prebuilt plan stayed active.";
+    case "unknown_exercise_id":
+      return "AI used an exercise outside the active library, so the prebuilt plan stayed active.";
+    case "invented_completed_workout":
+    case "draft_not_object":
+    case "invalid_exercise_count":
+    case "invalid_entry_shape":
+    case "missing_workout_draft":
+      return "AI did not return a safe editable workout, so the prebuilt plan stayed active.";
+    default:
+      return "AI plan did not pass local safety checks, so the prebuilt plan stayed active.";
+  }
 }
 
 export function buildRulesFallbackResponse(request: Partial<CoachDraftRequest>, message: string): CoachDraftResponse {
@@ -617,6 +658,28 @@ function validateCoachProposal(value: unknown): CoachProposal | undefined {
   };
 }
 
+function validateSubstitutions(value: unknown, catalogById: Map<string, CoachExerciseCatalogItem>): CoachDraftResponse["substitutions"] | null {
+  if (value === undefined) {
+    return [];
+  }
+
+  if (
+    !Array.isArray(value) ||
+    value.some((item) => {
+      if (!isRecord(item) || typeof item.exerciseId !== "string" || !catalogById.has(item.exerciseId) || !isStringArray(item.alternativeExerciseIds, 4)) {
+        return true;
+      }
+
+      const alternatives = item.alternativeExerciseIds as string[];
+      return alternatives.some((id) => !catalogById.has(id));
+    })
+  ) {
+    return null;
+  }
+
+  return value as CoachDraftResponse["substitutions"];
+}
+
 export function getCoachDraftValidationIssue(value: unknown, deterministicDraft?: WorkoutSession, availableExerciseCatalog?: CoachExerciseCatalogItem[], recentMuscleRecovery?: RecentMuscleRecoverySummary): string {
   if (!isRecord(value)) {
     return "response_not_object";
@@ -668,28 +731,20 @@ export function validateCoachDraftResponse(value: unknown, deterministicDraft?: 
   }
 
   const catalogById = buildCatalogById(availableExerciseCatalog);
-
-  if (value.substitutions !== undefined) {
-    if (!Array.isArray(value.substitutions) || value.substitutions.some((item) => {
-      if (!isRecord(item) || typeof item.exerciseId !== "string" || !catalogById.has(item.exerciseId) || !isStringArray(item.alternativeExerciseIds, 4)) {
-        return true;
-      }
-
-      const alternatives = item.alternativeExerciseIds as string[];
-      return alternatives.some((id) => !catalogById.has(id));
-    })) {
-      return null;
-    }
+  const substitutions = validateSubstitutions(value.substitutions, catalogById);
+  if (!substitutions) {
+    return null;
   }
 
-  let workoutDraft: WorkoutSession | undefined;
-  if (value.workoutDraft !== undefined && value.workoutDraft !== null) {
-    if (!workoutDraftIsSafe(value.workoutDraft, deterministicDraft, catalogById, recentMuscleRecovery)) {
-      return null;
-    }
-
-    workoutDraft = normalizeAiWorkoutDraft(value.workoutDraft, catalogById);
+  if (value.workoutDraft === undefined || value.workoutDraft === null) {
+    return null;
   }
+
+  if (!workoutDraftIsSafe(value.workoutDraft, deterministicDraft, catalogById, recentMuscleRecovery)) {
+    return null;
+  }
+
+  const workoutDraft = normalizeAiWorkoutDraft(value.workoutDraft, catalogById);
 
   return {
     workoutDraft,
@@ -697,7 +752,47 @@ export function validateCoachDraftResponse(value: unknown, deterministicDraft?: 
     explanation: value.explanation as string[],
     confidence: value.confidence,
     warnings: value.warnings as string[],
-    substitutions: Array.isArray(value.substitutions) ? (value.substitutions as CoachDraftResponse["substitutions"]) : [],
+    substitutions,
+    unchangedRuleAcknowledgements: value.unchangedRuleAcknowledgements as string[],
+    proposal,
+    source: "ai"
+  };
+}
+
+export function validateCoachAdviceResponse(value: unknown, availableExerciseCatalog?: CoachExerciseCatalogItem[]): CoachDraftResponse | null {
+  if (!isRecord(value)) {
+    return null;
+  }
+
+  if (value.source !== "ai") {
+    return null;
+  }
+
+  if (typeof value.confidence !== "number" || value.confidence < 0 || value.confidence > 1) {
+    return null;
+  }
+
+  if (!isStringArray(value.explanation) || !isStringArray(value.warnings, 6) || !isStringArray(value.unchangedRuleAcknowledgements, 6)) {
+    return null;
+  }
+
+  const proposal = validateCoachProposal(value.proposal);
+  if (!proposal) {
+    return null;
+  }
+
+  const catalogById = buildCatalogById(availableExerciseCatalog);
+  const substitutions = validateSubstitutions(value.substitutions, catalogById);
+  if (!substitutions) {
+    return null;
+  }
+
+  return {
+    note: typeof value.note === "string" ? value.note : undefined,
+    explanation: value.explanation as string[],
+    confidence: value.confidence,
+    warnings: value.warnings as string[],
+    substitutions,
     unchangedRuleAcknowledgements: value.unchangedRuleAcknowledgements as string[],
     proposal,
     source: "ai"
@@ -728,6 +823,125 @@ export function sanitizeNextSetCoachRequest(request: NextSetCoachRequest) {
     })),
     readiness: request.readiness,
     deterministic: request.deterministic
+  };
+}
+
+export function sanitizeCoachChatRequest(request: CoachChatRequest) {
+  return {
+    question: request.question.trim().slice(0, 900),
+    context: sanitizeCoachDraftRequest(request.context),
+    activeExerciseId: request.activeExerciseId,
+    activeWorkout: request.activeWorkout
+      ? {
+          id: request.activeWorkout.id,
+          sessionType: request.activeWorkout.sessionType,
+          blockId: request.activeWorkout.blockId,
+          durationMin: request.activeWorkout.durationMin,
+          sessionSlot: request.activeWorkout.sessionSlot,
+          sessionIntent: request.activeWorkout.sessionIntent,
+          sameDaySequence: request.activeWorkout.sameDaySequence,
+          completed: request.activeWorkout.completed,
+          loggedSetCount: request.activeWorkout.exercises.reduce((total, entry) => total + entry.sets.filter((set) => Boolean(set.completedAt)).length, 0),
+          exercises: request.activeWorkout.exercises.slice(0, 8).map((entry) => ({
+            exerciseId: entry.exerciseId,
+            plannedSets: entry.plannedSets,
+            targetRepRange: entry.targetRepRange,
+            targetRir: entry.targetRir,
+            targetRpe: entry.targetRpe,
+            intensityZone: entry.intensityZone,
+            trainingFocus: entry.trainingFocus,
+            whyIncluded: entry.whyIncluded,
+            whyReduced: entry.whyReduced,
+            loggedSets: entry.sets
+              .filter((set) => Boolean(set.completedAt))
+              .slice(-4)
+              .map((set) => ({
+                type: set.type,
+                weightKg: set.weightKg,
+                reps: set.reps,
+                rir: set.rir,
+                rpe: set.rpe,
+                pain: set.pain
+              }))
+          }))
+        }
+      : undefined
+  };
+}
+
+export function buildRulesCoachChatResponse(request: CoachChatRequest, message?: string): CoachChatResponse {
+  const question = request.question.toLowerCase();
+  const activeEntry = request.activeExerciseId ? request.activeWorkout?.exercises.find((entry) => entry.exerciseId === request.activeExerciseId) : undefined;
+  const loggedSets = activeEntry?.sets.filter((set) => Boolean(set.completedAt)).length ?? 0;
+  const plannedSets = activeEntry?.plannedSets ?? request.activeWorkout?.exercises[0]?.plannedSets ?? 2;
+  const tired = /tired|fatigue|flat|low energy|rough|sluggish/.test(question) || request.context.readiness.energy !== undefined && request.context.readiness.energy <= 2;
+  const enoughSets = /sets?|enough|keep going|continue|more/.test(question);
+  const overheadPress = /overhead press|press|elbow|elbows/.test(question);
+
+  if (overheadPress && /elbow|elbows|form|technique/.test(question)) {
+    return {
+      whatToDoNow: "For overhead pressing, keep elbows slightly in front of the bar at the bottom, wrists stacked over elbows, and press up/back so the bar finishes over mid-foot.",
+      why: ["That keeps the shoulder in a stronger position and lets your upper back, triceps, and core share the load.", "A tucked-too-far elbow position can turn the press into a grindy front-delt movement."],
+      howHard: "Use a load you can press without leaning back hard; stop with 1-3 reps in reserve.",
+      whatToAvoid: ["Sharp shoulder pain", "Excessive low-back lean", "Pressing from behind the head unless specifically planned"],
+      howToLog: "Log normal sets with load, reps, and RIR. Add a note if elbow or shoulder position felt off.",
+      cautions: ["This is coaching guidance, not medical diagnosis. Pain changes the plan."],
+      followUpQuestion: null,
+      shouldApplyAutomatically: false,
+      source: "rules"
+    };
+  }
+
+  if (enoughSets && tired) {
+    return {
+      whatToDoNow: loggedSets >= plannedSets ? "Stop this exercise here, or do one very easy backoff only if movement still feels crisp." : "Finish the planned sets, but keep the next one easier and avoid adding bonus volume today.",
+      why: ["Feeling tired shifts the win toward clean work and recovery, not proving you can do more.", "The next recommendation adapts better from honest logged sets than from extra fatigue."],
+      howHard: "Aim for 3 RIR and RPE 6-7. No grinders.",
+      whatToAvoid: ["Failure reps", "Adding hard sets just because the number feels low", "Repeating painful reps"],
+      howToLog: "Save the set exactly as it happened, including RIR. If you stop early, use the post-session note.",
+      cautions: ["If pain appears or form changes, stop or swap."],
+      followUpQuestion: null,
+      shouldApplyAutomatically: false,
+      source: "rules"
+    };
+  }
+
+  return {
+    whatToDoNow: message ?? "Use the prebuilt plan as the safety floor. Make the next set clean, conservative, and easy to log.",
+    why: ["Local rules still protect pain, fatigue, same-day training, and recovery constraints.", "AI chat never saves edits or invents completed sets."],
+    howHard: "Stay around the planned RIR/RPE unless readiness is low; then leave more reps in reserve.",
+    whatToAvoid: ["Painful reps", "Aggressive progression on a low-readiness day", "Unlogged extra work that changes tomorrow's recommendation"],
+    howToLog: "Log what actually happens: load, reps, RIR, pain flag, and a short note if you changed the plan.",
+    cautions: ["This is training guidance, not medical advice."],
+    followUpQuestion: null,
+    shouldApplyAutomatically: false,
+    source: "rules"
+  };
+}
+
+export function validateCoachChatResponse(value: unknown): CoachChatResponse | null {
+  if (!isRecord(value)) {
+    return null;
+  }
+
+  if (value.shouldApplyAutomatically !== false || typeof value.whatToDoNow !== "string" || typeof value.howHard !== "string" || typeof value.howToLog !== "string") {
+    return null;
+  }
+
+  if (!isStringArray(value.why, 4) || !isStringArray(value.whatToAvoid, 5) || !isStringArray(value.cautions, 5)) {
+    return null;
+  }
+
+  return {
+    whatToDoNow: value.whatToDoNow.slice(0, 320),
+    why: (value.why as string[]).slice(0, 4),
+    howHard: value.howHard.slice(0, 180),
+    whatToAvoid: (value.whatToAvoid as string[]).slice(0, 5),
+    howToLog: value.howToLog.slice(0, 180),
+    cautions: (value.cautions as string[]).slice(0, 5),
+    followUpQuestion: typeof value.followUpQuestion === "string" ? value.followUpQuestion : undefined,
+    shouldApplyAutomatically: false,
+    source: "ai"
   };
 }
 

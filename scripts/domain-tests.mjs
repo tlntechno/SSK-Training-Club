@@ -37,6 +37,7 @@ const tsc = spawnSync(
     "--rootDir",
     join(rootDir, "src", "features", "training"),
     join(rootDir, "src", "features", "training", "types.ts"),
+    join(rootDir, "src", "features", "training", "exercisePreview.ts"),
     join(rootDir, "src", "features", "training", "seed.ts"),
     join(rootDir, "src", "features", "training", "scoring.ts"),
     join(rootDir, "src", "features", "training", "planner.ts"),
@@ -55,13 +56,14 @@ if (tsc.status !== 0) {
 }
 
 const require = createRequire(import.meta.url);
+const { hasTrustedExternalExerciseNameMatch } = require(join(buildDir, "exercisePreview.js"));
 const { exercises, exerciseById } = require(join(buildDir, "seed.js"));
 const { buildRecentMuscleRecovery, scoreMuscleStimulus } = require(join(buildDir, "scoring.js"));
 const { buildDeterministicNextSetSuggestion, buildPersonalizedWorkoutDraft, buildWeeklyPlan, createManualExerciseEntry, generateWarmupSets, recommendProgression, suggestRestSeconds } = require(join(buildDir, "planner.js"));
 const { suggestSubstitutions } = require(join(buildDir, "substitutions.js"));
 const { buildAdaptiveCoachDecision, normalizeTrainingBackup } = require(join(buildDir, "adaptiveCoach.js"));
 const { createFreshTrainingData } = require(join(buildDir, "storage.js"));
-const { buildRulesFallbackResponse, getCoachDraftValidationIssue, sanitizeCoachDraftRequest, sanitizeNextSetCoachRequest, validateCoachDraftResponse, validateNextSetCoachResponse, NEXT_SET_RESPONSE_SCHEMA, TRAINING_COACH_RESPONSE_SCHEMA } = require(join(buildDir, "aiCoach.js"));
+const { buildRulesCoachChatResponse, buildRulesFallbackResponse, COACH_CHAT_RESPONSE_SCHEMA, friendlyCoachDraftValidationMessage, getCoachDraftValidationIssue, sanitizeCoachChatRequest, sanitizeCoachDraftRequest, sanitizeNextSetCoachRequest, validateCoachAdviceResponse, validateCoachChatResponse, validateCoachDraftResponse, validateNextSetCoachResponse, NEXT_SET_RESPONSE_SCHEMA, TRAINING_COACH_RESPONSE_SCHEMA } = require(join(buildDir, "aiCoach.js"));
 
 const bench = exerciseById.get("bench-press");
 const deadlift = exerciseById.get("conventional-deadlift");
@@ -129,6 +131,8 @@ assert.ok(substitutionNames.includes("Front squat") || substitutionNames.include
 assert.equal(suggestRestSeconds(bench), 210, "Heavy bench defaults to long rest");
 assert.equal(suggestRestSeconds(lateralRaise), 75, "Isolation work defaults to shorter rest");
 assert.equal(suggestRestSeconds(bench, "explosive"), 150, "Explosive sets keep enough rest for speed");
+assert.equal(hasTrustedExternalExerciseNameMatch("Overhead press", "Clean and pulls"), false, "Preview matching rejects unrelated external names despite similar training category");
+assert.equal(hasTrustedExternalExerciseNameMatch("Bench press", "Barbell Bench Press"), true, "Preview matching accepts strong external name matches");
 
 const profile = {
   id: "test-user",
@@ -335,6 +339,17 @@ const recentBenchDraft = buildPersonalizedWorkoutDraft({
 const recommendedBench = recentBenchDraft.exercises.find((entry) => entry.exerciseId === "bench-press");
 assert.ok(recommendedBench?.recommendedWeightKg && recommendedBench.recommendedWeightKg > 100, "Recent performance generates the next recommended bench load");
 assert.match(recommendedBench.weightReason, /small jump|target/i, "Recommended load explains the progression rule");
+
+const hypertrophyBenchDraft = buildPersonalizedWorkoutDraft({
+  ...adaptiveInput,
+  blockId: "hypertrophy",
+  option: { ...plannedOption, sessionType: "upper volume" },
+  readinessScore: highDecision.readiness,
+  workouts: [workout]
+});
+const hypertrophyBench = hypertrophyBenchDraft.exercises.find((entry) => entry.exerciseId === "bench-press");
+assert.ok(hypertrophyBench?.recommendedWeightKg && hypertrophyBench.recommendedWeightKg < 100, "Higher-rep hypertrophy bench load is capped below the recent 6-rep strength load");
+assert.match(hypertrophyBench.weightReason, /higher-rep hypertrophy|lower estimate/i, "Hypertrophy load explains why strength weight was reduced");
 
 const painWorkout = {
   ...workout,
@@ -777,6 +792,48 @@ const unsafeAi = validateCoachDraftResponse(
 );
 assert.equal(unsafeAi, null, "AI schema validation rejects unsafe workout drafts");
 
+const excessiveLowDayAiPayload = {
+  source: "ai",
+  confidence: 0.74,
+  explanation: ["You feel a bit flat, so keep this conservative."],
+  warnings: [],
+  unchangedRuleAcknowledgements: ["Prebuilt recovery ceiling stays active."],
+  substitutions: [],
+  proposal: {
+    summary: "Keep it easy even though the draft tried too much.",
+    confidence: "medium",
+    recommendedAction: "cardio_recovery",
+    planEdits: [],
+    alternativeOptions: [{ title: "Stop at easy cardio", reason: "Lower fatigue fits the check-in better." }],
+    explanation: ["Use the low day as a recovery win."],
+    cautions: ["No bonus hard sets today."],
+    motivation: "Leave fresher than you started.",
+    followUpQuestion: null,
+    shouldApplyAutomatically: false
+  },
+  workoutDraft: {
+    ...recoveryDraft,
+    completed: false,
+    exercises: recoveryDraft.exercises.map((entry, index) => ({
+      ...entry,
+      id: `ai-low-day-${index}`,
+      plannedSets: 3,
+      sets: [],
+      targetRir: 4,
+      targetRpe: 6,
+      intensityZone: "recovery"
+    }))
+  }
+};
+assert.equal(
+  getCoachDraftValidationIssue(excessiveLowDayAiPayload, recoveryDraft, aiCatalog),
+  "excessive_low_day_volume",
+  "AI validation exposes low-day excessive volume internally"
+);
+assert.equal(validateCoachDraftResponse(excessiveLowDayAiPayload, recoveryDraft, aiCatalog), null, "Unsafe low-day draft is not accepted as an editable workout");
+assert.equal(validateCoachAdviceResponse(excessiveLowDayAiPayload, aiCatalog)?.proposal?.summary, "Keep it easy even though the draft tried too much.", "Safe proposal text can survive an unsafe draft as advice");
+assert.doesNotMatch(friendlyCoachDraftValidationMessage("excessive_low_day_volume"), /excessive_low_day_volume/, "Friendly low-day validation copy hides internal rejection code");
+
 const unknownExerciseAi = validateCoachDraftResponse(
   {
     source: "ai",
@@ -851,6 +908,40 @@ assert.equal(
   "AI validation exposes a reject code when it reloads protected posterior-chain muscles"
 );
 assert.equal(validateCoachDraftResponse(protectedDeadliftAiPayload, nextDayDraft, aiCatalog, recentRecovery), null, "AI validation rejects drafts that reload recently protected muscles");
+
+const chatRequest = {
+  question: "I don't feel that 2 sets are enough, but I'm tired. Should I keep going?",
+  context: {
+    profile,
+    readiness: readiness({ energy: 2 }),
+    recentWorkouts: [workout],
+    recentCardio: [],
+    recentRecovery: [],
+    recentMetrics: [],
+    availableExerciseCatalog: aiCatalog,
+    localDecision: highDecision,
+    deterministicDraft: freshDraft
+  },
+  activeWorkout: freshDraft,
+  activeExerciseId: freshDraft.exercises[0]?.exerciseId
+};
+const sanitizedChat = sanitizeCoachChatRequest(chatRequest);
+assert.equal(sanitizedChat.context.profile.name, undefined, "Coach chat sanitizer reuses compact profile context");
+assert.ok(sanitizedChat.activeWorkout.loggedSetCount >= 0, "Coach chat sends a compact active workout summary");
+const fallbackChat = buildRulesCoachChatResponse(chatRequest);
+assert.equal(fallbackChat.shouldApplyAutomatically, false, "Rules chat never auto-applies changes");
+assert.match(fallbackChat.whatToDoNow, /planned|Stop|Finish/i, "Rules chat gives immediate conservative guidance");
+const validChatAi = validateCoachChatResponse({
+  whatToDoNow: "Keep one easy backoff only if form is crisp.",
+  why: ["You are tired, so extra volume needs a reason."],
+  howHard: "RPE 6-7, around 3 RIR.",
+  whatToAvoid: ["Failure reps", "Painful reps"],
+  howToLog: "Log load, reps, RIR, and note that it was optional.",
+  cautions: ["Stop if form changes."],
+  followUpQuestion: null,
+  shouldApplyAutomatically: false
+});
+assert.equal(validChatAi?.source, "ai", "Valid coach chat AI schema is accepted");
 
 const customCatalog = [
   ...aiCatalog,
@@ -1030,6 +1121,7 @@ assert.match(aiCoachSource, /sanitizeCoachDraftRequest/, "AI request sanitizer e
 assert.match(aiCoachSource, /gpt-5\.4-nano/, "Cheap AI assist uses the requested nano model");
 assert.deepEqual([...TRAINING_COACH_RESPONSE_SCHEMA.required].sort(), Object.keys(TRAINING_COACH_RESPONSE_SCHEMA.properties).sort(), "Strict AI response schema requires every top-level field");
 assert.deepEqual([...NEXT_SET_RESPONSE_SCHEMA.required].sort(), Object.keys(NEXT_SET_RESPONSE_SCHEMA.properties).sort(), "Strict next-set schema requires every top-level field");
+assert.deepEqual([...COACH_CHAT_RESPONSE_SCHEMA.required].sort(), Object.keys(COACH_CHAT_RESPONSE_SCHEMA.properties).sort(), "Strict coach chat schema requires every top-level field");
 
 const apiRouteSource = readFileSync(join(rootDir, "src", "app", "api", "training", "coach", "route.ts"), "utf8");
 assert.match(apiRouteSource, /OPENAI_API_KEY/, "AI coach route reads the server-only OpenAI key");
@@ -1042,6 +1134,11 @@ assert.match(nextSetRouteSource, /OPENAI_API_KEY/, "Next-set route reads the ser
 assert.match(nextSetRouteSource, /NEXT_SET_RESPONSE_SCHEMA/, "Next-set route uses structured JSON schema");
 assert.doesNotMatch(nextSetRouteSource, /NEXT_PUBLIC_OPENAI/, "Next-set route does not expose a frontend API-key path");
 
+const coachChatRouteSource = readFileSync(join(rootDir, "src", "app", "api", "training", "coach-chat", "route.ts"), "utf8");
+assert.match(coachChatRouteSource, /OPENAI_API_KEY/, "Coach chat route reads the server-only OpenAI key");
+assert.match(coachChatRouteSource, /COACH_CHAT_RESPONSE_SCHEMA/, "Coach chat route uses structured JSON schema");
+assert.doesNotMatch(coachChatRouteSource, /NEXT_PUBLIC_OPENAI/, "Coach chat route does not expose a frontend API-key path");
+
 const exercisePreviewRouteSource = readFileSync(join(rootDir, "src", "app", "api", "training", "exercise-preview", "route.ts"), "utf8");
 assert.match(exercisePreviewRouteSource, /free-exercise-db/, "Exercise preview route can use the public-domain Free Exercise DB fallback");
 assert.match(exercisePreviewRouteSource, /scoreFreeDbItem/, "Exercise preview route scores external matches before displaying them");
@@ -1051,10 +1148,12 @@ assert.match(exercisePreviewRouteSource, /localInstructionLines/, "Exercise prev
 
 const trainingAppSource = readFileSync(join(rootDir, "src", "components", "training", "TrainingApp.tsx"), "utf8");
 assert.match(trainingAppSource, /fetch\("\/api\/training\/coach"/, "Training app can call the AI coach route");
+assert.match(trainingAppSource, /fetch\("\/api\/training\/coach-chat"/, "Training app can call the coach chat route");
 assert.match(trainingAppSource, /fetch\("\/api\/training\/next-set"/, "Training app can call the live next-set route");
 assert.match(trainingAppSource, /readDailyAiRequestCount/, "Training app enforces local daily AI request guardrails");
 assert.match(trainingAppSource, /data-testid="workout-ai-check"/, "Workout screen exposes an AI review action");
 assert.match(trainingAppSource, /Apply AI edits/, "Workout AI edits require explicit user approval");
+assert.match(trainingAppSource, /data-testid="coach-chat-panel"/, "Training app exposes a compact coach chat panel");
 assert.doesNotMatch(trainingAppSource, /process\.env\.OPENAI_API_KEY|NEXT_PUBLIC_OPENAI/, "Training app client code never reads the server OpenAI key");
 
 const dashboardSource = readFileSync(join(rootDir, "src", "components", "training", "TrainingCoachDashboard.tsx"), "utf8");

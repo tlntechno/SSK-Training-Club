@@ -57,6 +57,7 @@ interface TrainingCoachDashboardProps {
   onAcceptOption: (option: AdaptivePlanOption) => void;
   onAcceptRulesOption: (option: AdaptivePlanOption) => void;
   onRefineWithAi: () => void;
+  coachChat?: ReactNode;
   quickLog: ReactNode;
 }
 
@@ -192,6 +193,7 @@ export function TrainingCoachDashboard({
   onAcceptOption,
   onAcceptRulesOption,
   onRefineWithAi,
+  coachChat,
   quickLog
 }: TrainingCoachDashboardProps) {
   const [draftCheckIn, setDraftCheckIn] = useState(readinessCheckIn);
@@ -486,6 +488,8 @@ export function TrainingCoachDashboard({
           </div>
         </aside>
       </section>
+
+      {coachChat}
 
       <section className="training-panel training-today-done" data-testid="completed-today">
         <div className="training-section-heading">

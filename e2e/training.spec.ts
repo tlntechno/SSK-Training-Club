@@ -573,6 +573,76 @@ test.describe("Adaptive AI Training Coach", () => {
     expect(((request.recentWorkouts as unknown[]) ?? []).length).toBeLessThanOrEqual(14);
   });
 
+  test("coach chat answers live questions without saving sets", async ({ page }) => {
+    const payloads: Record<string, unknown>[] = [];
+    await page.route("**/api/training/coach-chat", async (route) => {
+      const payload = route.request().postDataJSON() as Record<string, unknown>;
+      payloads.push(payload);
+      const question = String((payload.request as { question?: string } | undefined)?.question ?? "").toLowerCase();
+      const response = question.includes("elbow")
+        ? {
+            whatToDoNow: "Keep elbows slightly in front of the bar, wrists stacked, then press up and back to finish over mid-foot.",
+            why: ["That keeps the shoulder position stronger without turning the rep into a backbend."],
+            howHard: "Use a crisp technical load and stop with 1-3 reps in reserve.",
+            whatToAvoid: ["Sharp shoulder pain", "Hard low-back lean"],
+            howToLog: "Log load, reps, RIR, and add a technique note if elbow position felt off.",
+            cautions: ["Pain changes the plan."],
+            followUpQuestion: null,
+            shouldApplyAutomatically: false,
+            source: "ai"
+          }
+        : {
+            whatToDoNow: "Finish the planned work, but skip bonus sets today unless the next set feels clearly easy.",
+            why: ["Tired days should bias toward clean work and recovery instead of proving extra volume."],
+            howHard: "RPE 6-7, about 3 reps in reserve.",
+            whatToAvoid: ["Failure reps", "Adding hard sets because 2 sounds low"],
+            howToLog: "Save the planned sets honestly with RIR and add a note if you stopped early.",
+            cautions: ["Stop if form changes."],
+            followUpQuestion: null,
+            shouldApplyAutomatically: false,
+            source: "ai"
+          };
+
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ ok: true, configured: true, response })
+      });
+    });
+
+    await importBackup(page, "demo-strength-cut-user");
+    const dashboardChat = page.getByTestId("coach-chat-panel").first();
+    await expect(dashboardChat).toBeVisible();
+    await dashboardChat.getByLabel("Ask coach chat").fill("I don't feel that 2 sets are enough, but I'm tired. Should I keep going?");
+    await dashboardChat.getByTestId("coach-chat-submit").click();
+    await expect(dashboardChat).toContainText("Finish the planned work");
+    await expect(dashboardChat).toContainText("RPE 6-7");
+
+    expect(payloads).toHaveLength(1);
+    const dashboardPayload = payloads[0];
+    expect(JSON.stringify(dashboardPayload)).not.toContain("OPENAI_API_KEY");
+    expect((dashboardPayload.request as { question?: string }).question).toContain("2 sets");
+    expect(((dashboardPayload.request as { context?: { recentWorkouts?: unknown[] } }).context?.recentWorkouts ?? []).length).toBeLessThanOrEqual(14);
+
+    await acceptWorkoutDraft(page);
+    const workoutChat = page.getByTestId("workout-screen").getByTestId("coach-chat-panel");
+    await expect(workoutChat).toBeVisible();
+    await expect(page.locator(".training-set-row")).toHaveCount(0);
+    await expect(page.locator(".training-compact-set-row")).toHaveCount(0);
+
+    await workoutChat.getByLabel("Ask coach chat").fill("How should my elbows be when I do my overhead presses?");
+    await workoutChat.getByTestId("coach-chat-submit").click();
+    await expect(workoutChat).toContainText("elbows slightly in front");
+    await expect(workoutChat.getByText("shouldApplyAutomatically")).toHaveCount(0);
+    await expect(page.locator(".training-set-row")).toHaveCount(0);
+    await expect(page.locator(".training-compact-set-row")).toHaveCount(0);
+
+    expect(payloads).toHaveLength(2);
+    const workoutPayload = payloads[1].request as { activeWorkout?: unknown; activeExerciseId?: string };
+    expect(workoutPayload.activeWorkout).toBeTruthy();
+    expect(workoutPayload.activeExerciseId).toBeTruthy();
+  });
+
   test("server-side AI validation fallback can be displayed without crashing", async ({ page }) => {
     await mockAiCoachSuccess(page, "ai-invalid-response");
     await importBackup(page, "demo-strength-cut-user");

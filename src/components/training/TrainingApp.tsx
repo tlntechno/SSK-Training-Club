@@ -19,10 +19,12 @@ import {
   KeyRound,
   Library,
   LogOut,
+  MessageCircle,
   Plus,
   PlayCircle,
   RotateCcw,
   Save,
+  Send,
   Settings2,
   Shuffle,
   SkipForward,
@@ -67,6 +69,8 @@ import type {
   CoachDraftRequest,
   CoachDraftResponse,
   CoachExerciseCatalogItem,
+  CoachChatRequest,
+  CoachChatResponse,
   CoachNote,
   CoachProviderConfig,
   CardioType,
@@ -118,6 +122,21 @@ type NextSetRouteResult = {
   configured?: boolean;
   response?: NextSetCoachResponse;
   message?: string;
+};
+
+type CoachChatRouteResult = {
+  ok: boolean;
+  configured?: boolean;
+  response?: CoachChatResponse;
+  message?: string;
+};
+
+type CoachChatMessage = {
+  id: string;
+  role: "user" | "assistant";
+  question?: string;
+  response?: CoachChatResponse;
+  text?: string;
 };
 
 type TrainingAuthState =
@@ -556,6 +575,9 @@ export function TrainingApp() {
   const [workoutAiResponse, setWorkoutAiResponse] = useState<CoachDraftResponse | null>(null);
   const [workoutAiBusy, setWorkoutAiBusy] = useState(false);
   const [workoutAiNotice, setWorkoutAiNotice] = useState<string | null>(null);
+  const [coachChatMessages, setCoachChatMessages] = useState<CoachChatMessage[]>([]);
+  const [coachChatBusy, setCoachChatBusy] = useState(false);
+  const [coachChatNotice, setCoachChatNotice] = useState<string | null>(null);
   const [nextSetSuggestions, setNextSetSuggestions] = useState<Record<string, NextSetSuggestionState>>({});
   const trainingNow = useMemo(() => devTrainingNow ?? new Date(), [devTrainingNow]);
 
@@ -1361,7 +1383,7 @@ export function TrainingApp() {
       setAiCoachResponse(result.response);
 
       if (result.response.source === "ai") {
-        const draftMessage = result.response.workoutDraft ? "AI plan is ready; review it below, then start." : "AI returned notes only, so the prebuilt plan stayed active.";
+        const draftMessage = result.response.workoutDraft ? "AI plan is ready; review it below, then start." : result.response.message ?? "AI returned guidance only, so the prebuilt plan stayed active.";
         setAiCoachNotice(draftMessage);
         setNotice(result.response.workoutDraft ? "AI tailored workout is ready to review." : "Prebuilt workout stayed active.");
       } else if (result.configured === false) {
@@ -1438,7 +1460,7 @@ export function TrainingApp() {
         const canApply = Boolean(result.response.workoutDraft && loggedSetCount === 0);
         const message = canApply
           ? "AI workout edits are ready. Review and apply before you start logging."
-          : "AI reviewed the workout. Logged sets stay untouched, so use this as guidance.";
+          : result.response.message ?? "AI reviewed the workout. Logged sets stay untouched, so use this as guidance.";
         setWorkoutAiNotice(message);
         setNotice(message);
       } else if (result.configured === false) {
@@ -1457,6 +1479,78 @@ export function TrainingApp() {
     } finally {
       window.clearTimeout(timeout);
       setWorkoutAiBusy(false);
+    }
+  };
+
+  const askCoachChat = async (question: string, activeWorkout?: WorkoutSession, activeExerciseId?: string) => {
+    const trimmed = question.trim();
+    if (!trimmed) {
+      return;
+    }
+
+    const userMessage: CoachChatMessage = { id: newId("chat-user"), role: "user", question: trimmed };
+    setCoachChatMessages((current) => [...current, userMessage]);
+    setCoachChatNotice(null);
+
+    const dailyLimit = Math.max(1, data.coachProviderConfig.dailyRequestLimit ?? 3);
+    const todayAiRequests = readDailyAiRequestCount(trainingNow);
+    if (data.coachProviderConfig.mode !== "rulesOnly" && todayAiRequests >= dailyLimit) {
+      setCoachChatMessages((current) => [
+        ...current,
+        {
+          id: newId("chat-assistant"),
+          role: "assistant",
+          text: `Daily AI limit reached (${dailyLimit}). Use the prebuilt plan as the safety floor and keep the next set conservative.`
+        }
+      ]);
+      setCoachChatNotice(`Daily AI chat limit reached (${dailyLimit}).`);
+      return;
+    }
+
+    const workoutContext = activeWorkout ?? recommendedDraftPreview ?? draftWorkout;
+    const requestPayload: CoachChatRequest = {
+      question: trimmed,
+      context: buildCoachDraftRequest(data, todaysReadiness, adaptiveDecision, workoutContext, trainingNow, trimmed),
+      activeWorkout: workoutContext,
+      activeExerciseId
+    };
+    const controller = new AbortController();
+    const timeoutMs = Math.max(AI_TIMEOUT_MIN_MS, Math.min(AI_TIMEOUT_MAX_MS, data.coachProviderConfig.timeoutMs ?? AI_TIMEOUT_DEFAULT_MS));
+    const timeout = window.setTimeout(() => controller.abort(), timeoutMs);
+
+    setCoachChatBusy(true);
+    setCoachChatNotice(data.coachProviderConfig.mode === "rulesOnly" ? "Coach chat is using local rules." : "Coach chat is checking your plan and logs...");
+
+    try {
+      const response = await fetch("/api/training/coach-chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode: data.coachProviderConfig.mode,
+          timeoutMs,
+          request: requestPayload
+        }),
+        signal: controller.signal
+      });
+      const result = (await response.json()) as CoachChatRouteResult;
+
+      if (!response.ok || !result.ok || !result.response) {
+        throw new Error(result.message ?? "Coach chat request failed.");
+      }
+
+      if (result.configured && data.coachProviderConfig.mode !== "rulesOnly") {
+        incrementDailyAiRequestCount(trainingNow);
+      }
+
+      setCoachChatMessages((current) => [...current, { id: newId("chat-assistant"), role: "assistant", response: result.response }]);
+      setCoachChatNotice(result.response.source === "ai" ? "Coach chat answered from AI assist." : "Coach chat answered from local rules.");
+    } catch (error) {
+      const message = error instanceof DOMException && error.name === "AbortError" ? `Coach chat timed out after ${timeoutMs} ms.` : "Coach chat unavailable. Use the prebuilt plan as the safety floor.";
+      setCoachChatMessages((current) => [...current, { id: newId("chat-assistant"), role: "assistant", text: message }]);
+      setCoachChatNotice(message);
+    } finally {
+      window.clearTimeout(timeout);
+      setCoachChatBusy(false);
     }
   };
 
@@ -1676,6 +1770,16 @@ export function TrainingApp() {
             onAcceptOption={acceptAdaptiveOption}
             onAcceptRulesOption={(option) => acceptAdaptiveOption(option, "rules")}
             onRefineWithAi={refineRecommendedDraftWithAi}
+            coachChat={
+              <CoachChatPanel
+                messages={coachChatMessages}
+                busy={coachChatBusy}
+                notice={coachChatNotice}
+                title="Coach chat"
+                subtitle="Ask about today's plan, fatigue, technique, or whether to keep going."
+                onAsk={(question) => askCoachChat(question, effectiveRecommendedDraft ?? recommendedDraftPreview ?? draftWorkout)}
+              />
+            }
             quickLog={<QuickLogPanel onSaveCardio={saveQuickCardio} onSaveRecovery={saveQuickRecovery} onSaveMetric={saveQuickMetric} />}
           />
         ) : null}
@@ -1691,6 +1795,9 @@ export function TrainingApp() {
             workoutAiBusy={workoutAiBusy}
             workoutAiNotice={workoutAiNotice}
             workoutAiCanApply={Boolean(workoutAiResponse?.workoutDraft && getWorkoutLoggedCount(draftWorkout) === 0)}
+            coachChatMessages={coachChatMessages}
+            coachChatBusy={coachChatBusy}
+            coachChatNotice={coachChatNotice}
             onAddSet={addSet}
             onDuplicateSet={duplicateSet}
             onUpdateSet={updateSet}
@@ -1705,6 +1812,7 @@ export function TrainingApp() {
             onOpenReplaceExercise={(entry, sourceExercise, initialTab = "similar") => setExercisePicker({ mode: "replace", entryId: entry.id, sourceExerciseId: sourceExercise.id, initialTab })}
             onOpenAddExercise={(afterEntryId, sourceExerciseId) => setExercisePicker({ mode: "add", afterEntryId, sourceExerciseId, initialTab: sourceExerciseId ? "similar" : "all" })}
             onRefineWorkoutWithAi={refineActiveWorkoutWithAi}
+            onAskCoachChat={askCoachChat}
             onApplyWorkoutAi={applyWorkoutAiEdits}
             onSkip={(entryId) => updateDraftEntry(entryId, (entry) => ({ ...entry, skipped: !entry.skipped }))}
             onFinish={persistWorkout}
@@ -2267,6 +2375,9 @@ type GuidedWorkoutScreenProps = {
   workoutAiBusy: boolean;
   workoutAiNotice: string | null;
   workoutAiCanApply: boolean;
+  coachChatMessages: CoachChatMessage[];
+  coachChatBusy: boolean;
+  coachChatNotice: string | null;
   onAddSet: (entryId: string, type?: SetType, initial?: Partial<SetEntry>) => string | undefined;
   onDuplicateSet: (entryId: string) => string | undefined;
   onUpdateSet: (entryId: string, setId: string, patch: Partial<SetEntry>) => void;
@@ -2281,6 +2392,7 @@ type GuidedWorkoutScreenProps = {
   onOpenReplaceExercise: (entry: ExerciseEntry, sourceExercise: Exercise, initialTab?: ExercisePickerTab) => void;
   onOpenAddExercise: (afterEntryId?: string, sourceExerciseId?: string) => void;
   onRefineWorkoutWithAi: () => void;
+  onAskCoachChat: (question: string, activeWorkout?: WorkoutSession, activeExerciseId?: string) => void;
   onApplyWorkoutAi: () => void;
   onSkip: (entryId: string) => void;
   onFinish: (postSession?: WorkoutSession["postSession"]) => void;
@@ -2296,6 +2408,9 @@ function GuidedWorkoutScreen({
   workoutAiBusy,
   workoutAiNotice,
   workoutAiCanApply,
+  coachChatMessages,
+  coachChatBusy,
+  coachChatNotice,
   onAddSet,
   onDuplicateSet,
   onUpdateSet,
@@ -2310,6 +2425,7 @@ function GuidedWorkoutScreen({
   onOpenReplaceExercise,
   onOpenAddExercise,
   onRefineWorkoutWithAi,
+  onAskCoachChat,
   onApplyWorkoutAi,
   onSkip,
   onFinish,
@@ -2702,6 +2818,15 @@ function GuidedWorkoutScreen({
         </div>
       </div>
 
+      <CoachChatPanel
+        messages={coachChatMessages}
+        busy={coachChatBusy}
+        notice={coachChatNotice}
+        title="Coach chat"
+        subtitle={activeExercise ? `Ask about ${activeExercise.name}, fatigue, technique, or what to log.` : "Ask about this workout, fatigue, technique, or what to log."}
+        onAsk={(question) => onAskCoachChat(question, workout, activeExercise?.id)}
+      />
+
       {(workoutAiBusy || workoutAiNotice || workoutAiResponse) ? (
         <WorkoutAiReviewPanel
           response={workoutAiResponse}
@@ -2983,6 +3108,100 @@ function WorkoutAiReviewPanel({
           {!canApply ? <small>Logged sets stay untouched, so use this as guidance.</small> : null}
         </div>
       ) : null}
+    </section>
+  );
+}
+
+function CoachChatPanel({
+  messages,
+  busy,
+  notice,
+  title,
+  subtitle,
+  onAsk
+}: {
+  messages: CoachChatMessage[];
+  busy: boolean;
+  notice: string | null;
+  title: string;
+  subtitle: string;
+  onAsk: (question: string) => void | Promise<void>;
+}) {
+  const [draft, setDraft] = useState("");
+  const visibleMessages = messages.slice(-6);
+
+  const submit = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const question = draft.trim();
+    if (!question || busy) {
+      return;
+    }
+
+    setDraft("");
+    void onAsk(question);
+  };
+
+  return (
+    <section className="training-coach-chat" data-testid="coach-chat-panel">
+      <div className="training-coach-chat__heading">
+        <div>
+          <span className="training-label">Coach chat</span>
+          <strong>{title}</strong>
+          <p>{subtitle}</p>
+        </div>
+        <MessageCircle size={21} />
+      </div>
+
+      {visibleMessages.length > 0 ? (
+        <div className="training-coach-chat__messages" aria-live="polite">
+          {visibleMessages.map((message) => (
+            <article key={message.id} data-role={message.role}>
+              {message.role === "user" ? (
+                <p>{message.question}</p>
+              ) : message.response ? (
+                <>
+                  <strong>{message.response.whatToDoNow}</strong>
+                  <div>
+                    <span>Why</span>
+                    {message.response.why.slice(0, 3).map((item) => <p key={item}>{item}</p>)}
+                  </div>
+                  <div className="training-coach-chat__answer-grid">
+                    <span>{message.response.howHard}</span>
+                    <span>{message.response.howToLog}</span>
+                  </div>
+                  {message.response.whatToAvoid.length > 0 ? (
+                    <div className="training-coach-chat__chips">
+                      {message.response.whatToAvoid.slice(0, 4).map((item) => <span key={item}>{item}</span>)}
+                    </div>
+                  ) : null}
+                  {message.response.cautions.slice(0, 2).map((item) => <p key={item} className="is-warning">{item}</p>)}
+                  {message.response.followUpQuestion ? <p>{message.response.followUpQuestion}</p> : null}
+                </>
+              ) : (
+                <p>{message.text}</p>
+              )}
+            </article>
+          ))}
+        </div>
+      ) : null}
+
+      <form className="training-coach-chat__form" onSubmit={submit}>
+        <label>
+          Ask coach
+          <textarea
+            value={draft}
+            onChange={(event) => setDraft(event.target.value)}
+            placeholder="I feel tired. Should I keep going?"
+            rows={2}
+            aria-label="Ask coach chat"
+          />
+        </label>
+        <button type="submit" className="training-primary-button" disabled={busy || !draft.trim()} data-testid="coach-chat-submit">
+          <Send size={17} />
+          {busy ? "Asking..." : "Ask"}
+        </button>
+      </form>
+      {notice ? <p className="training-coach-chat__notice">{notice}</p> : null}
     </section>
   );
 }
