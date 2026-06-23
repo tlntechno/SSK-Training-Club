@@ -1,5 +1,6 @@
 import { estimateOneRepMax } from "./scoring";
 import { exercises, getBlock, getExercise } from "./seed";
+import { muscleLabels } from "./types";
 import type {
   AdaptivePlanOption,
   BodyMetric,
@@ -7,6 +8,7 @@ import type {
   CardioSession,
   Exercise,
   ExerciseEntry,
+  MovementPattern,
   MuscleGroup,
   MuscleStimulusScore,
   NextSetCoachResponse,
@@ -50,6 +52,24 @@ interface SameDayTrainingContext {
   muscleHardSets: Map<MuscleGroup, number>;
   movementHardSets: Map<string, number>;
   completedCount: number;
+}
+
+export type WorkoutWarmupTool = "bodyweight" | "band" | "stick" | "kettlebell" | "ramp";
+
+export interface WorkoutWarmupStep {
+  id: string;
+  tool: WorkoutWarmupTool;
+  label: string;
+  dose: string;
+  cue: string;
+}
+
+export interface WorkoutWarmupPlan {
+  title: string;
+  summary: string;
+  durationMin: number;
+  focusLabels: string[];
+  steps: WorkoutWarmupStep[];
 }
 
 interface BuildPersonalizedWorkoutDraftInput {
@@ -187,6 +207,202 @@ export function generateWarmupSets(workingWeightKg: number) {
     { label: "60%", weightKg: round(workingWeightKg * 0.6), reps: 3 },
     { label: "75-85%", weightKg: round(workingWeightKg * 0.8), reps: 1 }
   ];
+}
+
+export function buildWorkoutWarmupPlan(workout: Pick<WorkoutSession, "sessionType" | "exercises">, exerciseCatalog: Exercise[] = exercises): WorkoutWarmupPlan {
+  const catalogById = new Map(exerciseCatalog.map((exercise) => [exercise.id, exercise]));
+  const planned = workout.exercises
+    .filter((entry) => !entry.skipped)
+    .map((entry) => {
+      const exercise = catalogById.get(entry.exerciseId);
+      return exercise ? { entry, exercise } : null;
+    })
+    .filter((item): item is { entry: ExerciseEntry; exercise: Exercise } => Boolean(item));
+  const patternCounts = new Map<MovementPattern, number>();
+  const muscleCounts = new Map<MuscleGroup, number>();
+
+  for (const { entry, exercise } of planned) {
+    const weight = Math.max(1, entry.plannedSets);
+    patternCounts.set(exercise.movementPattern, (patternCounts.get(exercise.movementPattern) ?? 0) + weight);
+    for (const muscle of exercise.primaryMuscles) {
+      muscleCounts.set(muscle, (muscleCounts.get(muscle) ?? 0) + weight);
+    }
+    for (const muscle of exercise.secondaryMuscles) {
+      muscleCounts.set(muscle, (muscleCounts.get(muscle) ?? 0) + Math.max(1, Math.round(weight / 2)));
+    }
+  }
+
+  const countPattern = (pattern: MovementPattern) => patternCounts.get(pattern) ?? 0;
+  const countMuscle = (muscle: MuscleGroup) => muscleCounts.get(muscle) ?? 0;
+  const pressLoad = countPattern("horizontalPush") + countPattern("verticalPush");
+  const pullLoad = countPattern("horizontalPull") + countPattern("verticalPull");
+  const shoulderLoad =
+    countPattern("verticalPush") * 2 +
+    countPattern("shoulderIsolation") +
+    countPattern("prehab") +
+    countMuscle("frontDelts") +
+    countMuscle("sideDelts") +
+    countMuscle("rearDelts") +
+    countMuscle("rotatorCuffScapula");
+  const lowerLoad = countPattern("squat") + countPattern("hinge") + countPattern("singleLeg") + countMuscle("quads") + countMuscle("hamstrings") + countMuscle("glutes");
+  const hingeLoad = countPattern("hinge") + countMuscle("hamstrings") + countMuscle("glutes") + countMuscle("lowerBack");
+  const squatLoad = countPattern("squat") + countPattern("singleLeg") + countMuscle("quads");
+  const carryCoreLoad = countPattern("carry") + countPattern("core") + countMuscle("abs") + countMuscle("obliques") + countMuscle("forearmsGrip");
+  const shoulderHeavy = shoulderLoad >= 5 || countPattern("verticalPush") > 0 || countPattern("shoulderIsolation") >= 2;
+  const lowerHeavy = lowerLoad >= 5 || workout.sessionType.includes("lower");
+  const hingeHeavy = hingeLoad >= 4 || countPattern("hinge") > 0;
+  const squatHeavy = squatLoad >= 4 || countPattern("squat") > 0 || countPattern("singleLeg") > 0;
+  const pullHeavy = pullLoad >= 3 || countMuscle("lats") + countMuscle("upperBackTraps") >= 5;
+  const firstLoadedExercise = planned.find(({ exercise }) => exercise.mainLift && exercise.category !== "cardio")?.exercise ?? planned.find(({ exercise }) => exercise.category !== "cardio")?.exercise;
+  const focusLabels = [...muscleCounts.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 3)
+    .map(([muscle]) => muscleLabels[muscle]);
+  const primerSteps: WorkoutWarmupStep[] = [];
+  const usedStepIds = new Set<string>();
+  const addPrimerStep = (step: WorkoutWarmupStep) => {
+    if (!usedStepIds.has(step.id)) {
+      usedStepIds.add(step.id);
+      primerSteps.push(step);
+    }
+  };
+
+  if (shoulderHeavy || pressLoad > 0) {
+    addPrimerStep({
+      id: "stick-pass-through",
+      tool: "stick",
+      label: "Stick/dowel shoulder pass-throughs",
+      dose: "2 x 8-12",
+      cue: "Move through an easy range with ribs down; do not force the shoulder."
+    });
+    addPrimerStep({
+      id: "band-external-rotation",
+      tool: "band",
+      label: "Band external rotations",
+      dose: "1-2 x 12/side",
+      cue: "Elbow near your ribs, rotate smoothly, and keep neck/traps quiet."
+    });
+    addPrimerStep({
+      id: "scap-push-up",
+      tool: "bodyweight",
+      label: "Scap push-ups or wall slides",
+      dose: "1 x 8-10",
+      cue: "Feel shoulder blades glide; stop before it becomes a fatigue set."
+    });
+  }
+
+  if (pullHeavy) {
+    addPrimerStep({
+      id: "band-pull-apart",
+      tool: "band",
+      label: "Band pull-aparts or face-pull pattern",
+      dose: "2 x 12-15",
+      cue: "Open the chest and move the shoulder blades without shrugging."
+    });
+    addPrimerStep({
+      id: "scap-hang",
+      tool: "bodyweight",
+      label: "Scap pulls or easy dead-hang pulses",
+      dose: "1-2 x 5-8",
+      cue: "Only use this if the shoulders feel good; keep it crisp and easy."
+    });
+  }
+
+  if (lowerHeavy || squatHeavy) {
+    addPrimerStep({
+      id: "bodyweight-squat",
+      tool: "bodyweight",
+      label: "Bodyweight squat-to-stand",
+      dose: "1-2 x 6-8",
+      cue: "Open hips and ankles, then stand tall without bouncing into pain."
+    });
+    addPrimerStep({
+      id: "kettlebell-goblet-squat",
+      tool: "kettlebell",
+      label: "Kettlebell goblet squat",
+      dose: "2 x 6",
+      cue: "Use a light bell, brace gently, and make the bottom position feel stable."
+    });
+  }
+
+  if (lowerHeavy || hingeHeavy) {
+    addPrimerStep({
+      id: "kettlebell-hinge",
+      tool: "kettlebell",
+      label: "Kettlebell deadlift/RDL pattern",
+      dose: "2 x 6-8",
+      cue: "Find hamstrings and glutes; keep the back position boring and solid."
+    });
+    addPrimerStep({
+      id: "glute-bridge",
+      tool: "bodyweight",
+      label: "Glute bridge",
+      dose: "1 x 10",
+      cue: "Squeeze glutes without cramping the lower back."
+    });
+  }
+
+  if (carryCoreLoad >= 3 && !lowerHeavy) {
+    addPrimerStep({
+      id: "pallof-primer",
+      tool: "band",
+      label: "Band Pallof press",
+      dose: "1 x 8/side",
+      cue: "Brace lightly and keep ribs stacked before carries or core work."
+    });
+  }
+
+  if (primerSteps.length === 0) {
+    addPrimerStep({
+      id: "general-band-bodyweight",
+      tool: "bodyweight",
+      label: "Bodyweight flow",
+      dose: "2 easy rounds",
+      cue: "Alternate arm circles, hip hinges, lunges, and light band pulls."
+    });
+  }
+
+  const title =
+    shoulderHeavy && lowerHeavy
+      ? "Full-body prep with shoulders first"
+      : shoulderHeavy || pressLoad > 0
+        ? "Shoulder prep + press ramp"
+        : lowerHeavy || hingeHeavy
+          ? "Hip/knee prep + lower ramp"
+          : pullHeavy
+            ? "Scap/lats prep + pull ramp"
+            : "Easy prep + first-lift ramp";
+  const exerciseNames = planned.map(({ exercise }) => exercise.name);
+  const summary =
+    exerciseNames.length > 0
+      ? `Built for ${exerciseNames.slice(0, 3).join(", ")}${exerciseNames.length > 3 ? ` +${exerciseNames.length - 3} more` : ""}. Focus: ${focusLabels.join(", ") || "movement quality"}.`
+      : "Easy movement prep before the first working set.";
+  const rampStep: WorkoutWarmupStep = {
+    id: "first-lift-ramp",
+    tool: "ramp",
+    label: firstLoadedExercise ? `Ramp ${firstLoadedExercise.name}` : "Ramp the first loaded movement",
+    dose: "2-4 light sets",
+    cue: "Add load only while reps stay crisp; no grinding before working set 1."
+  };
+  const steps: WorkoutWarmupStep[] = [
+    {
+      id: "raise-temperature",
+      tool: "bodyweight",
+      label: "Raise temperature",
+      dose: "2-4 min",
+      cue: "Easy walk, crosstrainer, step-ups, or bodyweight movement until joints feel warm."
+    },
+    ...primerSteps.slice(0, 4),
+    rampStep
+  ];
+
+  return {
+    title,
+    summary,
+    durationMin: Math.min(12, Math.max(6, steps.length + 3)),
+    focusLabels,
+    steps
+  };
 }
 
 export function recommendProgression(exercise: Exercise, entry: ExerciseEntry) {

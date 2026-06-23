@@ -220,14 +220,27 @@ export function friendlyCoachDraftValidationMessage(issue: string) {
       return "AI suggested a progression that did not pass the local safety checks, so the prebuilt plan stayed active.";
     case "unknown_exercise_id":
       return "AI used an exercise outside the active library, so the prebuilt plan stayed active.";
+    case "duration_exceeds_time_cap":
+      return "AI made the session longer than today's time cap, so the prebuilt plan stayed active.";
+    case "invalid_exercise_count":
+      return "AI built too many exercises for this plan, so the prebuilt plan stayed active.";
+    case "invalid_entry_shape":
+      return "AI returned an exercise setup the app could not log safely, so the prebuilt plan stayed active.";
+    case "invalid_proposal":
+    case "invalid_explanation_shape":
+    case "invalid_confidence":
+      return "AI returned a plan with incomplete review notes, so the prebuilt plan stayed active.";
+    case "source_not_ai":
+    case "response_not_object":
+      return "AI returned a response the app could not read safely, so the prebuilt plan stayed active.";
     case "invented_completed_workout":
     case "draft_not_object":
-    case "invalid_exercise_count":
-    case "invalid_entry_shape":
     case "missing_workout_draft":
       return "AI did not return a safe editable workout, so the prebuilt plan stayed active.";
+    case "valid":
+      return "AI returned a plan that needed extra review, so the prebuilt plan stayed active.";
     default:
-      return "AI plan did not pass local safety checks, so the prebuilt plan stayed active.";
+      return "AI plan needed local safety review, so the prebuilt plan stayed active.";
   }
 }
 
@@ -500,11 +513,11 @@ function getWorkoutDraftReviewIssue(value: unknown, catalogById: Map<string, Coa
     return "invented_completed_workout";
   }
 
-  if (!Array.isArray(value.exercises) || value.exercises.length === 0 || value.exercises.length > 6) {
+  if (!Array.isArray(value.exercises) || value.exercises.length === 0 || value.exercises.length > 10) {
     return "invalid_exercise_count";
   }
 
-  if (typeof value.durationMin === "number" && (value.durationMin < 0 || value.durationMin > 180)) {
+  if (typeof value.durationMin === "number" && (value.durationMin < 0 || value.durationMin > 240)) {
     return "duration_exceeds_time_cap";
   }
 
@@ -522,7 +535,7 @@ function getWorkoutDraftReviewIssue(value: unknown, catalogById: Map<string, Coa
       return "invented_completed_workout";
     }
 
-    if (candidate.plannedSets < 1 || candidate.plannedSets > 5) {
+    if (candidate.plannedSets < 1 || candidate.plannedSets > 8) {
       return "invalid_entry_shape";
     }
 
@@ -823,35 +836,42 @@ export function validateReviewableRejectedCoachDraftResponse(value: unknown, rej
     return null;
   }
 
-  if (typeof value.confidence !== "number" || value.confidence < 0 || value.confidence > 1) {
-    return null;
-  }
-
-  if (!isStringArray(value.explanation) || !isStringArray(value.warnings, 6) || !isStringArray(value.unchangedRuleAcknowledgements, 6)) {
-    return null;
-  }
-
-  const proposal = validateCoachProposal(value.proposal);
-  if (!proposal || value.workoutDraft === undefined || value.workoutDraft === null) {
+  if (value.workoutDraft === undefined || value.workoutDraft === null) {
     return null;
   }
 
   const catalogById = buildCatalogById(availableExerciseCatalog);
-  const substitutions = validateSubstitutions(value.substitutions, catalogById);
-  if (!substitutions || getWorkoutDraftReviewIssue(value.workoutDraft, catalogById)) {
+  if (getWorkoutDraftReviewIssue(value.workoutDraft, catalogById)) {
     return null;
   }
 
   const detail = friendlyCoachDraftValidationMessage(rejectedDraftIssue);
+  const confidence = typeof value.confidence === "number" && value.confidence >= 0 && value.confidence <= 1 ? value.confidence : 0.5;
+  const explanation = isStringArray(value.explanation) ? value.explanation as string[] : [detail];
+  const warnings = isStringArray(value.warnings, 6) ? value.warnings as string[] : [];
+  const unchangedRuleAcknowledgements = isStringArray(value.unchangedRuleAcknowledgements, 6) ? value.unchangedRuleAcknowledgements as string[] : ["Local coach marked this as manual review only."];
+  const proposal = validateCoachProposal(value.proposal) ?? {
+    summary: typeof value.note === "string" ? value.note : detail,
+    confidence: confidence >= 0.75 ? "high" : confidence >= 0.45 ? "medium" : "low",
+    recommendedAction: "ask_user",
+    planEdits: [],
+    alternativeOptions: [],
+    explanation: [detail],
+    cautions: ["Review the plan carefully before choosing it."],
+    motivation: "Use this only if you intentionally accept the extra fatigue or tradeoff.",
+    followUpQuestion: null,
+    shouldApplyAutomatically: false
+  };
+  const substitutions = validateSubstitutions(value.substitutions, catalogById) ?? [];
   const workoutDraft = value.workoutDraft as WorkoutSession;
   return {
     workoutDraft: normalizeAiWorkoutDraft(workoutDraft, catalogById),
     note: typeof value.note === "string" ? value.note : undefined,
-    explanation: value.explanation as string[],
-    confidence: value.confidence,
-    warnings: Array.from(new Set([...(value.warnings as string[]), detail])).slice(0, 6),
+    explanation,
+    confidence,
+    warnings: Array.from(new Set([...warnings, detail])).slice(0, 6),
     substitutions,
-    unchangedRuleAcknowledgements: value.unchangedRuleAcknowledgements as string[],
+    unchangedRuleAcknowledgements,
     proposal,
     source: "ai",
     rejectedDraftIssue,

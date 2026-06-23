@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 
@@ -27,11 +27,15 @@ const exerciseIdsByName: Record<string, string> = {
   "Crosstrainer easy": "crosstrainer-easy",
   "Face pull": "face-pull",
   "Farmer's walk": "farmer-s-walk",
+  "Forearm plank foam-roller step-over": "forearm-plank-foam-roller-step-over",
   "Hack squat": "hack-squat",
+  "Kneeling high-pulley row": "kneeling-high-pulley-row",
   "Lateral raise": "lateral-raise",
   "Leg press": "leg-press",
+  "Low-to-high cable fly": "low-to-high-cable-fly",
   "Overhead press": "overhead-press",
   "Romanian deadlift": "romanian-deadlift",
+  "Serratus cable punch": "serratus-cable-punch",
   "Split squat": "split-squat"
 };
 
@@ -206,9 +210,36 @@ export async function loadDemoData(page: Page) {
   await clearTrainingData(page);
   await page.getByRole("button", { name: "Open settings and profile" }).click();
   page.once("dialog", (dialog) => dialog.accept());
+  await openProfileDataTools(page);
   await page.getByTestId("load-demo-data").click();
   await expect(page.getByTestId("adaptive-coach")).toBeVisible();
+  await openDashboardSignals(page);
   await expect(page.getByText(/local workout logs/)).toBeVisible();
+}
+
+export async function openDetails(details: Locator) {
+  await expect(details).toBeVisible();
+  const isOpen = await details.evaluate((element) => (element as HTMLDetailsElement).open);
+  if (!isOpen) {
+    await details.locator(":scope > summary").click();
+    await expect(details).toHaveJSProperty("open", true);
+  }
+}
+
+export async function openDashboardSignals(page: Page) {
+  await openDetails(page.locator(".training-disclosure-panel").filter({ hasText: "Signals behind the plan" }));
+}
+
+export async function openPlanDetails(page: Page) {
+  await openDetails(page.locator(".training-inner-disclosure"));
+}
+
+export async function openProfileDataTools(page: Page) {
+  const toolsStep = page.getByRole("button", { name: /3 Tools/i });
+  if (await toolsStep.isVisible()) {
+    await toolsStep.click();
+  }
+  await openDetails(page.locator(".training-data-panel").filter({ hasText: "Backup, restore, reset" }));
 }
 
 async function setRange(page: Page, testId: string, value: number) {
@@ -226,11 +257,7 @@ export async function completeReadinessCheckIn(
   values: Partial<{ sleep: number; soreness: number; focus: number; stress: number; pain: boolean; time: number; note: string }>
 ) {
   const checkInPanel = page.locator(".training-checkin-panel");
-  const isOpen = await checkInPanel.evaluate((element) => (element as HTMLDetailsElement).open);
-  if (!isOpen) {
-    await checkInPanel.locator("summary").click();
-    await expect(checkInPanel).toHaveJSProperty("open", true);
-  }
+  await openDetails(checkInPanel);
 
   if (values.sleep !== undefined) {
     await setRange(page, "readiness-sleep", values.sleep);
@@ -263,6 +290,7 @@ export async function completeReadinessCheckIn(
 }
 
 export async function generateWorkoutDraft(page: Page) {
+  await openPlanDetails(page);
   await expect(page.locator(".training-session-preview")).toBeVisible();
 }
 
@@ -271,7 +299,11 @@ export async function acceptWorkoutDraft(page: Page) {
   await expect(page.getByTestId("workout-screen")).toBeVisible();
   const workoutScreen = page.getByTestId("workout-screen");
   await workoutScreen.getByRole("button", { name: "Start workout" }).click();
-  await expect(page.getByTestId("guided-warmup")).toBeVisible();
+  const guidedWarmup = page.getByTestId("guided-warmup");
+  await expect(guidedWarmup).toBeVisible();
+  await expect(guidedWarmup).toContainText(/Warmup · \d+ min/);
+  await expect(guidedWarmup).toContainText(/Built for|Focus:/);
+  expect(await guidedWarmup.locator(".training-warmup-step").count()).toBeGreaterThanOrEqual(3);
   await page.getByRole("button", { name: "I'm done with warmup" }).click();
   await expect(page.locator(".training-exercise-card").first()).toBeVisible();
 }
@@ -306,6 +338,7 @@ export async function logExerciseSet(
   }
 
   const card = await openExercise(page, exerciseName);
+  await skipActiveRest(page);
   await card.getByTestId(`add-set-${exerciseId}`).click();
   const setNumber = (await card.locator(".training-compact-set-row").count()) + (await card.locator(".training-set-row").count());
 
@@ -321,6 +354,13 @@ export async function logExerciseSet(
   }
   await card.getByRole("button", { name: `Save set ${setNumber}` }).click();
   await expect(card.getByTestId(`compact-set-${setNumber}`)).toBeVisible();
+}
+
+export async function skipActiveRest(scope: Locator | Page) {
+  const skipRest = scope.locator(".training-rest-timer").getByRole("button", { name: "Skip" }).first();
+  if (await skipRest.isVisible().catch(() => false)) {
+    await skipRest.click();
+  }
 }
 
 export async function finishWorkout(page: Page) {

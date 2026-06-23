@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { hasTrustedExternalExerciseNameMatch, normalizeExercisePreviewText, tokenOverlapScore, tokenSet } from "@/features/training/exercisePreview";
+import { getFreeExerciseDbExerciseId, hasTrustedExternalExerciseNameMatch, normalizeExercisePreviewText, tokenOverlapScore, tokenSet } from "@/features/training/exercisePreview";
 import { exerciseById } from "@/features/training/seed";
 import { muscleLabels } from "@/features/training/types";
 import type { Exercise, ExercisePreview, ExercisePreviewResponse, MuscleGroup } from "@/features/training/types";
@@ -10,6 +10,7 @@ const WGER_TIMEOUT_MS = 5000;
 const FREE_DB_TIMEOUT_MS = 5000;
 const FREE_DB_JSON_URL = "https://raw.githubusercontent.com/yuhonas/free-exercise-db/main/dist/exercises.json";
 const FREE_DB_IMAGE_BASE_URL = "https://raw.githubusercontent.com/yuhonas/free-exercise-db/main/exercises/";
+const FREE_DB_FRONTEND_URL = "https://yuhonas.github.io/free-exercise-db/";
 
 type WgerExerciseInfo = {
   translations?: {
@@ -191,6 +192,7 @@ function toWgerPreview(exercise: Exercise, result: WgerExerciseInfo): ExercisePr
     title: translation?.name || exercise.name,
     videoUrl: video?.video,
     imageUrl: image?.image,
+    imageUrls: image?.image ? [image.image] : undefined,
     instructions: looksEnglishEnough(externalDescription) ? instructionLines(externalDescription, localInstructionLines(exercise)) : localInstructionLines(exercise),
     licenseTitle,
     licenseUrl,
@@ -265,8 +267,10 @@ function scoreFreeDbItem(exercise: Exercise, item: FreeExerciseDbItem) {
   return score;
 }
 
-function freeDbSourceUrl(item: FreeExerciseDbItem) {
-  return `https://github.com/yuhonas/free-exercise-db/tree/main/exercises/${encodeURIComponent(item.id)}`;
+function freeDbImageUrls(item: FreeExerciseDbItem) {
+  return (item.images ?? [])
+    .filter(Boolean)
+    .map((image) => `${FREE_DB_IMAGE_BASE_URL}${image}`);
 }
 
 async function fetchFreeExerciseDb() {
@@ -300,27 +304,33 @@ async function fetchFreeExerciseDb() {
 
 async function findFreeExerciseDbPreview(exercise: Exercise): Promise<ExercisePreview | null> {
   const items = await fetchFreeExerciseDb();
-  const best = items
-    .map((item) => ({ item, score: scoreFreeDbItem(exercise, item) }))
-    .filter(({ item, score }) => score >= 5 && Boolean(item.instructions?.length || item.images?.length))
-    .sort((a, b) => b.score - a.score)[0]?.item;
+  const mappedFreeDbId = getFreeExerciseDbExerciseId(exercise.id);
+  const mapped = mappedFreeDbId ? items.find((item) => item.id === mappedFreeDbId) : undefined;
+  const best =
+    mapped ??
+    items
+      .map((item) => ({ item, score: scoreFreeDbItem(exercise, item) }))
+      .filter(({ item, score }) => score >= 8 && Boolean(item.instructions?.length || item.images?.length))
+      .sort((a, b) => b.score - a.score)[0]?.item;
 
   if (!best) {
     return null;
   }
 
-  const image = best.images?.[0];
+  const imageUrls = freeDbImageUrls(best);
+  const matchedName = normalizeExercisePreviewText(best.name) === normalizeExercisePreviewText(exercise.name) ? "" : ` · matched ${best.name}`;
   return {
     exerciseId: exercise.id,
     source: "freeExerciseDb",
-    title: best.name,
-    imageUrl: image ? `${FREE_DB_IMAGE_BASE_URL}${image}` : undefined,
+    title: exercise.name,
+    imageUrl: imageUrls[0],
+    imageUrls,
     instructions: best.instructions?.filter(Boolean).slice(0, 5) ?? localInstructionLines(exercise),
     licenseTitle: "Unlicense",
     licenseUrl: "https://github.com/yuhonas/free-exercise-db/blob/main/LICENSE.md",
-    attribution: "Free Exercise DB public-domain exercise data",
-    externalUrl: freeDbSourceUrl(best),
-    externalLabel: "Open exercise source"
+    attribution: `Free Exercise DB public-domain exercise data${matchedName}`,
+    externalUrl: FREE_DB_FRONTEND_URL,
+    externalLabel: "Open Free Exercise DB"
   };
 }
 
@@ -370,8 +380,8 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ ok: false, message: "Unknown exercise." } satisfies ExercisePreviewResponse, { status: 404 });
   }
 
-  const [wgerPreview, freeDbPreview] = await Promise.all([findWgerPreview(exercise), findFreeExerciseDbPreview(exercise)]);
-  const preview = wgerPreview?.videoUrl ? wgerPreview : freeDbPreview ?? wgerPreview;
+  const [freeDbPreview, wgerPreview] = await Promise.all([findFreeExerciseDbPreview(exercise), findWgerPreview(exercise)]);
+  const preview = freeDbPreview ?? wgerPreview;
 
   if (preview) {
     return NextResponse.json({ ok: true, preview } satisfies ExercisePreviewResponse);

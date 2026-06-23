@@ -105,20 +105,17 @@ export function TrainingHeatmap({ scores, compact = false }: TrainingHeatmapProp
         </div>
       </div>
 
-      <div className="training-heatmap__data-controls" aria-label="Detailed muscle heatmap controls">
-        {scores.map((score) => (
-          <button
-            key={score.muscle}
-            type="button"
-            data-testid={`heatmap-region-${score.muscle}`}
-            data-muscle={score.muscle}
-            data-status={score.status}
-            onClick={() => setSelected(score.muscle)}
-          >
-            {muscleLabels[score.muscle]}
-          </button>
-        ))}
-      </div>
+      {compact ? (
+        <MuscleSelector scores={scores} onSelect={setSelected} />
+      ) : (
+        <details className="training-heatmap__control-disclosure">
+          <summary>
+            <span>Muscle selector</span>
+            <small>{scores.length} tracked areas</small>
+          </summary>
+          <MuscleSelector scores={scores} onSelect={setSelected} />
+        </details>
+      )}
 
       {!compact && selectedScore ? (
         <div className="training-heatmap__readout">
@@ -127,6 +124,25 @@ export function TrainingHeatmap({ scores, compact = false }: TrainingHeatmapProp
           <p>{statusText(selectedScore.status)}</p>
         </div>
       ) : null}
+    </div>
+  );
+}
+
+function MuscleSelector({ scores, onSelect }: { scores: MuscleStimulusScore[]; onSelect: (muscle: MuscleGroup) => void }) {
+  return (
+    <div className="training-heatmap__data-controls" aria-label="Detailed muscle heatmap controls">
+      {scores.map((score) => (
+        <button
+          key={score.muscle}
+          type="button"
+          data-testid={`heatmap-region-${score.muscle}`}
+          data-muscle={score.muscle}
+          data-status={score.status}
+          onClick={() => onSelect(score.muscle)}
+        >
+          {muscleLabels[score.muscle]}
+        </button>
+      ))}
     </div>
   );
 }

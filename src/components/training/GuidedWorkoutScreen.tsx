@@ -1,0 +1,711 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Brain, CheckCircle2, Eye, EyeOff, Plus, PlayCircle, RotateCcw, Shuffle } from "lucide-react";
+import { buildWorkoutWarmupPlan, recommendProgression, suggestRestSeconds } from "@/features/training/planner";
+import { exerciseById } from "@/features/training/seed";
+import { muscleLabels } from "@/features/training/types";
+import type { CoachDraftResponse, Exercise, ExerciseEntry, ExercisePreviewResponse, NextSetCoachResponse, SetEntry, SetType, WorkoutSession } from "@/features/training/types";
+import { CoachChatPanel } from "./CoachChatPanel";
+import { ExercisePreviewPanel } from "./ExercisePreviewPanel";
+import { RestTimer } from "./RestTimer";
+import { WorkoutAiReviewPanel } from "./WorkoutAiReviewPanel";
+import { WorkoutNextActions } from "./WorkoutNextActions";
+import { WorkoutWarmupPlanCard } from "./WorkoutWarmupPlanCard";
+import type { ActiveRestTimer, CoachChatMessage, ExercisePickerTab, ExercisePreviewState, NextSetSuggestionState, WorkoutFlowState } from "./trainingUiTypes";
+import { clearWorkoutFlow, defaultWorkoutFlow, readWorkoutFlow, writeWorkoutFlow } from "./workoutFlowStorage";
+import { estimateWorkoutDuration, formatCardioSummary, formatSetSummary, formatTrainingFocus, getEntryLabel, getEntryLoggedCount, getNextSupersetLeg, getNextWorkoutGroup, getPreferredGroupEntry, getSupersetEntries, getVisibleEntries, getWorkoutGroupProgress, groupWorkoutEntries, newId, selectNumericInput, setIsLogged, type WorkoutEntryGroup } from "./workoutUiUtils";
+
+type GuidedWorkoutScreenProps = {
+  workout: WorkoutSession;
+  activeRestTimer: ActiveRestTimer | null;
+  activeRestRemainingSec: number;
+  nextSetSuggestions: Record<string, NextSetSuggestionState>;
+  workoutAiResponse: CoachDraftResponse | null;
+  workoutAiBusy: boolean;
+  workoutAiNotice: string | null;
+  workoutAiCanApply: boolean;
+  coachChatMessages: CoachChatMessage[];
+  coachChatBusy: boolean;
+  coachChatNotice: string | null;
+  onAddSet: (entryId: string, type?: SetType, initial?: Partial<SetEntry>) => string | undefined;
+  onDuplicateSet: (entryId: string) => string | undefined;
+  onUpdateSet: (entryId: string, setId: string, patch: Partial<SetEntry>) => void;
+  onStartRest: (entry: ExerciseEntry, set: SetEntry, setNumber: number) => void;
+  onSuggestNextSet: (entry: ExerciseEntry) => void;
+  onClearNextSet: (entryId: string) => void;
+  onApplyNextSet: (entryId: string, suggestion: NextSetCoachResponse) => string | undefined;
+  onPauseRest: () => void;
+  onSkipRest: () => void;
+  onAddRestTime: (seconds: number) => void;
+  onCompleteRest: () => void;
+  onOpenReplaceExercise: (entry: ExerciseEntry, sourceExercise: Exercise, initialTab?: ExercisePickerTab) => void;
+  onOpenAddExercise: (afterEntryId?: string, sourceExerciseId?: string) => void;
+  onRefineWorkoutWithAi: () => void;
+  onAskCoachChat: (question: string, activeWorkout?: WorkoutSession, activeExerciseId?: string) => void;
+  onApplyWorkoutAi: () => void;
+  onSkip: (entryId: string) => void;
+  onFinish: (postSession?: WorkoutSession["postSession"]) => void;
+  onReset: () => void;
+};
+
+export function GuidedWorkoutScreen({
+  workout,
+  activeRestTimer,
+  activeRestRemainingSec,
+  nextSetSuggestions,
+  workoutAiResponse,
+  workoutAiBusy,
+  workoutAiNotice,
+  workoutAiCanApply,
+  coachChatMessages,
+  coachChatBusy,
+  coachChatNotice,
+  onAddSet,
+  onDuplicateSet,
+  onUpdateSet,
+  onStartRest,
+  onSuggestNextSet,
+  onClearNextSet,
+  onApplyNextSet,
+  onPauseRest,
+  onSkipRest,
+  onAddRestTime,
+  onCompleteRest,
+  onOpenReplaceExercise,
+  onOpenAddExercise,
+  onRefineWorkoutWithAi,
+  onAskCoachChat,
+  onApplyWorkoutAi,
+  onSkip,
+  onFinish,
+  onReset
+}: GuidedWorkoutScreenProps) {
+  const [postRpe, setPostRpe] = useState<NonNullable<WorkoutSession["postSession"]>["sessionRpe"]>(7);
+  const [postPain, setPostPain] = useState(false);
+  const [energyAfter, setEnergyAfter] = useState<NonNullable<WorkoutSession["postSession"]>["energyAfter"]>(3);
+  const [saunaColdPlanned, setSaunaColdPlanned] = useState(false);
+  const [flow, setFlow] = useState<WorkoutFlowState>(() => readWorkoutFlow(workout.id));
+  const [previewStates, setPreviewStates] = useState<Record<string, ExercisePreviewState>>({});
+  const previewRequestTokens = useRef<Record<string, string>>({});
+  const visibleEntries = getVisibleEntries(workout);
+  const flowUnits = groupWorkoutEntries(visibleEntries);
+  const activeUnit = flowUnits.find((unit) => unit.entries.some((entry) => entry.id === flow.activeEntryId)) ?? flowUnits[0];
+  const activeEntry = getPreferredGroupEntry(activeUnit, flow.activeEntryId);
+  const activeExercise = activeEntry ? exerciseById.get(activeEntry.exerciseId) : undefined;
+  const activePreviewState = activeExercise ? previewStates[activeExercise.id] : undefined;
+  const activeIsCardio = activeExercise?.category === "cardio";
+  const activeUnitIndex = activeUnit ? flowUnits.findIndex((unit) => unit.id === activeUnit.id) : -1;
+  const activeGroup = activeUnit?.type === "superset" ? activeUnit.entries : [];
+  const nextSupersetLeg = activeEntry ? getNextSupersetLeg(workout, activeEntry) : undefined;
+  const nextVisibleEntry = getPreferredGroupEntry(getNextWorkoutGroup(flowUnits, activeEntry?.id));
+  const allWorkDone = visibleEntries.every((entry) => entry.sets.filter(setIsLogged).length >= entry.plannedSets);
+  const firstFlowEntryId = flowUnits[0]?.entries[0]?.id;
+  const warmupPlan = useMemo(() => buildWorkoutWarmupPlan(workout), [workout]);
+
+  useEffect(() => {
+    writeWorkoutFlow(flow);
+  }, [flow]);
+
+  const updateFlow = (patch: Partial<WorkoutFlowState>) => {
+    setFlow((current) => ({
+      ...current,
+      ...patch,
+      workoutSessionId: workout.id,
+      lastUpdatedAt: new Date().toISOString()
+    }));
+  };
+
+  const startWorkout = () => {
+    updateFlow({
+      phase: "warmup",
+      activeEntryId: firstFlowEntryId,
+      expandedSetId: null,
+      startedAt: new Date().toISOString(),
+      warmupDone: false
+    });
+  };
+
+  const completeWarmup = () => {
+    updateFlow({
+      phase: "exercise",
+      activeEntryId: firstFlowEntryId,
+      expandedSetId: null,
+      warmupDone: true
+    });
+  };
+
+  const startEntry = (entryId: string) => {
+    updateFlow({
+      phase: "exercise",
+      activeEntryId: entryId,
+      expandedSetId: null
+    });
+  };
+
+  const startFlowUnit = (unit: WorkoutEntryGroup) => {
+    const entry = getPreferredGroupEntry(unit, flow.activeEntryId);
+    if (entry) {
+      startEntry(entry.id);
+    }
+  };
+
+  const startEditableSet = (entry: ExerciseEntry, initial?: Partial<SetEntry>) => {
+    const exercise = exerciseById.get(entry.exerciseId);
+    const cardioDefaults =
+      exercise?.category === "cardio"
+        ? {
+            durationMin: initial?.durationMin ?? entry.targetRepRange[0],
+            reps: initial?.reps ?? initial?.durationMin ?? entry.targetRepRange[0],
+            effort: initial?.effort ?? Math.round(entry.targetRpe ?? 5),
+            rpe: initial?.rpe ?? Math.round(entry.targetRpe ?? 5),
+            rir: undefined,
+            weightKg: undefined
+          }
+        : {};
+    const setId = onAddSet(entry.id, initial?.type ?? "working", { ...cardioDefaults, ...initial });
+    if (setId) {
+      updateFlow({ phase: "exercise", activeEntryId: entry.id, expandedSetId: setId });
+    }
+  };
+
+  const duplicateLastSet = (entry: ExerciseEntry) => {
+    const setId = onDuplicateSet(entry.id);
+    if (setId) {
+      updateFlow({ phase: "exercise", activeEntryId: entry.id, expandedSetId: setId });
+    }
+  };
+
+  const saveSet = (entry: ExerciseEntry, set: SetEntry, setNumber: number) => {
+    const completedAt = new Date().toISOString();
+    const completedSet = { ...set, completedAt };
+    const nextEntry = {
+      ...entry,
+      sets: entry.sets.map((item) => (item.id === set.id ? completedSet : item))
+    };
+    const isCardioEntry = exerciseById.get(entry.exerciseId)?.category === "cardio";
+
+    onUpdateSet(entry.id, set.id, { completedAt });
+    updateFlow({ activeEntryId: entry.id, expandedSetId: null });
+
+    if (!isCardioEntry) {
+      onStartRest(nextEntry, completedSet, setNumber);
+    } else if (nextEntry.sets.filter(setIsLogged).length < nextEntry.plannedSets) {
+      onSuggestNextSet(nextEntry);
+    } else {
+      onClearNextSet(entry.id);
+    }
+  };
+
+  const editSet = (entryId: string, setId: string) => {
+    updateFlow({ phase: "exercise", activeEntryId: entryId, expandedSetId: setId });
+  };
+
+  const applyNextSet = (entry: ExerciseEntry, suggestion: NextSetCoachResponse) => {
+    const setId = onApplyNextSet(entry.id, suggestion);
+    if (setId) {
+      updateFlow({ phase: "exercise", activeEntryId: entry.id, expandedSetId: setId });
+    }
+  };
+
+  const startNextSuperset = (entry: ExerciseEntry) => {
+    const next = getNextSupersetLeg(workout, entry);
+    if (next && getEntryLoggedCount(next) < next.plannedSets) {
+      startEditableSet(next, { type: "superset" });
+    }
+  };
+
+  const startNextRound = (entry: ExerciseEntry) => {
+    const first = getSupersetEntries(workout, entry)[0];
+    if (first) {
+      startEditableSet(first, { type: "superset" });
+    }
+  };
+
+  const moveToNextEntry = () => {
+    if (!activeEntry) {
+      return;
+    }
+
+    const next = getPreferredGroupEntry(getNextWorkoutGroup(flowUnits, activeEntry.id));
+    if (next) {
+      startEntry(next.id);
+      return;
+    }
+
+    updateFlow({ phase: "postSession", expandedSetId: null });
+  };
+
+  const loadPreview = async (exercise: Exercise) => {
+    const current = previewStates[exercise.id];
+    if (current) {
+      previewRequestTokens.current[exercise.id] = "";
+      setPreviewStates((state) => {
+        const next = { ...state };
+        delete next[exercise.id];
+        return next;
+      });
+      return;
+    }
+
+    const requestToken = newId("preview");
+    previewRequestTokens.current[exercise.id] = requestToken;
+    setPreviewStates((state) => ({ ...state, [exercise.id]: { busy: true, message: "Loading preview..." } }));
+
+    try {
+      const response = await fetch(`/api/training/exercise-preview?exerciseId=${encodeURIComponent(exercise.id)}`);
+      const result = (await response.json()) as ExercisePreviewResponse;
+      setPreviewStates((state) =>
+        previewRequestTokens.current[exercise.id] === requestToken ? { ...state, [exercise.id]: { busy: false, response: result, message: result.message } } : state
+      );
+    } catch {
+      setPreviewStates((state) =>
+        previewRequestTokens.current[exercise.id] === requestToken
+          ? {
+              ...state,
+              [exercise.id]: {
+                busy: false,
+                response: {
+                  ok: true,
+                  preview: {
+                    exerciseId: exercise.id,
+                    source: "local",
+                    title: exercise.name,
+                    instructions: exercise.techniqueCues,
+                    attribution: "Local technique cues"
+                  },
+                  message: "Preview unavailable; showing local cues."
+                },
+                message: "Preview unavailable; showing local cues."
+              }
+            }
+          : state
+      );
+    }
+  };
+
+  const resetWorkout = () => {
+    clearWorkoutFlow();
+    setFlow(defaultWorkoutFlow(workout.id));
+    onReset();
+  };
+
+  const renderSet = (entry: ExerciseEntry, set: SetEntry, index: number) => {
+    const editable = flow.expandedSetId === set.id;
+    const exercise = exerciseById.get(entry.exerciseId);
+    const isCardio = exercise?.category === "cardio";
+
+    if (!editable) {
+      return (
+        <div className="training-compact-set-row" key={set.id} data-testid={`compact-set-${index + 1}`}>
+          <span>{isCardio ? "Cardio" : `Set ${index + 1}`}</span>
+          <strong>{isCardio ? formatCardioSummary(set) : formatSetSummary(set)}</strong>
+          <button type="button" onClick={() => editSet(entry.id, set.id)}>
+            Edit
+          </button>
+        </div>
+      );
+    }
+
+    if (isCardio) {
+      const duration = set.durationMin ?? set.reps;
+      const effort = set.effort ?? set.rpe ?? Math.round(entry.targetRpe ?? 5);
+
+      return (
+        <div className="training-set-row training-cardio-log-row" key={set.id}>
+          <div className="training-set-number" aria-label={`Cardio log ${index + 1}`}>
+            <small>Log</small>
+            <strong>{index + 1}</strong>
+          </div>
+          <label className="training-set-field training-set-field--duration">
+            <small>Minutes</small>
+            <input
+              inputMode="numeric"
+              aria-label={`Cardio log ${index + 1} minutes`}
+              value={duration}
+              onFocus={selectNumericInput}
+              onClick={selectNumericInput}
+              onChange={(event) => {
+                const nextDuration = Number(event.target.value) || 0;
+                onUpdateSet(entry.id, set.id, { durationMin: nextDuration, reps: nextDuration });
+              }}
+            />
+          </label>
+          <label className="training-set-field training-cardio-effort">
+            <small>Effort</small>
+            <span>{effort}/10</span>
+            <input
+              type="range"
+              min="1"
+              max="10"
+              aria-label={`Cardio log ${index + 1} effort`}
+              value={effort}
+              onChange={(event) => {
+                const nextEffort = Math.max(1, Math.min(10, Number(event.target.value) || effort));
+                onUpdateSet(entry.id, set.id, { effort: nextEffort, rpe: nextEffort });
+              }}
+            />
+          </label>
+          <label className="training-set-field training-set-field--watts">
+            <small>Watts</small>
+            <input inputMode="numeric" aria-label={`Cardio log ${index + 1} watts`} value={set.watts ?? ""} onFocus={selectNumericInput} onClick={selectNumericInput} onChange={(event) => onUpdateSet(entry.id, set.id, { watts: Number(event.target.value) || undefined })} />
+          </label>
+          <label className="training-set-field training-set-field--calories">
+            <small>Calories</small>
+            <input inputMode="numeric" aria-label={`Cardio log ${index + 1} calories`} value={set.calories ?? ""} onFocus={selectNumericInput} onClick={selectNumericInput} onChange={(event) => onUpdateSet(entry.id, set.id, { calories: Number(event.target.value) || undefined })} />
+          </label>
+          <button type="button" className="training-set-rest-button" onClick={() => saveSet(entry, set, index + 1)} aria-label={`Save cardio log ${index + 1}`}>
+            <CheckCircle2 size={16} />
+            Save cardio
+          </button>
+        </div>
+      );
+    }
+
+    return (
+      <div className="training-set-row" key={set.id}>
+        <div className="training-set-number" aria-label={`Set ${index + 1}`}>
+          <small>Set</small>
+          <strong>{index + 1}</strong>
+        </div>
+        <label className="training-set-field training-set-field--type">
+          <small>Type</small>
+          <select value={set.type} onChange={(event) => onUpdateSet(entry.id, set.id, { type: event.target.value as SetType })} aria-label={`Set ${index + 1} type`}>
+            <option value="warmup">Warmup</option>
+            <option value="working">Working</option>
+            <option value="backoff">Backoff</option>
+            <option value="dropset">Dropset</option>
+            <option value="superset">Superset</option>
+            <option value="amrap">AMRAP</option>
+            <option value="explosive">Explosive</option>
+            <option value="prehab">Prehab</option>
+          </select>
+        </label>
+        <label className="training-set-field training-set-field--load">
+          <small>Load · kg</small>
+          <span className="training-unit-input">
+            <input inputMode="decimal" aria-label={`Set ${index + 1} load in kg`} value={set.weightKg ?? ""} onFocus={selectNumericInput} onClick={selectNumericInput} onChange={(event) => onUpdateSet(entry.id, set.id, { weightKg: Number(event.target.value) || undefined })} />
+          </span>
+        </label>
+        <label className="training-set-field training-set-field--reps">
+          <small>Reps</small>
+          <input inputMode="numeric" aria-label={`Set ${index + 1} reps`} value={set.reps} onFocus={selectNumericInput} onClick={selectNumericInput} onChange={(event) => onUpdateSet(entry.id, set.id, { reps: Number(event.target.value) || 0 })} />
+        </label>
+        <label className="training-set-field training-set-field--rir">
+          <small>RIR</small>
+          <input inputMode="numeric" aria-label={`Set ${index + 1} reps in reserve`} value={set.rir ?? ""} onFocus={selectNumericInput} onClick={selectNumericInput} onChange={(event) => onUpdateSet(entry.id, set.id, { rir: Number(event.target.value) })} />
+        </label>
+        <button type="button" className={`training-pain-button ${set.pain ? "is-warning" : ""}`} onClick={() => onUpdateSet(entry.id, set.id, { pain: !set.pain })} aria-label={`Set ${index + 1} pain flag`} aria-pressed={set.pain}>
+          <small>Pain</small>
+          <span>{set.pain ? "Pain" : "No pain"}</span>
+        </button>
+        <button type="button" className="training-set-rest-button" onClick={() => saveSet(entry, set, index + 1)} aria-label={`Save set ${index + 1}`}>
+          <CheckCircle2 size={16} />
+          Save set
+        </button>
+      </div>
+    );
+  };
+
+  const renderPostSession = () => (
+    <>
+      <section className="training-post-session">
+        <div>
+          <span className="training-label">Post-session check</span>
+          <strong>Save how it landed</strong>
+          <p>This helps the next recommendation today.</p>
+        </div>
+        <label>
+          <span>How hard? <strong>{postRpe}/10</strong></span>
+          <input aria-label="Post-session effort RPE" type="range" min="1" max="10" value={postRpe} onChange={(event) => setPostRpe(Math.max(1, Math.min(10, Number(event.target.value) || 7)) as NonNullable<WorkoutSession["postSession"]>["sessionRpe"])} />
+        </label>
+        <label>
+          <span>Energy after <strong>{energyAfter}/5</strong></span>
+          <input aria-label="Energy after workout" type="range" min="1" max="5" value={energyAfter} onChange={(event) => setEnergyAfter(Math.max(1, Math.min(5, Number(event.target.value) || 3)) as NonNullable<WorkoutSession["postSession"]>["energyAfter"])} />
+        </label>
+        <button type="button" className={`training-pain-button ${postPain ? "is-warning" : ""}`} aria-pressed={postPain} onClick={() => setPostPain((current) => !current)}>
+          <small>Pain</small>
+          <span>{postPain ? "Pain" : "No pain"}</span>
+        </button>
+        <button type="button" className={`training-pain-button ${saunaColdPlanned ? "is-active" : ""}`} aria-pressed={saunaColdPlanned} onClick={() => setSaunaColdPlanned((current) => !current)}>
+          <small>Recovery</small>
+          <span>{saunaColdPlanned ? "Sauna/cold planned" : "No sauna/cold"}</span>
+        </button>
+      </section>
+
+      <button type="button" className="training-finish-button" onClick={() => onFinish({ sessionRpe: postRpe, pain: postPain, energyAfter, saunaColdPlanned })}>
+        <CheckCircle2 size={19} />
+        Finish session
+      </button>
+    </>
+  );
+
+  return (
+    <section className="training-screen" data-testid="workout-screen">
+      <div className="training-section-heading">
+        <div>
+          <span className="training-label">Today&apos;s workout</span>
+          <h2>{flow.phase === "idle" ? "Guided workout" : activeExercise?.name ?? "Guided workout"}</h2>
+          {workout.notes ? <p className="training-workout-heading-note">{workout.notes}</p> : null}
+          <div className="training-meta-row">
+            <span>Session {workout.sameDaySequence ?? 1}</span>
+            <span>{workout.sessionSlot ?? "today"}</span>
+            <span>{workout.sessionIntent ?? "strength"}</span>
+          </div>
+        </div>
+        <details className="training-heading-actions training-workout-tools">
+          <summary>
+            <strong>Tools</strong>
+          </summary>
+          <div className="training-workout-tools__body">
+            <button type="button" className="training-ghost-button" data-testid="add-exercise" onClick={() => onOpenAddExercise(activeEntry?.id, activeExercise?.id)}>
+              <Plus size={17} />
+              Add exercise
+            </button>
+            <button type="button" className="training-ghost-button" data-testid="workout-ai-check" onClick={onRefineWorkoutWithAi} disabled={workoutAiBusy}>
+              <Brain size={17} />
+              {workoutAiBusy ? "Checking..." : "Ask AI"}
+            </button>
+            <button type="button" className="training-ghost-button" onClick={resetWorkout}>
+              <RotateCcw size={17} />
+              Reset
+            </button>
+          </div>
+        </details>
+      </div>
+
+      {(workoutAiBusy || workoutAiNotice || workoutAiResponse) ? (
+        <WorkoutAiReviewPanel
+          response={workoutAiResponse}
+          notice={workoutAiNotice}
+          busy={workoutAiBusy}
+          canApply={workoutAiCanApply}
+          onApply={onApplyWorkoutAi}
+        />
+      ) : null}
+
+      {flow.phase === "idle" ? (
+        <section className="training-flow-hero">
+          <div>
+            <span className="training-label">Ready</span>
+            <h3>{workout.sessionType} · {estimateWorkoutDuration(workout)} min</h3>
+            <p>{workout.exercises.length} exercises planned. The logger will show one active set at a time and collapse completed sets into compact rows.</p>
+          </div>
+          <button type="button" className="training-primary-button" onClick={startWorkout}>
+            <PlayCircle size={18} />
+            Start workout
+          </button>
+        </section>
+      ) : null}
+
+      <div className="training-flow-shell">
+        <aside className="training-flow-timeline" aria-label="Workout exercise flow">
+          {flowUnits.map((unit, index) => {
+            const primaryEntry = unit.entries[0];
+            const exercise = exerciseById.get(primaryEntry.exerciseId);
+            const progress = getWorkoutGroupProgress(unit);
+            const active = flow.phase === "exercise" && activeUnit?.id === unit.id;
+            const label = unit.type === "superset" ? "Superset" : exercise?.name ?? "Exercise";
+            const detail =
+              unit.type === "superset"
+                ? `${unit.entries.map(getEntryLabel).join(" + ")} · ${progress.logged}/${progress.planned} sets`
+                : `${progress.logged}/${primaryEntry.plannedSets} ${exercise?.category === "cardio" ? "logs" : "sets"}`;
+
+            return (
+              <button key={unit.id} type="button" className={active ? "is-active" : ""} onClick={() => startFlowUnit(unit)}>
+                <span>{index + 1}</span>
+                <strong>{label}</strong>
+                <small>{detail}</small>
+              </button>
+            );
+          })}
+        </aside>
+
+        <div className="training-flow-main">
+          {flow.phase === "warmup" ? (
+            <WorkoutWarmupPlanCard
+              plan={warmupPlan}
+              guided
+              testId="guided-warmup"
+              actions={
+                <>
+                  <button type="button" className="training-primary-button" onClick={completeWarmup}>
+                    I&apos;m done with warmup
+                  </button>
+                  <button type="button" className="training-ghost-button training-warmup-secondary-action" onClick={() => updateFlow({ phase: "exercise", warmupDone: false, activeEntryId: firstFlowEntryId })}>
+                    Skip warmup
+                  </button>
+                </>
+              }
+            />
+          ) : null}
+
+          {flow.phase === "exercise" && activeEntry && activeExercise ? (
+            <article className={`training-exercise-card training-exercise-card--active ${activeEntry.skipped ? "is-skipped" : ""}`} data-testid={`exercise-card-${activeExercise.id}`} data-exercise-id={activeExercise.id}>
+              <div className="training-exercise-card__top">
+                <div>
+                  <span>{activeGroup.length > 1 ? "exercise: superset" : activeExercise.category}</span>
+                  <h3>{activeExercise.name}</h3>
+                  <p>
+                    {activeGroup.length > 1
+                      ? `Part of ${activeGroup.map(getEntryLabel).join(" + ")} · current leg ${activeEntry.plannedSets} sets · ${activeEntry.targetRepRange[0]}-${activeEntry.targetRepRange[1]} reps`
+                      : activeIsCardio
+                      ? `${activeEntry.plannedSets} cardio log · ${activeEntry.targetRepRange[0]}-${activeEntry.targetRepRange[1]} min · effort ${Math.round(activeEntry.targetRpe ?? 5)}/10`
+                      : `${activeEntry.plannedSets} sets · ${activeEntry.targetRepRange[0]}-${activeEntry.targetRepRange[1]} reps · rest ${activeEntry.supersetRestSeconds ?? suggestRestSeconds(activeExercise, "working", activeEntry.trainingFocus)} sec`}
+                  </p>
+                  <div className="training-focus-row">
+                    <span>{formatTrainingFocus(activeEntry.trainingFocus)}</span>
+                    {activeEntry.supersetGroupId ? <span>paired work</span> : null}
+                    <span>{activeUnitIndex + 1}/{flowUnits.length}</span>
+                  </div>
+                </div>
+                <div className="training-exercise-card__tools">
+                  <button type="button" className="training-swap-button" data-testid={`preview-${activeExercise.id}`} onClick={() => loadPreview(activeExercise)} aria-label={`${activePreviewState ? "Hide" : "Show"} preview for ${activeExercise.name}`}>
+                    {activePreviewState ? <EyeOff size={18} /> : <Eye size={18} />}
+                    <span>{activePreviewState ? "Hide preview" : "Preview"}</span>
+                  </button>
+                  <button type="button" className="training-swap-button" data-testid={`machine-taken-${activeExercise.id}`} onClick={() => onOpenReplaceExercise(activeEntry, activeExercise, "similar")} aria-label={`Change ${activeExercise.name}`}>
+                    <Shuffle size={18} />
+                    <span>Change exercise</span>
+                  </button>
+                </div>
+              </div>
+
+              {activeGroup.length > 1 ? (
+                <div className="training-superset-flow-card" data-testid="superset-group">
+                  <div>
+                    <span className="training-label">Exercise: superset</span>
+                    <strong>{activeGroup.map(getEntryLabel).join(" + ")}</strong>
+                  </div>
+                  <p>{activeEntry.supersetReason ?? "Alternate the pair. Log each exercise separately and rest between legs as needed."}</p>
+                  <div className="training-superset-leg-list" aria-label="Superset exercises">
+                    {activeGroup.map((entry) => {
+                      const legExercise = exerciseById.get(entry.exerciseId);
+                      const logged = getEntryLoggedCount(entry);
+                      const isCurrent = entry.id === activeEntry.id;
+
+                      return (
+                        <button key={entry.id} type="button" className={isCurrent ? "is-active" : ""} onClick={() => startEntry(entry.id)}>
+                          <span>{legExercise?.name ?? "Exercise"}</span>
+                          <small>
+                            {logged}/{entry.plannedSets} sets · {entry.targetRepRange[0]}-{entry.targetRepRange[1]} reps
+                          </small>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : null}
+
+              {activePreviewState ? <ExercisePreviewPanel state={activePreviewState} fallbackExercise={activeExercise} /> : null}
+
+              <div className="training-exercise-recommendation training-exercise-recommendation--compact" data-priority={activeEntry.musclePriority ?? "maintenance"}>
+                <div>
+                  <span>Suggested today</span>
+                  <strong>
+                    {activeIsCardio
+                      ? `${activeEntry.targetRepRange[0]}-${activeEntry.targetRepRange[1]} min · effort ${Math.round(activeEntry.targetRpe ?? 5)}/10`
+                      : `${activeEntry.recommendedWeightKg ? `${activeEntry.recommendedWeightKg} kg` : "Choose by feel"} · ${activeEntry.targetRepRange[0]}-${activeEntry.targetRepRange[1]} reps`}
+                  </strong>
+                  <small>
+                    {activeExercise.primaryMuscles.map((muscle) => muscleLabels[muscle]).slice(0, 3).join(" / ") || "General conditioning"} · {activeEntry.intensityZone ?? "moderate"}
+                    {activeIsCardio ? "" : ` · target ${activeEntry.targetRir ?? 2} RIR / RPE ${activeEntry.targetRpe ?? 8}`}
+                  </small>
+                </div>
+              </div>
+
+              <details className="training-exercise-guidance">
+                <summary>
+                  <span>Coach details</span>
+                  <small>
+                    {activeEntry.musclePriority === "gap" ? "coverage gap" : activeEntry.musclePriority === "protected" ? "protected" : activeEntry.musclePriority === "anchor" ? "anchor" : "why included"}
+                    {activeEntry.weightReason || activeEntry.progressionRule ? " · load notes" : ""}
+                  </small>
+                </summary>
+                <div className="training-exercise-guidance__body">
+                  <div>
+                    <span>{activeEntry.musclePriority === "gap" ? "Coverage gap" : activeEntry.musclePriority === "protected" ? "Protected" : activeEntry.musclePriority === "anchor" ? "Anchor" : "Why included"}</span>
+                    <p>{activeEntry.whyIncluded}</p>
+                    {activeEntry.whyReduced ? <p className="is-warning">{activeEntry.whyReduced}</p> : null}
+                  </div>
+                  {activeEntry.weightReason || activeEntry.progressionRule ? (
+                    <div>
+                      <span>Load and progression</span>
+                      {activeEntry.weightReason ? <p>{activeEntry.weightReason}</p> : null}
+                      {activeEntry.progressionRule ? <p>{activeEntry.progressionRule}</p> : null}
+                    </div>
+                  ) : null}
+                </div>
+              </details>
+
+              <div className="training-set-list">
+                <p className="training-rir-help">{activeIsCardio ? "Log cardio once with minutes, effort, and optional watts or calories." : "RIR = reps left in reserve. Saved sets collapse; tap Edit to change one."}</p>
+                {activeEntry.sets.length === 0 ? <p className="training-empty">{activeIsCardio ? "No cardio logged yet. Add one simple effort log when finished." : "No sets logged yet. Start the first working set from the suggested load, reps, and target RIR."}</p> : null}
+                {activeEntry.sets.map((set, index) => renderSet(activeEntry, set, index))}
+              </div>
+
+              {activeRestTimer?.exerciseEntryId === activeEntry.id ? (
+                <RestTimer
+                  timer={activeRestTimer}
+                  remainingSec={activeRestRemainingSec}
+                  onPause={onPauseRest}
+                  onSkip={onSkipRest}
+                  onAddThirty={() => onAddRestTime(30)}
+                  onDone={onCompleteRest}
+                />
+              ) : null}
+
+              <WorkoutNextActions
+                workout={workout}
+                entry={activeEntry}
+                nextSupersetLeg={nextSupersetLeg}
+                nextVisibleEntry={nextVisibleEntry}
+                expandedSetId={flow.expandedSetId}
+                allWorkDone={allWorkDone}
+                nextSetState={nextSetSuggestions[activeEntry.id]}
+                isCardio={activeIsCardio}
+                onStartSet={() => startEditableSet(activeEntry)}
+                onDuplicate={() => duplicateLastSet(activeEntry)}
+                onRestLast={() => {
+                  const set = activeEntry.sets.at(-1);
+                  if (set) {
+                    onStartRest(activeEntry, set, activeEntry.sets.length);
+                  }
+                }}
+                onStartNextSuperset={() => startNextSuperset(activeEntry)}
+                onStartNextRound={() => startNextRound(activeEntry)}
+                onMoveNext={moveToNextEntry}
+                onSkip={() => {
+                  onSkip(activeEntry.id);
+                  moveToNextEntry();
+                }}
+                onSuggestNext={() => onSuggestNextSet(activeEntry)}
+                onApplyNext={(suggestion) => applyNextSet(activeEntry, suggestion)}
+                onPostSession={() => updateFlow({ phase: "postSession", expandedSetId: null })}
+              />
+
+              {activeEntry.sets.some((set) => set.type === "dropset") && !activeExercise.suitableForDropsets ? (
+                <p className="training-set-warning" data-testid={`dropset-warning-${activeExercise.id}`}>
+                  Dropsets are better kept for low-risk accessories. Treat this as optional caution and keep the main lift clean.
+                </p>
+              ) : null}
+
+              {activeEntry.sets.length > 0 ? <p className="training-progression">{recommendProgression(activeExercise, activeEntry)}</p> : null}
+            </article>
+          ) : null}
+
+          {flow.phase === "postSession" ? renderPostSession() : null}
+        </div>
+      </div>
+
+      <CoachChatPanel
+        messages={coachChatMessages}
+        busy={coachChatBusy}
+        notice={coachChatNotice}
+        title="Coach chat"
+        subtitle={activeExercise ? `Ask about ${activeExercise.name}, fatigue, technique, or what to log.` : "Ask about this workout, fatigue, technique, or what to log."}
+        onAsk={(question) => onAskCoachChat(question, workout, activeExercise?.id)}
+      />
+    </section>
+  );
+}

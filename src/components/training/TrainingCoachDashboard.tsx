@@ -227,10 +227,24 @@ export function TrainingCoachDashboard({
   const readinessSummary = hasSavedCheckIn
     ? `${readinessCheckIn.sessionSlot ?? "session"} · energy ${readinessCheckIn.energy ?? 3}/5 · ${readinessCheckIn.timeAvailableMin ?? recommended.estimatedDurationMin} min`
     : "Save a check-in or use neutral readiness.";
-  const checkInOpen = checkInOpenOverride ?? !hasSavedCheckIn;
+  const checkInOpen = checkInOpenOverride ?? false;
   const aiPlanReady = aiCoachResponse?.source === "ai" && Boolean(aiCoachResponse.workoutDraft) && aiCoachResponse.requiresUserOverride !== true;
   const aiPlanOverrideRequired = aiCoachResponse?.source === "ai" && Boolean(aiCoachResponse.workoutDraft) && aiCoachResponse.requiresUserOverride === true;
+  const aiPlanFallback = aiCoachResponse?.source === "rules" && aiCoachResponse.fallback === true;
+  const showPrebuiltFallback = aiPlanReady || aiPlanOverrideRequired;
+  const secondaryStartCount = (showPrebuiltFallback ? 1 : 0) + (easierOption ? 1 : 0) + (recoveryOption ? 1 : 0);
   const planSourceLabel = aiPlanOverrideRequired ? "Rejected AI draft preview" : aiPlanReady ? "AI plan preview" : "Prebuilt plan preview";
+  const todayLogParts = [
+    sameDayWorkouts.length > 0 ? `${sameDayWorkouts.length} strength` : "",
+    sameDayCardio.length > 0 ? `${sameDayCardio.length} cardio` : "",
+    sameDayRecovery.length > 0 ? `${sameDayRecovery.length} recovery` : ""
+  ].filter(Boolean);
+  const todayLogSummary = loggedTodayCount > 0
+    ? [
+      todayLogParts.join(" · "),
+      sameDayWorkouts.length > 0 ? `next session ${loggedTodayCount + 1}` : ""
+    ].filter(Boolean).join(" · ")
+    : "First session today.";
   const planContext = [
     `${decision.readiness.value}/100 readiness`,
     `${readinessCheckIn.timeAvailableMin ?? recommended.estimatedDurationMin} min`,
@@ -239,6 +253,17 @@ export function TrainingCoachDashboard({
     targetMuscles.length > 0 ? `focus ${targetMuscles.map((muscle) => muscleLabels[muscle]).join(", ")}` : currentCycleLabel,
     protectedMuscles.length > 0 ? `protect ${protectedMuscles.map((muscle) => muscleLabels[muscle]).join(", ")}` : "no protected muscles"
   ].filter(Boolean);
+  const weekSignalsSummary = [
+    targetMuscles.length > 0 ? `Focus ${targetMuscles.slice(0, 3).map((muscle) => muscleLabels[muscle]).join(", ")}` : "No clear weekly gap",
+    protectedMuscles.length > 0 ? `Protect ${protectedMuscles.slice(0, 2).map((muscle) => muscleLabels[muscle]).join(", ")}` : "no protected muscles",
+    decision.warnings.length > 0 ? `${decision.warnings.length} warning${decision.warnings.length === 1 ? "" : "s"}` : "no major warnings"
+  ].join(" · ");
+  const recoverySummary = [
+    `${decision.readiness.label} day`,
+    `${weeklyCardio.totalMinutes} cardio min`,
+    `${weeklyRecovery.saunaSessions} sauna`
+  ].join(" · ");
+  const cycleSummary = `${currentCycleLabel} · week ${currentCycleWeek} · ${getBlock(activeBlockId).emphasis.strength}% strength emphasis`;
 
   const toggleMuscleSoreness = (muscle: MuscleGroup) => {
     setDraftCheckIn((current) => {
@@ -287,21 +312,13 @@ export function TrainingCoachDashboard({
         <span className={loggedTodayCount ? "is-done" : ""}>3 Log</span>
       </nav>
 
-      <details className="training-panel training-checkin-panel training-checkin-panel--primary" open={checkInOpen} onToggle={(event) => setCheckInOpenOverride(event.currentTarget.open)}>
+      <details className="training-panel training-checkin-panel training-checkin-panel--primary" data-checkin-state={hasSavedCheckIn ? "saved" : "empty"} open={checkInOpen} onToggle={(event) => setCheckInOpenOverride(event.currentTarget.open)}>
         <summary>
           <div>
             <span className="training-label">1 · How do you feel today?</span>
             <strong>{readinessHeading}</strong>
             <small>{readinessSummary}</small>
           </div>
-          {!hasSavedCheckIn ? (
-            <button type="button" className="training-ghost-button" onClick={(event) => {
-              event.preventDefault();
-              saveCheckIn();
-            }}>
-              Use neutral readiness
-            </button>
-          ) : null}
         </summary>
         {hasSavedCheckIn ? (
           <div className="training-reason-grid training-reason-grid--compact">
@@ -313,58 +330,90 @@ export function TrainingCoachDashboard({
             ))}
           </div>
         ) : null}
-        <div className="training-checkin-grid">
-          <ReadinessSlider testId="readiness-sleep" label="Sleep" value={draftCheckIn.sleepQuality} low="Poor" high="Great" onChange={(value) => setDraftCheckIn((current) => ({ ...current, sleepQuality: value }))} />
-          <ReadinessSlider testId="readiness-soreness" label="Soreness" value={draftCheckIn.soreness} low="Fresh" high="Very sore" onChange={(value) => setDraftCheckIn((current) => ({ ...current, soreness: value }))} />
-          <ReadinessSlider testId="readiness-focus" label="Focus" value={draftCheckIn.motivation} low="Flat" high="Locked in" onChange={(value) => setDraftCheckIn((current) => ({ ...current, motivation: value }))} />
-          <ReadinessSlider testId="readiness-stress" label="Stress" value={draftCheckIn.stress} low="Calm" high="High" onChange={(value) => setDraftCheckIn((current) => ({ ...current, stress: value }))} />
-          <ReadinessSlider testId="readiness-energy" label="Energy" value={draftCheckIn.energy ?? 3} low="Flat" high="Charged" onChange={(value) => setDraftCheckIn((current) => ({ ...current, energy: value }))} />
-          <label className="training-set-field">
-            <small>Time</small>
-            <input type="number" inputMode="numeric" min="15" max="150" aria-label="Time available in minutes" value={draftCheckIn.timeAvailableMin ?? ""} onChange={(event) => setDraftCheckIn((current) => ({ ...current, timeAvailableMin: Number(event.target.value) || undefined }))} placeholder="Minutes" />
-          </label>
-          <label className="training-set-field">
-            <small>Slot</small>
-            <select aria-label="Session slot" value={draftCheckIn.sessionSlot ?? "afternoon"} onChange={(event) => setDraftCheckIn((current) => ({ ...current, sessionSlot: event.target.value as typeof draftCheckIn.sessionSlot }))}>
-              <option value="morning">Morning</option>
-              <option value="midday">Midday</option>
-              <option value="afternoon">Afternoon</option>
-              <option value="evening">Evening</option>
-            </select>
-          </label>
-          <label className="training-pain-toggle">
-            <input type="checkbox" checked={draftCheckIn.pain} onChange={(event) => setDraftCheckIn((current) => ({ ...current, pain: event.target.checked }))} />
-            <span><ShieldAlert size={18} /> Pain flag</span>
-          </label>
-          <label className="training-checkin-note">
-            Optional note
-            <textarea value={draftCheckIn.note ?? ""} onChange={(event) => setDraftCheckIn((current) => ({ ...current, note: event.target.value }))} placeholder="Anything the rules should consider today?" />
-          </label>
-        </div>
-        <details className="training-sore-areas" onToggle={handleSoreAreasToggle}>
-          <summary>
-            <span>Sore areas</span>
-            <small>{sorenessSummary(draftCheckIn)}</small>
-          </summary>
-          <div className="training-sore-area-groups">
-            {sorenessGroups.map((group) => (
-              <div key={group.title} className="training-sore-area-group">
-                <strong>{group.title}</strong>
-                <div>
-                  {group.muscles.map((muscle) => {
-                    const severity = draftCheckIn.muscleSoreness?.find((item) => item.muscle === muscle)?.severity;
-                    return (
-                      <button key={muscle} type="button" className="training-sore-chip" data-severity={severity ?? "none"} onClick={() => toggleMuscleSoreness(muscle)}>
-                        {muscleLabels[muscle]}
-                        {severity ? <span>{severity}</span> : null}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            ))}
+        {!hasSavedCheckIn ? (
+          <div className="training-checkin-quick-actions">
+            <button type="button" className="training-ghost-button" onClick={saveCheckIn}>
+              Use neutral readiness
+            </button>
           </div>
-        </details>
+        ) : null}
+        <div className="training-checkin-steps" aria-label="Check-in steps">
+          <details className="training-checkin-step">
+            <summary>
+              <div>
+                <span className="training-label">Step 1</span>
+                <strong>Body signals</strong>
+                <small>Sleep {draftCheckIn.sleepQuality}/5 · sore {draftCheckIn.soreness}/5 · energy {draftCheckIn.energy ?? 3}/5</small>
+              </div>
+            </summary>
+            <div className="training-checkin-grid">
+              <ReadinessSlider testId="readiness-sleep" label="Sleep" value={draftCheckIn.sleepQuality} low="Poor" high="Great" onChange={(value) => setDraftCheckIn((current) => ({ ...current, sleepQuality: value }))} />
+              <ReadinessSlider testId="readiness-soreness" label="Soreness" value={draftCheckIn.soreness} low="Fresh" high="Very sore" onChange={(value) => setDraftCheckIn((current) => ({ ...current, soreness: value }))} />
+              <ReadinessSlider testId="readiness-focus" label="Focus" value={draftCheckIn.motivation} low="Flat" high="Locked in" onChange={(value) => setDraftCheckIn((current) => ({ ...current, motivation: value }))} />
+              <ReadinessSlider testId="readiness-stress" label="Stress" value={draftCheckIn.stress} low="Calm" high="High" onChange={(value) => setDraftCheckIn((current) => ({ ...current, stress: value }))} />
+              <ReadinessSlider testId="readiness-energy" label="Energy" value={draftCheckIn.energy ?? 3} low="Flat" high="Charged" onChange={(value) => setDraftCheckIn((current) => ({ ...current, energy: value }))} />
+            </div>
+          </details>
+          <details className="training-checkin-step">
+            <summary>
+              <div>
+                <span className="training-label">Step 2</span>
+                <strong>Session setup</strong>
+                <small>{draftCheckIn.timeAvailableMin ?? recommended.estimatedDurationMin} min · {draftCheckIn.sessionSlot ?? "afternoon"} · {draftCheckIn.pain ? "pain flagged" : "no pain"}</small>
+              </div>
+            </summary>
+            <div className="training-checkin-grid training-checkin-grid--session">
+              <label className="training-set-field">
+                <small>Time</small>
+                <input type="number" inputMode="numeric" min="15" max="150" aria-label="Time available in minutes" value={draftCheckIn.timeAvailableMin ?? ""} onChange={(event) => setDraftCheckIn((current) => ({ ...current, timeAvailableMin: Number(event.target.value) || undefined }))} placeholder="Minutes" />
+              </label>
+              <label className="training-set-field">
+                <small>Slot</small>
+                <select aria-label="Session slot" value={draftCheckIn.sessionSlot ?? "afternoon"} onChange={(event) => setDraftCheckIn((current) => ({ ...current, sessionSlot: event.target.value as typeof draftCheckIn.sessionSlot }))}>
+                  <option value="morning">Morning</option>
+                  <option value="midday">Midday</option>
+                  <option value="afternoon">Afternoon</option>
+                  <option value="evening">Evening</option>
+                </select>
+              </label>
+              <label className="training-pain-toggle">
+                <input type="checkbox" aria-label="Pain flag" checked={draftCheckIn.pain} onChange={(event) => setDraftCheckIn((current) => ({ ...current, pain: event.target.checked }))} />
+                <span><ShieldAlert size={18} /> Pain flag</span>
+              </label>
+              <label className="training-checkin-note">
+                Optional note
+                <textarea aria-label="Optional check-in note" value={draftCheckIn.note ?? ""} onChange={(event) => setDraftCheckIn((current) => ({ ...current, note: event.target.value }))} placeholder="Anything the rules should consider today?" />
+              </label>
+            </div>
+          </details>
+          <details className="training-checkin-step training-sore-areas" onToggle={handleSoreAreasToggle}>
+            <summary>
+              <div>
+                <span className="training-label">Step 3</span>
+                <strong>Sore areas</strong>
+                <small>{sorenessSummary(draftCheckIn)}</small>
+              </div>
+            </summary>
+            <div className="training-sore-area-groups">
+              {sorenessGroups.map((group) => (
+                <div key={group.title} className="training-sore-area-group">
+                  <strong>{group.title}</strong>
+                  <div>
+                    {group.muscles.map((muscle) => {
+                      const severity = draftCheckIn.muscleSoreness?.find((item) => item.muscle === muscle)?.severity;
+                      return (
+                        <button key={muscle} type="button" className="training-sore-chip" data-severity={severity ?? "none"} onClick={() => toggleMuscleSoreness(muscle)}>
+                          {muscleLabels[muscle]}
+                          {severity ? <span>{severity}</span> : null}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </details>
+        </div>
         <button type="button" className="training-ghost-button training-checkin-save" data-testid="save-readiness" onClick={saveCheckIn}>
           <Save size={17} />
           Save check-in
@@ -382,235 +431,241 @@ export function TrainingCoachDashboard({
             <span><HeartPulse size={16} /> {recommended.intensity}</span>
             <span><Flame size={16} /> fatigue {recommended.fatigueCost ?? 3}/5</span>
           </div>
-          <div className="training-ai-inline training-ai-inline--planner">
-            <div>
-              <span>{aiEnabled ? "Tailored AI planner" : "Prebuilt planner"}</span>
-              <strong>{aiEnabled ? coachEngineModel : "Offline plan"}</strong>
-              <small>Uses your check-in, recent logs, weekly gaps, and current exercise library. You approve before logging.</small>
-            </div>
-            <button type="button" data-testid="generate-ai-plan" className="training-ghost-button" onClick={onRefineWithAi} disabled={!aiEnabled || aiCoachBusy}>
-              <Zap size={17} />
-              {aiCoachBusy ? "Generating..." : aiPlanReady ? "Regenerate AI plan" : "Generate AI plan"}
-            </button>
-          </div>
-          <div className="training-plan-context" aria-label="Plan inputs">
-            {planContext.slice(0, 5).map((item) => <span key={item}>{item}</span>)}
-          </div>
-          {aiCoachNotice ? (
-            <div className="training-ai-status" data-tone={aiPlanReady ? "success" : aiPlanOverrideRequired ? "warning" : "neutral"}>
-              {aiPlanReady ? <CheckCircle2 size={16} /> : <AlertTriangle size={16} />}
-              <span>{aiCoachNotice}</span>
-            </div>
-          ) : null}
-          {aiCoachResponse?.source === "ai" ? (
-            <div className="training-ai-response" data-override={aiPlanOverrideRequired ? "true" : "false"}>
-              <strong>{aiPlanOverrideRequired ? `AI draft rejected · manual override · ${aiCoachResponse.proposal?.confidence ?? "medium"} confidence` : aiCoachResponse.proposal ? `AI plan · ${aiCoachResponse.proposal.confidence} confidence` : `Confidence ${Math.round((aiCoachResponse.confidence ?? 0) * 100)}%`}</strong>
-              {aiCoachResponse.proposal ? (
-                <>
-                  <p>{aiCoachResponse.proposal.summary}</p>
-                  {aiCoachResponse.proposal.explanation.slice(0, 2).map((item) => <p key={item}>{item}</p>)}
-                </>
-              ) : (
-                (aiCoachResponse.note ? [aiCoachResponse.note] : aiCoachResponse.explanation ?? []).slice(0, 2).map((item) => <p key={item}>{item}</p>)
-              )}
-              {aiCoachResponse.warnings?.slice(0, 1).map((warning) => <p key={warning} className="is-warning">{warning}</p>)}
-              {aiCoachResponse.proposal?.cautions.slice(0, 1).map((caution) => <p key={caution} className="is-warning">{caution}</p>)}
-            </div>
-          ) : null}
-          <div className="training-cycle-fit" data-testid="cycle-fit">
-            <span>Current cycle</span>
-            <strong>{currentCycleLabel}</strong>
-            <p>{cycleFitCopy(activeBlockId, recommended.sessionType, sameDayWorkouts.length)}</p>
-          </div>
-          {recommendedDraft ? (
-            <div className="training-session-preview">
-              <strong>{planSourceLabel}</strong>
-              <div>
-                {draftExercises.slice(0, 5).map(({ entry, exercise }) => (
-                  <span key={entry.id}>
-                    {exercise.name} · {entry.plannedSets} x {entry.targetRepRange[0]}-{entry.targetRepRange[1]}
-                  </span>
-                ))}
-              </div>
-            </div>
-          ) : null}
           <div className="training-recommendation-actions">
             <button type="button" data-testid={`adaptive-option-${recommended.id}`} className="training-primary-button training-primary-button--wide" onClick={() => onAcceptOption(recommended)}>
               {aiPlanOverrideRequired ? "Use AI plan anyway" : aiPlanReady ? "Start AI plan" : "Start prebuilt plan"}
               <ChevronRight size={18} />
             </button>
-            <button type="button" data-testid="use-prebuilt-plan" className="training-ghost-button" onClick={() => onAcceptRulesOption(recommended)}>
-              Use prebuilt plan
-            </button>
-            {easierOption ? (
-              <button type="button" className="training-ghost-button" onClick={() => onAcceptOption(easierOption)}>
-                Easier variant
-              </button>
-            ) : null}
-            {recoveryOption ? (
-              <button type="button" className="training-ghost-button" onClick={() => onAcceptOption(recoveryOption)}>
-                Cardio/recovery
-              </button>
-            ) : null}
           </div>
-        </div>
-
-        <aside className="training-plan-sidebar">
-          <div className="training-adjustment-list">
-            <span className="training-label">Why</span>
-            {recommended.actions.slice(0, 4).map((action) => (
-              <p key={action}>
-                <CheckCircle2 size={16} />
-                {action}
-              </p>
-            ))}
-            {decision.conflict ? (
-              <p className="is-warning">
-                <AlertTriangle size={16} />
-                {decision.conflict}
-              </p>
-            ) : null}
-          </div>
-          <div className="training-option-list">
-            <span className="training-label">Other options</span>
-            {secondaryOptions.map((option) => {
-              const Icon = optionIcons[option.id] ?? Dumbbell;
-              return (
-                <button key={option.id} type="button" data-testid={`adaptive-option-${option.id}`} className={`training-plan-option training-plan-option--compact ${option.recommended ? "is-recommended" : ""}`} onClick={() => onAcceptOption(option)}>
-                  <Icon size={18} />
-                  <span>
-                    <strong>{option.title}</strong>
-                    <small>{option.estimatedDurationMin} min · fatigue {option.fatigueCost ?? 3}/5</small>
-                  </span>
-                  <ChevronRight size={16} />
+          <details className="training-inner-disclosure">
+            <summary>
+              <span>Plan support</span>
+              <small>{secondaryStartCount} start option{secondaryStartCount === 1 ? "" : "s"} · {aiEnabled ? `${coachEngineModel} planner` : "prebuilt planner"}</small>
+            </summary>
+            <div className="training-inner-disclosure__body">
+              <div className="training-ai-inline training-ai-inline--planner">
+                <div>
+                  <span>{aiEnabled ? "Tailored AI planner" : "Prebuilt planner"}</span>
+                  <strong>{aiEnabled ? coachEngineModel : "Offline plan"}</strong>
+                  <small>Uses your check-in, recent logs, weekly gaps, and current exercise library. You approve before logging.</small>
+                </div>
+                <button type="button" data-testid="generate-ai-plan" className="training-ghost-button" onClick={onRefineWithAi} disabled={!aiEnabled || aiCoachBusy}>
+                  <Zap size={17} />
+                  {aiCoachBusy ? "Generating..." : aiPlanReady ? "Regenerate AI plan" : "Generate AI plan"}
                 </button>
-              );
-            })}
-          </div>
-        </aside>
+              </div>
+              {secondaryStartCount > 0 ? (
+                <details className="training-start-options">
+                  <summary>
+                    <span>Other starts</span>
+                    <small>{secondaryStartCount} option{secondaryStartCount === 1 ? "" : "s"}</small>
+                  </summary>
+                  <div className="training-start-options__body">
+                    {showPrebuiltFallback ? (
+                      <button type="button" data-testid="use-prebuilt-plan" className="training-ghost-button" onClick={() => onAcceptRulesOption(recommended)}>
+                        Use prebuilt plan
+                      </button>
+                    ) : null}
+                    {easierOption ? (
+                      <button type="button" className="training-ghost-button" onClick={() => onAcceptOption(easierOption)}>
+                        Easier variant
+                      </button>
+                    ) : null}
+                    {recoveryOption ? (
+                      <button type="button" className="training-ghost-button" onClick={() => onAcceptOption(recoveryOption)}>
+                        Cardio/recovery
+                      </button>
+                    ) : null}
+                  </div>
+                </details>
+              ) : null}
+              <div className="training-plan-context" aria-label="Plan inputs">
+                {planContext.slice(0, 5).map((item) => <span key={item}>{item}</span>)}
+              </div>
+              {aiCoachNotice ? (
+                <div className="training-ai-status" data-tone={aiPlanReady ? "success" : aiPlanOverrideRequired ? "warning" : aiPlanFallback ? "info" : "neutral"}>
+                  {aiPlanReady ? <CheckCircle2 size={16} /> : aiPlanOverrideRequired ? <AlertTriangle size={16} /> : <Brain size={16} />}
+                  <span>{aiCoachNotice}</span>
+                </div>
+              ) : null}
+              {aiCoachResponse?.source === "ai" || aiPlanFallback ? (
+                <div className="training-ai-response" data-override={aiPlanOverrideRequired ? "true" : "false"} data-fallback={aiPlanFallback ? "true" : "false"}>
+                  <strong>
+                    {aiPlanOverrideRequired
+                      ? `AI draft rejected · manual override · ${aiCoachResponse.proposal?.confidence ?? "medium"} confidence`
+                      : aiPlanFallback
+                        ? "AI draft not applied · prebuilt plan active"
+                        : aiCoachResponse.proposal
+                          ? `AI plan · ${aiCoachResponse.proposal.confidence} confidence`
+                          : `Confidence ${Math.round((aiCoachResponse.confidence ?? 0) * 100)}%`}
+                  </strong>
+                  {aiCoachResponse.proposal ? (
+                    <>
+                      <p>{aiCoachResponse.proposal.summary}</p>
+                      {aiCoachResponse.proposal.explanation.slice(0, 2).map((item) => <p key={item}>{item}</p>)}
+                    </>
+                  ) : (
+                    (aiCoachResponse.note ? [aiCoachResponse.note] : aiCoachResponse.explanation ?? []).slice(0, 2).map((item) => <p key={item}>{item}</p>)
+                  )}
+                  {aiCoachResponse.warnings?.slice(0, 1).map((warning) => <p key={warning} className="is-warning">{warning}</p>)}
+                  {aiCoachResponse.proposal?.cautions.slice(0, 1).map((caution) => <p key={caution} className="is-warning">{caution}</p>)}
+                </div>
+              ) : null}
+              <div className="training-cycle-fit" data-testid="cycle-fit">
+                <span>Current cycle</span>
+                <strong>{currentCycleLabel}</strong>
+                <p>{cycleFitCopy(activeBlockId, recommended.sessionType, sameDayWorkouts.length)}</p>
+              </div>
+              {recommendedDraft ? (
+                <div className="training-session-preview">
+                  <strong>{planSourceLabel}</strong>
+                  <div>
+                    {draftExercises.slice(0, 5).map(({ entry, exercise }) => (
+                      <span key={entry.id}>
+                        {exercise.name} · {entry.plannedSets} x {entry.targetRepRange[0]}-{entry.targetRepRange[1]}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+              <details className="training-plan-sidebar training-plan-sidebar--details">
+                <summary>
+                  <span>Why and alternatives</span>
+                  <small>{secondaryOptions.length} other option{secondaryOptions.length === 1 ? "" : "s"}</small>
+                </summary>
+                <div className="training-plan-sidebar__body">
+                  <div className="training-adjustment-list">
+                    <span className="training-label">Why</span>
+                    {recommended.actions.slice(0, 4).map((action) => (
+                      <p key={action}>
+                        <CheckCircle2 size={16} />
+                        {action}
+                      </p>
+                    ))}
+                    {decision.conflict ? (
+                      <p className="is-warning">
+                        <AlertTriangle size={16} />
+                        {decision.conflict}
+                      </p>
+                    ) : null}
+                  </div>
+                  <div className="training-option-list">
+                    <span className="training-label">Other options</span>
+                    {secondaryOptions.map((option) => {
+                      const Icon = optionIcons[option.id] ?? Dumbbell;
+                      return (
+                        <button key={option.id} type="button" data-testid={`adaptive-option-${option.id}`} className={`training-plan-option training-plan-option--compact ${option.recommended ? "is-recommended" : ""}`} onClick={() => onAcceptOption(option)}>
+                          <Icon size={18} />
+                          <span>
+                            <strong>{option.title}</strong>
+                            <small>{option.estimatedDurationMin} min · fatigue {option.fatigueCost ?? 3}/5</small>
+                          </span>
+                          <ChevronRight size={16} />
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </details>
+            </div>
+          </details>
+        </div>
       </section>
 
       {coachChat}
 
-      <section className="training-panel training-today-done" data-testid="completed-today">
-        <div className="training-section-heading">
+      <DashboardTodayLog
+        key={loggedTodayCount > 0 ? "today-log-active" : "today-log-empty"}
+        loggedTodayCount={loggedTodayCount}
+        todayLogSummary={todayLogSummary}
+        sameDayWorkouts={sameDayWorkouts}
+        sameDayCardio={sameDayCardio}
+        sameDayRecovery={sameDayRecovery}
+        addonOption={addonOption}
+        recoveryOption={recoveryOption}
+        onAcceptOption={onAcceptOption}
+      />
+
+      <DashboardDisclosure eyebrow="This week" title="Signals behind the plan" summary={weekSignalsSummary}>
+        <div className="training-disclosure-grid training-disclosure-grid--split training-coverage-panels">
           <div>
-            <span className="training-label">3 · Log</span>
-            <h2>{loggedTodayCount ? `${loggedTodayCount} session${loggedTodayCount === 1 ? "" : "s"} done today` : "Nothing logged yet"}</h2>
-          </div>
-          {sameDayWorkouts.length ? <strong>Next: session {loggedTodayCount + 1}</strong> : null}
-        </div>
-        <div className="training-chip-row">
-          {sameDayWorkouts.map((session) => <span key={session.id}>{session.sessionSlot ?? "today"} · {session.sessionType} · {session.durationMin ?? "?"} min</span>)}
-          {sameDayCardio.map((session) => <span key={session.id}>{session.sessionSlot ?? "today"} · {session.type} · {session.durationMin} min</span>)}
-          {sameDayRecovery.map((session) => <span key={session.id}>{session.sessionSlot ?? "today"} · recovery</span>)}
-          {loggedTodayCount === 0 ? <span>First session today</span> : null}
-        </div>
-        <div className="training-recommendation-actions">
-          {addonOption ? (
-            <button type="button" className="training-ghost-button" onClick={() => onAcceptOption(addonOption)}>
-              Start second session / short add-on
-            </button>
-          ) : null}
-          {recoveryOption ? (
-            <button type="button" className="training-ghost-button" onClick={() => onAcceptOption(recoveryOption)}>
-              Cardio/recovery only
-            </button>
-          ) : null}
-        </div>
-      </section>
-
-      <section className="training-panel training-panel--split training-coverage-panels">
-        <div>
-          <span className="training-label">Coverage gaps this week</span>
-          <h2>{targetMuscles.length ? "Spend time here" : "No clear gaps yet"}</h2>
-          <div className="training-chip-row">
-            {(targetMuscles.length ? targetMuscles : decision.heatmapTargets).map((muscle) => <span key={muscle}>{coverageChip(muscle, muscleScores)}</span>)}
-          </div>
-          <p>These muscles have the biggest gap between useful hard sets and this week&apos;s target, so they shape today&apos;s draft.</p>
-        </div>
-        <div>
-          <span className="training-label">Areas to take easy today</span>
-          <h2>{protectedMuscles.length ? "Reduce fatigue here" : "No muscles need protection today"}</h2>
-          <div className="training-chip-row">
-            {protectedMuscles.length ? protectedMuscles.map((muscle) => <span key={muscle} data-tone="warning">{coverageChip(muscle, muscleScores)}</span>) : <span>None today</span>}
-          </div>
-          <p>If an area is carrying too much fatigue, the coach trims hard sets and aggressive progression there.</p>
-        </div>
-      </section>
-
-      <section className="training-panel training-panel--split training-coach-explain">
-        <div>
-          <div className="training-section-heading">
-            <div>
-              <span className="training-label">Why this?</span>
-              <h2>Why this session fits today</h2>
+            <span className="training-label">Coverage gaps this week</span>
+            <h2>{targetMuscles.length ? "Spend time here" : "No clear gaps yet"}</h2>
+            <div className="training-chip-row">
+              {(targetMuscles.length ? targetMuscles : decision.heatmapTargets).map((muscle) => <span key={muscle}>{coverageChip(muscle, muscleScores)}</span>)}
             </div>
-            <Brain size={22} />
+            <p>These muscles have the biggest gap between useful hard sets and this week&apos;s target, so they shape today&apos;s draft.</p>
           </div>
-          <div className="training-explanation-list">
-            {decision.explanation.map((item) => (
-              <p key={item}>
-                <CheckCircle2 size={16} />
-                {item}
-              </p>
-            ))}
-          </div>
-        </div>
-        <div className="training-mini-focus">
-          <span className="training-label">Heatmap focus</span>
-          <div className="training-chip-row">
-            {decision.heatmapTargets.map((muscle) => <span key={muscle}>{coverageChip(muscle, muscleScores)}</span>)}
-            {decision.fatigueMuscles.map((muscle) => <span key={muscle} data-tone="warning">{coverageChip(muscle, muscleScores)}</span>)}
-          </div>
-          <TrainingHeatmap scores={muscleScores} compact />
-        </div>
-      </section>
-
-      <section className="training-panel training-panel--split">
-        <div>
-          <div className="training-section-heading">
-            <div>
-              <span className="training-label">Conflicts / warnings</span>
-              <h2>{decision.warnings.length ? "Adjust before adding fatigue" : "Nothing major to adjust"}</h2>
-            </div>
-          </div>
-          <div className="training-warning-list">
-            {decision.warnings.length ? decision.warnings.map((warning) => (
-              <p key={warning}>
-                <AlertTriangle size={17} />
-                {warning}
-              </p>
-            )) : (
-              <p>
-                <CheckCircle2 size={17} />
-                Planned work fits current local signals.
-              </p>
-            )}
-          </div>
-          <div className="training-next-card">
-            <span>Up next</span>
-            <strong>{nextDay?.type ?? "Plan tomorrow"}</strong>
-            <small>{nextDay?.mainGoal ?? "Build the next plan from your profile."}</small>
-          </div>
-        </div>
-
-        <div>
-          <div className="training-section-heading">
-            <div>
-              <span className="training-label">Muscle focus this week</span>
-              <h2>{data.workouts.filter((session) => session.completed).length} local workout logs</h2>
-            </div>
-          </div>
-          <MiniBarChart scores={muscleScores} />
-        </div>
-      </section>
-
-      <section className="training-panel training-recovery-guidance">
-        <div className="training-section-heading">
           <div>
-            <span className="training-label">Recovery guidance</span>
-            <h2>Sauna, cold, hydration</h2>
+            <span className="training-label">Areas to take easy today</span>
+            <h2>{protectedMuscles.length ? "Reduce fatigue here" : "No muscles need protection today"}</h2>
+            <div className="training-chip-row">
+              {protectedMuscles.length ? protectedMuscles.map((muscle) => <span key={muscle} data-tone="warning">{coverageChip(muscle, muscleScores)}</span>) : <span>None today</span>}
+            </div>
+            <p>If an area is carrying too much fatigue, the coach trims hard sets and aggressive progression there.</p>
+          </div>
+        </div>
+        <div className="training-disclosure-grid training-disclosure-grid--split">
+          <div className="training-mini-focus">
+            <span className="training-label">Heatmap focus</span>
+            <div className="training-chip-row">
+              {decision.heatmapTargets.map((muscle) => <span key={muscle}>{coverageChip(muscle, muscleScores)}</span>)}
+              {decision.fatigueMuscles.map((muscle) => <span key={muscle} data-tone="warning">{coverageChip(muscle, muscleScores)}</span>)}
+            </div>
+            <TrainingHeatmap scores={muscleScores} compact />
+          </div>
+          <div>
+            <span className="training-label">Muscle focus this week</span>
+            <h2>{data.workouts.filter((session) => session.completed).length} local workout logs</h2>
+            <MiniBarChart scores={muscleScores} />
+          </div>
+        </div>
+      </DashboardDisclosure>
+
+      <DashboardDisclosure eyebrow="Coach details" title="Why, warnings, recovery" summary={recoverySummary}>
+        <div className="training-disclosure-grid training-disclosure-grid--split">
+          <div>
+            <div className="training-section-heading">
+              <div>
+                <span className="training-label">Why this?</span>
+                <h2>Why this session fits today</h2>
+              </div>
+              <Brain size={22} />
+            </div>
+            <div className="training-explanation-list">
+              {decision.explanation.map((item) => (
+                <p key={item}>
+                  <CheckCircle2 size={16} />
+                  {item}
+                </p>
+              ))}
+            </div>
+          </div>
+          <div>
+            <div className="training-section-heading">
+              <div>
+                <span className="training-label">Conflicts / warnings</span>
+                <h2>{decision.warnings.length ? "Adjust before adding fatigue" : "Nothing major to adjust"}</h2>
+              </div>
+            </div>
+            <div className="training-warning-list">
+              {decision.warnings.length ? decision.warnings.map((warning) => (
+                <p key={warning}>
+                  <AlertTriangle size={17} />
+                  {warning}
+                </p>
+              )) : (
+                <p>
+                  <CheckCircle2 size={17} />
+                  Planned work fits current local signals.
+                </p>
+              )}
+            </div>
+            <div className="training-next-card">
+              <span>Up next</span>
+              <strong>{nextDay?.type ?? "Plan tomorrow"}</strong>
+              <small>{nextDay?.mainGoal ?? "Build the next plan from your profile."}</small>
+            </div>
           </div>
         </div>
         <div className="training-recovery-grid">
@@ -618,41 +673,127 @@ export function TrainingCoachDashboard({
           <RecoveryItem icon={Snowflake} title="Cold" body={decision.recoveryGuidance[1] ?? "Short exposure is enough."} stat={`${weeklyRecovery.coldSessions} this week`} />
           <RecoveryItem icon={HeartPulse} title="Hydrate" body={decision.recoveryGuidance[2] ?? "Hydrate and stop if symptoms show up."} stat={`${weeklyCardio.totalMinutes} cardio min`} />
         </div>
-      </section>
+      </DashboardDisclosure>
 
-      <section className="training-panel training-note-panel">
-        <div className="training-section-heading">
-          <div>
-            <span className="training-label">Coach notes</span>
-            <h2>Editable local note</h2>
+      <DashboardDisclosure eyebrow="Local memory" title="Notes and training block" summary={cycleSummary}>
+        <div className="training-disclosure-grid training-disclosure-grid--split">
+          <div className="training-note-panel">
+            <div className="training-section-heading">
+              <div>
+                <span className="training-label">Coach notes</span>
+                <h2>Editable local note</h2>
+              </div>
+              <button type="button" className="training-ghost-button" onClick={saveNote}>
+                <Save size={17} />
+                Save note
+              </button>
+            </div>
+            <textarea value={noteBody} onChange={(event) => setNoteBody(event.target.value)} placeholder="Add anything you want the local coach note to remember today." />
           </div>
-          <button type="button" className="training-ghost-button" onClick={saveNote}>
-            <Save size={17} />
-            Save note
-          </button>
-        </div>
-        <textarea value={noteBody} onChange={(event) => setNoteBody(event.target.value)} placeholder="Add anything you want the local coach note to remember today." />
-      </section>
-
-      <section className="training-panel">
-        <div className="training-section-heading">
           <div>
-            <span className="training-label">Training block</span>
-            <h2>{currentCycleLabel} · week {currentCycleWeek}</h2>
-            <p>{deloadHint ? "Deload may be useful if this pattern continues." : cycleFitCopy(activeBlockId, recommended.sessionType, sameDayWorkouts.length)}</p>
+            <div className="training-section-heading">
+              <div>
+                <span className="training-label">Training block</span>
+                <h2>{currentCycleLabel} · week {currentCycleWeek}</h2>
+                <p>{deloadHint ? "Deload may be useful if this pattern continues." : cycleFitCopy(activeBlockId, recommended.sessionType, sameDayWorkouts.length)}</p>
+              </div>
+              <strong>{getBlock(activeBlockId).emphasis.strength}% strength</strong>
+            </div>
+            <div className="training-cycle-status" data-testid="cycle-status">
+              <span>Auto-selected from profile goals, recent completed workouts, pain flags, and recovery load.</span>
+              <span>Weekly focus: {plan.days[0]?.mainGoal ?? "Train the useful minimums"}</span>
+              <span>Next transition: Strength Cut/Recomp -&gt; Strength Intensification -&gt; Explosive/Athletic + Work Capacity -&gt; Deload/Recovery</span>
+              <span>{deloadHint ? "Recovery flag: watch fatigue and pain." : "Recovery flag: no deload needed yet."}</span>
+            </div>
           </div>
-          <strong>{getBlock(activeBlockId).emphasis.strength}% strength</strong>
         </div>
-        <div className="training-cycle-status" data-testid="cycle-status">
-          <span>Auto-selected from profile goals, recent completed workouts, pain flags, and recovery load.</span>
-          <span>Weekly focus: {plan.days[0]?.mainGoal ?? "Train the useful minimums"}</span>
-          <span>Next transition: Strength Cut/Recomp -&gt; Strength Intensification -&gt; Explosive/Athletic + Work Capacity -&gt; Deload/Recovery</span>
-          <span>{deloadHint ? "Recovery flag: watch fatigue and pain." : "Recovery flag: no deload needed yet."}</span>
-        </div>
-      </section>
+      </DashboardDisclosure>
 
       {quickLog}
     </section>
+  );
+}
+
+function DashboardTodayLog({
+  loggedTodayCount,
+  todayLogSummary,
+  sameDayWorkouts,
+  sameDayCardio,
+  sameDayRecovery,
+  addonOption,
+  recoveryOption,
+  onAcceptOption
+}: {
+  loggedTodayCount: number;
+  todayLogSummary: string;
+  sameDayWorkouts: TrainingBackup["workouts"];
+  sameDayCardio: TrainingBackup["cardio"];
+  sameDayRecovery: TrainingBackup["recovery"];
+  addonOption?: AdaptivePlanOption;
+  recoveryOption?: AdaptivePlanOption;
+  onAcceptOption: (option: AdaptivePlanOption) => void;
+}) {
+  const [open, setOpen] = useState(loggedTodayCount > 0);
+
+  return (
+    <details className="training-panel training-disclosure-panel training-today-done" data-testid="completed-today" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary>
+        <div>
+          <span className="training-label">3 · Log</span>
+          <h2>{loggedTodayCount ? `${loggedTodayCount} session${loggedTodayCount === 1 ? "" : "s"} done today` : "Nothing logged yet"}</h2>
+          <p>{todayLogSummary}</p>
+        </div>
+      </summary>
+      <div className="training-disclosure-panel__body">
+        <div className="training-chip-row">
+          {sameDayWorkouts.map((session) => <span key={session.id}>{session.sessionSlot ?? "today"} · {session.sessionType} · {session.durationMin ?? "?"} min</span>)}
+          {sameDayCardio.map((session) => <span key={session.id}>{session.sessionSlot ?? "today"} · {session.type} · {session.durationMin} min</span>)}
+          {sameDayRecovery.map((session) => <span key={session.id}>{session.sessionSlot ?? "today"} · recovery</span>)}
+          {loggedTodayCount === 0 ? <span>First session today</span> : null}
+        </div>
+        {addonOption || recoveryOption ? (
+          <div className="training-recommendation-actions">
+            {addonOption ? (
+              <button type="button" className="training-ghost-button" onClick={() => onAcceptOption(addonOption)}>
+                Start second session / short add-on
+              </button>
+            ) : null}
+            {recoveryOption ? (
+              <button type="button" className="training-ghost-button" onClick={() => onAcceptOption(recoveryOption)}>
+                Cardio/recovery only
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+    </details>
+  );
+}
+
+function DashboardDisclosure({
+  eyebrow,
+  title,
+  summary,
+  children
+}: {
+  eyebrow: string;
+  title: string;
+  summary: string;
+  children: ReactNode;
+}) {
+  return (
+    <details className="training-panel training-disclosure-panel">
+      <summary>
+        <div>
+          <span className="training-label">{eyebrow}</span>
+          <h2>{title}</h2>
+          <p>{summary}</p>
+        </div>
+      </summary>
+      <div className="training-disclosure-panel__body">
+        {children}
+      </div>
+    </details>
   );
 }
 
@@ -677,7 +818,7 @@ function ReadinessSlider({
         {label}
         <strong>{value}/5</strong>
       </span>
-      <input data-testid={testId} type="range" min="1" max="5" value={value} onChange={(event) => onChange(checkInValue(event.target.value))} />
+      <input data-testid={testId} type="range" min="1" max="5" aria-label={`${label} readiness score`} value={value} onChange={(event) => onChange(checkInValue(event.target.value))} />
       <small>
         <em>{low}</em>
         <em>{high}</em>

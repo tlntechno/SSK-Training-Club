@@ -57,11 +57,11 @@ if (tsc.status !== 0) {
 }
 
 const require = createRequire(import.meta.url);
-const { hasTrustedExternalExerciseNameMatch } = require(join(buildDir, "exercisePreview.js"));
+const { freeExerciseDbExerciseIdByLocalId, getFreeExerciseDbExerciseId, hasTrustedExternalExerciseNameMatch } = require(join(buildDir, "exercisePreview.js"));
 const { exercises, exerciseById, mergeCustomExercises } = require(join(buildDir, "seed.js"));
 const { LIBRARY_EXERCISE_RESPONSE_SCHEMA, buildCustomExerciseId, validateLibraryExerciseAiResponse } = require(join(buildDir, "exerciseLibraryAi.js"));
 const { buildRecentMuscleRecovery, scoreMuscleStimulus } = require(join(buildDir, "scoring.js"));
-const { buildDeterministicNextSetSuggestion, buildPersonalizedWorkoutDraft, buildWeeklyPlan, createManualExerciseEntry, generateWarmupSets, recommendProgression, suggestRestSeconds } = require(join(buildDir, "planner.js"));
+const { buildDeterministicNextSetSuggestion, buildPersonalizedWorkoutDraft, buildWeeklyPlan, buildWorkoutWarmupPlan, createManualExerciseEntry, generateWarmupSets, recommendProgression, suggestRestSeconds } = require(join(buildDir, "planner.js"));
 const { suggestSubstitutions } = require(join(buildDir, "substitutions.js"));
 const { buildAdaptiveCoachDecision, normalizeTrainingBackup } = require(join(buildDir, "adaptiveCoach.js"));
 const { createFreshTrainingData } = require(join(buildDir, "storage.js"));
@@ -74,6 +74,22 @@ const lateralRaise = exerciseById.get("lateral-raise");
 const farmerWalk = exerciseById.get("farmer-s-walk");
 const crosstrainer = exerciseById.get("crosstrainer-easy");
 const facePull = exerciseById.get("face-pull");
+const overheadPress = exerciseById.get("overhead-press");
+const requestedFavoriteExerciseIds = [
+  "standing-cable-fly",
+  "high-to-low-cable-fly",
+  "low-to-high-cable-fly",
+  "single-arm-cable-row",
+  "kneeling-high-pulley-row",
+  "straight-arm-pulldown",
+  "ab-crunch-machine",
+  "exercise-ball-crunch",
+  "russian-dip",
+  "spiderman-crawl",
+  "mountain-climber",
+  "forearm-plank-foam-roller-step-over",
+  "forearm-plank-scissor-kicks"
+];
 assert.ok(bench, "Bench press seed exists");
 assert.ok(deadlift, "Conventional deadlift seed exists");
 assert.ok(legPress, "Leg press seed exists");
@@ -81,6 +97,18 @@ assert.ok(lateralRaise, "Lateral raise seed exists");
 assert.ok(farmerWalk, "Farmer's walk seed exists");
 assert.ok(crosstrainer, "Crosstrainer seed exists");
 assert.ok(facePull, "Face pull seed exists");
+assert.ok(overheadPress, "Overhead press seed exists");
+for (const exerciseId of requestedFavoriteExerciseIds) {
+  assert.ok(exerciseById.get(exerciseId), `${exerciseId} is seeded in the exercise library`);
+}
+assert.ok(exerciseById.get("high-to-low-cable-fly").equipment.includes("cable"), "High-to-low cable fly is available as cable chest work");
+assert.ok(exerciseById.get("low-to-high-cable-fly").primaryMuscles.includes("chest"), "Low-to-high cable fly targets chest");
+assert.ok(exerciseById.get("straight-arm-pulldown").primaryMuscles.includes("lats"), "Straight-arm pulldown adds efficient cable lat work");
+assert.ok(exerciseById.get("single-arm-cable-row").primaryMuscles.includes("upperBackTraps"), "Single-arm cable row adds cable upper-back work");
+assert.ok(exerciseById.get("ab-crunch-machine").equipment.includes("machine"), "Ab crunch machine matches available gym equipment");
+assert.ok(exerciseById.get("exercise-ball-crunch").equipment.includes("pilates ball"), "Exercise ball crunch supports the user's pilates ball preference");
+assert.ok(exerciseById.get("russian-dip").warnings.some((warning) => /wrist|shoulder/i.test(warning)), "Russian dip carries wrist/shoulder caution");
+assert.ok(exerciseById.get("forearm-plank-foam-roller-step-over").equipment.includes("foam roller"), "Foam-roller plank step-over matches the described setup");
 
 const aiCatalog = exercises.map((exercise) => ({
   id: exercise.id,
@@ -135,6 +163,47 @@ assert.equal(suggestRestSeconds(lateralRaise), 75, "Isolation work defaults to s
 assert.equal(suggestRestSeconds(bench, "explosive"), 150, "Explosive sets keep enough rest for speed");
 assert.equal(hasTrustedExternalExerciseNameMatch("Overhead press", "Clean and pulls"), false, "Preview matching rejects unrelated external names despite similar training category");
 assert.equal(hasTrustedExternalExerciseNameMatch("Bench press", "Barbell Bench Press"), true, "Preview matching accepts strong external name matches");
+assert.equal(getFreeExerciseDbExerciseId("cable-fly"), "Flat_Bench_Cable_Flyes", "Cable fly maps to flat cable fly instead of incline cable fly");
+assert.equal(getFreeExerciseDbExerciseId("high-to-low-cable-fly"), "Cable_Crossover", "High-to-low cable fly maps to cable crossover media");
+assert.equal(getFreeExerciseDbExerciseId("low-to-high-cable-fly"), "Low_Cable_Crossover", "Low-to-high cable fly maps to low cable crossover media");
+assert.equal(getFreeExerciseDbExerciseId("straight-arm-pulldown"), "Straight-Arm_Pulldown", "Straight-arm pulldown maps to matching Free Exercise DB media");
+assert.equal(getFreeExerciseDbExerciseId("ab-crunch-machine"), "Ab_Crunch_Machine", "Ab crunch machine maps to matching machine media");
+assert.equal(getFreeExerciseDbExerciseId("exercise-ball-crunch"), "Exercise_Ball_Crunch", "Exercise ball crunch maps to matching ball media");
+assert.equal(getFreeExerciseDbExerciseId("spiderman-crawl"), "Spider_Crawl", "Spiderman crawl maps to spider crawl media");
+assert.equal(getFreeExerciseDbExerciseId("mountain-climber"), "Mountain_Climbers", "Mountain climber maps to matching conditioning media");
+assert.equal(getFreeExerciseDbExerciseId("russian-dip"), undefined, "Russian dip stays local because Free Exercise DB lacks a true Russian dip media match");
+assert.equal(getFreeExerciseDbExerciseId("forearm-plank-scissor-kicks"), undefined, "Forearm plank scissor kicks stay local instead of showing lying scissor kick media");
+assert.equal(getFreeExerciseDbExerciseId("overhead-press"), "Standing_Military_Press", "Overhead press maps to the standing press media entry");
+assert.equal(getFreeExerciseDbExerciseId("pec-deck"), "Butterfly", "Pec deck maps to the matching machine fly media entry");
+assert.ok(Object.keys(freeExerciseDbExerciseIdByLocalId).length >= 50, "Seeded exercise library has broad explicit Free Exercise DB coverage");
+
+const plannedEntry = (exerciseId, plannedSets = 3) => ({
+  id: `${exerciseId}-planned`,
+  exerciseId,
+  plannedSets,
+  targetRepRange: [6, 10],
+  sets: []
+});
+
+const shoulderWarmup = buildWorkoutWarmupPlan({
+  sessionType: "upper strength",
+  exercises: [plannedEntry("overhead-press", 4), plannedEntry("lateral-raise", 3), plannedEntry("face-pull", 2)]
+});
+const shoulderWarmupText = shoulderWarmup.steps.map((step) => `${step.tool} ${step.label} ${step.cue}`).join(" ");
+assert.match(shoulderWarmup.title, /shoulder|press/i, "Shoulder-heavy workouts get shoulder-specific warmup title");
+assert.match(shoulderWarmupText, /stick|dowel/i, "Shoulder-heavy workouts suggest stick or dowel prep");
+assert.match(shoulderWarmupText, /band external rotations/i, "Shoulder-heavy workouts suggest band cuff prep");
+assert.match(shoulderWarmupText, /Ramp Overhead press/i, "Shoulder-heavy workouts ramp the planned main lift");
+
+const lowerWarmup = buildWorkoutWarmupPlan({
+  sessionType: "lower strength",
+  exercises: [plannedEntry("conventional-deadlift", 3), plannedEntry("leg-press", 4)]
+});
+const lowerWarmupText = lowerWarmup.steps.map((step) => `${step.tool} ${step.label} ${step.cue}`).join(" ");
+assert.match(lowerWarmup.title, /hip|knee|lower/i, "Lower-heavy workouts get lower-body warmup title");
+assert.match(lowerWarmupText, /kettlebell/i, "Lower-heavy workouts suggest kettlebell prep");
+assert.match(lowerWarmupText, /Bodyweight squat/i, "Lower-heavy workouts suggest bodyweight squat prep");
+assert.doesNotMatch(lowerWarmupText, /Band external rotations/i, "Lower-heavy workouts do not default to shoulder cuff prep");
 
 const profile = {
   id: "test-user",
@@ -841,6 +910,23 @@ assert.equal(reviewableLowDayOverride?.workoutDraft?.exercises[0]?.plannedSets, 
 assert.match(reviewableLowDayOverride?.message ?? "", /manual override|choose this AI draft manually/i, "Manual override copy makes the rejected status explicit");
 assert.equal(validateCoachAdviceResponse(excessiveLowDayAiPayload, aiCatalog)?.proposal?.summary, "Keep it easy even though the draft tried too much.", "Safe proposal text can survive an unsafe draft as advice");
 assert.doesNotMatch(friendlyCoachDraftValidationMessage("excessive_low_day_volume"), /excessive_low_day_volume/, "Friendly low-day validation copy hides internal rejection code");
+assert.doesNotMatch(friendlyCoachDraftValidationMessage("duration_exceeds_time_cap"), /local safety checks/i, "Friendly duration validation copy avoids generic AI error language");
+
+const reviewableMalformedMetadataOverride = validateReviewableRejectedCoachDraftResponse(
+  {
+    ...excessiveLowDayAiPayload,
+    confidence: null,
+    explanation: "bad shape",
+    warnings: "bad shape",
+    unchangedRuleAcknowledgements: "bad shape",
+    substitutions: null,
+    proposal: { bad: true }
+  },
+  "excessive_low_day_volume",
+  aiCatalog
+);
+assert.equal(reviewableMalformedMetadataOverride?.requiresUserOverride, true, "Structurally editable AI drafts still surface when review metadata is malformed");
+assert.equal(reviewableMalformedMetadataOverride?.proposal?.recommendedAction, "ask_user", "Malformed AI metadata gets a safe fallback proposal");
 
 const unknownExerciseAiPayload = {
   source: "ai",
@@ -1231,16 +1317,20 @@ assert.match(exercisePreviewRouteSource, /looksEnglishEnough/, "Exercise preview
 assert.match(exercisePreviewRouteSource, /localInstructionLines/, "Exercise preview route falls back to local English cues");
 
 const trainingAppSource = readFileSync(join(rootDir, "src", "components", "training", "TrainingApp.tsx"), "utf8");
+const guidedWorkoutSource = readFileSync(join(rootDir, "src", "components", "training", "GuidedWorkoutScreen.tsx"), "utf8");
+const workoutAiPanelSource = readFileSync(join(rootDir, "src", "components", "training", "WorkoutAiReviewPanel.tsx"), "utf8");
+const coachChatPanelSource = readFileSync(join(rootDir, "src", "components", "training", "CoachChatPanel.tsx"), "utf8");
+const libraryScreenSource = readFileSync(join(rootDir, "src", "components", "training", "LibraryScreen.tsx"), "utf8");
 assert.match(trainingAppSource, /fetch\("\/api\/training\/coach"/, "Training app can call the AI coach route");
 assert.match(trainingAppSource, /fetch\("\/api\/training\/coach-chat"/, "Training app can call the coach chat route");
 assert.match(trainingAppSource, /fetch\("\/api\/training\/library-exercise"/, "Training app can call the library exercise AI route");
 assert.match(trainingAppSource, /fetch\("\/api\/training\/next-set"/, "Training app can call the live next-set route");
 assert.match(trainingAppSource, /readDailyAiRequestCount/, "Training app enforces local daily AI request guardrails");
-assert.match(trainingAppSource, /data-testid="workout-ai-check"/, "Workout screen exposes an AI review action");
-assert.match(trainingAppSource, /Apply AI edits/, "Workout AI edits require explicit user approval");
-assert.match(trainingAppSource, /data-testid="coach-chat-panel"/, "Training app exposes a compact coach chat panel");
-assert.match(trainingAppSource, /data-testid="library-ai-panel"/, "Training app exposes AI exercise creation in the library");
-assert.match(trainingAppSource, /Add to library/, "Library AI drafts require explicit user approval before saving");
+assert.match(guidedWorkoutSource, /data-testid="workout-ai-check"/, "Workout screen exposes an AI review action");
+assert.match(workoutAiPanelSource, /Apply AI edits/, "Workout AI edits require explicit user approval");
+assert.match(coachChatPanelSource, /data-testid="coach-chat-panel"/, "Training app exposes a compact coach chat panel");
+assert.match(libraryScreenSource, /data-testid="library-ai-panel"/, "Training app exposes AI exercise creation in the library");
+assert.match(libraryScreenSource, /Add to library/, "Library AI drafts require explicit user approval before saving");
 assert.doesNotMatch(trainingAppSource, /process\.env\.OPENAI_API_KEY|NEXT_PUBLIC_OPENAI/, "Training app client code never reads the server OpenAI key");
 
 const dashboardSource = readFileSync(join(rootDir, "src", "components", "training", "TrainingCoachDashboard.tsx"), "utf8");

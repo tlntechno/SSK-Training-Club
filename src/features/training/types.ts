@@ -595,6 +595,7 @@ export interface ExercisePreview {
   title: string;
   videoUrl?: string;
   imageUrl?: string;
+  imageUrls?: string[];
   instructions: string[];
   licenseTitle?: string;
   licenseUrl?: string;

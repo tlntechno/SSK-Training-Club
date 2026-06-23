@@ -1,0 +1,141 @@
+import { exerciseById } from "@/features/training/seed";
+import type { ExerciseEntry, SetEntry, WorkoutSession } from "@/features/training/types";
+import type { FocusEvent, MouseEvent } from "react";
+
+export type WorkoutEntryGroup = { id: string; type: "single" | "superset"; entries: ExerciseEntry[]; reason?: string };
+
+export const newId = (prefix: string) => `${prefix}-${typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : Math.random().toString(36).slice(2)}`;
+
+export function selectNumericInput(event: FocusEvent<HTMLInputElement> | MouseEvent<HTMLInputElement>) {
+  event.currentTarget.select();
+}
+
+export function formatRestTime(seconds: number) {
+  const minutes = Math.floor(seconds / 60);
+  return `${minutes}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
+export function formatTrainingFocus(focus?: ExerciseEntry["trainingFocus"]) {
+  if (!focus) {
+    return "training";
+  }
+
+  return focus === "prehab" ? "prehab" : focus;
+}
+
+export function groupWorkoutEntries(entries: ExerciseEntry[]): WorkoutEntryGroup[] {
+  const groups: WorkoutEntryGroup[] = [];
+  const seen = new Set<string>();
+
+  for (const entry of entries) {
+    if (seen.has(entry.id)) {
+      continue;
+    }
+
+    if (entry.supersetGroupId) {
+      const paired = entries.filter((item) => item.supersetGroupId === entry.supersetGroupId);
+      for (const item of paired) {
+        seen.add(item.id);
+      }
+      groups.push({
+        id: entry.supersetGroupId,
+        type: paired.length > 1 ? "superset" : "single",
+        entries: paired,
+        reason: paired.find((item) => item.supersetReason)?.supersetReason
+      });
+      continue;
+    }
+
+    seen.add(entry.id);
+    groups.push({ id: entry.id, type: "single", entries: [entry] });
+  }
+
+  return groups;
+}
+
+export function setIsLogged(set: SetEntry) {
+  return Boolean(set.completedAt);
+}
+
+export function getEntryLoggedCount(entry: ExerciseEntry) {
+  return entry.sets.filter(setIsLogged).length;
+}
+
+export function getWorkoutLoggedCount(workout: WorkoutSession) {
+  return workout.exercises.reduce((total, entry) => total + getEntryLoggedCount(entry), 0);
+}
+
+export function getWorkoutGroupProgress(group: WorkoutEntryGroup) {
+  return {
+    logged: group.entries.reduce((total, entry) => total + getEntryLoggedCount(entry), 0),
+    planned: group.entries.reduce((total, entry) => total + entry.plannedSets, 0)
+  };
+}
+
+export function getPreferredGroupEntry(group: WorkoutEntryGroup | undefined, activeEntryId?: string | null) {
+  if (!group) {
+    return undefined;
+  }
+
+  return (
+    group.entries.find((entry) => entry.id === activeEntryId) ??
+    group.entries.find((entry) => getEntryLoggedCount(entry) < entry.plannedSets) ??
+    group.entries[0]
+  );
+}
+
+export function getNextWorkoutGroup(groups: WorkoutEntryGroup[], activeEntryId?: string | null) {
+  const index = groups.findIndex((group) => group.entries.some((entry) => entry.id === activeEntryId));
+  return index >= 0 ? groups[index + 1] : undefined;
+}
+
+export function formatSetSummary(set: SetEntry) {
+  const load = typeof set.weightKg === "number" ? `${set.weightKg} kg` : "bodyweight";
+  const rir = typeof set.rir === "number" ? `${set.rir} RIR` : "RIR not set";
+  return `${load} x ${set.reps} · ${rir}${set.pain ? " · pain flagged" : ""}`;
+}
+
+export function formatCardioSummary(set: SetEntry) {
+  const duration = set.durationMin ?? set.reps;
+  const effort = set.effort ?? set.rpe ?? 5;
+  const details = [`${duration} min`, `effort ${effort}/10`];
+  if (set.watts) {
+    details.push(`${set.watts} W`);
+  }
+  if (set.calories) {
+    details.push(`${set.calories} kcal`);
+  }
+  return details.join(" · ");
+}
+
+export function getEntryLabel(entry: ExerciseEntry) {
+  return exerciseById.get(entry.exerciseId)?.name ?? "Exercise";
+}
+
+export function getVisibleEntries(workout: WorkoutSession) {
+  return workout.exercises.filter((entry) => !entry.skipped && exerciseById.has(entry.exerciseId));
+}
+
+export function getSupersetEntries(workout: WorkoutSession, entry: ExerciseEntry) {
+  if (!entry.supersetGroupId) {
+    return [];
+  }
+
+  return workout.exercises.filter((item) => item.supersetGroupId === entry.supersetGroupId && !item.skipped);
+}
+
+export function getNextSupersetLeg(workout: WorkoutSession, entry: ExerciseEntry) {
+  const group = getSupersetEntries(workout, entry);
+  const index = group.findIndex((item) => item.id === entry.id);
+
+  if (index < 0 || index >= group.length - 1) {
+    return undefined;
+  }
+
+  return group[index + 1];
+}
+
+export function estimateWorkoutDuration(workout: WorkoutSession) {
+  const setCount = workout.exercises.reduce((total, entry) => total + entry.sets.length, 0);
+  return Math.max(35, Math.min(110, 25 + setCount * 4));
+}
