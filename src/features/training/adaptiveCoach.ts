@@ -5,6 +5,7 @@ import type {
   CoachDecision,
   CoachNote,
   CoachProviderConfig,
+  Exercise,
   MuscleStimulusScore,
   RecentMuscleRecoverySummary,
   ReadinessCheckIn,
@@ -19,11 +20,12 @@ import type {
   WorkoutSession
 } from "./types";
 
-type BackupWithV2Defaults = Omit<TrainingBackup, "readiness" | "coachNotes" | "coachProviderConfig" | "version"> & {
+type BackupWithV2Defaults = Omit<TrainingBackup, "readiness" | "coachNotes" | "coachProviderConfig" | "customExercises" | "version"> & {
   version?: 1 | 2;
   readiness?: ReadinessCheckIn[];
   coachNotes?: CoachNote[];
   coachProviderConfig?: CoachProviderConfig;
+  customExercises?: Exercise[];
 };
 
 interface BuildAdaptiveCoachDecisionInput {
@@ -150,6 +152,7 @@ export function normalizeTrainingBackup(backup: BackupWithV2Defaults, now = new 
     exportedAt: backup.exportedAt ?? now.toISOString(),
     readiness: backup.readiness ?? [],
     coachNotes: backup.coachNotes ?? [],
+    customExercises: backup.customExercises ?? [],
     coachProviderConfig: {
       ...createDefaultCoachProviderConfig(now),
       ...providerConfig,

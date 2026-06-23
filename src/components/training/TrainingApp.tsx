@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Activity,
   AlertTriangle,
@@ -41,7 +41,7 @@ import { TrainingHeatmap } from "./TrainingHeatmap";
 import { TrainingPwaRegistrar } from "./TrainingPwaRegistrar";
 import { buildAdaptiveCoachDecision, getTodaysCoachNote, getTodaysReadiness, normalizeTrainingBackup } from "@/features/training/adaptiveCoach";
 import { buildDeterministicNextSetSuggestion, buildPersonalizedWorkoutDraft, buildWeeklyPlan, createManualExerciseEntry, generateWarmupSets, getDefaultWorkoutEntries, recommendProgression, recommendTrainingBlock, suggestRestSeconds } from "@/features/training/planner";
-import { exerciseById, exercises, getBlock } from "@/features/training/seed";
+import { exerciseById, exercises, getBlock, mergeCustomExercises } from "@/features/training/seed";
 import { buildRecentMuscleRecovery, scoreMuscleStimulus, summarizeRecovery, summarizeWeeklyCardio } from "@/features/training/scoring";
 import { suggestSubstitutions } from "@/features/training/substitutions";
 import {
@@ -55,12 +55,14 @@ import {
   saveCardio,
   saveCoachNote,
   saveCoachProviderConfig,
+  saveCustomExercise,
   saveProfile,
   saveReadinessCheckIn,
   saveRecovery,
   saveWorkout
 } from "@/features/training/storage";
 import { muscleLabels } from "@/features/training/types";
+import { buildCustomExerciseId } from "@/features/training/exerciseLibraryAi";
 import type {
   AdaptivePlanOption,
   BodyMetric,
@@ -77,6 +79,8 @@ import type {
   Exercise,
   ExerciseEntry,
   ExercisePreviewResponse,
+  LibraryExerciseAiRequest,
+  LibraryExerciseAiResponse,
   NextSetCoachRequest,
   NextSetCoachResponse,
   ReadinessCheckIn,
@@ -128,6 +132,13 @@ type CoachChatRouteResult = {
   ok: boolean;
   configured?: boolean;
   response?: CoachChatResponse;
+  message?: string;
+};
+
+type LibraryExerciseRouteResult = {
+  ok: boolean;
+  configured?: boolean;
+  response?: LibraryExerciseAiResponse;
   message?: string;
 };
 
@@ -461,6 +472,7 @@ function hasMeaningfulTrainingData(data: TrainingBackup) {
       data.metrics.length ||
       data.readiness.length ||
       data.coachNotes.length ||
+      data.customExercises.length ||
       data.profile.heightCm ||
       data.profile.weightKg ||
       data.profile.name
@@ -468,11 +480,16 @@ function hasMeaningfulTrainingData(data: TrainingBackup) {
 }
 
 function trainingDataRecordCount(data: TrainingBackup) {
-  return data.workouts.length + data.cardio.length + data.recovery.length + data.metrics.length + data.readiness.length + data.coachNotes.length;
+  return data.workouts.length + data.cardio.length + data.recovery.length + data.metrics.length + data.readiness.length + data.coachNotes.length + data.customExercises.length;
 }
 
 function toSyncBackup(data: TrainingBackup): TrainingBackup {
   return { ...data, exportedAt: new Date().toISOString() };
+}
+
+function activateCustomExerciseLibrary(data: TrainingBackup): TrainingBackup {
+  mergeCustomExercises(data.customExercises);
+  return data;
 }
 
 function syncContentHash(data: TrainingBackup) {
@@ -485,7 +502,8 @@ function syncContentHash(data: TrainingBackup) {
     metrics: data.metrics,
     readiness: data.readiness,
     coachNotes: data.coachNotes,
-    coachProviderConfig: data.coachProviderConfig
+    coachProviderConfig: data.coachProviderConfig,
+    customExercises: data.customExercises
   });
 }
 
@@ -578,6 +596,9 @@ export function TrainingApp() {
   const [coachChatMessages, setCoachChatMessages] = useState<CoachChatMessage[]>([]);
   const [coachChatBusy, setCoachChatBusy] = useState(false);
   const [coachChatNotice, setCoachChatNotice] = useState<string | null>(null);
+  const [libraryAiResponse, setLibraryAiResponse] = useState<LibraryExerciseAiResponse | null>(null);
+  const [libraryAiBusy, setLibraryAiBusy] = useState(false);
+  const [libraryAiNotice, setLibraryAiNotice] = useState<string | null>(null);
   const [nextSetSuggestions, setNextSetSuggestions] = useState<Record<string, NextSetSuggestionState>>({});
   const trainingNow = useMemo(() => devTrainingNow ?? new Date(), [devTrainingNow]);
 
@@ -615,6 +636,7 @@ export function TrainingApp() {
         if (!mounted) {
           return;
         }
+        activateCustomExerciseLibrary(loaded);
         setData(loaded);
         const recommended = recommendTrainingBlock(loaded.profile, loaded.workouts);
         const currentTrainingNow = readStoredDevTrainingTime() ?? new Date();
@@ -630,6 +652,7 @@ export function TrainingApp() {
           return;
         }
         const fallback = createFreshTrainingData();
+        activateCustomExerciseLibrary(fallback);
         setData(fallback);
         const recommended = recommendTrainingBlock(fallback.profile, fallback.workouts);
         const currentTrainingNow = readStoredDevTrainingTime() ?? new Date();
@@ -645,6 +668,12 @@ export function TrainingApp() {
       mounted = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (data) {
+      activateCustomExerciseLibrary(data);
+    }
+  }, [data]);
 
   useEffect(() => {
     if (!data || authState.status !== "authenticated" || syncReadyRef.current) {
@@ -667,6 +696,7 @@ export function TrainingApp() {
             return;
           }
 
+          activateCustomExerciseLibrary(loaded);
           setData(loaded);
           const recommended = recommendTrainingBlock(loaded.profile, loaded.workouts);
           setActiveBlockId(recommended);
@@ -1322,6 +1352,7 @@ export function TrainingApp() {
 
   const acceptAdaptiveOption = (option: AdaptivePlanOption, source: "ai-if-ready" | "rules" = "ai-if-ready") => {
     const aiDraft = source === "ai-if-ready" && option.id === adaptiveDecision.recommendedOptionId ? aiCoachResponse?.workoutDraft : undefined;
+    const aiDraftSourceCopy = aiCoachResponse?.requiresUserOverride ? " from the AI override draft you chose manually" : " from the AI plan";
     setDraftWorkout(aiDraft ? createAcceptedAiWorkout(aiDraft, activeBlockId, data, option, adaptiveDecision.id, trainingNow) : createPersonalizedDraftFromData(data, activeBlockId, option, trainingNow));
     setActiveRestTimer(null);
     setWorkoutAiResponse(null);
@@ -1329,7 +1360,7 @@ export function TrainingApp() {
     setNextSetSuggestions({});
     clearWorkoutFlow();
     setActiveTab("workout");
-    setNotice(`${option.title} loaded as an editable workout${aiDraft ? " from the AI plan" : " from the prebuilt plan"}.`);
+    setNotice(`${option.title} loaded as an editable workout${aiDraft ? aiDraftSourceCopy : " from the prebuilt plan"}.`);
   };
 
   const refineRecommendedDraftWithAi = async () => {
@@ -1383,9 +1414,13 @@ export function TrainingApp() {
       setAiCoachResponse(result.response);
 
       if (result.response.source === "ai") {
-        const draftMessage = result.response.workoutDraft ? "AI plan is ready; review it below, then start." : result.response.message ?? "AI returned guidance only, so the prebuilt plan stayed active.";
+        const draftMessage = result.response.workoutDraft
+          ? result.response.requiresUserOverride
+            ? result.response.message ?? "AI draft failed local coach checks. Review it carefully before choosing it anyway."
+            : "AI plan is ready; review it below, then start."
+          : result.response.message ?? "AI returned guidance only, so the prebuilt plan stayed active.";
         setAiCoachNotice(draftMessage);
-        setNotice(result.response.workoutDraft ? "AI tailored workout is ready to review." : "Prebuilt workout stayed active.");
+        setNotice(result.response.workoutDraft ? (result.response.requiresUserOverride ? "AI draft is available as a manual override." : "AI tailored workout is ready to review.") : "Prebuilt workout stayed active.");
       } else if (result.configured === false) {
         setAiCoachNotice("AI is not configured yet, so the prebuilt plan stayed active.");
         setNotice("AI assist needs the server key before it can run.");
@@ -1459,7 +1494,9 @@ export function TrainingApp() {
       if (result.response.source === "ai") {
         const canApply = Boolean(result.response.workoutDraft && loggedSetCount === 0);
         const message = canApply
-          ? "AI workout edits are ready. Review and apply before you start logging."
+          ? result.response.requiresUserOverride
+            ? result.response.message ?? "AI workout edits failed local coach checks. Review carefully before applying anyway."
+            : "AI workout edits are ready. Review and apply before you start logging."
           : result.response.message ?? "AI reviewed the workout. Logged sets stay untouched, so use this as guidance.";
         setWorkoutAiNotice(message);
         setNotice(message);
@@ -1554,6 +1591,93 @@ export function TrainingApp() {
     }
   };
 
+  const requestLibraryExerciseWithAi = async (prompt: string) => {
+    const trimmed = prompt.trim();
+    if (!trimmed) {
+      setLibraryAiNotice("Describe the exercise you want to add.");
+      return;
+    }
+
+    if (data.coachProviderConfig.mode === "rulesOnly") {
+      setLibraryAiNotice("Switch the coach provider in Profile to enable AI exercise creation.");
+      return;
+    }
+
+    const dailyLimit = Math.max(1, data.coachProviderConfig.dailyRequestLimit ?? 3);
+    const todayAiRequests = readDailyAiRequestCount(trainingNow);
+    if (todayAiRequests >= dailyLimit) {
+      setLibraryAiNotice(`Daily AI limit reached (${dailyLimit}).`);
+      return;
+    }
+
+    const controller = new AbortController();
+    const timeoutMs = Math.max(AI_TIMEOUT_MIN_MS, Math.min(AI_TIMEOUT_MAX_MS, data.coachProviderConfig.timeoutMs ?? AI_TIMEOUT_DEFAULT_MS));
+    const timeout = window.setTimeout(() => controller.abort(), timeoutMs);
+
+    setLibraryAiBusy(true);
+    setLibraryAiNotice(null);
+    setLibraryAiResponse(null);
+    setNotice("AI is drafting a review-only library entry...");
+
+    try {
+      const response = await fetch("/api/training/library-exercise", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode: data.coachProviderConfig.mode,
+          timeoutMs,
+          request: buildLibraryExerciseAiRequest(data, trimmed)
+        }),
+        signal: controller.signal
+      });
+      const result = (await response.json()) as LibraryExerciseRouteResult;
+
+      if (!response.ok || !result.ok || !result.response) {
+        throw new Error(result.message ?? "AI exercise creation failed.");
+      }
+
+      if (result.configured) {
+        incrementDailyAiRequestCount(trainingNow);
+      }
+
+      setLibraryAiResponse(result.response);
+      setLibraryAiNotice("Review this draft, then add it to your library if it looks right.");
+      setNotice("AI exercise draft is ready to review.");
+    } catch (error) {
+      const message = error instanceof DOMException && error.name === "AbortError" ? `AI exercise draft timed out after ${timeoutMs} ms.` : error instanceof Error ? error.message : "AI exercise creation unavailable.";
+      setLibraryAiResponse(null);
+      setLibraryAiNotice(message);
+      setNotice(message);
+    } finally {
+      window.clearTimeout(timeout);
+      setLibraryAiBusy(false);
+    }
+  };
+
+  const persistCustomExercise = async (exercise: Exercise) => {
+    const existingIds = exercises.map((item) => item.id).filter((id) => id !== exercise.id);
+    const saved: Exercise = {
+      ...exercise,
+      id: exercise.id.startsWith("custom-") && !exerciseById.has(exercise.id) ? exercise.id : buildCustomExerciseId(exercise.name, existingIds)
+    };
+    const nextCustomExercises = [...data.customExercises.filter((item) => item.id !== saved.id), saved].sort((a, b) => a.name.localeCompare(b.name));
+
+    mergeCustomExercises(nextCustomExercises);
+    setData((current) => (current ? { ...current, customExercises: nextCustomExercises } : current));
+    setLibraryAiResponse(null);
+    setLibraryAiNotice(`${saved.name} added to your library.`);
+    setNotice(`${saved.name} added to your exercise library.`);
+
+    try {
+      await saveCustomExercise(saved);
+    } catch {
+      setLibraryAiNotice(`${saved.name} is in memory, but IndexedDB save failed.`);
+      setNotice(`${saved.name} kept in memory, but IndexedDB save failed.`);
+    }
+
+    return saved.id;
+  };
+
   const applyWorkoutAiEdits = () => {
     if (!workoutAiResponse?.workoutDraft) {
       setWorkoutAiNotice("No AI workout edits are ready to apply.");
@@ -1590,11 +1714,14 @@ export function TrainingApp() {
     const parsed = JSON.parse(await file.text()) as Parameters<typeof normalizeTrainingBackup>[0];
     await importTrainingBackup(parsed);
     const loaded = await loadTrainingData();
+    activateCustomExerciseLibrary(loaded);
     setData(loaded);
     setAiCoachResponse(null);
     setAiCoachNotice(null);
     setWorkoutAiResponse(null);
     setWorkoutAiNotice(null);
+    setLibraryAiResponse(null);
+    setLibraryAiNotice(null);
     setActiveRestTimer(null);
     setNextSetSuggestions({});
     clearWorkoutFlow();
@@ -1625,11 +1752,14 @@ export function TrainingApp() {
           lastSyncHashRef.current = syncContentHash(resetFresh);
           setSyncState({ status: "synced", message: "Server copy reset.", lastSyncedAt: record.updatedAt });
         }
+        activateCustomExerciseLibrary(resetFresh);
         setData(resetFresh);
         setAiCoachResponse(null);
         setAiCoachNotice(null);
         setWorkoutAiResponse(null);
         setWorkoutAiNotice(null);
+        setLibraryAiResponse(null);
+        setLibraryAiNotice(null);
         setActiveRestTimer(null);
         setNextSetSuggestions({});
         clearWorkoutFlow();
@@ -1652,11 +1782,14 @@ export function TrainingApp() {
 
     try {
       const demo = await loadDemoTrainingData();
+      activateCustomExerciseLibrary(demo);
       setData(demo);
       setAiCoachResponse(null);
       setAiCoachNotice(null);
       setWorkoutAiResponse(null);
       setWorkoutAiNotice(null);
+      setLibraryAiResponse(null);
+      setLibraryAiNotice(null);
       setActiveRestTimer(null);
       setNextSetSuggestions({});
       clearWorkoutFlow();
@@ -1827,7 +1960,17 @@ export function TrainingApp() {
           />
         ) : null}
 
-        {activeTab === "library" ? <LibraryScreen /> : null}
+        {activeTab === "library" ? (
+          <LibraryScreen
+            customExerciseCount={data.customExercises.length}
+            providerConfig={data.coachProviderConfig}
+            aiResponse={libraryAiResponse}
+            aiBusy={libraryAiBusy}
+            aiNotice={libraryAiNotice}
+            onGenerateExercise={requestLibraryExerciseWithAi}
+            onSaveExercise={persistCustomExercise}
+          />
+        ) : null}
         {activeTab === "heatmap" ? <HeatmapScreen scores={muscleScores} /> : null}
         {activeTab === "progress" ? <ProgressScreen data={data} scores={muscleScores} /> : null}
         {activeTab === "profile" ? (
@@ -3060,6 +3203,7 @@ function WorkoutAiReviewPanel({
   const summary = response?.proposal?.summary ?? response?.note ?? notice ?? "AI is checking the workout.";
   const explanation = response?.explanation?.slice(0, 3) ?? [];
   const warnings = response?.warnings?.slice(0, 3) ?? [];
+  const overrideRequired = response?.requiresUserOverride === true;
   const draftExercises = draft?.exercises
     .map((entry) => {
       const exercise = exerciseById.get(entry.exerciseId);
@@ -3069,16 +3213,16 @@ function WorkoutAiReviewPanel({
     .slice(0, 6);
 
   return (
-    <section className="training-workout-ai-panel" data-testid="workout-ai-panel" data-source={response?.source ?? "pending"}>
+    <section className="training-workout-ai-panel" data-testid="workout-ai-panel" data-source={response?.source ?? "pending"} data-override={overrideRequired ? "true" : "false"}>
       <div className="training-workout-ai-panel__heading">
-        <span className="training-label">Workout AI</span>
-        <strong>{busy ? "Reviewing workout..." : summary}</strong>
+        <span className="training-label">{overrideRequired ? "Workout AI · manual override" : "Workout AI"}</span>
+        <strong>{busy ? "Reviewing workout..." : <FormattedAiText text={summary} />}</strong>
       </div>
-      {notice && notice !== summary ? <p>{notice}</p> : null}
+      {notice && notice !== summary ? <p><FormattedAiText text={notice} /></p> : null}
       {explanation.length > 0 ? (
         <ul>
           {explanation.map((item) => (
-            <li key={item}>{item}</li>
+            <li key={item}><FormattedAiText text={item} /></li>
           ))}
         </ul>
       ) : null}
@@ -3103,13 +3247,49 @@ function WorkoutAiReviewPanel({
         <div className="training-workout-ai-panel__actions">
           <button type="button" className="training-primary-button" onClick={onApply} disabled={!canApply || busy}>
             <CheckCircle2 size={17} />
-            Apply AI edits
+            {overrideRequired ? "Apply AI edits anyway" : "Apply AI edits"}
           </button>
+          {overrideRequired ? <small>Local coach checks rejected this draft; applying is a manual override.</small> : null}
           {!canApply ? <small>Logged sets stay untouched, so use this as guidance.</small> : null}
         </div>
       ) : null}
     </section>
   );
+}
+
+function FormattedAiText({ text }: { text: string }) {
+  const nodes: ReactNode[] = [];
+  const boldPattern = /\*\*([^*]+?)\*\*/g;
+  let lastIndex = 0;
+  let key = 0;
+
+  const pushPlainText = (value: string) => {
+    if (!value) {
+      return;
+    }
+
+    value.split(/\n/).forEach((part, index) => {
+      if (index > 0) {
+        nodes.push(<br key={`br-${key++}`} />);
+      }
+      if (part) {
+        nodes.push(part);
+      }
+    });
+  };
+
+  for (const match of text.matchAll(boldPattern)) {
+    pushPlainText(text.slice(lastIndex, match.index));
+    nodes.push(
+      <strong key={`strong-${key++}`} className="training-ai-mark">
+        {match[1]}
+      </strong>
+    );
+    lastIndex = match.index + match[0].length;
+  }
+
+  pushPlainText(text.slice(lastIndex));
+  return <>{nodes.length > 0 ? nodes : text}</>;
 }
 
 function CoachChatPanel({
@@ -3160,25 +3340,25 @@ function CoachChatPanel({
                 <p>{message.question}</p>
               ) : message.response ? (
                 <>
-                  <strong>{message.response.whatToDoNow}</strong>
+                  <p className="training-coach-chat__lead"><FormattedAiText text={message.response.whatToDoNow} /></p>
                   <div>
                     <span>Why</span>
-                    {message.response.why.slice(0, 3).map((item) => <p key={item}>{item}</p>)}
+                    {message.response.why.slice(0, 3).map((item) => <p key={item}><FormattedAiText text={item} /></p>)}
                   </div>
                   <div className="training-coach-chat__answer-grid">
-                    <span>{message.response.howHard}</span>
-                    <span>{message.response.howToLog}</span>
+                    <span><FormattedAiText text={message.response.howHard} /></span>
+                    <span><FormattedAiText text={message.response.howToLog} /></span>
                   </div>
                   {message.response.whatToAvoid.length > 0 ? (
                     <div className="training-coach-chat__chips">
-                      {message.response.whatToAvoid.slice(0, 4).map((item) => <span key={item}>{item}</span>)}
+                      {message.response.whatToAvoid.slice(0, 4).map((item) => <span key={item}><FormattedAiText text={item} /></span>)}
                     </div>
                   ) : null}
-                  {message.response.cautions.slice(0, 2).map((item) => <p key={item} className="is-warning">{item}</p>)}
-                  {message.response.followUpQuestion ? <p>{message.response.followUpQuestion}</p> : null}
+                  {message.response.cautions.slice(0, 2).map((item) => <p key={item} className="is-warning"><FormattedAiText text={item} /></p>)}
+                  {message.response.followUpQuestion ? <p><FormattedAiText text={message.response.followUpQuestion} /></p> : null}
                 </>
               ) : (
-                <p>{message.text}</p>
+                <p>{message.text ? <FormattedAiText text={message.text} /> : null}</p>
               )}
             </article>
           ))}
@@ -3569,12 +3749,46 @@ function RestTimer({
   );
 }
 
-function LibraryScreen() {
+function LibraryScreen({
+  customExerciseCount,
+  providerConfig,
+  aiResponse,
+  aiBusy,
+  aiNotice,
+  onGenerateExercise,
+  onSaveExercise
+}: {
+  customExerciseCount: number;
+  providerConfig: CoachProviderConfig;
+  aiResponse: LibraryExerciseAiResponse | null;
+  aiBusy: boolean;
+  aiNotice: string | null;
+  onGenerateExercise: (prompt: string) => void | Promise<void>;
+  onSaveExercise: (exercise: Exercise) => Promise<string>;
+}) {
   const [query, setQuery] = useState("");
+  const [aiPrompt, setAiPrompt] = useState("");
   const [selectedId, setSelectedId] = useState("leg-press");
   const selected = exerciseById.get(selectedId) ?? exercises[0];
   const filtered = exercises.filter((exercise) => `${exercise.name} ${exercise.category} ${exercise.equipment.join(" ")}`.toLowerCase().includes(query.toLowerCase()));
   const substitutions = suggestSubstitutions(selected, exercises, { preferSameEquipment: true });
+  const draftExercise = aiResponse?.exercise;
+
+  const submitAiPrompt = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    void onGenerateExercise(aiPrompt);
+  };
+
+  const saveDraft = async () => {
+    if (!draftExercise) {
+      return;
+    }
+
+    const savedId = await onSaveExercise(draftExercise);
+    setSelectedId(savedId);
+    setQuery(draftExercise.name);
+    setAiPrompt("");
+  };
 
   return (
     <section className="training-screen">
@@ -3582,17 +3796,85 @@ function LibraryScreen() {
         <div>
           <span className="training-label">Exercise library</span>
           <h2>Find swaps by pattern, muscle, fatigue, and equipment</h2>
+          <p>{customExerciseCount > 0 ? `${customExerciseCount} custom exercise${customExerciseCount === 1 ? "" : "s"} saved locally.` : "Add custom exercises after AI drafts them for review."}</p>
         </div>
       </div>
+
+      <section className="training-library-ai" data-testid="library-ai-panel">
+        <div className="training-library-ai__heading">
+          <div>
+            <span className="training-label">AI exercise builder</span>
+            <strong>Add a library exercise</strong>
+            <p>Describe the movement, equipment, and what you want it for. AI drafts only; you choose whether to save.</p>
+          </div>
+          <Brain size={21} />
+        </div>
+        <form className="training-library-ai__form" onSubmit={submitAiPrompt}>
+          <label>
+            Describe exercise
+            <textarea
+              value={aiPrompt}
+              onChange={(event) => setAiPrompt(event.target.value)}
+              placeholder="Cable fly slightly in front, chest isolation, cable machine"
+              rows={3}
+              aria-label="Describe exercise for AI"
+              data-testid="library-ai-prompt"
+            />
+          </label>
+          <button type="submit" className="training-primary-button" disabled={aiBusy || !aiPrompt.trim()} data-testid="library-ai-generate">
+            <Plus size={17} />
+            {aiBusy ? "Drafting..." : "Generate"}
+          </button>
+        </form>
+        {providerConfig.mode === "rulesOnly" ? <p className="training-library-ai__notice">AI exercise creation needs AI assist enabled in Profile.</p> : null}
+        {aiNotice ? <p className="training-library-ai__notice">{aiNotice}</p> : null}
+        {draftExercise ? (
+          <article className="training-library-ai__draft" data-testid="library-ai-draft">
+            <div className="training-library-ai__draft-title">
+              <div>
+                <span>{draftExercise.category}</span>
+                <strong>{draftExercise.name}</strong>
+              </div>
+              <small>{draftExercise.suggestedRepRange[0]}-{draftExercise.suggestedRepRange[1]} reps · {draftExercise.riskLevel} risk</small>
+            </div>
+            <div className="training-chip-row">
+              {draftExercise.primaryMuscles.map((muscle) => <span key={muscle}>{muscleLabels[muscle]}</span>)}
+            </div>
+            <p><FormattedAiText text={draftExercise.techniqueCues.slice(0, 3).join(" · ")} /></p>
+            {aiResponse.rationale.length > 0 ? (
+              <div className="training-library-ai__notes">
+                {aiResponse.rationale.slice(0, 3).map((item) => <span key={item}><FormattedAiText text={item} /></span>)}
+              </div>
+            ) : null}
+            {draftExercise.warnings.length > 0 || aiResponse.cautions.length > 0 ? (
+              <div className="training-library-ai__warnings">
+                {[...draftExercise.warnings, ...aiResponse.cautions].slice(0, 4).map((item) => <span key={item}><FormattedAiText text={item} /></span>)}
+              </div>
+            ) : null}
+            <div className="training-library-ai__actions">
+              <button type="button" className="training-primary-button" onClick={saveDraft} data-testid="library-ai-save">
+                <Save size={17} />
+                Add to library
+              </button>
+              <small>Saved exercises become available to the library and future planning context.</small>
+            </div>
+          </article>
+        ) : null}
+      </section>
+
       <input className="training-search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search exercise, muscle, equipment" />
       <div className="training-library-layout">
         <div className="training-library-list">
-          {filtered.map((exercise) => (
-            <button key={exercise.id} type="button" className={exercise.id === selected.id ? "is-active" : ""} onClick={() => setSelectedId(exercise.id)}>
-              <strong>{exercise.name}</strong>
-              <span>{exercise.category} · {exercise.suggestedRepRange[0]}-{exercise.suggestedRepRange[1]} reps</span>
-            </button>
-          ))}
+          {filtered.length > 0 ? (
+            filtered.map((exercise) => (
+              <button key={exercise.id} type="button" className={exercise.id === selected.id ? "is-active" : ""} onClick={() => setSelectedId(exercise.id)}>
+                <strong>{exercise.name}</strong>
+                <span>{exercise.category} · {exercise.suggestedRepRange[0]}-{exercise.suggestedRepRange[1]} reps{exercise.id.startsWith("custom-") ? " · custom" : ""}</span>
+              </button>
+            ))
+          ) : (
+            <p className="training-empty-state">No exercises match that search.</p>
+          )}
         </div>
         <article className="training-panel training-library-detail">
           <span className="training-label">{selected.category}</span>
@@ -4387,6 +4669,38 @@ function buildCoachExerciseCatalog(activeExercises: Exercise[]): CoachExerciseCa
     suitableForDropsets: exercise.suitableForDropsets,
     suitableForSupersets: exercise.suitableForSupersets
   }));
+}
+
+function getPreferredEquipmentContext(data: TrainingBackup) {
+  const recentEquipment = new Set<string>();
+  for (const workout of data.workouts.slice(0, 12)) {
+    for (const entry of workout.exercises) {
+      const exercise = exerciseById.get(entry.exerciseId);
+      exercise?.equipment.forEach((item) => recentEquipment.add(item));
+    }
+  }
+
+  if (recentEquipment.size === 0) {
+    ["barbell", "dumbbells", "cable", "machine", "bodyweight"].forEach((item) => recentEquipment.add(item));
+  }
+
+  return Array.from(recentEquipment).slice(0, 16);
+}
+
+function buildLibraryExerciseAiRequest(data: TrainingBackup, prompt: string): LibraryExerciseAiRequest {
+  return {
+    prompt,
+    userContext: {
+      goals: data.profile.primaryGoals,
+      bodyCompMode: data.profile.bodyCompMode,
+      injuryNotes: data.profile.injuryNotes || undefined,
+      preferredEquipment: getPreferredEquipmentContext(data),
+      guidanceStyle: ["short practical cues", "strength and health first", "avoid bodybuilding-first programming", "mobile gym usability"]
+    },
+    existingExerciseIds: exercises.map((exercise) => exercise.id),
+    existingExerciseNames: exercises.map((exercise) => exercise.name),
+    availableExerciseCatalog: buildCoachExerciseCatalog(exercises)
+  };
 }
 
 function buildCoachDraftRequest(data: TrainingBackup, readiness: ReadinessCheckIn, localDecision: CoachDraftRequest["localDecision"], deterministicDraft: WorkoutSession, now = new Date(), userRequest?: string): CoachDraftRequest {

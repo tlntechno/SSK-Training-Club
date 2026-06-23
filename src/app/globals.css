@@ -1104,6 +1104,17 @@
 	color: #caffe1;
 }
 
+.training-ai-status[data-tone="warning"] {
+	border-color: rgba(255, 184, 77, 0.26);
+	background: rgba(255, 184, 77, 0.08);
+	color: var(--training-amber);
+}
+
+.training-ai-mark {
+	color: var(--training-text);
+	font-weight: 950;
+}
+
 .training-ai-response {
 	display: grid;
 	gap: 6px;
@@ -1111,6 +1122,14 @@
 	border-radius: 8px;
 	padding: 10px;
 	background: rgba(4, 8, 11, 0.24);
+}
+
+.training-ai-response[data-override="true"],
+.training-workout-ai-panel[data-override="true"] {
+	border-color: rgba(255, 184, 77, 0.28);
+	background:
+		linear-gradient(135deg, rgba(255, 184, 77, 0.08), transparent 62%),
+		rgba(16, 18, 14, 0.88);
 }
 
 .training-ai-response strong {
@@ -1270,9 +1289,10 @@
 	background: rgba(119, 215, 255, 0.1);
 }
 
-.training-coach-chat__messages strong {
+.training-coach-chat__messages .training-coach-chat__lead {
 	color: var(--training-text);
 	font-size: 14px;
+	font-weight: 900;
 	line-height: 1.35;
 }
 
@@ -2754,6 +2774,124 @@
 	min-height: 50px;
 }
 
+.training-library-ai {
+	display: grid;
+	gap: 12px;
+	margin-bottom: 12px;
+	border: 1px solid rgba(119, 215, 255, 0.22);
+	border-radius: 8px;
+	padding: 12px;
+	background:
+		linear-gradient(135deg, rgba(119, 215, 255, 0.08), transparent 58%),
+		rgba(13, 22, 18, 0.82);
+}
+
+.training-library-ai__heading {
+	display: flex;
+	justify-content: space-between;
+	gap: 12px;
+	align-items: flex-start;
+}
+
+.training-library-ai__heading div,
+.training-library-ai__draft,
+.training-library-ai__notes,
+.training-library-ai__warnings {
+	display: grid;
+	gap: 7px;
+}
+
+.training-library-ai__heading strong,
+.training-library-ai__draft-title strong {
+	color: var(--training-text);
+	font-size: 17px;
+	line-height: 1.25;
+}
+
+.training-library-ai__heading p,
+.training-library-ai__notice,
+.training-library-ai__actions small {
+	margin: 0;
+	color: var(--training-muted);
+	font-size: 13px;
+	font-weight: 750;
+	line-height: 1.4;
+}
+
+.training-library-ai__form {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	gap: 9px;
+	align-items: end;
+}
+
+.training-library-ai__form label {
+	display: grid;
+	gap: 6px;
+	color: var(--training-muted);
+	font-size: 12px;
+	font-weight: 850;
+	text-transform: uppercase;
+}
+
+.training-library-ai__form textarea {
+	min-height: 78px;
+	resize: vertical;
+}
+
+.training-library-ai__draft {
+	border: 1px solid rgba(255, 255, 255, 0.08);
+	border-radius: 8px;
+	padding: 11px;
+	background: rgba(0, 0, 0, 0.2);
+}
+
+.training-library-ai__draft-title,
+.training-library-ai__actions {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: space-between;
+	gap: 9px;
+	align-items: center;
+}
+
+.training-library-ai__draft-title span {
+	display: block;
+	color: var(--training-muted);
+	font-size: 12px;
+	font-weight: 850;
+	text-transform: uppercase;
+}
+
+.training-library-ai__draft-title small,
+.training-library-ai__notes span,
+.training-library-ai__warnings span,
+.training-empty-state {
+	color: var(--training-muted);
+	font-size: 12px;
+	font-weight: 800;
+	line-height: 1.35;
+}
+
+.training-library-ai__notes,
+.training-library-ai__warnings {
+	grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+}
+
+.training-library-ai__notes span,
+.training-library-ai__warnings span,
+.training-empty-state {
+	border-radius: 8px;
+	padding: 7px 9px;
+	background: rgba(255, 255, 255, 0.07);
+}
+
+.training-library-ai__warnings span {
+	border: 1px solid rgba(255, 184, 77, 0.2);
+	background: rgba(255, 184, 77, 0.08);
+	color: var(--training-amber);
+}
+
 .training-library-layout {
 	display: grid;
 	gap: 12px;
@@ -3231,11 +3369,14 @@
 	}
 
 	.training-coach-chat__heading,
-	.training-coach-chat__form {
+	.training-coach-chat__form,
+	.training-library-ai__heading,
+	.training-library-ai__form {
 		grid-template-columns: minmax(0, 1fr);
 	}
 
-	.training-coach-chat__heading {
+	.training-coach-chat__heading,
+	.training-library-ai__heading {
 		display: grid;
 	}
 
@@ -3243,7 +3384,9 @@
 		max-width: 100%;
 	}
 
-	.training-coach-chat__form .training-primary-button {
+	.training-coach-chat__form .training-primary-button,
+	.training-library-ai__form .training-primary-button,
+	.training-library-ai__actions .training-primary-button {
 		width: 100%;
 	}
 

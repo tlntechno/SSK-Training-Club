@@ -491,6 +491,61 @@ function entryIsSafe(entry: ExerciseEntry, catalogById: Map<string, CoachExercis
   return true;
 }
 
+function getWorkoutDraftReviewIssue(value: unknown, catalogById: Map<string, CoachExerciseCatalogItem>): string | null {
+  if (!isRecord(value)) {
+    return "draft_not_object";
+  }
+
+  if (value.completed !== false) {
+    return "invented_completed_workout";
+  }
+
+  if (!Array.isArray(value.exercises) || value.exercises.length === 0 || value.exercises.length > 6) {
+    return "invalid_exercise_count";
+  }
+
+  if (typeof value.durationMin === "number" && (value.durationMin < 0 || value.durationMin > 180)) {
+    return "duration_exceeds_time_cap";
+  }
+
+  for (const entry of value.exercises) {
+    if (!isRecord(entry) || typeof entry.exerciseId !== "string" || typeof entry.plannedSets !== "number" || !Array.isArray(entry.targetRepRange) || !Array.isArray(entry.sets)) {
+      return "invalid_entry_shape";
+    }
+
+    if (!catalogById.has(entry.exerciseId)) {
+      return "unknown_exercise_id";
+    }
+
+    const candidate = entry as unknown as ExerciseEntry;
+    if (exerciseHasInventedLog(candidate)) {
+      return "invented_completed_workout";
+    }
+
+    if (candidate.plannedSets < 1 || candidate.plannedSets > 5) {
+      return "invalid_entry_shape";
+    }
+
+    if (candidate.targetRepRange[0] < 1 || candidate.targetRepRange[1] < candidate.targetRepRange[0] || candidate.targetRepRange[1] > 60) {
+      return "invalid_entry_shape";
+    }
+
+    if (typeof candidate.recommendedWeightKg === "number" && candidate.recommendedWeightKg < 0) {
+      return "invalid_entry_shape";
+    }
+
+    if (typeof candidate.targetRir === "number" && (candidate.targetRir < 0 || candidate.targetRir > 6)) {
+      return "invalid_entry_shape";
+    }
+
+    if (typeof candidate.targetRpe === "number" && (candidate.targetRpe < 1 || candidate.targetRpe > 10)) {
+      return "invalid_entry_shape";
+    }
+  }
+
+  return null;
+}
+
 function getWorkoutDraftSafetyIssue(
   value: unknown,
   localDraft: WorkoutSession | undefined,
@@ -756,6 +811,52 @@ export function validateCoachDraftResponse(value: unknown, deterministicDraft?: 
     unchangedRuleAcknowledgements: value.unchangedRuleAcknowledgements as string[],
     proposal,
     source: "ai"
+  };
+}
+
+export function validateReviewableRejectedCoachDraftResponse(value: unknown, rejectedDraftIssue: string, availableExerciseCatalog?: CoachExerciseCatalogItem[]): CoachDraftResponse | null {
+  if (!isRecord(value)) {
+    return null;
+  }
+
+  if (value.source !== "ai") {
+    return null;
+  }
+
+  if (typeof value.confidence !== "number" || value.confidence < 0 || value.confidence > 1) {
+    return null;
+  }
+
+  if (!isStringArray(value.explanation) || !isStringArray(value.warnings, 6) || !isStringArray(value.unchangedRuleAcknowledgements, 6)) {
+    return null;
+  }
+
+  const proposal = validateCoachProposal(value.proposal);
+  if (!proposal || value.workoutDraft === undefined || value.workoutDraft === null) {
+    return null;
+  }
+
+  const catalogById = buildCatalogById(availableExerciseCatalog);
+  const substitutions = validateSubstitutions(value.substitutions, catalogById);
+  if (!substitutions || getWorkoutDraftReviewIssue(value.workoutDraft, catalogById)) {
+    return null;
+  }
+
+  const detail = friendlyCoachDraftValidationMessage(rejectedDraftIssue);
+  const workoutDraft = value.workoutDraft as WorkoutSession;
+  return {
+    workoutDraft: normalizeAiWorkoutDraft(workoutDraft, catalogById),
+    note: typeof value.note === "string" ? value.note : undefined,
+    explanation: value.explanation as string[],
+    confidence: value.confidence,
+    warnings: Array.from(new Set([...(value.warnings as string[]), detail])).slice(0, 6),
+    substitutions,
+    unchangedRuleAcknowledgements: value.unchangedRuleAcknowledgements as string[],
+    proposal,
+    source: "ai",
+    rejectedDraftIssue,
+    requiresUserOverride: true,
+    message: `${detail} You can still choose this AI draft manually if you want to accept that tradeoff.`
   };
 }
 

@@ -228,8 +228,9 @@ export function TrainingCoachDashboard({
     ? `${readinessCheckIn.sessionSlot ?? "session"} · energy ${readinessCheckIn.energy ?? 3}/5 · ${readinessCheckIn.timeAvailableMin ?? recommended.estimatedDurationMin} min`
     : "Save a check-in or use neutral readiness.";
   const checkInOpen = checkInOpenOverride ?? !hasSavedCheckIn;
-  const aiPlanReady = aiCoachResponse?.source === "ai" && Boolean(aiCoachResponse.workoutDraft);
-  const planSourceLabel = aiPlanReady ? "AI plan preview" : "Prebuilt plan preview";
+  const aiPlanReady = aiCoachResponse?.source === "ai" && Boolean(aiCoachResponse.workoutDraft) && aiCoachResponse.requiresUserOverride !== true;
+  const aiPlanOverrideRequired = aiCoachResponse?.source === "ai" && Boolean(aiCoachResponse.workoutDraft) && aiCoachResponse.requiresUserOverride === true;
+  const planSourceLabel = aiPlanOverrideRequired ? "Rejected AI draft preview" : aiPlanReady ? "AI plan preview" : "Prebuilt plan preview";
   const planContext = [
     `${decision.readiness.value}/100 readiness`,
     `${readinessCheckIn.timeAvailableMin ?? recommended.estimatedDurationMin} min`,
@@ -396,14 +397,14 @@ export function TrainingCoachDashboard({
             {planContext.slice(0, 5).map((item) => <span key={item}>{item}</span>)}
           </div>
           {aiCoachNotice ? (
-            <div className="training-ai-status" data-tone={aiPlanReady ? "success" : "neutral"}>
+            <div className="training-ai-status" data-tone={aiPlanReady ? "success" : aiPlanOverrideRequired ? "warning" : "neutral"}>
               {aiPlanReady ? <CheckCircle2 size={16} /> : <AlertTriangle size={16} />}
               <span>{aiCoachNotice}</span>
             </div>
           ) : null}
           {aiCoachResponse?.source === "ai" ? (
-            <div className="training-ai-response">
-              <strong>{aiCoachResponse.proposal ? `AI plan · ${aiCoachResponse.proposal.confidence} confidence` : `Confidence ${Math.round((aiCoachResponse.confidence ?? 0) * 100)}%`}</strong>
+            <div className="training-ai-response" data-override={aiPlanOverrideRequired ? "true" : "false"}>
+              <strong>{aiPlanOverrideRequired ? `AI draft rejected · manual override · ${aiCoachResponse.proposal?.confidence ?? "medium"} confidence` : aiCoachResponse.proposal ? `AI plan · ${aiCoachResponse.proposal.confidence} confidence` : `Confidence ${Math.round((aiCoachResponse.confidence ?? 0) * 100)}%`}</strong>
               {aiCoachResponse.proposal ? (
                 <>
                   <p>{aiCoachResponse.proposal.summary}</p>
@@ -435,7 +436,7 @@ export function TrainingCoachDashboard({
           ) : null}
           <div className="training-recommendation-actions">
             <button type="button" data-testid={`adaptive-option-${recommended.id}`} className="training-primary-button training-primary-button--wide" onClick={() => onAcceptOption(recommended)}>
-              {aiPlanReady ? "Start AI plan" : "Start prebuilt plan"}
+              {aiPlanOverrideRequired ? "Use AI plan anyway" : aiPlanReady ? "Start AI plan" : "Start prebuilt plan"}
               <ChevronRight size={18} />
             </button>
             <button type="button" data-testid="use-prebuilt-plan" className="training-ghost-button" onClick={() => onAcceptRulesOption(recommended)}>

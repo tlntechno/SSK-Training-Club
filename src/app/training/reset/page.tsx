@@ -58,6 +58,7 @@ const resetScript = `
       metrics: [],
       readiness: [],
       coachNotes: [],
+      customExercises: [],
       coachProviderConfig: {
         id: "coach-provider",
         mode: "rulesOnly",

@@ -519,6 +519,8 @@ export interface CoachDraftResponse {
   source: "rules" | "ai";
   fallback?: boolean;
   message?: string;
+  rejectedDraftIssue?: string;
+  requiresUserOverride?: boolean;
 }
 
 export interface CoachChatRequest {
@@ -538,6 +540,28 @@ export interface CoachChatResponse {
   followUpQuestion?: string | null;
   shouldApplyAutomatically: false;
   source?: "rules" | "ai";
+}
+
+export interface LibraryExerciseAiRequest {
+  prompt: string;
+  userContext: {
+    goals: TrainingGoal[];
+    bodyCompMode: BodyCompMode;
+    injuryNotes?: string;
+    preferredEquipment: string[];
+    guidanceStyle: string[];
+  };
+  existingExerciseIds: string[];
+  existingExerciseNames: string[];
+  availableExerciseCatalog: CoachExerciseCatalogItem[];
+}
+
+export interface LibraryExerciseAiResponse {
+  exercise: Exercise;
+  rationale: string[];
+  cautions: string[];
+  shouldSaveAutomatically: false;
+  source: "rules" | "ai";
 }
 
 export interface NextSetCoachRequest {
@@ -623,4 +647,5 @@ export interface TrainingBackup {
   readiness: ReadinessCheckIn[];
   coachNotes: CoachNote[];
   coachProviderConfig: CoachProviderConfig;
+  customExercises: Exercise[];
 }

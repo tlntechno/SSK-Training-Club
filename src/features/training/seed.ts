@@ -776,7 +776,37 @@ export const exercises: Exercise[] = [
   exercise({ name: "Mobility", category: "recovery", primary: [], pattern: "recovery", equipment: ["mat"], goals: ["recovery", "prehab"], reps: [5, 15], rest: [0, 0], risk: "low" })
 ];
 
+const seededExercises = [...exercises];
+const seededExerciseIds = new Set(seededExercises.map((item) => item.id));
+
 export const exerciseById = new Map(exercises.map((item) => [item.id, item]));
+
+export const slugExerciseId = slug;
+
+export function mergeCustomExercises(customExercises: Exercise[] = []) {
+  const uniqueCustomExercises = new Map<string, Exercise>();
+
+  for (const item of customExercises) {
+    if (!item?.id || !item.name || seededExerciseIds.has(item.id)) {
+      continue;
+    }
+
+    const id = item.id.startsWith("custom-") ? item.id : `custom-${slug(item.name)}`;
+    uniqueCustomExercises.set(id, { ...item, id });
+  }
+
+  exercises.splice(
+    0,
+    exercises.length,
+    ...seededExercises,
+    ...Array.from(uniqueCustomExercises.values()).sort((a, b) => a.name.localeCompare(b.name))
+  );
+
+  exerciseById.clear();
+  for (const item of exercises) {
+    exerciseById.set(item.id, item);
+  }
+}
 
 const set = (id: string, type: SetEntry["type"], reps: number, weightKg?: number, rir = 2, rpe = 8): SetEntry => ({
   id,
@@ -869,7 +899,7 @@ export function createDemoData(now = new Date()): TrainingBackup {
   const coachNotes: CoachNote[] = [createDefaultCoachNote(now)];
   const coachProviderConfig: CoachProviderConfig = createDefaultCoachProviderConfig(now);
 
-  return { version: 2, exportedAt: now.toISOString(), profile, workouts, cardio, recovery, metrics, readiness, coachNotes, coachProviderConfig };
+  return { version: 2, exportedAt: now.toISOString(), profile, workouts, cardio, recovery, metrics, readiness, coachNotes, coachProviderConfig, customExercises: [] };
 }
 
 export function getBlock(blockId: TrainingBlockId) {

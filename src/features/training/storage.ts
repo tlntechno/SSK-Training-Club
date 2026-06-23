@@ -2,18 +2,18 @@
 
 import { createDefaultCoachProviderConfig, normalizeTrainingBackup } from "./adaptiveCoach";
 import { createDemoData } from "./seed";
-import type { BodyMetric, CardioSession, CoachNote, CoachProviderConfig, ReadinessCheckIn, RecoverySession, TrainingBackup, UserProfile, WorkoutSession } from "./types";
+import type { BodyMetric, CardioSession, CoachNote, CoachProviderConfig, Exercise, ReadinessCheckIn, RecoverySession, TrainingBackup, UserProfile, WorkoutSession } from "./types";
 
 const DB_NAME = "ssk-training-companion";
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 const PROFILE_KEY = "local-user";
-const STORE_NAMES = ["profile", "workouts", "cardio", "recovery", "metrics", "readiness", "coachNotes", "coachProvider"] as const;
+const STORE_NAMES = ["profile", "workouts", "cardio", "recovery", "metrics", "readiness", "coachNotes", "coachProvider", "customExercises"] as const;
 const AI_TIMEOUT_DEFAULT_MS = 40000;
 const AI_TIMEOUT_MIN_MS = 10000;
 const AI_TIMEOUT_MAX_MS = 45000;
 
 type StoreName = (typeof STORE_NAMES)[number];
-type StoreRecord = UserProfile | WorkoutSession | CardioSession | RecoverySession | BodyMetric | ReadinessCheckIn | CoachNote | CoachProviderConfig;
+type StoreRecord = UserProfile | WorkoutSession | CardioSession | RecoverySession | BodyMetric | ReadinessCheckIn | CoachNote | CoachProviderConfig | Exercise;
 
 function requestToPromise<T>(request: IDBRequest<T>) {
   return new Promise<T>((resolve, reject) => {
@@ -116,7 +116,8 @@ export function createFreshTrainingData(now = new Date()): TrainingBackup {
     metrics: [],
     readiness: [],
     coachNotes: [],
-    coachProviderConfig: createDefaultCoachProviderConfig(now)
+    coachProviderConfig: createDefaultCoachProviderConfig(now),
+    customExercises: []
   };
 }
 
@@ -161,6 +162,7 @@ export async function loadTrainingData(): Promise<TrainingBackup> {
   const readiness = await getAll<ReadinessCheckIn>(await openDatabase(), "readiness");
   const coachNotes = await getAll<CoachNote>(await openDatabase(), "coachNotes");
   const coachProvider = await getAll<CoachProviderConfig>(await openDatabase(), "coachProvider");
+  const customExercises = await getAll<Exercise>(await openDatabase(), "customExercises");
 
   return normalizeTrainingBackup({
     version: 2,
@@ -172,7 +174,8 @@ export async function loadTrainingData(): Promise<TrainingBackup> {
     metrics: metrics.sort((a, b) => a.date.localeCompare(b.date)),
     readiness: readiness.sort((a, b) => b.date.localeCompare(a.date)),
     coachNotes: coachNotes.sort((a, b) => b.date.localeCompare(a.date)),
-    coachProviderConfig: coachProvider[0]
+    coachProviderConfig: coachProvider[0],
+    customExercises: customExercises.sort((a, b) => a.name.localeCompare(b.name))
   });
 }
 
@@ -241,6 +244,12 @@ export async function saveCoachProviderConfig(config: CoachProviderConfig) {
   db.close();
 }
 
+export async function saveCustomExercise(exercise: Exercise) {
+  const db = await openDatabase();
+  await putMany(db, "customExercises", [exercise]);
+  db.close();
+}
+
 export async function importTrainingBackup(backup: Parameters<typeof normalizeTrainingBackup>[0]) {
   const normalized = normalizeTrainingBackup(backup);
   const db = await openDatabase();
@@ -254,6 +263,7 @@ export async function importTrainingBackup(backup: Parameters<typeof normalizeTr
   await putMany(db, "readiness", normalized.readiness);
   await putMany(db, "coachNotes", normalized.coachNotes);
   await putMany(db, "coachProvider", [normalized.coachProviderConfig]);
+  await putMany(db, "customExercises", normalized.customExercises);
   db.close();
 }
 
@@ -279,6 +289,7 @@ export async function loadDemoTrainingData() {
   await putMany(db, "readiness", demo.readiness);
   await putMany(db, "coachNotes", demo.coachNotes);
   await putMany(db, "coachProvider", [demo.coachProviderConfig]);
+  await putMany(db, "customExercises", demo.customExercises);
   db.close();
   return { ...demo, profile: withStorageProfileId(demo.profile) };
 }

@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { buildRulesFallbackResponse, friendlyCoachDraftValidationMessage, getCoachDraftValidationIssue, getCoachModelForMode, sanitizeCoachDraftRequest, TRAINING_COACH_RESPONSE_SCHEMA, validateCoachAdviceResponse, validateCoachDraftResponse } from "@/features/training/aiCoach";
+import { buildRulesFallbackResponse, friendlyCoachDraftValidationMessage, getCoachDraftValidationIssue, getCoachModelForMode, sanitizeCoachDraftRequest, TRAINING_COACH_RESPONSE_SCHEMA, validateCoachAdviceResponse, validateCoachDraftResponse, validateReviewableRejectedCoachDraftResponse } from "@/features/training/aiCoach";
 import { authNotConfiguredResponse, isTrainingSessionValid, trainingAuthConfigured, unauthorizedTrainingResponse } from "@/features/training/serverAuth";
 import { AI_TIMEOUT_DEFAULT_MS, AI_TIMEOUT_MAX_MS, AI_TIMEOUT_MIN_MS, type CoachDraftRequest, type CoachProviderMode } from "@/features/training/types";
 
@@ -277,6 +277,22 @@ export async function POST(request: NextRequest) {
     const validated = validateCoachDraftResponse(parsed, deterministicDraft, coachRequest.availableExerciseCatalog, recentMuscleRecovery);
 
     if (!validated) {
+      const reviewableRejectedDraft = validateReviewableRejectedCoachDraftResponse(parsed, validationIssue, coachRequest.availableExerciseCatalog);
+      if (reviewableRejectedDraft) {
+        logCoachEvent("warn", "validation_reviewable_rejected_draft", {
+          requestId,
+          durationMs: Date.now() - startedAt,
+          validationIssue,
+          protectedMuscles: recentMuscleRecovery?.protectedMuscles,
+          parsed: summarizeParsedDraft(parsed)
+        });
+        return NextResponse.json({
+          ok: true,
+          configured: true,
+          response: reviewableRejectedDraft
+        });
+      }
+
       const adviceOnly = validateCoachAdviceResponse(parsed, coachRequest.availableExerciseCatalog);
       if (adviceOnly) {
         const detail = friendlyCoachDraftValidationMessage(validationIssue);

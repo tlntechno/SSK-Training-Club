@@ -542,6 +542,35 @@ test.describe("Adaptive AI Training Coach", () => {
     await expect(page.getByRole("button", { name: "Start prebuilt plan" })).toBeVisible();
   });
 
+  test("rejected AI draft can still be selected with a manual override", async ({ page }) => {
+    const response = await readAiFixture("ai-success-response");
+    const rejectedResponse = JSON.parse(JSON.stringify(response)) as Record<string, unknown>;
+    const body = rejectedResponse.response as Record<string, unknown>;
+    body.requiresUserOverride = true;
+    body.rejectedDraftIssue = "excessive_low_day_volume";
+    body.message = "AI suggested too much work for a low day, so the prebuilt plan stayed active. You can still choose this AI draft manually if you want to accept that tradeoff.";
+    body.warnings = [body.message];
+
+    await page.route("**/api/training/coach", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(rejectedResponse)
+      });
+    });
+
+    await importBackup(page, "demo-strength-cut-user");
+    await page.getByTestId("generate-ai-plan").click();
+    await expect(page.getByText("AI draft rejected · manual override")).toBeVisible();
+    await expect(page.getByText("Rejected AI draft preview")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Use AI plan anyway" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Use prebuilt plan" })).toBeVisible();
+
+    await page.getByRole("button", { name: "Use AI plan anyway" }).click();
+    await expect(page.getByTestId("workout-screen")).toBeVisible();
+    await expect(page.locator(".training-flow-timeline").getByRole("button", { name: /Incline dumbbell press/i })).toBeVisible();
+  });
+
   test("AI context contract sends compact personal coach payload", async ({ page }) => {
     const response = await readAiFixture("ai-success-response");
     let payload: Record<string, unknown> | undefined;
@@ -581,20 +610,20 @@ test.describe("Adaptive AI Training Coach", () => {
       const question = String((payload.request as { question?: string } | undefined)?.question ?? "").toLowerCase();
       const response = question.includes("elbow")
         ? {
-            whatToDoNow: "Keep elbows slightly in front of the bar, wrists stacked, then press up and back to finish over mid-foot.",
-            why: ["That keeps the shoulder position stronger without turning the rep into a backbend."],
-            howHard: "Use a crisp technical load and stop with 1-3 reps in reserve.",
+            whatToDoNow: "Keep **elbows slightly in front** of the bar, wrists stacked, then press up and back to finish over mid-foot.",
+            why: ["That keeps the **shoulder position** stronger without turning the rep into a backbend."],
+            howHard: "Use a crisp technical load and stop with **1-3 reps in reserve**.",
             whatToAvoid: ["Sharp shoulder pain", "Hard low-back lean"],
-            howToLog: "Log load, reps, RIR, and add a technique note if elbow position felt off.",
+            howToLog: "Log load, reps, RIR, and add a **technique note** if elbow position felt off.",
             cautions: ["Pain changes the plan."],
             followUpQuestion: null,
             shouldApplyAutomatically: false,
             source: "ai"
           }
         : {
-            whatToDoNow: "Finish the planned work, but skip bonus sets today unless the next set feels clearly easy.",
+            whatToDoNow: "Finish the **planned work**, but skip bonus sets today unless the next set feels clearly easy.",
             why: ["Tired days should bias toward clean work and recovery instead of proving extra volume."],
-            howHard: "RPE 6-7, about 3 reps in reserve.",
+            howHard: "RPE 6-7, about **3 reps in reserve**.",
             whatToAvoid: ["Failure reps", "Adding hard sets because 2 sounds low"],
             howToLog: "Save the planned sets honestly with RIR and add a note if you stopped early.",
             cautions: ["Stop if form changes."],
@@ -617,6 +646,7 @@ test.describe("Adaptive AI Training Coach", () => {
     await dashboardChat.getByTestId("coach-chat-submit").click();
     await expect(dashboardChat).toContainText("Finish the planned work");
     await expect(dashboardChat).toContainText("RPE 6-7");
+    await expect(dashboardChat).not.toContainText("**");
 
     expect(payloads).toHaveLength(1);
     const dashboardPayload = payloads[0];
@@ -634,6 +664,7 @@ test.describe("Adaptive AI Training Coach", () => {
     await workoutChat.getByTestId("coach-chat-submit").click();
     await expect(workoutChat).toContainText("elbows slightly in front");
     await expect(workoutChat.getByText("shouldApplyAutomatically")).toHaveCount(0);
+    await expect(workoutChat).not.toContainText("**");
     await expect(page.locator(".training-set-row")).toHaveCount(0);
     await expect(page.locator(".training-compact-set-row")).toHaveCount(0);
 
@@ -641,6 +672,74 @@ test.describe("Adaptive AI Training Coach", () => {
     const workoutPayload = payloads[1].request as { activeWorkout?: unknown; activeExerciseId?: string };
     expect(workoutPayload.activeWorkout).toBeTruthy();
     expect(workoutPayload.activeExerciseId).toBeTruthy();
+  });
+
+  test("library AI drafts and saves a custom exercise only after approval", async ({ page }) => {
+    const payloads: Record<string, unknown>[] = [];
+    await page.route("**/api/training/library-exercise", async (route) => {
+      const payload = route.request().postDataJSON() as Record<string, unknown>;
+      payloads.push(payload);
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          ok: true,
+          configured: true,
+          response: {
+            exercise: {
+              id: "custom-low-to-high-single-arm-cable-fly",
+              name: "Low-to-high single-arm cable fly",
+              category: "horizontal press",
+              primaryMuscles: ["chest"],
+              secondaryMuscles: ["frontDelts"],
+              movementPattern: "horizontalPush",
+              equipment: ["cable"],
+              difficulty: "medium",
+              goals: ["hypertrophy"],
+              suitableForDropsets: true,
+              suitableForSupersets: true,
+              mainLift: false,
+              suggestedRepRange: [10, 15],
+              suggestedRestSeconds: [60, 90],
+              substitutions: ["pec-deck", "bench-press"],
+              techniqueCues: ["Keep shoulders down and back.", "Sweep from low cable toward upper chest.", "Stop before shoulder discomfort."],
+              warnings: ["Avoid deep painful shoulder stretch."],
+              riskLevel: "medium"
+            },
+            rationale: ["Good controlled chest isolation when pressing volume is already covered."],
+            cautions: ["Keep this as moderate accessory work."],
+            shouldSaveAutomatically: false,
+            source: "ai"
+          }
+        })
+      });
+    });
+
+    await importBackup(page, "demo-strength-cut-user");
+    await bottomNav(page, "Library").click();
+    const panel = page.getByTestId("library-ai-panel");
+    await expect(panel).toBeVisible();
+    await panel.getByTestId("library-ai-prompt").fill("Add a low-to-high single-arm cable fly for upper chest isolation.");
+    await panel.getByTestId("library-ai-generate").click();
+
+    await expect(panel.getByTestId("library-ai-draft")).toContainText("Low-to-high single-arm cable fly");
+    await expect(page.locator(".training-library-list").getByText("Low-to-high single-arm cable fly")).toHaveCount(0);
+    expect(payloads).toHaveLength(1);
+    const request = payloads[0].request as Record<string, unknown>;
+    expect((request.prompt as string)).toContain("low-to-high");
+    expect(Array.isArray(request.availableExerciseCatalog)).toBeTruthy();
+    expect((request.availableExerciseCatalog as unknown[]).length).toBeGreaterThan(10);
+    expect(JSON.stringify(payloads[0])).not.toContain("OPENAI_API_KEY");
+
+    await panel.getByTestId("library-ai-save").click();
+    await expect(panel).toContainText("Low-to-high single-arm cable fly added to your library");
+    await expect(page.locator(".training-library-list").getByRole("button", { name: /Low-to-high single-arm cable fly/ })).toBeVisible();
+
+    await page.reload();
+    await expect(page.getByTestId("library-ai-panel")).toBeVisible();
+    await bottomNav(page, "Library").click();
+    await page.locator(".training-search").fill("Low-to-high single-arm cable fly");
+    await expect(page.locator(".training-library-list").getByRole("button", { name: /Low-to-high single-arm cable fly/ })).toBeVisible();
   });
 
   test("server-side AI validation fallback can be displayed without crashing", async ({ page }) => {
