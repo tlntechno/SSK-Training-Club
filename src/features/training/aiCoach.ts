@@ -1,5 +1,5 @@
 import { exerciseById } from "./seed";
-import type { CoachChatRequest, CoachChatResponse, CoachDraftRequest, CoachDraftResponse, CoachExerciseCatalogItem, CoachProposal, CoachProviderMode, ExerciseEntry, NextSetCoachRequest, NextSetCoachResponse, RecentMuscleRecoverySummary, SetEntry, WorkoutSession } from "./types";
+import type { CoachChatRequest, CoachChatResponse, CoachDraftRequest, CoachDraftResponse, CoachExerciseCatalogItem, CoachProposal, CoachProviderMode, ExerciseEntry, NextSetCoachRequest, NextSetCoachResponse, RecentMuscleRecoverySummary, SetEntry, TrainingContext, WorkoutSession } from "./types";
 
 const nullableString = { anyOf: [{ type: "string" }, { type: "null" }] } as const;
 const nullableNumber = { anyOf: [{ type: "number" }, { type: "null" }] } as const;
@@ -563,7 +563,8 @@ function getWorkoutDraftSafetyIssue(
   value: unknown,
   localDraft: WorkoutSession | undefined,
   catalogById: Map<string, CoachExerciseCatalogItem>,
-  recentMuscleRecovery?: RecentMuscleRecoverySummary
+  recentMuscleRecovery?: RecentMuscleRecoverySummary,
+  trainingContext?: TrainingContext
 ): string | null {
   if (!isRecord(value)) {
     return "draft_not_object";
@@ -600,6 +601,9 @@ function getWorkoutDraftSafetyIssue(
   for (const muscle of recentMuscleRecovery?.protectedMuscles ?? []) {
     protectedMuscles.add(muscle);
   }
+  for (const muscle of trainingContext?.pain.protectedMuscles ?? []) {
+    protectedMuscles.add(muscle);
+  }
   const localEntries = new Map(localDraft?.exercises.map((entry) => [entry.exerciseId, entry]) ?? []);
 
   for (const entry of value.exercises) {
@@ -613,6 +617,33 @@ function getWorkoutDraftSafetyIssue(
     }
 
     const candidate = entry as unknown as ExerciseEntry;
+    const localEntry = localEntries.get(entry.exerciseId);
+    if (trainingContext?.pain.avoidPatterns.includes(exercise.movementPattern) && !exercise.goals.includes("prehab") && !exercise.goals.includes("recovery")) {
+      return "protected_muscle_loaded";
+    }
+
+    if (trainingContext?.returnRamp.active) {
+      if (exercise.mainLift && (candidate.intensityZone === "heavy" || (candidate.targetRpe ?? 7) > 7.5 || (candidate.targetRir ?? 3) < trainingContext.returnRamp.targetRirFloor)) {
+        return "low_day_too_aggressive";
+      }
+
+      if (typeof candidate.recommendedWeightKg === "number" && typeof localEntry?.recommendedWeightKg === "number" && candidate.recommendedWeightKg > localEntry.recommendedWeightKg + 0.5) {
+        return "unsafe_entry_progression";
+      }
+
+      if (localEntry && candidate.plannedSets > localEntry.plannedSets) {
+        return "excessive_volume";
+      }
+    }
+
+    if (
+      trainingContext?.cardio.hardCardioCovered &&
+      exercise.movementPattern === "cardio" &&
+      (exercise.id.includes("interval") || exercise.id.includes("tempo") || candidate.intensityZone === "heavy" || (candidate.targetRpe ?? 7) > 7.5)
+    ) {
+      return "low_day_too_aggressive";
+    }
+
     if (localLowDay && (exercise.mainLift || exercise.riskLevel === "high" || candidate.intensityZone === "heavy" || (candidate.targetRpe ?? 7) > 7.5 || (candidate.targetRir ?? 3) < 3)) {
       return "low_day_too_aggressive";
     }
@@ -621,7 +652,7 @@ function getWorkoutDraftSafetyIssue(
       return "protected_muscle_loaded";
     }
 
-    if (!entryIsSafe(candidate, catalogById, localEntries.get(entry.exerciseId))) {
+    if (!entryIsSafe(candidate, catalogById, localEntry)) {
       return "unsafe_entry_progression";
     }
   }
@@ -629,8 +660,8 @@ function getWorkoutDraftSafetyIssue(
   return null;
 }
 
-function workoutDraftIsSafe(value: unknown, localDraft: WorkoutSession | undefined, catalogById: Map<string, CoachExerciseCatalogItem>, recentMuscleRecovery?: RecentMuscleRecoverySummary): value is WorkoutSession {
-  return getWorkoutDraftSafetyIssue(value, localDraft, catalogById, recentMuscleRecovery) === null;
+function workoutDraftIsSafe(value: unknown, localDraft: WorkoutSession | undefined, catalogById: Map<string, CoachExerciseCatalogItem>, recentMuscleRecovery?: RecentMuscleRecoverySummary, trainingContext?: TrainingContext): value is WorkoutSession {
+  return getWorkoutDraftSafetyIssue(value, localDraft, catalogById, recentMuscleRecovery, trainingContext) === null;
 }
 
 function normalizeNullableText(value: string | null | undefined) {
@@ -748,7 +779,7 @@ function validateSubstitutions(value: unknown, catalogById: Map<string, CoachExe
   return value as CoachDraftResponse["substitutions"];
 }
 
-export function getCoachDraftValidationIssue(value: unknown, deterministicDraft?: WorkoutSession, availableExerciseCatalog?: CoachExerciseCatalogItem[], recentMuscleRecovery?: RecentMuscleRecoverySummary): string {
+export function getCoachDraftValidationIssue(value: unknown, deterministicDraft?: WorkoutSession, availableExerciseCatalog?: CoachExerciseCatalogItem[], recentMuscleRecovery?: RecentMuscleRecoverySummary, trainingContext?: TrainingContext): string {
   if (!isRecord(value)) {
     return "response_not_object";
   }
@@ -773,10 +804,10 @@ export function getCoachDraftValidationIssue(value: unknown, deterministicDraft?
     return "missing_workout_draft";
   }
 
-  return getWorkoutDraftSafetyIssue(value.workoutDraft, deterministicDraft, buildCatalogById(availableExerciseCatalog), recentMuscleRecovery) ?? "valid";
+  return getWorkoutDraftSafetyIssue(value.workoutDraft, deterministicDraft, buildCatalogById(availableExerciseCatalog), recentMuscleRecovery, trainingContext) ?? "valid";
 }
 
-export function validateCoachDraftResponse(value: unknown, deterministicDraft?: WorkoutSession, availableExerciseCatalog?: CoachExerciseCatalogItem[], recentMuscleRecovery?: RecentMuscleRecoverySummary): CoachDraftResponse | null {
+export function validateCoachDraftResponse(value: unknown, deterministicDraft?: WorkoutSession, availableExerciseCatalog?: CoachExerciseCatalogItem[], recentMuscleRecovery?: RecentMuscleRecoverySummary, trainingContext?: TrainingContext): CoachDraftResponse | null {
   if (!isRecord(value)) {
     return null;
   }
@@ -808,7 +839,7 @@ export function validateCoachDraftResponse(value: unknown, deterministicDraft?: 
     return null;
   }
 
-  if (!workoutDraftIsSafe(value.workoutDraft, deterministicDraft, catalogById, recentMuscleRecovery)) {
+  if (!workoutDraftIsSafe(value.workoutDraft, deterministicDraft, catalogById, recentMuscleRecovery, trainingContext)) {
     return null;
   }
 

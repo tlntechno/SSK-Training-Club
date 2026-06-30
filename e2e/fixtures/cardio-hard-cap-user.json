@@ -1,0 +1,64 @@
+{
+  "version": 2,
+  "exportedAt": "__TODAY__",
+  "profile": {
+    "id": "local-user",
+    "name": "E2E Cardio Cap",
+    "heightCm": 198,
+    "weightKg": 112,
+    "estimatedBodyFatRange": "20-30%",
+    "primaryGoals": ["strength", "health", "fatLoss", "conditioning"],
+    "bodyCompMode": "cut",
+    "weeklyTrainingAvailability": 4,
+    "preferredTrainingSplit": "4-day upper/lower",
+    "cardioPreferences": ["running", "crosstrainer", "walking"],
+    "recoveryPreferences": ["sauna"],
+    "injuryNotes": "",
+    "updatedAt": "__TODAY__"
+  },
+  "workouts": [
+    {
+      "id": "cardio-cap-upper",
+      "date": "__DAYS_AGO_3__",
+      "sessionType": "upper strength",
+      "blockId": "cutRecomp",
+      "completed": true,
+      "durationMin": 62,
+      "notes": "Upper session earlier this week.",
+      "exercises": [
+        {
+          "id": "cardio-cap-row",
+          "exerciseId": "barbell-row",
+          "plannedSets": 3,
+          "targetRepRange": [6, 8],
+          "sets": [
+            { "id": "cardio-row-1", "type": "working", "weightKg": 85, "reps": 8, "rir": 2, "rpe": 8, "pain": false },
+            { "id": "cardio-row-2", "type": "working", "weightKg": 85, "reps": 7, "rir": 2, "rpe": 8, "pain": false }
+          ]
+        }
+      ]
+    }
+  ],
+  "cardio": [
+    { "id": "hard-run-1", "date": "__DAYS_AGO_1__", "type": "running", "durationMin": 28, "distanceKm": 5.2, "rpe": 8, "intensity": "hard", "intervals": true, "notes": "One hard interval run already done." },
+    { "id": "easy-run-1", "date": "__DAYS_AGO_4__", "type": "running", "durationMin": 35, "distanceKm": 5.6, "rpe": 4, "intensity": "easy", "intervals": false, "notes": "Easy run." }
+  ],
+  "recovery": [],
+  "metrics": [
+    { "id": "cardio-cap-metric-1", "date": "__TODAY__", "weightKg": 112, "waistCm": 101, "sleepHours": 7, "recoveryRating": 4 }
+  ],
+  "readiness": [
+    { "id": "readiness-today", "date": "__TODAY__", "sleepQuality": 5, "soreness": 1, "motivation": 5, "stress": 1, "pain": false }
+  ],
+  "coachNotes": [],
+  "coachProviderConfig": {
+    "id": "coach-provider",
+    "mode": "rulesOnly",
+    "enabled": false,
+    "providerName": "Rules only",
+    "model": "rules",
+    "dailyRequestLimit": 0,
+    "timeoutMs": 0,
+    "updatedAt": "__TODAY__"
+  }
+}

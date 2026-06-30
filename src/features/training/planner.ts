@@ -19,6 +19,7 @@ import type {
   SetEntry,
   SessionType,
   TrainingBlockId,
+  TrainingContext,
   TrainingFocus,
   UserProfile,
   WorkoutPlan,
@@ -84,10 +85,28 @@ interface BuildPersonalizedWorkoutDraftInput {
   metrics: BodyMetric[];
   muscleScores: MuscleStimulusScore[];
   recentMuscleRecovery?: RecentMuscleRecoverySummary;
+  trainingContext?: TrainingContext;
   now?: Date;
 }
 
-export function recommendTrainingBlock(profile: UserProfile, recentWorkouts: WorkoutSession[] = [], bodyCompMode: BodyCompMode = profile.bodyCompMode): TrainingBlockId {
+export function recommendTrainingBlock(profile: UserProfile, recentWorkouts: WorkoutSession[] = [], bodyCompMode: BodyCompMode = profile.bodyCompMode, trainingContext?: TrainingContext): TrainingBlockId {
+  if (trainingContext) {
+    if (
+      trainingContext.pain.globalPain ||
+      trainingContext.sameDay.painLogged ||
+      trainingContext.cycle.completedWorkouts7d >= 6 ||
+      trainingContext.performance.falling.length >= 2
+    ) {
+      return "deload";
+    }
+
+    if (bodyCompMode === "cut" && profile.primaryGoals.includes("strength")) {
+      return "cutRecomp";
+    }
+
+    return trainingContext.cycle.suggestedBlockId;
+  }
+
   const recentCompleted = recentWorkouts.filter((session) => session.completed && new Date(session.date) >= new Date(Date.now() - 7 * 24 * 60 * 60 * 1000));
   const recentPain = recentCompleted.some((session) => session.exercises.some((entry) => entry.sets.some((set) => set.pain)));
   if (recentPain || recentCompleted.length >= 6) {
@@ -111,7 +130,46 @@ export function recommendTrainingBlock(profile: UserProfile, recentWorkouts: Wor
   return "strength";
 }
 
-export function buildWeeklyPlan(profile: UserProfile, blockId: TrainingBlockId, now = new Date()): WorkoutPlan {
+function rotateTemplateForContext(template: Omit<WorkoutPlanDay, "id" | "dayName">[], trainingContext?: TrainingContext) {
+  if (!trainingContext || trainingContext.returnRamp.active) {
+    return template;
+  }
+
+  const lastType = trainingContext.cycle.lastCompletedSessionType;
+  if (!lastType) {
+    return template;
+  }
+
+  const lastIndex = template.findIndex((day) => day.type === lastType);
+  if (lastIndex < 0) {
+    return template;
+  }
+
+  const startIndex = (lastIndex + 1) % template.length;
+  return [...template.slice(startIndex), ...template.slice(0, startIndex)];
+}
+
+function applyContextToTemplate(template: Omit<WorkoutPlanDay, "id" | "dayName">[], trainingContext?: TrainingContext) {
+  const rotated = rotateTemplateForContext(template, trainingContext);
+  if (!trainingContext?.returnRamp.active) {
+    return rotated;
+  }
+
+  const reentryDay: Omit<WorkoutPlanDay, "id" | "dayName"> = {
+    type: trainingContext.returnRamp.level === "strong" ? "full body" : "upper strength",
+    mainGoal: "Re-entry: low-fatigue strength exposure and easy cardio only",
+    estimatedDurationMin: Math.min(55, rotated[0]?.estimatedDurationMin ?? 55),
+    fatigueRating: 2,
+    cardioAddon: "10-20 min easy crosstrainer or walk",
+    saunaOkay: true,
+    coldOkay: true,
+    notes: ["No heavy lower-body anchors", "Leave 3+ reps in reserve", "Use the logged history as a cap, not a target"]
+  };
+
+  return [reentryDay, ...rotated.slice(1)];
+}
+
+export function buildWeeklyPlan(profile: UserProfile, blockId: TrainingBlockId, now = new Date(), trainingContext?: TrainingContext): WorkoutPlan {
   const strengthDays = profile.weeklyTrainingAvailability >= 4 ? 4 : 3;
   const template: Omit<WorkoutPlanDay, "id" | "dayName">[] =
     blockId === "deload"
@@ -145,10 +203,12 @@ export function buildWeeklyPlan(profile: UserProfile, blockId: TrainingBlockId, 
           { type: "recovery", mainGoal: "Walk, mobility, cuff, forearms", estimatedDurationMin: 35, fatigueRating: 1, saunaOkay: true, coldOkay: true, notes: ["Low guilt, high consistency"] }
         ];
 
+  const contextualTemplate = applyContextToTemplate(template, trainingContext);
+
   return {
     generatedAt: now.toISOString(),
     blockId,
-    days: template.map((day, index) => {
+    days: contextualTemplate.map((day, index) => {
       const date = new Date(now);
       date.setDate(date.getDate() + index);
       return {
@@ -688,25 +748,29 @@ function formatMuscles(muscles: MuscleGroup[]) {
     .join(", ");
 }
 
-function getRecentProtectedSet(recentMuscleRecovery?: RecentMuscleRecoverySummary) {
-  return new Set(recentMuscleRecovery?.protectedMuscles ?? []);
+function getContextProtectedMuscles(trainingContext?: TrainingContext) {
+  return trainingContext?.pain.protectedMuscles ?? [];
+}
+
+function getRecentProtectedSet(recentMuscleRecovery?: RecentMuscleRecoverySummary, trainingContext?: TrainingContext) {
+  return new Set([...(recentMuscleRecovery?.protectedMuscles ?? []), ...getContextProtectedMuscles(trainingContext)]);
 }
 
 function getRecentCautionSet(recentMuscleRecovery?: RecentMuscleRecoverySummary) {
   return new Set(recentMuscleRecovery?.cautionMuscles ?? []);
 }
 
-function getGapMuscles(scores: MuscleStimulusScore[], recentMuscleRecovery?: RecentMuscleRecoverySummary) {
-  const recentProtected = getRecentProtectedSet(recentMuscleRecovery);
+function getGapMuscles(scores: MuscleStimulusScore[], recentMuscleRecovery?: RecentMuscleRecoverySummary, trainingContext?: TrainingContext) {
+  const recentProtected = getRecentProtectedSet(recentMuscleRecovery, trainingContext);
   return scores
     .filter((score) => (score.status === "undertrained" || score.status === "minimum") && !recentProtected.has(score.muscle))
     .sort((a, b) => a.hardSets - b.hardSets)
     .map((score) => score.muscle);
 }
 
-function getProtectedMuscles(scores: MuscleStimulusScore[], recentMuscleRecovery?: RecentMuscleRecoverySummary) {
+function getProtectedMuscles(scores: MuscleStimulusScore[], recentMuscleRecovery?: RecentMuscleRecoverySummary, trainingContext?: TrainingContext) {
   const weekly = scores.filter((score) => score.status === "highFatigue" || score.status === "overdoing").sort((a, b) => b.fatigueScore - a.fatigueScore).map((score) => score.muscle);
-  return Array.from(new Set([...(recentMuscleRecovery?.protectedMuscles ?? []), ...weekly]));
+  return Array.from(new Set([...(recentMuscleRecovery?.protectedMuscles ?? []), ...weekly, ...getContextProtectedMuscles(trainingContext)]));
 }
 
 function getSameDayTrainingContext(workouts: WorkoutSession[], now = new Date()): SameDayTrainingContext {
@@ -824,6 +888,35 @@ function sessionAllowsExercise(sessionType: SessionType, exercise: Exercise, eas
   }
 
   return exercise.movementPattern !== "cardio" && exercise.movementPattern !== "recovery";
+}
+
+function optionAllowsExercise(option: AdaptivePlanOption, exercise: Exercise, easy: boolean) {
+  if (option.id === "addon" && exercise.category !== "cardio" && exercise.category !== "recovery") {
+    return addOnPatterns.has(exercise.movementPattern) || sessionAllowsExercise(option.sessionType, exercise, easy);
+  }
+
+  return sessionAllowsExercise(option.sessionType, exercise, easy);
+}
+
+function contextAllowsExercise(trainingContext: TrainingContext | undefined, exercise: Exercise) {
+  if (!trainingContext) {
+    return true;
+  }
+
+  if (trainingContext.pain.avoidPatterns.includes(exercise.movementPattern)) {
+    return exercise.goals.includes("prehab") || exercise.goals.includes("recovery");
+  }
+
+  if (
+    trainingContext.returnRamp.active &&
+    trainingContext.returnRamp.level === "strong" &&
+    exercise.mainLift &&
+    (exercise.movementPattern === "squat" || exercise.movementPattern === "hinge" || exercise.movementPattern === "singleLeg")
+  ) {
+    return false;
+  }
+
+  return true;
 }
 
 function patternIsCompatible(required: "push" | "pull" | "lower", exercise: Exercise) {
@@ -946,6 +1039,21 @@ function getTargetEffort(option: AdaptivePlanOption, readiness: ReadinessCheckIn
   return { rir: 1, rpe: 8.5, zone: "heavy" };
 }
 
+function applyContextEffort(
+  effort: { rir: number; rpe: number; zone: NonNullable<ExerciseEntry["intensityZone"]> },
+  trainingContext?: TrainingContext
+) {
+  if (!trainingContext?.returnRamp.active) {
+    return effort;
+  }
+
+  return {
+    rir: Math.max(effort.rir, trainingContext.returnRamp.targetRirFloor),
+    rpe: Math.min(effort.rpe, 7.5),
+    zone: effort.zone === "heavy" ? trainingContext.returnRamp.maxIntensity : effort.zone
+  };
+}
+
 function getManualTrainingFocus(exercise: Exercise, blockId: TrainingBlockId): TrainingFocus {
   if (exercise.category === "cardio") {
     return "endurance";
@@ -1041,17 +1149,18 @@ export function createManualExerciseEntry(exercise: Exercise, blockId: TrainingB
   };
 }
 
-function getPlannedSetCount(exercise: Exercise, option: AdaptivePlanOption, protectedHit: boolean, timeBudgetMin: number, focus: TrainingFocus) {
+function getPlannedSetCount(exercise: Exercise, option: AdaptivePlanOption, protectedHit: boolean, timeBudgetMin: number, focus: TrainingFocus, trainingContext?: TrainingContext) {
   if (option.id === "recovery") {
     return exercise.category === "cardio" ? 1 : 2;
   }
 
   const base = exercise.mainLift && focus === "strength" ? 4 : focus === "prehab" ? 2 : 3;
   const timeReduction = timeBudgetMin <= 35 ? 2 : timeBudgetMin <= 55 ? 1 : 0;
+  const contextReduction = trainingContext?.returnRamp.active ? 1 : 0;
   const optionReduction = option.id === "addon" ? 2 : option.id === "easier" || protectedHit ? 1 : 0;
   const reduced = base - Math.max(timeReduction, optionReduction);
   const minimum = focus === "prehab" ? 2 : timeBudgetMin <= 35 ? 2 : 2;
-  return clamp(reduced, minimum, exercise.mainLift ? 4 : 3);
+  return clamp(reduced - contextReduction, minimum, exercise.mainLift ? 4 : 3);
 }
 
 function getLoadIncrement(exercise: Exercise) {
@@ -1083,7 +1192,11 @@ function shouldCapLoadForTodaysFocus(repRange: [number, number], option: Adaptiv
   return typeof summary.lastReps === "number" && repRange[1] >= summary.lastReps + 3;
 }
 
-function recommendNextWeight(exercise: Exercise, repRange: [number, number], option: AdaptivePlanOption, readiness: ReadinessCheckIn, summary: ExercisePerformanceSummary, focus: TrainingFocus, targetRir: number) {
+function getContextTrend(trainingContext: TrainingContext | undefined, exerciseId: string) {
+  return trainingContext?.performance.mainLiftTrends.find((trend) => trend.exerciseId === exerciseId);
+}
+
+function recommendNextWeight(exercise: Exercise, repRange: [number, number], option: AdaptivePlanOption, readiness: ReadinessCheckIn, summary: ExercisePerformanceSummary, focus: TrainingFocus, targetRir: number, trainingContext?: TrainingContext) {
   if (!summary.lastWeightKg || exercise.category === "cardio" || exercise.category === "recovery" || exercise.equipment.includes("bodyweight")) {
     return {
       recommendedWeightKg: undefined,
@@ -1093,16 +1206,22 @@ function recommendNextWeight(exercise: Exercise, repRange: [number, number], opt
 
   let next = summary.lastWeightKg;
   let weightReason = `Repeat the last useful load (${summary.lastWeightKg} kg) and aim for cleaner reps.`;
+  const contextTrend = getContextTrend(trainingContext, exercise.id);
 
   if (readiness.pain || summary.hadPain) {
     next *= 0.9;
     weightReason = "Pain was flagged recently, so reduce load about 10% and stop if symptoms return.";
+  } else if (trainingContext?.returnRamp.active) {
+    next *= trainingContext.returnRamp.loadMultiplier;
+    weightReason = trainingContext.returnRamp.level === "strong"
+      ? "Re-entry after 10+ days: use about 85% of the last working load and leave at least 3 reps in reserve."
+      : "Re-entry week: use about 90% of the last working load and leave at least 3 reps in reserve.";
   } else if (option.id === "easier" || option.id === "addon") {
     next *= 0.925;
     weightReason = option.id === "addon" ? "Short add-on: use roughly 90-95% of the last working load and keep it easy." : "Easier plan: use roughly 90-95% of the last working load and leave more reps in reserve.";
-  } else if (summary.missedTarget || summary.trend === "down") {
-    next *= 0.975;
-    weightReason = "Recent reps were below target, so hold or trim load before building again.";
+  } else if (summary.missedTarget || summary.trend === "down" || contextTrend?.trend === "falling") {
+    next *= 0.95;
+    weightReason = "Recent performance is falling or reps were missed, so use about 95% and do not chase a PR today.";
   } else if (summary.lastReps && summary.lastReps >= repRange[1] && (summary.lastRir ?? 2) >= 1 && (summary.lastRpe ?? 8) < 9.5) {
     next += getLoadIncrement(exercise);
     weightReason = `Last top set reached the rep target, so try a small jump to ${roundLoad(next) ?? next} kg if warmups move well.`;
@@ -1128,9 +1247,13 @@ function recommendNextWeight(exercise: Exercise, repRange: [number, number], opt
   };
 }
 
-function getProgressionRule(summary: ExercisePerformanceSummary, option: AdaptivePlanOption) {
+function getProgressionRule(summary: ExercisePerformanceSummary, option: AdaptivePlanOption, trainingContext?: TrainingContext, exerciseId?: string) {
   if (option.id === "recovery") {
     return "Keep this easy. The win is leaving fresher than you started.";
+  }
+
+  if (trainingContext?.returnRamp.active) {
+    return "Re-entry rule: cap load, leave 3+ RIR, and stop while reps are still crisp.";
   }
 
   if (summary.trend === "new") {
@@ -1141,7 +1264,7 @@ function getProgressionRule(summary: ExercisePerformanceSummary, option: Adaptiv
     return "Pain beats progression today. Reduce load, shorten range, or swap the movement.";
   }
 
-  if (summary.missedTarget || summary.trend === "down") {
+  if (summary.missedTarget || summary.trend === "down" || (exerciseId && getContextTrend(trainingContext, exerciseId)?.trend === "falling")) {
     return "Do not chase a PR. Hold or trim load until the target reps return.";
   }
 
@@ -1159,15 +1282,19 @@ function rankExercise(exercise: Exercise, input: BuildPersonalizedWorkoutDraftIn
   const summary = getRecentExerciseSummary(exercise.id, input.workouts);
   const sameDayContext = getSameDayTrainingContext(input.workouts, input.now);
   const hasSameDayTraining = sameDayContext.completedCount > 0;
-  const recentProtectedSet = getRecentProtectedSet(input.recentMuscleRecovery);
+  const recentProtectedSet = getRecentProtectedSet(input.recentMuscleRecovery, input.trainingContext);
   const recentCautionSet = getRecentCautionSet(input.recentMuscleRecovery);
   const recentlyTrainedSet = new Set(input.recentMuscleRecovery?.trainedMuscles72h ?? []);
   const recentProtectedPrimaryHits = exercise.primaryMuscles.filter((muscle) => recentProtectedSet.has(muscle)).length;
   const recentCautionPrimaryHits = exercise.primaryMuscles.filter((muscle) => recentCautionSet.has(muscle)).length;
   const recentTrainedPrimaryHits = exercise.primaryMuscles.filter((muscle) => recentlyTrainedSet.has(muscle)).length;
 
-  if (!sessionAllowsExercise(input.option.sessionType, exercise, easy)) {
-    score -= 30;
+  if (!optionAllowsExercise(input.option, exercise, easy)) {
+    score -= 100;
+  }
+
+  if (!contextAllowsExercise(input.trainingContext, exercise)) {
+    score -= 100;
   }
 
   for (const muscle of exercise.primaryMuscles) {
@@ -1275,8 +1402,8 @@ function rankExercise(exercise: Exercise, input: BuildPersonalizedWorkoutDraftIn
 }
 
 function pickPersonalizedExercises(input: BuildPersonalizedWorkoutDraftInput) {
-  const gapMuscles = getGapMuscles(input.muscleScores, input.recentMuscleRecovery);
-  const protectedMuscles = getProtectedMuscles(input.muscleScores, input.recentMuscleRecovery);
+  const gapMuscles = getGapMuscles(input.muscleScores, input.recentMuscleRecovery, input.trainingContext);
+  const protectedMuscles = getProtectedMuscles(input.muscleScores, input.recentMuscleRecovery, input.trainingContext);
   const gapSet = new Set(gapMuscles);
   const protectedSet = new Set(protectedMuscles);
   const lowerProtected = ["quads", "hamstrings", "glutes", "lowerBack"].some((muscle) => protectedSet.has(muscle as MuscleGroup));
@@ -1286,6 +1413,8 @@ function pickPersonalizedExercises(input: BuildPersonalizedWorkoutDraftInput) {
   const usedPatterns = new Map<string, number>();
   const candidates = exercises
     .filter((exercise) => exercise.category !== "cardio" && exercise.category !== "recovery")
+    .filter((exercise) => optionAllowsExercise(input.option, exercise, input.option.id === "easier" || input.readiness.pain))
+    .filter((exercise) => contextAllowsExercise(input.trainingContext, exercise))
     .map((exercise) => ({ exercise, score: rankExercise(exercise, input, gapSet, protectedSet) }))
     .filter((candidate) => candidate.score > -20)
     .sort((a, b) => b.score - a.score || Number(b.exercise.mainLift) - Number(a.exercise.mainLift) || a.exercise.name.localeCompare(b.exercise.name));
@@ -1300,6 +1429,10 @@ function pickPersonalizedExercises(input: BuildPersonalizedWorkoutDraftInput) {
 
   const canAdd = (exercise: Exercise) => {
     if (selected.some((item) => item.id === exercise.id)) {
+      return false;
+    }
+
+    if (!contextAllowsExercise(input.trainingContext, exercise)) {
       return false;
     }
 
@@ -1477,7 +1610,7 @@ function applyModerateSupersets(entries: ExerciseEntry[], exerciseMap: Map<strin
 
 function buildRecoveryDraft(input: BuildPersonalizedWorkoutDraftInput): WorkoutSession {
   const sameDayContext = getSameDayTrainingContext(input.workouts, input.now);
-  const recentProtectedSet = getRecentProtectedSet(input.recentMuscleRecovery);
+  const recentProtectedSet = getRecentProtectedSet(input.recentMuscleRecovery, input.trainingContext);
   const preferredIds =
     sameDayContext.completedCount > 0
       ? ["crosstrainer-easy", "mobility", "farmer-s-walk", "pallof-press", "dead-hang", "cable-crunch", "face-pull", "band-external-rotation"]
@@ -1489,7 +1622,7 @@ function buildRecoveryDraft(input: BuildPersonalizedWorkoutDraftInput): WorkoutS
     const exercise = getExercise(exerciseId);
     return !exercise || exercise.goals.includes("recovery") || exercise.primaryMuscles.every((muscle) => !recentProtectedSet.has(muscle));
   }).slice(0, 4);
-  const effort = getTargetEffort(input.option, input.readiness, "recovery");
+  const effort = applyContextEffort(getTargetEffort(input.option, input.readiness, "recovery"), input.trainingContext);
   const timeBudgetMin = getTimeBudget(input);
   const entries: ExerciseEntry[] = recoveryIds.flatMap((exerciseId, index) => {
     const exercise = getExercise(exerciseId);
@@ -1509,7 +1642,7 @@ function buildRecoveryDraft(input: BuildPersonalizedWorkoutDraftInput): WorkoutS
         intensityZone: effort.zone,
         musclePriority: "recovery",
         whyIncluded: index === 0 ? "Easy cardio keeps the habit alive without adding hard lower-body fatigue." : "Low-risk movement keeps shoulders and tissue tolerance ticking over.",
-        whyReduced: "Recovery plan selected from readiness or pain/fatigue rules.",
+        whyReduced: input.trainingContext?.returnRamp.active ? "Recovery plan selected while returning after missed training." : "Recovery plan selected from readiness or pain/fatigue rules.",
         progressionRule: "Keep this easy. Stop if pain, dizziness, or unusual symptoms show up.",
         alternativeExerciseIds: exercise.substitutions.slice(0, 3),
         trainingFocus: exercise.goals.includes("prehab") ? "prehab" : "recovery",
@@ -1544,7 +1677,7 @@ export function buildPersonalizedWorkoutDraft(input: BuildPersonalizedWorkoutDra
 
   const entries = selectedExercises.map((exercise, index): ExerciseEntry => {
     const trainingFocus = deriveTrainingFocus(exercise, input.blockId, input.option);
-    const effort = getTargetEffort(input.option, input.readiness, trainingFocus);
+    const effort = applyContextEffort(getTargetEffort(input.option, input.readiness, trainingFocus), input.trainingContext);
     const summary = getRecentExerciseSummary(exercise.id, input.workouts);
     const targetRepRange = getTargetRepRange(exercise, input.blockId, input.option, trainingFocus);
     const primaryGapHits = exercise.primaryMuscles.filter((muscle) => gapSet.has(muscle));
@@ -1552,7 +1685,8 @@ export function buildPersonalizedWorkoutDraft(input: BuildPersonalizedWorkoutDra
     const protectedHits = [...exercise.primaryMuscles, ...exercise.secondaryMuscles].filter((muscle) => protectedSet.has(muscle));
     const recentProtectedHits = protectedHits.filter((muscle) => input.recentMuscleRecovery?.protectedMuscles.includes(muscle));
     const priority: NonNullable<ExerciseEntry["musclePriority"]> = protectedHits.length > 0 ? "protected" : primaryGapHits.length > 0 || secondaryGapHits.length > 0 ? "gap" : index === 0 && exercise.mainLift ? "anchor" : "maintenance";
-    const load = recommendNextWeight(exercise, targetRepRange, input.option, input.readiness, summary, trainingFocus, effort.rir);
+    const load = recommendNextWeight(exercise, targetRepRange, input.option, input.readiness, summary, trainingFocus, effort.rir, input.trainingContext);
+    const contextTrend = getContextTrend(input.trainingContext, exercise.id);
     const gapText = formatMuscles([...primaryGapHits, ...secondaryGapHits]);
     const protectedText = formatMuscles(protectedHits);
     const whyIncluded =
@@ -1561,18 +1695,23 @@ export function buildPersonalizedWorkoutDraft(input: BuildPersonalizedWorkoutDra
         : priority === "anchor"
           ? "Main lift anchor chosen to keep the strength signal developing over time."
           : "Maintenance slot chosen to balance the session without chasing random fatigue.";
-    const whyReduced = protectedHits.length
-      ? recentProtectedHits.length
+    let whyReduced: string | undefined;
+    if (protectedHits.length) {
+      whyReduced = recentProtectedHits.length
         ? `Reduced because ${formatMuscles(recentProtectedHits)} need short-term recovery from the last 72 hours.`
-        : `Reduced because ${protectedText} already show high fatigue.`
-      : input.option.id === "easier"
-        ? "Reduced because today's readiness calls for lower fatigue."
-        : undefined;
+        : `Reduced because ${protectedText} already show high fatigue.`;
+    } else if (input.trainingContext?.returnRamp.active) {
+      whyReduced = "Reduced because this is a re-entry session after time away.";
+    } else if (contextTrend?.trend === "falling") {
+      whyReduced = "Reduced because recent performance is falling on this lift.";
+    } else if (input.option.id === "easier") {
+      whyReduced = "Reduced because today's readiness calls for lower fatigue.";
+    }
 
     return {
       id: draftId(`v3-${exercise.id}`),
       exerciseId: exercise.id,
-      plannedSets: getPlannedSetCount(exercise, input.option, protectedHits.length > 0, timeBudgetMin, trainingFocus),
+      plannedSets: getPlannedSetCount(exercise, input.option, protectedHits.length > 0, timeBudgetMin, trainingFocus, input.trainingContext),
       targetRepRange,
       sets: [],
       recommendedWeightKg: load.recommendedWeightKg,
@@ -1583,7 +1722,7 @@ export function buildPersonalizedWorkoutDraft(input: BuildPersonalizedWorkoutDra
       musclePriority: priority,
       whyIncluded,
       whyReduced,
-      progressionRule: getProgressionRule(summary, input.option),
+      progressionRule: getProgressionRule(summary, input.option, input.trainingContext, exercise.id),
       alternativeExerciseIds: exercise.substitutions.slice(0, 4),
       trainingFocus,
       notes: [`Focus: ${focusLabel(trainingFocus)}.`, whyIncluded, whyReduced].filter(Boolean).join(" ")
@@ -1597,6 +1736,11 @@ export function buildPersonalizedWorkoutDraft(input: BuildPersonalizedWorkoutDra
   const readinessNote = typeof readinessValue === "number" ? ` Readiness ${readinessValue}/100.` : "";
   const addonNote = input.option.id === "addon" ? " Short add-on only: finish with gas left." : "";
   const timeNote = timeBudgetMin < input.option.estimatedDurationMin || input.readiness.timeAvailableMin ? ` Fitted to ${timeBudgetMin} min.` : "";
+  const contextNote = input.trainingContext?.returnRamp.active
+    ? " Re-entry rules active: cap load, trim volume, and leave 3+ RIR."
+    : input.trainingContext?.performance.falling.length
+      ? " Falling performance trend: no PR chasing today."
+      : "";
 
   return {
     id: draftId("workout"),
@@ -1605,7 +1749,7 @@ export function buildPersonalizedWorkoutDraft(input: BuildPersonalizedWorkoutDra
     blockId: input.blockId,
     completed: false,
     durationMin: timeBudgetMin,
-    notes: `Today's focus: ${formatMuscles(targetMuscles)}.${timeNote}${readinessNote}${fatigueNote}${addonNote}`,
+    notes: `Today's focus: ${formatMuscles(targetMuscles)}.${timeNote}${readinessNote}${fatigueNote}${addonNote}${contextNote}`,
     exercises: fittedEntries
   };
 }

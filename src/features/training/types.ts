@@ -363,6 +363,7 @@ export interface ReadinessCheckIn {
   sessionSlot?: SessionSlot;
   note?: string;
   muscleSoreness?: MuscleSorenessEntry[];
+  painAreas?: MuscleGroup[];
 }
 
 export type ReadinessBand = "green" | "yellow" | "orange" | "red";
@@ -396,6 +397,80 @@ export interface AdaptivePlanOption {
   bestTime?: SessionSlot | "any";
 }
 
+export interface TrainingReturnRamp {
+  active: boolean;
+  level: "none" | "ramp" | "strong";
+  daysSinceLastCompletedWorkout?: number;
+  loadMultiplier: number;
+  targetRirFloor: number;
+  maxIntensity: "moderate" | "easy";
+  reason?: string;
+}
+
+export interface TrainingSameDayContext {
+  completedSessions: number;
+  hardSets: number;
+  painLogged: boolean;
+  trainedMuscles: MuscleGroup[];
+  movementPatterns: MovementPattern[];
+}
+
+export interface TrainingCardioLoad {
+  sessions: number;
+  runs: number;
+  crosstrainer: number;
+  hardCount: number;
+  hardMinutes: number;
+  hardCardioCovered: boolean;
+  lowerConflict: boolean;
+  preferLowImpact: boolean;
+  nextMove: "easy-run" | "crosstrainer" | "walk" | "skip-hard-cardio";
+}
+
+export interface TrainingPerformanceTrend {
+  exerciseId: string;
+  trend: "falling" | "steady" | "progressing";
+  latestEstimatedOneRepMax?: number;
+  previousEstimatedOneRepMax?: number;
+  missedTargets: number;
+  highEffortSets: number;
+  affectedMuscles: MuscleGroup[];
+  affectedMovementPattern: MovementPattern;
+}
+
+export interface TrainingPainProfile {
+  globalPain: boolean;
+  localizedPain: boolean;
+  areas: MuscleGroup[];
+  protectedMuscles: MuscleGroup[];
+  avoidPatterns: MovementPattern[];
+  avoidCardioTypes: CardioType[];
+  summary?: string;
+}
+
+export interface TrainingCycleSignal {
+  week: number;
+  completedWorkouts7d: number;
+  completedWorkouts14d: number;
+  lastCompletedSessionType?: SessionType;
+  suggestedBlockId: TrainingBlockId;
+  reasons: string[];
+}
+
+export interface TrainingContext {
+  generatedAt: string;
+  daysSinceLastCompletedWorkout?: number;
+  returnRamp: TrainingReturnRamp;
+  sameDay: TrainingSameDayContext;
+  cardio: TrainingCardioLoad;
+  performance: {
+    falling: TrainingPerformanceTrend[];
+    mainLiftTrends: TrainingPerformanceTrend[];
+  };
+  pain: TrainingPainProfile;
+  cycle: TrainingCycleSignal;
+}
+
 export interface CoachDecision {
   id: string;
   generatedAt: string;
@@ -410,6 +485,7 @@ export interface CoachDecision {
   heatmapTargets: MuscleGroup[];
   fatigueMuscles: MuscleGroup[];
   recentMuscleRecovery?: RecentMuscleRecoverySummary;
+  trainingContext?: TrainingContext;
   conflict?: string;
 }
 
@@ -482,6 +558,7 @@ export interface CoachDraftRequest {
     recentMuscleRecovery?: RecentMuscleRecoverySummary;
     muscleSoreness?: MuscleSorenessEntry[];
     hardCardioCount?: number;
+    trainingContext?: TrainingContext;
   };
   recentWorkouts: WorkoutSession[];
   recentCardio: CardioSession[];

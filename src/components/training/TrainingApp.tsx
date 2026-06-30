@@ -49,6 +49,7 @@ import { buildAdaptiveCoachDecision, getTodaysCoachNote, getTodaysReadiness, nor
 import { buildDeterministicNextSetSuggestion, buildPersonalizedWorkoutDraft, buildWeeklyPlan, createManualExerciseEntry, getDefaultWorkoutEntries, recommendTrainingBlock, suggestRestSeconds } from "@/features/training/planner";
 import { exerciseById, exercises, getBlock, mergeCustomExercises } from "@/features/training/seed";
 import { buildRecentMuscleRecovery, scoreMuscleStimulus, summarizeRecovery, summarizeWeeklyCardio } from "@/features/training/scoring";
+import { buildTrainingContext } from "@/features/training/trainingContext";
 import {
   createFreshTrainingData,
   deleteTrainingDatabase,
@@ -699,12 +700,29 @@ export function TrainingApp() {
     return () => window.clearInterval(interval);
   }, [activeRestTimer]);
 
-  const plan = useMemo(() => (data ? buildWeeklyPlan(data.profile, activeBlockId, trainingNow) : null), [activeBlockId, data, trainingNow]);
   const muscleScores = useMemo(() => (data ? scoreMuscleStimulus(data.workouts, exercises, trainingNow) : []), [data, trainingNow]);
   const weeklyCardio = useMemo(() => (data ? summarizeWeeklyCardio(data.cardio, trainingNow) : null), [data, trainingNow]);
   const weeklyRecovery = useMemo(() => (data ? summarizeRecovery(data.recovery, trainingNow) : null), [data, trainingNow]);
   const todaysReadiness = useMemo(() => (data ? getTodaysReadiness(data.readiness, trainingNow) : null), [data, trainingNow]);
   const recentMuscleRecovery = useMemo(() => (data && todaysReadiness ? buildRecentMuscleRecovery(data.workouts, todaysReadiness, exercises, trainingNow) : null), [data, todaysReadiness, trainingNow]);
+  const trainingContext = useMemo(
+    () =>
+      data && todaysReadiness
+        ? buildTrainingContext({
+            profile: data.profile,
+            activeBlockId,
+            workouts: data.workouts,
+            cardio: data.cardio,
+            recovery: data.recovery,
+            metrics: data.metrics,
+            readiness: todaysReadiness,
+            muscleScores,
+            now: trainingNow
+          })
+        : null,
+    [activeBlockId, data, muscleScores, todaysReadiness, trainingNow]
+  );
+  const plan = useMemo(() => (data ? buildWeeklyPlan(data.profile, activeBlockId, trainingNow, trainingContext ?? undefined) : null), [activeBlockId, data, trainingContext, trainingNow]);
   const todaysCoachNote = useMemo(() => (data ? getTodaysCoachNote(data.coachNotes, trainingNow) : null), [data, trainingNow]);
   const adaptiveDecision = useMemo(
     () =>
@@ -720,10 +738,11 @@ export function TrainingApp() {
             readiness: todaysReadiness,
             muscleScores,
             recentMuscleRecovery: recentMuscleRecovery ?? undefined,
+            trainingContext: trainingContext ?? undefined,
             now: trainingNow
           })
         : null,
-    [activeBlockId, data, muscleScores, plan, recentMuscleRecovery, todaysReadiness, trainingNow]
+    [activeBlockId, data, muscleScores, plan, recentMuscleRecovery, todaysReadiness, trainingContext, trainingNow]
   );
   const recommendedDraftPreview = useMemo(() => (data ? createPersonalizedDraftFromData(data, activeBlockId, undefined, trainingNow) : null), [activeBlockId, data, trainingNow]);
   const effectiveRecommendedDraft = aiCoachResponse?.workoutDraft ?? recommendedDraftPreview;
@@ -828,7 +847,19 @@ export function TrainingApp() {
     clearWorkoutFlow();
     setActiveTab("dashboard");
     setNotice("Workout saved locally.");
-    const nextBlockId = recommendTrainingBlock(nextData.profile, nextData.workouts);
+    const nextMuscleScores = scoreMuscleStimulus(nextData.workouts, exercises, now);
+    const nextTrainingContext = buildTrainingContext({
+      profile: nextData.profile,
+      activeBlockId,
+      workouts: nextData.workouts,
+      cardio: nextData.cardio,
+      recovery: nextData.recovery,
+      metrics: nextData.metrics,
+      readiness: todaysReadiness,
+      muscleScores: nextMuscleScores,
+      now
+    });
+    const nextBlockId = recommendTrainingBlock(nextData.profile, nextData.workouts, nextData.profile.bodyCompMode, nextTrainingContext);
     setActiveBlockId(nextBlockId);
     setDraftWorkout(createPersonalizedDraftFromData(nextData, nextBlockId, undefined, now));
     try {
@@ -2814,10 +2845,21 @@ function enrichWorkoutForToday(workout: WorkoutSession, data: TrainingBackup, op
 }
 
 function createPersonalizedDraftFromData(data: TrainingBackup, blockId: TrainingBlockId, option?: AdaptivePlanOption, now = new Date()): WorkoutSession {
-  const plan = buildWeeklyPlan(data.profile, blockId, now);
   const muscleScores = scoreMuscleStimulus(data.workouts, exercises, now);
   const readiness = getTodaysReadiness(data.readiness, now);
   const recentMuscleRecovery = buildRecentMuscleRecovery(data.workouts, readiness, exercises, now);
+  const trainingContext = buildTrainingContext({
+    profile: data.profile,
+    activeBlockId: blockId,
+    workouts: data.workouts,
+    cardio: data.cardio,
+    recovery: data.recovery,
+    metrics: data.metrics,
+    readiness,
+    muscleScores,
+    now
+  });
+  const plan = buildWeeklyPlan(data.profile, blockId, now, trainingContext);
   const decision = buildAdaptiveCoachDecision({
     profile: data.profile,
     activeBlockId: blockId,
@@ -2829,6 +2871,7 @@ function createPersonalizedDraftFromData(data: TrainingBackup, blockId: Training
     readiness,
     muscleScores,
     recentMuscleRecovery,
+    trainingContext,
     now
   });
   const selectedOption = option ?? decision.options.find((item) => item.id === decision.recommendedOptionId) ?? decision.options[0];
@@ -2845,6 +2888,7 @@ function createPersonalizedDraftFromData(data: TrainingBackup, blockId: Training
     metrics: data.metrics,
     muscleScores,
     recentMuscleRecovery,
+    trainingContext,
     now
   });
 
@@ -2909,8 +2953,20 @@ function buildCoachDraftRequest(data: TrainingBackup, readiness: ReadinessCheckI
   const recentWorkouts = data.workouts.slice(0, 14);
   const recentCardio = data.cardio.slice(0, 14);
   const recentRecovery = data.recovery.slice(0, 10);
-  const hardSetsByMuscle = Object.fromEntries(scoreMuscleStimulus(data.workouts, exercises, now).map((score) => [score.muscle, score.hardSets]));
+  const scoredMuscles = scoreMuscleStimulus(data.workouts, exercises, now);
+  const hardSetsByMuscle = Object.fromEntries(scoredMuscles.map((score) => [score.muscle, score.hardSets]));
   const recentMuscleRecovery = buildRecentMuscleRecovery(data.workouts, readiness, exercises, now);
+  const trainingContext = buildTrainingContext({
+    profile: data.profile,
+    activeBlockId: deterministicDraft.blockId,
+    workouts: data.workouts,
+    cardio: data.cardio,
+    recovery: data.recovery,
+    metrics: data.metrics,
+    readiness,
+    muscleScores: scoredMuscles,
+    now
+  });
   const hardSetsByMovement = recentWorkouts.reduce<Record<string, number>>((totals, workout) => {
     for (const entry of workout.exercises) {
       const exercise = exerciseById.get(entry.exerciseId);
@@ -2979,7 +3035,8 @@ function buildCoachDraftRequest(data: TrainingBackup, readiness: ReadinessCheckI
       protectedMuscles: Array.from(new Set([...localDecision.fatigueMuscles, ...recentMuscleRecovery.protectedMuscles])),
       recentMuscleRecovery,
       muscleSoreness: readiness.muscleSoreness,
-      hardCardioCount: recentCardio.filter((session) => session.intensity === "hard" || session.intervals || session.rpe >= 8).length
+      hardCardioCount: recentCardio.filter((session) => session.intensity === "hard" || session.intervals || session.rpe >= 8).length,
+      trainingContext
     },
     recentWorkouts,
     recentCardio,

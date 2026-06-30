@@ -41,6 +41,7 @@ const tsc = spawnSync(
     join(rootDir, "src", "features", "training", "exerciseLibraryAi.ts"),
     join(rootDir, "src", "features", "training", "seed.ts"),
     join(rootDir, "src", "features", "training", "scoring.ts"),
+    join(rootDir, "src", "features", "training", "trainingContext.ts"),
     join(rootDir, "src", "features", "training", "planner.ts"),
     join(rootDir, "src", "features", "training", "substitutions.ts"),
     join(rootDir, "src", "features", "training", "adaptiveCoach.ts"),
@@ -61,6 +62,7 @@ const { freeExerciseDbExerciseIdByLocalId, getFreeExerciseDbExerciseId, hasTrust
 const { exercises, exerciseById, mergeCustomExercises } = require(join(buildDir, "seed.js"));
 const { LIBRARY_EXERCISE_RESPONSE_SCHEMA, buildCustomExerciseId, validateLibraryExerciseAiResponse } = require(join(buildDir, "exerciseLibraryAi.js"));
 const { buildRecentMuscleRecovery, scoreMuscleStimulus } = require(join(buildDir, "scoring.js"));
+const { buildTrainingContext } = require(join(buildDir, "trainingContext.js"));
 const { buildDeterministicNextSetSuggestion, buildPersonalizedWorkoutDraft, buildWeeklyPlan, buildWorkoutWarmupPlan, createManualExerciseEntry, generateWarmupSets, recommendProgression, suggestRestSeconds } = require(join(buildDir, "planner.js"));
 const { suggestSubstitutions } = require(join(buildDir, "substitutions.js"));
 const { buildAdaptiveCoachDecision, normalizeTrainingBackup } = require(join(buildDir, "adaptiveCoach.js"));
@@ -259,6 +261,24 @@ const adaptiveInput = {
   now
 };
 
+const contextBundle = ({ workouts = [], cardio = [], recovery = [], metrics = adaptiveInput.metrics, readinessPatch = {}, nowDate = now, muscleScores, activeBlockId = "cutRecomp" } = {}) => {
+  const nextReadiness = readiness({ date: nowDate.toISOString(), ...readinessPatch });
+  const nextMuscleScores = muscleScores ?? scoreMuscleStimulus(workouts, exercises, nowDate);
+  const trainingContext = buildTrainingContext({
+    profile,
+    activeBlockId,
+    workouts,
+    cardio,
+    recovery,
+    metrics,
+    readiness: nextReadiness,
+    muscleScores: nextMuscleScores,
+    now: nowDate
+  });
+
+  return { readiness: nextReadiness, muscleScores: nextMuscleScores, trainingContext };
+};
+
 const highDecision = buildAdaptiveCoachDecision(adaptiveInput);
 assert.equal(highDecision.recommendedOptionId, "planned", "80-100 readiness selects the planned session");
 assert.ok(highDecision.readiness.value >= 80, "High check-in lands in the ready threshold");
@@ -421,6 +441,40 @@ const hypertrophyBenchDraft = buildPersonalizedWorkoutDraft({
 const hypertrophyBench = hypertrophyBenchDraft.exercises.find((entry) => entry.exerciseId === "bench-press");
 assert.ok(hypertrophyBench?.recommendedWeightKg && hypertrophyBench.recommendedWeightKg < 100, "Higher-rep hypertrophy bench load is capped below the recent 6-rep strength load");
 assert.match(hypertrophyBench.weightReason, /higher-rep hypertrophy|lower estimate/i, "Hypertrophy load explains why strength weight was reduced");
+
+const recentLowerWorkout = {
+  id: "recent-lower-history",
+  date: now.toISOString(),
+  sessionType: "lower strength",
+  blockId: "cutRecomp",
+  completed: true,
+  exercises: [
+    {
+      id: "recent-deadlift-entry",
+      exerciseId: "conventional-deadlift",
+      plannedSets: 3,
+      targetRepRange: [3, 6],
+      sets: [
+        { id: "recent-dl-1", type: "working", weightKg: 150, reps: 5, rir: 1, rpe: 9, pain: false },
+        { id: "recent-dl-2", type: "working", weightKg: 145, reps: 5, rir: 1, rpe: 9, pain: false }
+      ]
+    }
+  ]
+};
+const upperAfterLowerHistoryDraft = buildPersonalizedWorkoutDraft({
+  ...adaptiveInput,
+  blockId: "cutRecomp",
+  option: { ...plannedOption, sessionType: "upper strength" },
+  readinessScore: highDecision.readiness,
+  workouts: [recentLowerWorkout]
+});
+assert.ok(
+  !upperAfterLowerHistoryDraft.exercises.some((entry) => {
+    const exercise = exerciseById.get(entry.exerciseId);
+    return exercise && ["squat", "hinge", "singleLeg"].includes(exercise.movementPattern);
+  }),
+  "Upper strength drafts do not pull in lower-body lifts even when lower history has strong progression data"
+);
 
 const painWorkout = {
   ...workout,
@@ -664,6 +718,143 @@ const soreDraft = buildPersonalizedWorkoutDraft({
   readinessScore: highDecision.readiness
 });
 assert.ok(!soreDraft.exercises.some((entry) => exerciseById.get(entry.exerciseId)?.primaryMuscles.includes("hamstrings")), "Muscle-specific soreness blocks aggressive hamstring work");
+
+const shoulderPainContext = contextBundle({ readinessPatch: { sleepQuality: 5, soreness: 1, motivation: 5, stress: 1, pain: false, painAreas: ["rotatorCuffScapula"] } });
+const shoulderPainDecision = buildAdaptiveCoachDecision({
+  ...adaptiveInput,
+  readiness: shoulderPainContext.readiness,
+  muscleScores: shoulderPainContext.muscleScores,
+  trainingContext: shoulderPainContext.trainingContext
+});
+assert.equal(shoulderPainDecision.recommendedOptionId, "easier", "Localized shoulder pain chooses an easier non-overlapping option, not global recovery");
+assert.ok(shoulderPainDecision.warnings.some((warning) => /Local pain/i.test(warning)), "Localized shoulder pain creates a visible warning");
+const shoulderPainDraft = buildPersonalizedWorkoutDraft({
+  ...adaptiveInput,
+  option: shoulderPainDecision.options.find((option) => option.id === "easier"),
+  readiness: shoulderPainContext.readiness,
+  readinessScore: shoulderPainDecision.readiness,
+  muscleScores: shoulderPainContext.muscleScores,
+  trainingContext: shoulderPainContext.trainingContext
+});
+assert.ok(
+  shoulderPainDraft.exercises.every((entry) => {
+    const exercise = exerciseById.get(entry.exerciseId);
+    return !exercise || !["horizontalPush", "verticalPush", "shoulderIsolation"].includes(exercise.movementPattern) || exercise.goals.includes("prehab");
+  }),
+  "Localized shoulder pain filters pressing and shoulder isolation while allowing safe prehab"
+);
+
+const lowerTodayPlan = {
+  ...plan,
+  days: plan.days.map((day, index) => (index === 0 ? { ...day, type: "lower strength", mainGoal: "Lower strength test" } : day))
+};
+const kneePainContext = contextBundle({ readinessPatch: { sleepQuality: 5, soreness: 1, motivation: 5, stress: 1, pain: false, painAreas: ["quads"] } });
+const kneePainDecision = buildAdaptiveCoachDecision({
+  ...adaptiveInput,
+  plan: lowerTodayPlan,
+  readiness: kneePainContext.readiness,
+  muscleScores: kneePainContext.muscleScores,
+  trainingContext: kneePainContext.trainingContext
+});
+const kneePainDraft = buildPersonalizedWorkoutDraft({
+  ...adaptiveInput,
+  option: kneePainDecision.options.find((option) => option.id === "easier"),
+  readiness: kneePainContext.readiness,
+  readinessScore: kneePainDecision.readiness,
+  muscleScores: kneePainContext.muscleScores,
+  trainingContext: kneePainContext.trainingContext
+});
+assert.ok(kneePainContext.trainingContext.cardio.preferLowImpact, "Knee-area pain prefers low-impact cardio");
+assert.ok(!kneePainDraft.exercises.some((entry) => ["squat", "singleLeg"].includes(exerciseById.get(entry.exerciseId)?.movementPattern)), "Localized knee pain filters knee-dominant strength work");
+
+const oldBenchWorkout = {
+  ...workout,
+  id: "old-bench-workout",
+  date: new Date(now.getTime() - 11 * 24 * 60 * 60 * 1000).toISOString(),
+  completed: true
+};
+const returnContext = contextBundle({ workouts: [oldBenchWorkout], readinessPatch: { sleepQuality: 5, soreness: 1, motivation: 5, stress: 1, pain: false } });
+const returnPlan = buildWeeklyPlan(profile, "cutRecomp", now, returnContext.trainingContext);
+const returnDecision = buildAdaptiveCoachDecision({
+  ...adaptiveInput,
+  plan: returnPlan,
+  workouts: [oldBenchWorkout],
+  readiness: returnContext.readiness,
+  muscleScores: returnContext.muscleScores,
+  trainingContext: returnContext.trainingContext
+});
+const returnDraft = buildPersonalizedWorkoutDraft({
+  ...adaptiveInput,
+  plan: returnPlan,
+  option: returnDecision.options.find((option) => option.id === returnDecision.recommendedOptionId),
+  workouts: [oldBenchWorkout],
+  readiness: returnContext.readiness,
+  readinessScore: returnDecision.readiness,
+  muscleScores: returnContext.muscleScores,
+  trainingContext: returnContext.trainingContext
+});
+assert.ok(returnContext.trainingContext.returnRamp.level === "strong", "10+ days away creates a strong return ramp");
+assert.equal(returnDecision.recommendedOptionId, "easier", "Return ramp prefers the easier option even with high readiness");
+assert.ok(returnDraft.exercises.every((entry) => entry.intensityZone !== "heavy" && (entry.targetRir ?? 0) >= 3), "Return ramp prevents heavy-zone main work and keeps 3+ RIR");
+assert.ok(!returnDraft.exercises.some((entry) => ["squat", "hinge", "singleLeg"].includes(exerciseById.get(entry.exerciseId)?.movementPattern) && exerciseById.get(entry.exerciseId)?.mainLift), "Strong return ramp avoids heavy lower anchors");
+
+const previousBench = {
+  ...workout,
+  id: "previous-bench-performance",
+  date: new Date(now.getTime() - 6 * 24 * 60 * 60 * 1000).toISOString(),
+  completed: true
+};
+const fallingBench = {
+  ...workout,
+  id: "falling-bench-performance",
+  date: new Date(now.getTime() - 1 * 24 * 60 * 60 * 1000).toISOString(),
+  completed: true,
+  exercises: [
+    {
+      ...workout.exercises[0],
+      sets: [
+        { id: "fall-bench-1", type: "working", weightKg: 90, reps: 4, rir: 0, rpe: 10, pain: false },
+        { id: "fall-bench-2", type: "working", weightKg: 90, reps: 3, rir: 0, rpe: 10, pain: false }
+      ]
+    }
+  ]
+};
+const fallingContext = contextBundle({ workouts: [fallingBench, previousBench], readinessPatch: { sleepQuality: 5, soreness: 1, motivation: 5, stress: 1, pain: false } });
+const fallingDecision = buildAdaptiveCoachDecision({
+  ...adaptiveInput,
+  workouts: [fallingBench, previousBench],
+  readiness: fallingContext.readiness,
+  muscleScores: fallingContext.muscleScores,
+  trainingContext: fallingContext.trainingContext
+});
+const fallingDraft = buildPersonalizedWorkoutDraft({
+  ...adaptiveInput,
+  option: { ...plannedOption, sessionType: "upper strength" },
+  workouts: [fallingBench, previousBench],
+  readiness: fallingContext.readiness,
+  readinessScore: fallingDecision.readiness,
+  muscleScores: fallingContext.muscleScores,
+  trainingContext: fallingContext.trainingContext
+});
+const fallingBenchEntry = fallingDraft.exercises.find((entry) => entry.exerciseId === "bench-press");
+assert.ok(fallingContext.trainingContext.performance.falling.some((trend) => trend.exerciseId === "bench-press"), "Falling bench performance is detected");
+assert.ok(!fallingBenchEntry || (fallingBenchEntry.recommendedWeightKg ?? 0) <= 87.5, "Falling performance caps bench load near 95% of the latest load");
+assert.ok(!fallingBenchEntry || /Do not chase a PR/i.test(fallingBenchEntry.progressionRule ?? ""), "Falling performance blocks aggressive progression copy");
+
+const hardCardioContext = contextBundle({
+  cardio: [{ id: "hard-cardio-cap", date: now.toISOString(), type: "running", durationMin: 28, rpe: 9, intensity: "hard", intervals: true }],
+  readinessPatch: { sleepQuality: 5, soreness: 1, motivation: 5, stress: 1, pain: false }
+});
+const hardCardioDecision = buildAdaptiveCoachDecision({
+  ...adaptiveInput,
+  cardio: [{ id: "hard-cardio-cap", date: now.toISOString(), type: "running", durationMin: 28, rpe: 9, intensity: "hard", intervals: true }],
+  readiness: hardCardioContext.readiness,
+  muscleScores: hardCardioContext.muscleScores,
+  trainingContext: hardCardioContext.trainingContext
+});
+assert.ok(hardCardioContext.trainingContext.cardio.hardCardioCovered, "Hard cardio is marked covered after one hard run");
+assert.ok(hardCardioDecision.options.every((option) => option.avoidToday?.includes("Hard cardio") || option.id === "recovery"), "Hard-cardio cap reaches the option avoid list");
+assert.ok(hardCardioDecision.warnings.some((warning) => /Hard cardio is already covered/i.test(warning)), "Hard-cardio cap creates a visible warning");
 
 const recoveryDraft = buildPersonalizedWorkoutDraft({
   ...adaptiveInput,

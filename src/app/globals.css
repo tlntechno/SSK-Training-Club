@@ -1125,6 +1125,12 @@ body:has(.training-app) nextjs-portal {
 	color: var(--training-red);
 }
 
+.training-sore-chip[data-severity="pain"] {
+	border-color: rgba(255, 90, 90, 0.85);
+	background: rgba(255, 90, 90, 0.12);
+	color: var(--training-red);
+}
+
 .training-reason-grid--compact {
 	grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
 	gap: 6px;

@@ -1,0 +1,313 @@
+import { exercises } from "./seed";
+import { estimateOneRepMax, isWithinRollingWeek } from "./scoring";
+import type {
+  BodyMetric,
+  CardioSession,
+  MovementPattern,
+  MuscleGroup,
+  MuscleStimulusScore,
+  ReadinessCheckIn,
+  RecoverySession,
+  SetEntry,
+  TrainingBlockId,
+  TrainingCardioLoad,
+  TrainingContext,
+  TrainingCycleSignal,
+  TrainingPainProfile,
+  TrainingPerformanceTrend,
+  TrainingReturnRamp,
+  UserProfile,
+  WorkoutSession
+} from "./types";
+
+interface BuildTrainingContextInput {
+  profile: UserProfile;
+  activeBlockId: TrainingBlockId;
+  workouts: WorkoutSession[];
+  cardio: CardioSession[];
+  recovery: RecoverySession[];
+  metrics: BodyMetric[];
+  readiness: ReadinessCheckIn;
+  muscleScores: MuscleStimulusScore[];
+  now?: Date;
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const shoulderPainMuscles = new Set<MuscleGroup>(["frontDelts", "sideDelts", "rearDelts", "rotatorCuffScapula"]);
+const kneePainMuscles = new Set<MuscleGroup>(["quads", "calves"]);
+const hingePainMuscles = new Set<MuscleGroup>(["hamstrings", "glutes", "lowerBack"]);
+const lowerBodyMuscles = new Set<MuscleGroup>(["quads", "hamstrings", "glutes", "lowerBack", "calves"]);
+const exerciseById = new Map(exercises.map((exercise) => [exercise.id, exercise]));
+
+function dateKey(date: Date | string) {
+  return new Date(date).toISOString().slice(0, 10);
+}
+
+function daysBetween(later: Date, earlier: Date) {
+  return Math.max(0, Math.floor((later.getTime() - earlier.getTime()) / DAY_MS));
+}
+
+function completedWorkouts(workouts: WorkoutSession[]) {
+  return workouts.filter((session) => session.completed).sort((a, b) => b.date.localeCompare(a.date));
+}
+
+function loggedHardSets(workouts: WorkoutSession[]) {
+  return workouts.reduce(
+    (total, session) =>
+      total +
+      session.exercises.reduce(
+        (entryTotal, entry) => entryTotal + entry.sets.filter((set) => set.type !== "warmup" && set.type !== "prehab" && !set.pain && set.reps > 0).length,
+        0
+      ),
+    0
+  );
+}
+
+function buildReturnRamp(daysSinceLastCompletedWorkout?: number): TrainingReturnRamp {
+  if (typeof daysSinceLastCompletedWorkout !== "number" || daysSinceLastCompletedWorkout < 7) {
+    return { active: false, level: "none", loadMultiplier: 1, targetRirFloor: 1, maxIntensity: "moderate" };
+  }
+
+  if (daysSinceLastCompletedWorkout >= 10) {
+    return {
+      active: true,
+      level: "strong",
+      daysSinceLastCompletedWorkout,
+      loadMultiplier: 0.85,
+      targetRirFloor: 3,
+      maxIntensity: "moderate",
+      reason: `${daysSinceLastCompletedWorkout} days since the last completed workout, so today is a re-entry session.`
+    };
+  }
+
+  return {
+    active: true,
+    level: "ramp",
+    daysSinceLastCompletedWorkout,
+    loadMultiplier: 0.9,
+    targetRirFloor: 3,
+    maxIntensity: "moderate",
+    reason: `${daysSinceLastCompletedWorkout} days since the last completed workout, so trim load and volume.`
+  };
+}
+
+function buildSameDayContext(workouts: WorkoutSession[], cardio: CardioSession[], recovery: RecoverySession[], now: Date): TrainingContext["sameDay"] {
+  const key = dateKey(now);
+  const sameDayWorkouts = workouts.filter((session) => session.completed && dateKey(session.date) === key);
+  const sameDayCardio = cardio.filter((session) => dateKey(session.date) === key);
+  const sameDayRecovery = recovery.filter((session) => dateKey(session.date) === key);
+  const trainedMuscles = new Set<MuscleGroup>();
+  const movementPatterns = new Set<MovementPattern>();
+
+  for (const session of sameDayWorkouts) {
+    for (const entry of session.exercises) {
+      const exercise = exerciseById.get(entry.exerciseId);
+      if (!exercise || entry.skipped || entry.sets.every((set) => set.reps <= 0)) {
+        continue;
+      }
+      exercise.primaryMuscles.forEach((muscle) => trainedMuscles.add(muscle));
+      exercise.secondaryMuscles.forEach((muscle) => trainedMuscles.add(muscle));
+      movementPatterns.add(exercise.movementPattern);
+    }
+  }
+
+  return {
+    completedSessions: sameDayWorkouts.length + sameDayCardio.length + sameDayRecovery.length,
+    hardSets: loggedHardSets(sameDayWorkouts),
+    painLogged: sameDayWorkouts.some((session) => session.postSession?.pain || session.exercises.some((entry) => entry.sets.some((set) => set.pain))),
+    trainedMuscles: Array.from(trainedMuscles),
+    movementPatterns: Array.from(movementPatterns)
+  };
+}
+
+function buildPainProfile(readiness: ReadinessCheckIn): TrainingPainProfile {
+  const areas = Array.from(new Set(readiness.painAreas ?? []));
+  const protectedMuscles = new Set<MuscleGroup>(areas);
+  const avoidPatterns = new Set<MovementPattern>();
+  const avoidCardioTypes = new Set<TrainingPainProfile["avoidCardioTypes"][number]>();
+  const labels: string[] = [];
+
+  if (areas.some((muscle) => shoulderPainMuscles.has(muscle))) {
+    ["frontDelts", "sideDelts", "rearDelts", "rotatorCuffScapula", "chest"].forEach((muscle) => protectedMuscles.add(muscle as MuscleGroup));
+    ["horizontalPush", "verticalPush", "shoulderIsolation"].forEach((pattern) => avoidPatterns.add(pattern as MovementPattern));
+    labels.push("shoulder pressing");
+  }
+
+  if (areas.some((muscle) => kneePainMuscles.has(muscle))) {
+    ["quads", "calves", "glutes"].forEach((muscle) => protectedMuscles.add(muscle as MuscleGroup));
+    ["squat", "singleLeg"].forEach((pattern) => avoidPatterns.add(pattern as MovementPattern));
+    avoidCardioTypes.add("running");
+    labels.push("knee-dominant work");
+  }
+
+  if (areas.some((muscle) => hingePainMuscles.has(muscle))) {
+    ["lowerBack", "hamstrings", "glutes"].forEach((muscle) => protectedMuscles.add(muscle as MuscleGroup));
+    ["hinge", "carry"].forEach((pattern) => avoidPatterns.add(pattern as MovementPattern));
+    if (areas.includes("lowerBack")) {
+      avoidCardioTypes.add("running");
+    }
+    labels.push("hinges and loaded carries");
+  }
+
+  return {
+    globalPain: readiness.pain,
+    localizedPain: areas.length > 0,
+    areas,
+    protectedMuscles: Array.from(protectedMuscles),
+    avoidPatterns: Array.from(avoidPatterns),
+    avoidCardioTypes: Array.from(avoidCardioTypes),
+    summary: labels.length ? `Local pain: avoid ${Array.from(new Set(labels)).join(", ")}.` : undefined
+  };
+}
+
+function bestSetEstimate(set: SetEntry) {
+  return typeof set.weightKg === "number" && set.reps > 0 ? estimateOneRepMax(set.weightKg, set.reps) : 0;
+}
+
+function buildPerformanceTrends(workouts: WorkoutSession[]): TrainingPerformanceTrend[] {
+  const sessions = completedWorkouts(workouts);
+  const byExercise = new Map<string, { sessionDate: string; estimate: number; missed: number; highEffort: number }[]>();
+
+  for (const session of sessions) {
+    for (const entry of session.exercises) {
+      const exercise = exerciseById.get(entry.exerciseId);
+      if (!exercise?.mainLift || entry.skipped) {
+        continue;
+      }
+
+      const workingSets = entry.sets.filter((set) => set.type !== "warmup" && set.type !== "prehab" && set.reps > 0);
+      const estimate = Math.max(...workingSets.map(bestSetEstimate), 0);
+      if (!estimate) {
+        continue;
+      }
+
+      const missed = workingSets.filter((set) => set.reps < entry.targetRepRange[0] || (set.rpe ?? 8) >= 10).length;
+      const highEffort = workingSets.filter((set) => (set.rpe ?? 0) >= 9.5 || (set.rir ?? 3) <= 0).length;
+      const current = byExercise.get(entry.exerciseId) ?? [];
+      current.push({ sessionDate: session.date, estimate, missed, highEffort });
+      byExercise.set(entry.exerciseId, current.slice(0, 3));
+    }
+  }
+
+  return Array.from(byExercise.entries()).flatMap(([exerciseId, entries]) => {
+    const exercise = exerciseById.get(exerciseId);
+    if (!exercise || entries.length === 0) {
+      return [];
+    }
+
+    const latest = entries[0];
+    const previous = entries[1];
+    const missedTargets = entries.slice(0, 2).reduce((total, entry) => total + entry.missed, 0);
+    const highEffortSets = entries.slice(0, 2).reduce((total, entry) => total + entry.highEffort, 0);
+    const trend: TrainingPerformanceTrend["trend"] =
+      previous && latest.estimate < previous.estimate * 0.98
+        ? "falling"
+        : missedTargets >= 2 || highEffortSets >= 3
+          ? "falling"
+          : previous && latest.estimate > previous.estimate * 1.015
+            ? "progressing"
+            : "steady";
+
+    return [{
+      exerciseId,
+      trend,
+      latestEstimatedOneRepMax: latest.estimate,
+      previousEstimatedOneRepMax: previous?.estimate,
+      missedTargets,
+      highEffortSets,
+      affectedMuscles: Array.from(new Set([...exercise.primaryMuscles, ...exercise.secondaryMuscles])),
+      affectedMovementPattern: exercise.movementPattern
+    }];
+  });
+}
+
+function buildCardioLoad(cardio: CardioSession[], pain: TrainingPainProfile, muscleScores: MuscleStimulusScore[], now: Date): TrainingCardioLoad {
+  const weekly = cardio.filter((session) => isWithinRollingWeek(session.date, now));
+  const hard = weekly.filter((session) => session.intensity === "hard" || session.intervals || session.rpe >= 8);
+  const lowerFatigue = muscleScores.some((score) => lowerBodyMuscles.has(score.muscle) && (score.status === "highFatigue" || score.status === "overdoing"));
+  const preferLowImpact = lowerFatigue || pain.avoidCardioTypes.includes("running");
+  const hardCardioCovered = hard.length > 0;
+  const nextMove: TrainingCardioLoad["nextMove"] = hardCardioCovered
+    ? "skip-hard-cardio"
+    : preferLowImpact
+      ? "crosstrainer"
+      : weekly.filter((session) => session.type === "running").length < 2
+        ? "easy-run"
+        : "crosstrainer";
+
+  return {
+    sessions: weekly.length,
+    runs: weekly.filter((session) => session.type === "running").length,
+    crosstrainer: weekly.filter((session) => session.type === "crosstrainer").length,
+    hardCount: hard.length,
+    hardMinutes: hard.reduce((total, session) => total + session.durationMin, 0),
+    hardCardioCovered,
+    lowerConflict: hardCardioCovered && lowerFatigue,
+    preferLowImpact,
+    nextMove
+  };
+}
+
+function buildCycleSignal(input: BuildTrainingContextInput, completed: WorkoutSession[], falling: TrainingPerformanceTrend[], now: Date): TrainingCycleSignal {
+  const firstCompleted = [...completed].sort((a, b) => a.date.localeCompare(b.date))[0];
+  const week = firstCompleted ? Math.min(24, Math.floor(daysBetween(now, new Date(firstCompleted.date)) / 7) + 1) : 1;
+  const completedWorkouts7d = completed.filter((session) => isWithinRollingWeek(session.date, now)).length;
+  const completedWorkouts14d = completed.filter((session) => new Date(session.date) >= new Date(now.getTime() - 13 * DAY_MS)).length;
+  const recentPain = completed.some((session) => isWithinRollingWeek(session.date, now) && (session.postSession?.pain || session.exercises.some((entry) => entry.sets.some((set) => set.pain))));
+  const reasons: string[] = [];
+  let suggestedBlockId: TrainingBlockId = input.activeBlockId;
+
+  if (input.readiness.pain || recentPain || completedWorkouts7d >= 6 || falling.length >= 2) {
+    suggestedBlockId = "deload";
+    reasons.push("Pain, high frequency, or falling performance points to a deload/recovery bias.");
+  } else if (input.profile.bodyCompMode === "cut" && input.profile.primaryGoals.includes("strength")) {
+    suggestedBlockId = "cutRecomp";
+    reasons.push("Cut/recomp with strength preservation remains the default block.");
+  } else if (input.profile.primaryGoals.includes("conditioning")) {
+    suggestedBlockId = "workCapacity";
+    reasons.push("Conditioning goal supports a work-capacity block.");
+  } else if (input.profile.primaryGoals.includes("hypertrophy")) {
+    suggestedBlockId = "hypertrophy";
+    reasons.push("Hypertrophy goal supports a hypertrophy-support block.");
+  } else {
+    suggestedBlockId = "strength";
+    reasons.push("Strength goal supports strength intensification.");
+  }
+
+  return {
+    week,
+    completedWorkouts7d,
+    completedWorkouts14d,
+    lastCompletedSessionType: completed[0]?.sessionType,
+    suggestedBlockId,
+    reasons
+  };
+}
+
+export function buildTrainingContext(input: BuildTrainingContextInput): TrainingContext {
+  const now = input.now ?? new Date();
+  const completed = completedWorkouts(input.workouts);
+  const lastCompleted = completed[0];
+  const daysSinceLastCompletedWorkout = lastCompleted ? daysBetween(now, new Date(lastCompleted.date)) : undefined;
+  const returnRamp = buildReturnRamp(daysSinceLastCompletedWorkout);
+  const sameDay = buildSameDayContext(input.workouts, input.cardio, input.recovery, now);
+  const pain = buildPainProfile(input.readiness);
+  const performanceTrends = buildPerformanceTrends(input.workouts);
+  const falling = performanceTrends.filter((trend) => trend.trend === "falling");
+  const cardio = buildCardioLoad(input.cardio, pain, input.muscleScores, now);
+  const cycle = buildCycleSignal(input, completed, falling, now);
+
+  return {
+    generatedAt: now.toISOString(),
+    daysSinceLastCompletedWorkout,
+    returnRamp,
+    sameDay,
+    cardio,
+    performance: {
+      falling,
+      mainLiftTrends: performanceTrends
+    },
+    pain,
+    cycle
+  };
+}

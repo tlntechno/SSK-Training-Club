@@ -273,8 +273,9 @@ export async function POST(request: NextRequest) {
     }
 
     const recentMuscleRecovery = coachRequest.recentSummary?.recentMuscleRecovery ?? coachRequest.localDecision.recentMuscleRecovery;
-    const validationIssue = getCoachDraftValidationIssue(parsed, deterministicDraft, coachRequest.availableExerciseCatalog, recentMuscleRecovery);
-    const validated = validateCoachDraftResponse(parsed, deterministicDraft, coachRequest.availableExerciseCatalog, recentMuscleRecovery);
+    const trainingContext = coachRequest.recentSummary?.trainingContext ?? coachRequest.localDecision.trainingContext;
+    const validationIssue = getCoachDraftValidationIssue(parsed, deterministicDraft, coachRequest.availableExerciseCatalog, recentMuscleRecovery, trainingContext);
+    const validated = validateCoachDraftResponse(parsed, deterministicDraft, coachRequest.availableExerciseCatalog, recentMuscleRecovery, trainingContext);
 
     if (!validated) {
       const reviewableRejectedDraft = validateReviewableRejectedCoachDraftResponse(parsed, validationIssue, coachRequest.availableExerciseCatalog);

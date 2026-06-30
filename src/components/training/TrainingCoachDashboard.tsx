@@ -86,23 +86,24 @@ const sorenessGroups: { title: string; muscles: MuscleGroup[] }[] = [
   { title: "Lower", muscles: ["quads", "hamstrings", "glutes", "lowerBack", "calves"] },
   { title: "Core", muscles: ["abs", "obliques"] }
 ];
-const sorenessCycle: (MuscleSorenessSeverity | undefined)[] = [undefined, "mild", "sore", "verySore"];
+type SoreAreaState = MuscleSorenessSeverity | "pain" | undefined;
+const sorenessCycle: SoreAreaState[] = [undefined, "mild", "sore", "verySore", "pain"];
 
-function nextSorenessSeverity(current?: MuscleSorenessSeverity) {
+function nextSoreAreaState(current?: SoreAreaState) {
   const index = sorenessCycle.indexOf(current);
   return sorenessCycle[(index + 1) % sorenessCycle.length];
 }
 
 function sorenessSummary(checkIn: ReadinessCheckIn) {
   const sore = checkIn.muscleSoreness ?? [];
-  if (sore.length === 0) {
+  const painAreas = checkIn.painAreas ?? [];
+  if (sore.length === 0 && painAreas.length === 0) {
     return "No specific sore areas selected.";
   }
 
-  return sore
-    .slice(0, 4)
-    .map((item) => `${muscleLabels[item.muscle]} ${item.severity}`)
-    .join(" · ");
+  const painLabels = painAreas.slice(0, 3).map((muscle) => `${muscleLabels[muscle]} pain`);
+  const soreLabels = sore.slice(0, 4).map((item) => `${muscleLabels[item.muscle]} ${item.severity}`);
+  return [...painLabels, ...soreLabels].slice(0, 4).join(" · ");
 }
 
 function coverageTarget(muscle: MuscleStimulusScore["muscle"]) {
@@ -201,6 +202,7 @@ export function TrainingCoachDashboard({
   const [checkInOpenOverride, setCheckInOpenOverride] = useState<boolean | null>(null);
   const nextDay = plan.days[1];
   const recommended = decision.options.find((option) => option.id === decision.recommendedOptionId) ?? decision.options[0];
+  const trainingContext = decision.trainingContext;
   const draftExercises = recommendedDraft?.exercises
     .map((entry) => ({ entry, exercise: exerciseById.get(entry.exerciseId) }))
     .filter((item): item is { entry: WorkoutSession["exercises"][number]; exercise: NonNullable<ReturnType<typeof exerciseById.get>> } => Boolean(item.exercise)) ?? [];
@@ -216,7 +218,7 @@ export function TrainingCoachDashboard({
   const sameDayRecovery = data.recovery.filter((session) => new Date(session.date).toISOString().slice(0, 10) === currentDateKey);
   const currentCycleLabel = cycleLabel(activeBlockId);
   const currentCycleWeek = cycleWeekNumber(data, currentDate);
-  const deloadHint = decision.readiness.band === "red" || protectedMuscles.length >= 3 || data.workouts.some((workout) => workout.postSession?.pain);
+  const deloadHint = decision.readiness.band === "red" || protectedMuscles.length >= 3 || trainingContext?.cycle.suggestedBlockId === "deload" || data.workouts.some((workout) => workout.postSession?.pain);
   const addonOption = decision.options.find((option) => option.id === "addon");
   const recoveryOption = decision.options.find((option) => option.id === "recovery");
   const secondaryOptions = decision.options.filter((option) => option.id !== recommended.id);
@@ -249,6 +251,9 @@ export function TrainingCoachDashboard({
     `${decision.readiness.value}/100 readiness`,
     `${readinessCheckIn.timeAvailableMin ?? recommended.estimatedDurationMin} min`,
     sameDayWorkouts.length > 0 ? `${sameDayWorkouts.length} earlier session${sameDayWorkouts.length === 1 ? "" : "s"} today` : "first session today",
+    trainingContext?.returnRamp.active ? `re-entry ${trainingContext.returnRamp.daysSinceLastCompletedWorkout} days` : "",
+    trainingContext?.pain.localizedPain ? "local pain routing" : "",
+    trainingContext?.cardio.hardCardioCovered ? "hard cardio covered" : "",
     decision.recentMuscleRecovery?.trainedMuscles72h.length ? `trained recently ${decision.recentMuscleRecovery.trainedMuscles72h.slice(0, 3).map((muscle) => muscleLabels[muscle]).join(", ")}` : "",
     targetMuscles.length > 0 ? `focus ${targetMuscles.map((muscle) => muscleLabels[muscle]).join(", ")}` : currentCycleLabel,
     protectedMuscles.length > 0 ? `protect ${protectedMuscles.map((muscle) => muscleLabels[muscle]).join(", ")}` : "no protected muscles"
@@ -263,16 +268,19 @@ export function TrainingCoachDashboard({
     `${weeklyCardio.totalMinutes} cardio min`,
     `${weeklyRecovery.saunaSessions} sauna`
   ].join(" · ");
-  const cycleSummary = `${currentCycleLabel} · week ${currentCycleWeek} · ${getBlock(activeBlockId).emphasis.strength}% strength emphasis`;
+  const cycleSummary = `${currentCycleLabel} · week ${trainingContext?.cycle.week ?? currentCycleWeek} · ${getBlock(activeBlockId).emphasis.strength}% strength emphasis`;
 
   const toggleMuscleSoreness = (muscle: MuscleGroup) => {
     setDraftCheckIn((current) => {
       const existing = current.muscleSoreness?.find((item) => item.muscle === muscle);
-      const next = nextSorenessSeverity(existing?.severity);
+      const isPainArea = current.painAreas?.includes(muscle);
+      const next = nextSoreAreaState(isPainArea ? "pain" : existing?.severity);
       const remaining = (current.muscleSoreness ?? []).filter((item) => item.muscle !== muscle);
+      const remainingPainAreas = (current.painAreas ?? []).filter((item) => item !== muscle);
       return {
         ...current,
-        muscleSoreness: next ? [...remaining, { muscle, severity: next }] : remaining
+        muscleSoreness: next && next !== "pain" ? [...remaining, { muscle, severity: next }] : remaining,
+        painAreas: next === "pain" ? [...remainingPainAreas, muscle] : remainingPainAreas
       };
     });
   };
@@ -401,10 +409,11 @@ export function TrainingCoachDashboard({
                   <div>
                     {group.muscles.map((muscle) => {
                       const severity = draftCheckIn.muscleSoreness?.find((item) => item.muscle === muscle)?.severity;
+                      const painArea = draftCheckIn.painAreas?.includes(muscle);
                       return (
-                        <button key={muscle} type="button" className="training-sore-chip" data-severity={severity ?? "none"} onClick={() => toggleMuscleSoreness(muscle)}>
+                        <button key={muscle} type="button" className="training-sore-chip" data-severity={painArea ? "pain" : severity ?? "none"} onClick={() => toggleMuscleSoreness(muscle)}>
                           {muscleLabels[muscle]}
-                          {severity ? <span>{severity}</span> : null}
+                          {painArea ? <span>Pain</span> : severity ? <span>{severity}</span> : null}
                         </button>
                       );
                     })}
@@ -690,22 +699,26 @@ export function TrainingCoachDashboard({
             </div>
             <textarea value={noteBody} onChange={(event) => setNoteBody(event.target.value)} placeholder="Add anything you want the local coach note to remember today." />
           </div>
-          <div>
-            <div className="training-section-heading">
-              <div>
-                <span className="training-label">Training block</span>
-                <h2>{currentCycleLabel} · week {currentCycleWeek}</h2>
-                <p>{deloadHint ? "Deload may be useful if this pattern continues." : cycleFitCopy(activeBlockId, recommended.sessionType, sameDayWorkouts.length)}</p>
+            <div>
+              <div className="training-section-heading">
+                <div>
+                  <span className="training-label">Training block</span>
+                  <h2>{currentCycleLabel} · week {currentCycleWeek}</h2>
+                  <p>{deloadHint ? "Deload may be useful if this pattern continues." : cycleFitCopy(activeBlockId, recommended.sessionType, sameDayWorkouts.length)}</p>
+                </div>
+                <strong>{getBlock(activeBlockId).emphasis.strength}% strength</strong>
               </div>
-              <strong>{getBlock(activeBlockId).emphasis.strength}% strength</strong>
+              <div className="training-cycle-status" data-testid="cycle-status">
+                <span>Auto-selected from profile goals, recent completed workouts, pain flags, and recovery load.</span>
+                <span>Weekly focus: {plan.days[0]?.mainGoal ?? "Train the useful minimums"}</span>
+                <span>Next transition: Strength Cut/Recomp -&gt; Strength Intensification -&gt; Explosive/Athletic + Work Capacity -&gt; Deload/Recovery</span>
+                {trainingContext?.returnRamp.active ? <span>Return ramp: {trainingContext.returnRamp.reason}</span> : null}
+                {trainingContext?.pain.localizedPain ? <span>{trainingContext.pain.summary}</span> : null}
+                {trainingContext?.performance.falling.length ? <span>Progression cap: falling trend on {trainingContext.performance.falling.length} main lift{trainingContext.performance.falling.length === 1 ? "" : "s"}.</span> : null}
+                {trainingContext?.cardio.hardCardioCovered ? <span>Cardio cap: hard work is already covered this week.</span> : null}
+                <span>{deloadHint ? "Recovery flag: watch fatigue and pain." : "Recovery flag: no deload needed yet."}</span>
+              </div>
             </div>
-            <div className="training-cycle-status" data-testid="cycle-status">
-              <span>Auto-selected from profile goals, recent completed workouts, pain flags, and recovery load.</span>
-              <span>Weekly focus: {plan.days[0]?.mainGoal ?? "Train the useful minimums"}</span>
-              <span>Next transition: Strength Cut/Recomp -&gt; Strength Intensification -&gt; Explosive/Athletic + Work Capacity -&gt; Deload/Recovery</span>
-              <span>{deloadHint ? "Recovery flag: watch fatigue and pain." : "Recovery flag: no deload needed yet."}</span>
-            </div>
-          </div>
         </div>
       </DashboardDisclosure>
 

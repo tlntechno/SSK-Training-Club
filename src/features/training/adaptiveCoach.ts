@@ -15,6 +15,7 @@ import type {
   SessionType,
   TrainingBackup,
   TrainingBlockId,
+  TrainingContext,
   UserProfile,
   WorkoutPlan,
   WorkoutSession
@@ -39,6 +40,7 @@ interface BuildAdaptiveCoachDecisionInput {
   readiness: ReadinessCheckIn;
   muscleScores: MuscleStimulusScore[];
   recentMuscleRecovery?: RecentMuscleRecoverySummary;
+  trainingContext?: TrainingContext;
   now?: Date;
 }
 
@@ -259,6 +261,17 @@ function buildReadinessScore(input: BuildAdaptiveCoachDecisionInput, now: Date):
     });
   }
 
+  if (!readiness.pain && input.trainingContext?.pain.localizedPain) {
+    score -= 10;
+    addFactor(factors, {
+      id: "localized-pain",
+      label: "Pain area",
+      impact: -10,
+      tone: "warning",
+      detail: input.trainingContext.pain.summary ?? "Local pain area selected, so route around it."
+    });
+  }
+
   if (readiness.energy) {
     const energyImpact = (readiness.energy - 3) * 5;
     score += energyImpact;
@@ -324,6 +337,30 @@ function buildReadinessScore(input: BuildAdaptiveCoachDecisionInput, now: Date):
       impact,
       tone: "caution",
       detail: "Hard cardio is already covered; keep the next cardio easy."
+    });
+  }
+
+  if (input.trainingContext?.returnRamp.active) {
+    const impact = input.trainingContext.returnRamp.level === "strong" ? -12 : -8;
+    score += impact;
+    addFactor(factors, {
+      id: "return-ramp",
+      label: "Return ramp",
+      impact,
+      tone: "caution",
+      detail: input.trainingContext.returnRamp.reason ?? "Time away from training means today's ceiling is lower."
+    });
+  }
+
+  if (input.trainingContext?.performance.falling.length) {
+    const impact = -Math.min(10, input.trainingContext.performance.falling.length * 5);
+    score += impact;
+    addFactor(factors, {
+      id: "performance-trend",
+      label: "Performance trend",
+      impact,
+      tone: "caution",
+      detail: "Recent main-lift performance is falling, so progression should be conservative."
     });
   }
 
@@ -414,6 +451,21 @@ function buildPlanOptions(input: BuildAdaptiveCoachDecisionInput, recommendedOpt
   const currentDay = input.plan.days[0];
   const plannedTitle = currentDay ? titleCase(currentDay.type) : "Planned session";
   const hasSameDaySession = sameDayCompletedCount > 0;
+  const context = input.trainingContext;
+  const contextCaution = Boolean(context?.returnRamp.active || context?.pain.localizedPain || context?.performance.falling.length);
+  const hardCardioCap = context?.cardio.hardCardioCovered === true;
+  const avoidToday = Array.from(new Set([
+    ...(hasSameDaySession ? ["Hard intervals", "Extra failure sets"] : ["Random fatigue"]),
+    ...(hardCardioCap ? ["Hard cardio"] : []),
+    ...(context?.pain.localizedPain ? ["Painful movement patterns"] : []),
+    ...(context?.returnRamp.active ? ["PR attempts", "Failure sets"] : [])
+  ]));
+  const contextActions = [
+    context?.returnRamp.active ? "Re-entry day: cap load, trim one set where useful, and leave at least 3 RIR." : "",
+    context?.pain.localizedPain ? "Route around the selected pain areas; do not test them with heavy work." : "",
+    context?.performance.falling.length ? "Falling performance trend: repeat or reduce load instead of pushing progression." : "",
+    hardCardioCap ? "Hard cardio is already covered; keep any conditioning easy." : ""
+  ].filter(Boolean);
   const plannedDuration = fitDuration(currentDay?.estimatedDurationMin ?? 70, input.readiness.timeAvailableMin);
   const easierDuration = fitDuration(Math.max(35, (currentDay?.estimatedDurationMin ?? 65) - 20), input.readiness.timeAvailableMin);
   const addonDuration = fitDuration(25, input.readiness.timeAvailableMin);
@@ -426,17 +478,18 @@ function buildPlanOptions(input: BuildAdaptiveCoachDecisionInput, recommendedOpt
       id: "planned",
       title: `Do planned ${plannedTitle}`,
       summary: currentDay?.mainGoal ?? "Run the planned strength session.",
-      intensity: input.readiness.pain ? "caution" : input.readiness.stress >= 4 ? "caution" : "normal",
+      intensity: input.readiness.pain || input.readiness.stress >= 4 || contextCaution ? "caution" : "normal",
       sessionType: currentDay?.type ?? "upper strength",
       estimatedDurationMin: plannedDuration,
       fatigueCost: currentDay?.fatigueRating ?? 4,
       bestTime: input.readiness.sessionSlot ?? "any",
-      avoidToday: hasSameDaySession ? ["Hard intervals", "Extra failure sets"] : ["Random fatigue"],
+      avoidToday,
       actions: [
         timeFitAction,
         hasSameDaySession ? "Session two: trim volume and stop before fatigue piles up." : "No earlier workout logged today.",
-        input.readiness.stress >= 4 ? "Keep 1-3 RIR and avoid ego sets." : "Use normal intensity on main lifts.",
-        currentDay?.cardioAddon ?? "Keep cardio easy if you add it."
+        input.readiness.stress >= 4 || contextCaution ? "Keep 2-3+ RIR and avoid ego sets." : "Use normal intensity on main lifts.",
+        currentDay?.cardioAddon ?? "Keep cardio easy if you add it.",
+        ...contextActions
       ],
       recommended: recommendedOptionId === "planned"
     },
@@ -452,7 +505,7 @@ function buildPlanOptions(input: BuildAdaptiveCoachDecisionInput, recommendedOpt
       avoidToday: ["Dropsets", "AMRAPs", "Hard cardio"],
       actions: hasSameDaySession
         ? ["Pick non-overlapping accessories.", "Keep 2-3 RIR.", "No heavy repeats from the earlier session."]
-        : ["Remove dropsets and AMRAPs.", "Cut one accessory set per exercise.", "Keep cardio conversational only."],
+        : ["Remove dropsets and AMRAPs.", "Cut one accessory set per exercise.", "Keep cardio conversational only.", ...contextActions].slice(0, 6),
       recommended: recommendedOptionId === "easier"
     },
     {
@@ -464,7 +517,7 @@ function buildPlanOptions(input: BuildAdaptiveCoachDecisionInput, recommendedOpt
       estimatedDurationMin: addonDuration,
       fatigueCost: 2,
       bestTime: input.readiness.sessionSlot ?? "any",
-      avoidToday: ["Heavy lower-body loading", "Failure work", "Hard intervals"],
+      avoidToday: Array.from(new Set(["Heavy lower-body loading", "Failure work", "Hard intervals", ...(hardCardioCap ? ["Hard cardio"] : [])])),
       actions: hasSameDaySession
         ? ["Pick 2-3 low-interference movements.", "Use carries, core, arms, or easy/moderate conditioning.", "Avoid repeating exercises from the earlier session."]
         : ["Pick 2-3 movements.", "Leave 3 RIR.", "Stop before it becomes a full session."],
@@ -479,7 +532,7 @@ function buildPlanOptions(input: BuildAdaptiveCoachDecisionInput, recommendedOpt
       estimatedDurationMin: recoveryDuration,
       fatigueCost: 1,
       bestTime: input.readiness.sessionSlot ?? "any",
-      avoidToday: ["Intervals", "Heavy squats or hinges", "Long cold exposure after priority strength"],
+      avoidToday: Array.from(new Set(["Intervals", "Heavy squats or hinges", "Long cold exposure after priority strength", ...(hardCardioCap ? ["Hard cardio"] : [])])),
       actions: hasSameDaySession
         ? ["Walk or easy crosstrainer 20-40 min.", "Mobility or easy core only.", "Use sauna only if hydrated and symptom-free."]
         : ["Walk or easy crosstrainer 20-40 min.", "Add mobility, cuff, and light core.", "Use sauna only if hydrated and symptom-free."],
@@ -492,6 +545,7 @@ function buildPlanOptions(input: BuildAdaptiveCoachDecisionInput, recommendedOpt
 
 export function buildAdaptiveCoachDecision(input: BuildAdaptiveCoachDecisionInput): CoachDecision {
   const now = input.now ?? new Date();
+  const context = input.trainingContext;
   const readiness = buildReadinessScore(input, now);
   const currentDay = input.plan.days[0];
   const nextDay = input.plan.days[1];
@@ -500,13 +554,13 @@ export function buildAdaptiveCoachDecision(input: BuildAdaptiveCoachDecisionInpu
   const sameDayPain = sameDayWorkouts.some((session) => session.exercises.some((entry) => entry.sets.some((set) => set.pain)));
   const recentCardio = input.cardio.filter((session) => isWithinRollingWeek(session.date, now));
   const hardCardioCount = recentCardio.filter((session) => session.intensity === "hard" || session.intervals || session.rpe >= 8).length;
-  const lowerConflict = hardCardioCount > 0 && Boolean(nextDay && lowerBodyTypes.has(nextDay.type));
+  const lowerConflict = (hardCardioCount > 0 || context?.cardio.hardCardioCovered === true) && Boolean(nextDay && lowerBodyTypes.has(nextDay.type));
   const weeklyFatigueMuscles = input.muscleScores
     .filter((score) => score.status === "highFatigue" || score.status === "overdoing")
     .sort((a, b) => b.fatigueScore - a.fatigueScore)
     .slice(0, 5)
     .map((score) => score.muscle);
-  const recentProtectedMuscles = input.recentMuscleRecovery?.protectedMuscles ?? [];
+  const recentProtectedMuscles = Array.from(new Set([...(input.recentMuscleRecovery?.protectedMuscles ?? []), ...(context?.pain.protectedMuscles ?? [])]));
   const recentCautionMuscles = input.recentMuscleRecovery?.cautionMuscles ?? [];
   const fatigueMuscles = Array.from(new Set([...recentProtectedMuscles, ...weeklyFatigueMuscles])).slice(0, 7);
   const heatmapTargets = input.muscleScores
@@ -518,6 +572,12 @@ export function buildAdaptiveCoachDecision(input: BuildAdaptiveCoachDecisionInpu
   let recommendedOptionId = getRecommendedOptionId(readiness.value, input.readiness.pain);
   if ((sameDayPain || sameDayHardSets >= 4) && recommendedOptionId !== "recovery") {
     recommendedOptionId = "recovery";
+  } else if (context?.returnRamp.active && recommendedOptionId === "planned") {
+    recommendedOptionId = "easier";
+  } else if (context?.pain.localizedPain && recommendedOptionId === "planned") {
+    recommendedOptionId = "easier";
+  } else if (context?.performance.falling.length && recommendedOptionId === "planned") {
+    recommendedOptionId = "easier";
   } else if (sameDayWorkouts.length > 0 && recommendedOptionId === "planned") {
     recommendedOptionId = "easier";
   }
@@ -551,6 +611,21 @@ export function buildAdaptiveCoachDecision(input: BuildAdaptiveCoachDecisionInpu
     explanation.push("Pain flag overrides the normal readiness threshold.");
   }
 
+  if (context?.pain.localizedPain) {
+    warnings.push(context.pain.summary ?? "Local pain area selected. Avoid loading that pattern today.");
+    explanation.push("Local pain areas route the plan around risky movement patterns without inventing an injury diagnosis.");
+  }
+
+  if (context?.returnRamp.active) {
+    warnings.push("Return ramp active: avoid PR attempts, failure sets, and heavy lower-body anchors today.");
+    explanation.push(context.returnRamp.reason ?? "Time away from training lowers today's load and volume ceiling.");
+  }
+
+  if (context?.performance.falling.length) {
+    warnings.push("Falling performance trend detected. Do not chase a PR; hold or trim load.");
+    explanation.push("Recent main-lift trend is down or repeatedly high effort, so the coach blocks aggressive progression.");
+  }
+
   if (sameDayPain) {
     warnings.push("Pain was logged earlier today. Keep session two easy or skip strength.");
     explanation.push("Earlier pain log blocks aggressive second-session progression.");
@@ -571,6 +646,13 @@ export function buildAdaptiveCoachDecision(input: BuildAdaptiveCoachDecisionInpu
   if (lowerConflict) {
     warnings.push("Lower strength is next and hard cardio is already logged. Skip intervals today.");
     explanation.push("The coach is protecting lower-body performance by keeping conditioning easy.");
+  } else if (context?.cardio.hardCardioCovered) {
+    warnings.push("Hard cardio is already covered this week. Keep any extra conditioning easy.");
+    explanation.push("The cardio cap is active, so intervals are off the menu today.");
+  }
+
+  if (context?.cardio.preferLowImpact) {
+    explanation.push("Cardio should bias to crosstrainer or walking because low-impact work fits today's pain/fatigue signals.");
   }
 
   if (fatigueMuscles.length > 0) {
@@ -609,6 +691,7 @@ export function buildAdaptiveCoachDecision(input: BuildAdaptiveCoachDecisionInpu
     heatmapTargets,
     fatigueMuscles,
     recentMuscleRecovery: input.recentMuscleRecovery,
-    conflict: lowerConflict ? "Lower strength is next; avoid hard intervals today." : undefined
+    trainingContext: context,
+    conflict: lowerConflict ? "Lower strength is next; avoid hard intervals today." : context?.cardio.hardCardioCovered ? "Hard cardio is already covered; keep conditioning easy today." : undefined
   };
 }

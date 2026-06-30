@@ -252,7 +252,7 @@ function addRecentRecoveryReason(reasons: Map<MuscleGroup, Set<string>>, muscle:
 
 export function buildRecentMuscleRecovery(
   sessions: WorkoutSession[],
-  readiness?: Pick<ReadinessCheckIn, "muscleSoreness" | "soreness" | "pain">,
+  readiness?: Pick<ReadinessCheckIn, "muscleSoreness" | "soreness" | "pain" | "painAreas">,
   exerciseList: Exercise[] = exercises,
   now = new Date()
 ): RecentMuscleRecoverySummary {
@@ -335,6 +335,11 @@ export function buildRecentMuscleRecovery(
       scores.set(soreness.muscle, (scores.get(soreness.muscle) ?? 0) + 2);
       addRecentRecoveryReason(reasons, soreness.muscle, "pain flag");
     }
+  }
+
+  for (const muscle of readiness?.painAreas ?? []) {
+    scores.set(muscle, (scores.get(muscle) ?? 0) + 7);
+    addRecentRecoveryReason(reasons, muscle, "local pain area");
   }
 
   const items = muscleGroups

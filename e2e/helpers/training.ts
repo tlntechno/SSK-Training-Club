@@ -7,7 +7,10 @@ type FixtureName =
   | "demo-strength-cut-user"
   | "fatigue-heavy-lower-user"
   | "cardio-collision-user"
-  | "pain-flag-user";
+  | "pain-flag-user"
+  | "return-ramp-user"
+  | "falling-performance-user"
+  | "cardio-hard-cap-user";
 
 type AiFixtureName = "ai-success-response" | "ai-invalid-response";
 
@@ -20,6 +23,7 @@ const OFFLINE_MODE_STORAGE_KEY = "ssk-training-offline-mode";
 
 const exerciseIdsByName: Record<string, string> = {
   "Barbell row": "barbell-row",
+  "Back squat": "back-squat",
   "Bench press": "bench-press",
   "Cable row": "cable-row",
   "Chest-supported row": "chest-supported-row",
@@ -36,7 +40,8 @@ const exerciseIdsByName: Record<string, string> = {
   "Overhead press": "overhead-press",
   "Romanian deadlift": "romanian-deadlift",
   "Serratus cable punch": "serratus-cable-punch",
-  "Split squat": "split-squat"
+  "Split squat": "split-squat",
+  "Trap bar deadlift": "trap-bar-deadlift"
 };
 
 function fixturePath(name: string) {
@@ -252,13 +257,20 @@ async function setRange(page: Page, testId: string, value: number) {
   await expect(input).toHaveValue(String(value));
 }
 
+async function openCheckInStep(page: Page, title: string) {
+  await openDetails(page.locator(".training-checkin-step").filter({ hasText: title }));
+}
+
 export async function completeReadinessCheckIn(
   page: Page,
-  values: Partial<{ sleep: number; soreness: number; focus: number; stress: number; pain: boolean; time: number; note: string }>
+  values: Partial<{ sleep: number; soreness: number; focus: number; stress: number; pain: boolean; painAreas: string[]; time: number; note: string }>
 ) {
   const checkInPanel = page.locator(".training-checkin-panel");
   await openDetails(checkInPanel);
 
+  if (values.sleep !== undefined || values.soreness !== undefined || values.focus !== undefined || values.stress !== undefined) {
+    await openCheckInStep(page, "Body signals");
+  }
   if (values.sleep !== undefined) {
     await setRange(page, "readiness-sleep", values.sleep);
   }
@@ -270,6 +282,9 @@ export async function completeReadinessCheckIn(
   }
   if (values.stress !== undefined) {
     await setRange(page, "readiness-stress", values.stress);
+  }
+  if (values.pain !== undefined || values.time !== undefined || values.note !== undefined) {
+    await openCheckInStep(page, "Session setup");
   }
   if (values.pain !== undefined) {
     const painFlag = page.getByRole("checkbox", { name: "Pain flag" });
@@ -284,6 +299,22 @@ export async function completeReadinessCheckIn(
   }
   if (values.note !== undefined) {
     await page.getByPlaceholder("Anything the rules should consider today?").fill(values.note);
+  }
+  if (values.painAreas?.length) {
+    await openCheckInStep(page, "Sore areas");
+    for (const painArea of values.painAreas) {
+      const chip = page.locator(".training-sore-chip").filter({ hasText: painArea }).first();
+      await expect(chip).toBeVisible();
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        const currentSeverity = (await chip.getAttribute("data-severity")) ?? "none";
+        if (currentSeverity === "pain") {
+          break;
+        }
+        await chip.click();
+        await expect(chip).not.toHaveAttribute("data-severity", currentSeverity);
+      }
+      await expect(chip).toContainText("Pain");
+    }
   }
   await page.getByTestId("save-readiness").click();
   await expect(page.getByTestId("save-readiness")).toBeHidden();
@@ -309,14 +340,19 @@ export async function acceptWorkoutDraft(page: Page) {
 }
 
 export async function openExercise(page: Page, exerciseName: string) {
-  const timeline = page.locator(".training-flow-timeline");
-  await expect(timeline).toBeVisible();
-  await timeline.getByRole("button", { name: new RegExp(exerciseName, "i") }).click();
   const exerciseId = exerciseIdsByName[exerciseName];
   if (!exerciseId) {
     throw new Error(`Unknown exercise fixture mapping for ${exerciseName}`);
   }
+
   const card = page.getByTestId(`exercise-card-${exerciseId}`);
+  if (await card.isVisible().catch(() => false)) {
+    return card;
+  }
+
+  const timeline = page.locator(".training-flow-timeline");
+  await expect(timeline).toBeVisible();
+  await timeline.getByRole("button", { name: new RegExp(exerciseName, "i") }).click();
   if (!(await card.isVisible())) {
     const supersetLeg = page.locator(".training-superset-leg-list").getByRole("button", { name: new RegExp(exerciseName, "i") });
     if (await supersetLeg.count()) {
@@ -377,13 +413,14 @@ export async function finishWorkout(page: Page) {
 }
 
 export async function logCardio(page: Page, data: { minutes: number; intensity?: "easy" | "moderate" | "hard" }) {
+  await openDetails(page.locator(".training-quick-log"));
   await page.getByLabel("Cardio minutes").fill(String(data.minutes));
   const intensity = page.locator(".training-quick-log article").filter({ hasText: "Cardio" }).locator("select").last();
   if (data.intensity) {
     await intensity.selectOption(data.intensity);
   }
   await page.getByRole("button", { name: "Log cardio" }).click();
-  await expect(page.getByText(new RegExp(`${data.minutes} cardio min|cardio min`, "i"))).toBeVisible();
+  await expect(page.locator(".training-disclosure-panel > summary").filter({ hasText: `${data.minutes} cardio min` })).toBeVisible();
 }
 
 export async function logSaunaCold(page: Page) {
