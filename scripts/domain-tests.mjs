@@ -63,7 +63,7 @@ const { exercises, exerciseById, mergeCustomExercises } = require(join(buildDir,
 const { LIBRARY_EXERCISE_RESPONSE_SCHEMA, buildCustomExerciseId, validateLibraryExerciseAiResponse } = require(join(buildDir, "exerciseLibraryAi.js"));
 const { buildRecentMuscleRecovery, scoreMuscleStimulus } = require(join(buildDir, "scoring.js"));
 const { buildTrainingContext } = require(join(buildDir, "trainingContext.js"));
-const { buildDeterministicNextSetSuggestion, buildPersonalizedWorkoutDraft, buildWeeklyPlan, buildWorkoutWarmupPlan, createManualExerciseEntry, generateWarmupSets, recommendProgression, suggestRestSeconds } = require(join(buildDir, "planner.js"));
+const { buildDeterministicNextSetSuggestion, buildPersonalizedWorkoutDraft, buildWeeklyPlan, buildWorkoutWarmupPlan, createManualExerciseEntry, generateWarmupSets, recommendProgression, suggestRestRecommendation, suggestRestSeconds } = require(join(buildDir, "planner.js"));
 const { suggestSubstitutions } = require(join(buildDir, "substitutions.js"));
 const { buildAdaptiveCoachDecision, normalizeTrainingBackup } = require(join(buildDir, "adaptiveCoach.js"));
 const { createFreshTrainingData } = require(join(buildDir, "storage.js"));
@@ -163,6 +163,11 @@ assert.ok(substitutionNames.includes("Front squat") || substitutionNames.include
 assert.equal(suggestRestSeconds(bench), 210, "Heavy bench defaults to long rest");
 assert.equal(suggestRestSeconds(lateralRaise), 75, "Isolation work defaults to shorter rest");
 assert.equal(suggestRestSeconds(bench, "explosive"), 150, "Explosive sets keep enough rest for speed");
+assert.match(suggestRestRecommendation(bench, "working", "strength").reason, /Heavy strength set/i, "Heavy strength rests explain force-output priority");
+assert.match(suggestRestRecommendation(lateralRaise, "dropset", "hypertrophy").reason, /Dropset/i, "Dropset rests explain the short accessory reset");
+const pairedBenchRest = suggestRestRecommendation(bench, "superset", "strength", true);
+assert.ok(pairedBenchRest.seconds >= 180, "Strength supersets still keep a sensible long rest");
+assert.match(pairedBenchRest.reason, /paired|superset/i, "Superset rest explains the paired-work adjustment");
 assert.equal(hasTrustedExternalExerciseNameMatch("Overhead press", "Clean and pulls"), false, "Preview matching rejects unrelated external names despite similar training category");
 assert.equal(hasTrustedExternalExerciseNameMatch("Bench press", "Barbell Bench Press"), true, "Preview matching accepts strong external name matches");
 assert.equal(getFreeExerciseDbExerciseId("cable-fly"), "Flat_Bench_Cable_Flyes", "Cable fly maps to flat cable fly instead of incline cable fly");
@@ -316,6 +321,15 @@ const freshFullBodyDraft = buildPersonalizedWorkoutDraft({
 });
 const freshMainLiftCount = freshFullBodyDraft.exercises.filter((entry) => exerciseById.get(entry.exerciseId)?.mainLift).length;
 assert.ok(freshMainLiftCount <= 3, "Fresh full-body drafts use accessories after the main lower/push/pull anchors");
+const plannedDropsetEntries = freshDraft.exercises.filter((entry) => entry.plannedSetTypes?.includes("dropset"));
+assert.ok(plannedDropsetEntries.length <= 1, "Planned dropsets are occasional, not a default style");
+if (plannedDropsetEntries.length === 1) {
+  const dropsetEntry = plannedDropsetEntries[0];
+  const dropsetExercise = exerciseById.get(dropsetEntry.exerciseId);
+  assert.equal(dropsetEntry.plannedSetTypes.at(-1), "dropset", "Planned dropsets only mark the final set");
+  assert.ok(dropsetExercise?.suitableForDropsets && !dropsetExercise.mainLift && dropsetExercise.riskLevel === "low", "Planned dropsets stay on low-risk accessories");
+  assert.match(`${dropsetEntry.notes} ${freshDraft.notes}`, /optional|stop before form breaks|fatigue/i, "Dropset copy tells the user it is optional and form-limited");
+}
 
 const fiftyMinuteDecision = buildAdaptiveCoachDecision({
   ...adaptiveInput,
@@ -340,8 +354,20 @@ if (fiftySupersetEntries.length === 2) {
   const first = exerciseById.get(fiftySupersetEntries[0].exerciseId);
   const second = exerciseById.get(fiftySupersetEntries[1].exerciseId);
   assert.ok(!(first?.mainLift && second?.mainLift), "Moderate supersets never pair two demanding main lifts");
-  assert.ok(fiftySupersetEntries.every((entry) => entry.supersetRestSeconds === 75), "Superset metadata carries the paired rest target");
+  assert.ok(fiftySupersetEntries.every((entry) => entry.supersetRestSeconds >= 90 && entry.restReason), "Superset metadata carries a policy-based paired rest target with explanation");
 }
+const normalTimeDecision = buildAdaptiveCoachDecision({
+  ...adaptiveInput,
+  readiness: readiness({ sleepQuality: 5, soreness: 1, motivation: 5, stress: 1, timeAvailableMin: 65 })
+});
+const normalTimeDraft = buildPersonalizedWorkoutDraft({
+  ...adaptiveInput,
+  blockId: "cutRecomp",
+  option: normalTimeDecision.options.find((option) => option.id === "planned"),
+  readiness: readiness({ sleepQuality: 5, soreness: 1, motivation: 5, stress: 1, timeAvailableMin: 65 }),
+  readinessScore: normalTimeDecision.readiness
+});
+assert.equal(normalTimeDraft.exercises.filter((entry) => entry.supersetGroupId).length, 0, "Normal-length plans default to straight sets instead of automatic supersets");
 
 const mostlyCoveredScores = emptyScores.map((score) => ({
   ...score,
@@ -419,6 +445,7 @@ const easierDraft = buildPersonalizedWorkoutDraft({
 });
 assert.ok(easierDraft.exercises.every((entry) => entry.intensityZone === "easy" && entry.targetRir >= 3), "Easier readiness changes intensity targets");
 assert.ok(easierDraft.exercises.every((entry) => entry.plannedSets <= 3), "Easier readiness trims volume");
+assert.ok(easierDraft.exercises.every((entry) => !entry.plannedSetTypes?.includes("dropset")), "Low-readiness easier drafts do not schedule dropsets");
 
 const recentBenchDraft = buildPersonalizedWorkoutDraft({
   ...adaptiveInput,
@@ -512,6 +539,7 @@ const cleanNextSet = buildDeterministicNextSetSuggestion(bench, {
 });
 assert.ok(cleanNextSet.recommendedWeightKg >= 100, "Next-set fallback uses previous set data to keep or progress load");
 assert.equal(cleanNextSet.shouldApplyAutomatically, false, "Next-set fallback is review-only");
+assert.match(cleanNextSet.restReason, /strength|rest/i, "Next-set fallback includes a rest explanation");
 
 const easyDeadliftNextSet = buildDeterministicNextSetSuggestion(deadlift, {
   exerciseId: "conventional-deadlift",

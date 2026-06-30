@@ -697,7 +697,12 @@ export function TrainingCoachDashboard({
                 Save note
               </button>
             </div>
-            <textarea value={noteBody} onChange={(event) => setNoteBody(event.target.value)} placeholder="Add anything you want the local coach note to remember today." />
+            <textarea
+              value={noteBody}
+              onChange={(event) => setNoteBody(event.target.value)}
+              placeholder="Add anything you want the local coach note to remember today."
+              aria-label="Editable local coach note"
+            />
           </div>
             <div>
               <div className="training-section-heading">

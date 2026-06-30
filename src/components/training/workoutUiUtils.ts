@@ -135,6 +135,33 @@ export function getNextSupersetLeg(workout: WorkoutSession, entry: ExerciseEntry
   return group[index + 1];
 }
 
+export function canSuggestNextSetForEntry(workout: WorkoutSession, entry: ExerciseEntry) {
+  const exercise = exerciseById.get(entry.exerciseId);
+  if (!exercise || exercise.category === "cardio" || exercise.category === "recovery" || entry.skipped) {
+    return false;
+  }
+
+  const loggedSets = getEntryLoggedCount(entry);
+  if (loggedSets >= entry.plannedSets) {
+    return false;
+  }
+
+  const nextSupersetLeg = getNextSupersetLeg(workout, entry);
+  if (nextSupersetLeg) {
+    const nextSupersetLoggedSets = getEntryLoggedCount(nextSupersetLeg);
+    if (loggedSets > nextSupersetLoggedSets && nextSupersetLoggedSets < nextSupersetLeg.plannedSets) {
+      return false;
+    }
+  }
+
+  const firstSupersetLeg = getSupersetEntries(workout, entry)[0];
+  if (!nextSupersetLeg && firstSupersetLeg && loggedSets > 0 && getEntryLoggedCount(firstSupersetLeg) < firstSupersetLeg.plannedSets) {
+    return false;
+  }
+
+  return true;
+}
+
 export function estimateWorkoutDuration(workout: WorkoutSession) {
   const setCount = workout.exercises.reduce((total, entry) => total + entry.sets.length, 0);
   return Math.max(35, Math.min(110, 25 + setCount * 4));

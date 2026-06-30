@@ -128,7 +128,13 @@ export function LibraryScreen({
         </div>
       </details>
 
-      <input className="training-search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search exercise, muscle, equipment" />
+      <input
+        className="training-search"
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+        placeholder="Search exercise, muscle, equipment"
+        aria-label="Search exercise library"
+      />
       <div className="training-library-layout">
         <details className="training-library-browser" open={query.trim().length > 0 ? true : undefined}>
           <summary>

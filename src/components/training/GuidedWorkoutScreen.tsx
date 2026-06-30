@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Brain, CheckCircle2, Eye, EyeOff, Plus, PlayCircle, RotateCcw, Shuffle } from "lucide-react";
-import { buildWorkoutWarmupPlan, recommendProgression, suggestRestSeconds } from "@/features/training/planner";
+import { buildWorkoutWarmupPlan, recommendProgression, suggestRestRecommendation } from "@/features/training/planner";
 import { exerciseById } from "@/features/training/seed";
 import { muscleLabels } from "@/features/training/types";
 import type { CoachDraftResponse, Exercise, ExerciseEntry, ExercisePreviewResponse, NextSetCoachResponse, SetEntry, SetType, WorkoutSession } from "@/features/training/types";
@@ -20,6 +20,8 @@ type GuidedWorkoutScreenProps = {
   workout: WorkoutSession;
   activeRestTimer: ActiveRestTimer | null;
   activeRestRemainingSec: number;
+  restAlertsEnabled: boolean;
+  restAlertStatus: string;
   nextSetSuggestions: Record<string, NextSetSuggestionState>;
   workoutAiResponse: CoachDraftResponse | null;
   workoutAiBusy: boolean;
@@ -39,6 +41,7 @@ type GuidedWorkoutScreenProps = {
   onSkipRest: () => void;
   onAddRestTime: (seconds: number) => void;
   onCompleteRest: () => void;
+  onEnableRestAlerts: () => void;
   onOpenReplaceExercise: (entry: ExerciseEntry, sourceExercise: Exercise, initialTab?: ExercisePickerTab) => void;
   onOpenAddExercise: (afterEntryId?: string, sourceExerciseId?: string) => void;
   onRefineWorkoutWithAi: () => void;
@@ -53,6 +56,8 @@ export function GuidedWorkoutScreen({
   workout,
   activeRestTimer,
   activeRestRemainingSec,
+  restAlertsEnabled,
+  restAlertStatus,
   nextSetSuggestions,
   workoutAiResponse,
   workoutAiBusy,
@@ -72,6 +77,7 @@ export function GuidedWorkoutScreen({
   onSkipRest,
   onAddRestTime,
   onCompleteRest,
+  onEnableRestAlerts,
   onOpenReplaceExercise,
   onOpenAddExercise,
   onRefineWorkoutWithAi,
@@ -95,6 +101,7 @@ export function GuidedWorkoutScreen({
   const activeExercise = activeEntry ? exerciseById.get(activeEntry.exerciseId) : undefined;
   const activePreviewState = activeExercise ? previewStates[activeExercise.id] : undefined;
   const activeIsCardio = activeExercise?.category === "cardio";
+  const activeRest = activeExercise && activeEntry ? suggestRestRecommendation(activeExercise, activeEntry.plannedSetTypes?.[activeEntry.sets.length] ?? "working", activeEntry.trainingFocus, Boolean(activeEntry.supersetGroupId)) : undefined;
   const activeUnitIndex = activeUnit ? flowUnits.findIndex((unit) => unit.id === activeUnit.id) : -1;
   const activeGroup = activeUnit?.type === "superset" ? activeUnit.entries : [];
   const nextSupersetLeg = activeEntry ? getNextSupersetLeg(workout, activeEntry) : undefined;
@@ -551,7 +558,7 @@ export function GuidedWorkoutScreen({
                       ? `Part of ${activeGroup.map(getEntryLabel).join(" + ")} · current leg ${activeEntry.plannedSets} sets · ${activeEntry.targetRepRange[0]}-${activeEntry.targetRepRange[1]} reps`
                       : activeIsCardio
                       ? `${activeEntry.plannedSets} cardio log · ${activeEntry.targetRepRange[0]}-${activeEntry.targetRepRange[1]} min · effort ${Math.round(activeEntry.targetRpe ?? 5)}/10`
-                      : `${activeEntry.plannedSets} sets · ${activeEntry.targetRepRange[0]}-${activeEntry.targetRepRange[1]} reps · rest ${activeEntry.supersetRestSeconds ?? suggestRestSeconds(activeExercise, "working", activeEntry.trainingFocus)} sec`}
+                      : `${activeEntry.plannedSets} sets · ${activeEntry.targetRepRange[0]}-${activeEntry.targetRepRange[1]} reps · rest ${activeEntry.supersetRestSeconds ?? activeRest?.seconds ?? 90} sec`}
                   </p>
                   <div className="training-focus-row">
                     <span>{formatTrainingFocus(activeEntry.trainingFocus)}</span>
@@ -623,6 +630,12 @@ export function GuidedWorkoutScreen({
                   </small>
                 </summary>
                 <div className="training-exercise-guidance__body">
+                  {activeRest && !activeIsCardio ? (
+                    <div>
+                      <span>Rest target</span>
+                      <p>{activeEntry.restReason ?? activeRest.reason}</p>
+                    </div>
+                  ) : null}
                   <div>
                     <span>{activeEntry.musclePriority === "gap" ? "Coverage gap" : activeEntry.musclePriority === "protected" ? "Protected" : activeEntry.musclePriority === "anchor" ? "Anchor" : "Why included"}</span>
                     <p>{activeEntry.whyIncluded}</p>
@@ -648,10 +661,13 @@ export function GuidedWorkoutScreen({
                 <RestTimer
                   timer={activeRestTimer}
                   remainingSec={activeRestRemainingSec}
+                  alertsEnabled={restAlertsEnabled}
+                  alertStatus={restAlertStatus}
                   onPause={onPauseRest}
                   onSkip={onSkipRest}
                   onAddThirty={() => onAddRestTime(30)}
                   onDone={onCompleteRest}
+                  onEnableAlerts={onEnableRestAlerts}
                 />
               ) : null}
 

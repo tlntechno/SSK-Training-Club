@@ -4,6 +4,39 @@ const CORE_ASSETS = ["/training", "/training-manifest.webmanifest", "/training/i
 const CORE_ASSET_SET = new Set(CORE_ASSETS);
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "::1"]);
 const IS_LOCAL_DEV = LOCAL_HOSTS.has(self.location.hostname);
+const restAlertTimeouts = new Map();
+
+self.addEventListener("message", (event) => {
+  if (event.data?.type !== "training-rest-alert-schedule") {
+    return;
+  }
+
+  const payload = event.data.payload ?? {};
+  const id = typeof payload.id === "string" ? payload.id : "";
+  if (!id) {
+    return;
+  }
+
+  const existing = restAlertTimeouts.get(id);
+  if (existing) {
+    clearTimeout(existing);
+  }
+
+  const delayMs = Math.max(0, Math.min(Number(payload.delayMs) || 0, 30 * 60 * 1000));
+  const timeout = setTimeout(() => {
+    self.registration.showNotification(payload.title || "Rest nearly done", {
+      body: payload.body || "3 seconds left.",
+      tag: `training-rest-${id}`,
+      renotify: true,
+      silent: false,
+      icon: "/training/icon.svg",
+      badge: "/training/icon.svg"
+    });
+    restAlertTimeouts.delete(id);
+  }, delayMs);
+
+  restAlertTimeouts.set(id, timeout);
+});
 
 if (IS_LOCAL_DEV) {
   self.addEventListener("install", (event) => {

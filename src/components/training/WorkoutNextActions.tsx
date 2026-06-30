@@ -1,7 +1,7 @@
 import { CheckCircle2, Copy, Plus, Shuffle, SkipForward, TimerReset, Zap } from "lucide-react";
 import type { ExerciseEntry, NextSetCoachResponse, WorkoutSession } from "@/features/training/types";
 import type { NextSetSuggestionState } from "./trainingUiTypes";
-import { getEntryLabel, getEntryLoggedCount, getSupersetEntries, setIsLogged } from "./workoutUiUtils";
+import { canSuggestNextSetForEntry, getEntryLabel, getEntryLoggedCount, getSupersetEntries, setIsLogged } from "./workoutUiUtils";
 
 function entryTestKey(entry: ExerciseEntry) {
   return getEntryLabel(entry).toLowerCase().replace(/[^a-z0-9]+/g, "-");
@@ -50,7 +50,7 @@ export function WorkoutNextActions({
   const hasOpenSet = Boolean(expandedSetId);
   const lastSet = entry.sets.at(-1);
   const nextSet = nextSetState?.response;
-  const canSuggestNextSet = !isCardio && loggedSets < entry.plannedSets;
+  const canSuggestNextSet = !isCardio && canSuggestNextSetForEntry(workout, entry);
   const nextSupersetLoggedSets = nextSupersetLeg ? getEntryLoggedCount(nextSupersetLeg) : 0;
   const nextSupersetIsBehind = nextSupersetLeg ? loggedSets > nextSupersetLoggedSets && nextSupersetLoggedSets < nextSupersetLeg.plannedSets : false;
   const firstSupersetLeg = getSupersetEntries(workout, entry)[0];
@@ -147,6 +147,7 @@ export function WorkoutNextActions({
               {nextSetState.busy ? "Checking..." : `${nextSet?.recommendedWeightKg ? `${nextSet.recommendedWeightKg} kg · ` : ""}${nextSet?.targetReps ?? entry.targetRepRange[1]} reps · ${nextSet?.targetRir ?? entry.targetRir ?? 2} RIR`}
             </strong>
             {nextSet?.reason ? <p>{nextSet.reason}</p> : null}
+            {nextSet?.restReason ? <p>{nextSet.restReason}</p> : null}
             {nextSet?.caution ? <p className="is-warning">{nextSet.caution}</p> : null}
           </div>
           {nextSet ? (

@@ -211,11 +211,12 @@ test.describe("Adaptive AI Training Coach", () => {
     await expect(page.locator(".training-history-set-row").first()).toBeVisible();
   });
 
-  test("50-minute plan fits time, logs balanced sets, and suggests the next set", async ({ page }) => {
-    let nextSetPayload: Record<string, unknown> | undefined;
+  test("50-minute plan fits time and uses superset flow instead of next-set suggestions", async ({ page }) => {
+    const nextSetPayloads: Record<string, unknown>[] = [];
     await page.route("**/api/training/next-set", async (route) => {
-      nextSetPayload = route.request().postDataJSON() as Record<string, unknown>;
-      const request = nextSetPayload.request as { deterministic?: Record<string, unknown> };
+      const payload = route.request().postDataJSON() as Record<string, unknown>;
+      nextSetPayloads.push(payload);
+      const request = payload.request as { deterministic?: Record<string, unknown> };
       await route.fulfill({
         status: 200,
         contentType: "application/json",
@@ -238,6 +239,7 @@ test.describe("Adaptive AI Training Coach", () => {
     await expect(supersetTimelineItem).toHaveCount(1);
     await expect(supersetTimelineItem).toContainText("+");
     await expect(supersetTimelineItem).not.toContainText("Conventional deadlift");
+    await supersetTimelineItem.click();
     await expect(page.getByTestId("superset-group")).toContainText("Exercise: superset");
 
     const firstCard = page.locator(".training-exercise-card").first();
@@ -254,29 +256,46 @@ test.describe("Adaptive AI Training Coach", () => {
     await firstCard.getByLabel("Set 1 reps", { exact: true }).fill("6");
     await firstCard.getByLabel("Set 1 reps in reserve").fill("2");
     await firstCard.getByRole("button", { name: "Save set 1" }).click();
-    await expect(firstCard.locator(".training-next-set-panel")).toContainText("Next set suggestion");
-    expect(nextSetPayload?.timeoutMs).toBe(20000);
-    await firstCard.locator(".training-next-set-panel").getByRole("button", { name: "Apply" }).click();
     await expect(firstCard.locator(".training-next-set-panel")).toHaveCount(0);
+    await expect(firstCard.getByRole("button", { name: "Start next" })).toBeVisible();
+    expect(nextSetPayloads).toHaveLength(0);
     await expect(firstCard.locator(".training-compact-set-row")).toHaveCount(1);
-    await expect(firstCard.locator(".training-set-row")).toHaveCount(1);
     await expect(firstCard.getByRole("button", { name: "+ set" })).toHaveCount(0);
+  });
+
+  test("final planned set does not request or show a next-set suggestion", async ({ page }) => {
+    const nextSetPayloads: Record<string, unknown>[] = [];
+    await page.route("**/api/training/next-set", async (route) => {
+      const payload = route.request().postDataJSON() as Record<string, unknown>;
+      nextSetPayloads.push(payload);
+      const request = payload.request as { deterministic?: Record<string, unknown> };
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ ok: true, configured: true, response: { ...request.deterministic, source: "rules" } })
+      });
+    });
+
+    await importBackup(page, "demo-strength-cut-user");
+    await completeReadinessCheckIn(page, { sleep: 5, soreness: 1, focus: 5, stress: 1, pain: false, time: 65 });
+    await acceptWorkoutDraft(page);
+
+    const firstCard = page.locator(".training-exercise-card").first();
+    await expect(firstCard).toBeVisible();
     const plannedSetsText = await firstCard.locator(".training-exercise-card__top p").first().innerText();
-    const plannedSets = Number(plannedSetsText.match(/current leg (\d+) sets/)?.[1] ?? plannedSetsText.match(/(\d+) sets/)?.[1] ?? "2");
-    for (let setNumber = 2; setNumber <= plannedSets; setNumber += 1) {
+    const plannedSets = Number(plannedSetsText.match(/(\d+) sets/)?.[1] ?? "3");
+
+    for (let setNumber = 1; setNumber <= plannedSets; setNumber += 1) {
+      await firstCard.getByRole("button", { name: `Set ${setNumber}` }).click();
+      await firstCard.getByLabel(`Set ${setNumber} load in kg`).fill("80");
+      await firstCard.getByLabel(`Set ${setNumber} reps`, { exact: true }).fill("6");
+      await firstCard.getByLabel(`Set ${setNumber} reps in reserve`).fill("2");
       await firstCard.getByRole("button", { name: `Save set ${setNumber}` }).click();
-      if (setNumber < plannedSets) {
-        await expect(firstCard.locator(".training-next-set-panel")).toContainText("Next set suggestion");
-        await firstCard.locator(".training-next-set-panel").getByRole("button", { name: "Apply" }).click();
-        await expect(firstCard.locator(".training-next-set-panel")).toHaveCount(0);
-      }
     }
+
     await expect(firstCard.locator(".training-next-set-panel")).toHaveCount(0);
     await expect(firstCard.getByRole("button", { name: "Suggest next set" })).toHaveCount(0);
-
-    await firstCard.getByRole("button", { name: "Post-session check" }).click();
-    await expect(page.getByLabel("Post-session effort RPE")).toHaveAttribute("type", "range");
-    await expect(page.getByLabel("Energy after workout")).toHaveAttribute("type", "range");
+    expect(nextSetPayloads).toHaveLength(Math.max(0, plannedSets - 1));
   });
 
   test("draft acceptance supports fast gym logging, rest timer, substitutions, and heatmap updates", async ({ page }) => {
@@ -586,6 +605,19 @@ test.describe("Adaptive AI Training Coach", () => {
     const benchCard = await openExercise(page, "Bench press");
     await logExerciseSet(page, "Bench press", { weightKg: 100, reps: 6, rir: 2 });
     await expect(benchCard.getByText("Resting after Bench press - Set 1")).toBeVisible();
+    await expect(benchCard.locator(".training-rest-timer")).toContainText(/Heavy strength set|longer rest|force output/i);
+    await page.evaluate(() => {
+      class MockNotification {
+        static permission = "default";
+        static requestPermission = async () => {
+          MockNotification.permission = "granted";
+          return "granted";
+        };
+      }
+      Object.defineProperty(window, "Notification", { value: MockNotification, configurable: true });
+    });
+    await benchCard.locator(".training-rest-timer").getByRole("button", { name: "Enable alerts" }).click();
+    await expect(benchCard.locator(".training-rest-timer")).toContainText(/Rest alerts on/i);
     await expect(page.getByTestId("sticky-rest-timer")).toContainText("Bench press set 1");
 
     await expect(page.getByTestId("sticky-rest-timer")).toBeVisible();

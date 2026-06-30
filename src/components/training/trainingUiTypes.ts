@@ -13,6 +13,7 @@ export interface ActiveRestTimer {
   setId: string;
   setNumber: number;
   durationSec: number;
+  reason?: string;
   startedAt: number;
   pausedAt?: number;
   remainingSec?: number;

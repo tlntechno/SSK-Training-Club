@@ -171,7 +171,7 @@ export const TRAINING_COACH_RESPONSE_SCHEMA = {
 export const NEXT_SET_RESPONSE_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["recommendedWeightKg", "targetReps", "targetRir", "targetRpe", "setType", "restSeconds", "reason", "caution", "confidence", "shouldApplyAutomatically"],
+  required: ["recommendedWeightKg", "targetReps", "targetRir", "targetRpe", "setType", "restSeconds", "restReason", "reason", "caution", "confidence", "shouldApplyAutomatically"],
   properties: {
     recommendedWeightKg: nullableNumber,
     targetReps: { type: "number", minimum: 1, maximum: 60 },
@@ -179,6 +179,7 @@ export const NEXT_SET_RESPONSE_SCHEMA = {
     targetRpe: nullableNumber,
     setType: { type: "string", enum: ["warmup", "working", "backoff", "dropset", "superset", "amrap", "explosive", "prehab"] },
     restSeconds: { type: "number", minimum: 15, maximum: 360 },
+    restReason: { type: "string", maxLength: 180 },
     reason: { type: "string", maxLength: 220 },
     caution: nullableString,
     confidence: { type: "string", enum: ["low", "medium", "high"] },
@@ -1137,6 +1138,7 @@ export function validateNextSetCoachResponse(value: unknown, deterministic: Next
     targetRpe,
     setType: value.setType as NextSetCoachResponse["setType"],
     restSeconds: Math.round(value.restSeconds),
+    restReason: typeof value.restReason === "string" ? value.restReason.slice(0, 180) : deterministic.restReason,
     reason: value.reason.slice(0, 220),
     caution: normalizeNullableText(value.caution as string | null | undefined),
     confidence: value.confidence as NextSetCoachResponse["confidence"],

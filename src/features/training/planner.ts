@@ -220,36 +220,49 @@ export function buildWeeklyPlan(profile: UserProfile, blockId: TrainingBlockId, 
   };
 }
 
-export function suggestRestSeconds(exercise: Exercise, setType: SetEntry["type"] = "working", focus?: TrainingFocus) {
+export interface RestRecommendation {
+  seconds: number;
+  reason: string;
+}
+
+export function suggestRestRecommendation(exercise: Exercise, setType: SetEntry["type"] = "working", focus?: TrainingFocus, paired = false): RestRecommendation {
   if (setType === "warmup") {
-    return 60;
+    return { seconds: 60, reason: "Warmup set: short rest is enough before the next ramp." };
   }
 
   if (setType === "explosive" || focus === "explosive") {
-    return 150;
+    return { seconds: paired ? 150 : 150, reason: "Explosive work: rest long enough to keep speed crisp." };
   }
 
-  if (setType === "dropset" || setType === "superset") {
-    return 60;
+  if (setType === "dropset") {
+    return { seconds: 60, reason: "Dropset: short reset only, then stop before form breaks." };
   }
 
   if (focus === "endurance" || focus === "prehab" || focus === "recovery") {
-    return 60;
+    return { seconds: 60, reason: "Easy/prehab work: short rest keeps the session moving without chasing fatigue." };
   }
 
   if (focus === "hypertrophy" && !exercise.mainLift) {
-    return 75;
+    return { seconds: paired ? 90 : 75, reason: paired ? "Accessory superset: moderate rest keeps quality without dragging the session." : "Accessory hypertrophy: shorter rest is enough when load is not maximal." };
   }
 
   if (exercise.mainLift && (exercise.movementPattern === "squat" || exercise.movementPattern === "hinge" || exercise.movementPattern === "horizontalPush" || exercise.movementPattern === "verticalPush")) {
-    return 210;
+    return { seconds: paired ? 180 : 210, reason: paired ? "Heavy paired strength: still rest long enough to keep force output high." : "Heavy strength set: longer rest keeps force output high." };
   }
 
   if (exercise.category === "arms" || exercise.category === "shoulders" || exercise.category === "calves" || exercise.category === "rotator cuff / scapular control") {
-    return 75;
+    return { seconds: paired ? 90 : 75, reason: paired ? "Small-muscle superset: short-moderate rest is enough between rounds." : "Isolation/accessory set: shorter rest is enough." };
   }
 
-  return Math.round((exercise.suggestedRestSeconds[0] + exercise.suggestedRestSeconds[1]) / 2);
+  const seconds = Math.round((exercise.suggestedRestSeconds[0] + exercise.suggestedRestSeconds[1]) / 2);
+  return {
+    seconds: paired ? Math.max(90, Math.min(seconds, 180)) : seconds,
+    reason: paired ? "Paired work: rest is based on the harder exercise, trimmed only if quality stays high." : "Planned rest follows this exercise type and target effort."
+  };
+}
+
+export function suggestRestSeconds(exercise: Exercise, setType: SetEntry["type"] = "working", focus?: TrainingFocus) {
+  return suggestRestRecommendation(exercise, setType, focus).seconds;
 }
 
 export function generateWarmupSets(workingWeightKg: number) {
@@ -497,7 +510,9 @@ export function buildDeterministicNextSetSuggestion(exercise: Exercise, entry: E
   const defaultWeight = entry.recommendedWeightKg;
   const defaultRir = entry.targetRir ?? (focus === "strength" ? 2 : 3);
   const defaultRpe = entry.targetRpe ?? (focus === "strength" ? 8 : 7);
-  const defaultRest = entry.supersetRestSeconds ?? suggestRestSeconds(exercise, "working", focus);
+  const rest = suggestRestRecommendation(exercise, "working", focus, Boolean(entry.supersetGroupId));
+  const defaultRest = entry.supersetRestSeconds ?? rest.seconds;
+  const defaultRestReason = entry.restReason ?? rest.reason;
 
   if (!lastSet) {
     return {
@@ -507,6 +522,7 @@ export function buildDeterministicNextSetSuggestion(exercise: Exercise, entry: E
       targetRpe: defaultRpe,
       setType: focus === "explosive" ? "explosive" : focus === "prehab" ? "prehab" : "working",
       restSeconds: defaultRest,
+      restReason: defaultRestReason,
       reason: "Start with the planned target. Adjust after the first honest set.",
       confidence: defaultWeight ? "medium" : "low",
       shouldApplyAutomatically: false,
@@ -576,6 +592,7 @@ export function buildDeterministicNextSetSuggestion(exercise: Exercise, entry: E
     targetRpe,
     setType: nextType,
     restSeconds: defaultRest,
+    restReason: defaultRestReason,
     reason,
     caution,
     confidence,
@@ -1130,6 +1147,7 @@ export function createManualExerciseEntry(exercise: Exercise, blockId: TrainingB
   const trainingFocus = getManualTrainingFocus(exercise, blockId);
   const targetRepRange = getManualTargetRepRange(exercise, trainingFocus);
   const effort = getManualEffort(exercise, trainingFocus);
+  const rest = suggestRestRecommendation(exercise, "working", trainingFocus);
 
   return {
     id: draftId(`${idPrefix}-${exercise.id}`),
@@ -1145,6 +1163,7 @@ export function createManualExerciseEntry(exercise: Exercise, blockId: TrainingB
     progressionRule: exercise.category === "cardio" || exercise.category === "recovery" ? "Log effort and duration. Keep it honest, not maximal." : "Use the target reps and RIR today; next time can adapt from what you log.",
     alternativeExerciseIds: exercise.substitutions.slice(0, 4),
     trainingFocus,
+    restReason: rest.reason,
     notes: `Manual add: ${focusLabel(trainingFocus)}.`
   };
 }
@@ -1541,6 +1560,10 @@ function canSupersetEntries(a: ExerciseEntry, aExercise: Exercise, b: ExerciseEn
   }
 
   if (aExercise.mainLift || bExercise.mainLift) {
+    const main = aExercise.mainLift ? aExercise : bExercise;
+    if ((main.movementPattern === "squat" || main.movementPattern === "hinge") && (a.intensityZone === "heavy" || b.intensityZone === "heavy")) {
+      return false;
+    }
     return isLowInterferenceExercise(aExercise.mainLift ? bExercise : aExercise);
   }
 
@@ -1551,8 +1574,28 @@ function canSupersetEntries(a: ExerciseEntry, aExercise: Exercise, b: ExerciseEn
   return aExercise.movementPattern !== bExercise.movementPattern;
 }
 
-function applyModerateSupersets(entries: ExerciseEntry[], exerciseMap: Map<string, Exercise>, timeBudgetMin: number) {
-  if (timeBudgetMin > 75 || entries.length < 3) {
+function shouldUseTimeSavingSuperset(input: BuildPersonalizedWorkoutDraftInput, timeBudgetMin: number) {
+  const requested = input.readiness.timeAvailableMin;
+  if (!requested || requested >= 60) {
+    return false;
+  }
+
+  return requested <= 50 || input.option.estimatedDurationMin - requested >= 10 || timeBudgetMin <= 50;
+}
+
+function getPairedRest(entries: ExerciseEntry[], exerciseMap: Map<string, Exercise>) {
+  const rests = entries
+    .map((entry) => {
+      const exercise = exerciseMap.get(entry.exerciseId);
+      return exercise ? suggestRestRecommendation(exercise, "working", entry.trainingFocus, true) : undefined;
+    })
+    .filter((item): item is RestRecommendation => Boolean(item));
+  const hardest = rests.sort((a, b) => b.seconds - a.seconds)[0];
+  return hardest ?? { seconds: 90, reason: "Paired work: short-moderate rest keeps the session moving without rushing the hard set." };
+}
+
+function applyModerateSupersets(entries: ExerciseEntry[], exerciseMap: Map<string, Exercise>, input: BuildPersonalizedWorkoutDraftInput, timeBudgetMin: number) {
+  if (!shouldUseTimeSavingSuperset(input, timeBudgetMin) || entries.length < 3) {
     return entries;
   }
 
@@ -1598,12 +1641,56 @@ function applyModerateSupersets(entries: ExerciseEntry[], exerciseMap: Map<strin
     }
 
     const groupId = `superset-${Math.min(pair.a, pair.b) + 1}-${Math.max(pair.a, pair.b) + 1}`;
+    const pairedEntries = [entries[pair.a], entries[pair.b]];
+    const pairedRest = getPairedRest(pairedEntries, exerciseMap);
     return {
       ...entry,
       supersetGroupId: groupId,
       supersetRole: pair.a === index ? "primary" as const : "secondary" as const,
       supersetReason: pair.reason,
-      supersetRestSeconds: 75
+      supersetRestSeconds: pairedRest.seconds,
+      restReason: pairedRest.reason
+    };
+  });
+}
+
+function canPlanDropset(input: BuildPersonalizedWorkoutDraftInput, exercise: Exercise, entry: ExerciseEntry) {
+  const readinessValue = input.readinessScore?.value ?? 70;
+  return (
+    input.option.id === "planned" &&
+    input.option.sessionType !== "recovery" &&
+    readinessValue >= 70 &&
+    !input.readiness.pain &&
+    !input.trainingContext?.returnRamp.active &&
+    !input.trainingContext?.pain.localizedPain &&
+    !exercise.mainLift &&
+    exercise.suitableForDropsets &&
+    exercise.riskLevel === "low" &&
+    entry.plannedSets >= 2 &&
+    entry.trainingFocus !== "prehab" &&
+    entry.trainingFocus !== "recovery"
+  );
+}
+
+function applyConservativeDropset(entries: ExerciseEntry[], exerciseMap: Map<string, Exercise>, input: BuildPersonalizedWorkoutDraftInput) {
+  let used = false;
+  return entries.map((entry) => {
+    if (used) {
+      return entry;
+    }
+
+    const exercise = exerciseMap.get(entry.exerciseId);
+    if (!exercise || !canPlanDropset(input, exercise, entry)) {
+      return entry;
+    }
+
+    used = true;
+    const plannedSetTypes: SetEntry["type"][] = Array.from({ length: entry.plannedSets }, (_, index) => (index === entry.plannedSets - 1 ? "dropset" : "working"));
+    return {
+      ...entry,
+      plannedSetTypes,
+      notes: `${entry.notes ?? ""} Last set is an optional dropset: reduce load, stop before form breaks, and skip it if fatigue is high.`.trim(),
+      progressionRule: `${entry.progressionRule ?? "Use the target reps and RIR today."} Last set dropset is optional; do not turn it into failure work.`
     };
   });
 }
@@ -1708,6 +1795,8 @@ export function buildPersonalizedWorkoutDraft(input: BuildPersonalizedWorkoutDra
       whyReduced = "Reduced because today's readiness calls for lower fatigue.";
     }
 
+    const rest = suggestRestRecommendation(exercise, "working", trainingFocus);
+
     return {
       id: draftId(`v3-${exercise.id}`),
       exerciseId: exercise.id,
@@ -1725,17 +1814,26 @@ export function buildPersonalizedWorkoutDraft(input: BuildPersonalizedWorkoutDra
       progressionRule: getProgressionRule(summary, input.option, input.trainingContext, exercise.id),
       alternativeExerciseIds: exercise.substitutions.slice(0, 4),
       trainingFocus,
+      restReason: rest.reason,
       notes: [`Focus: ${focusLabel(trainingFocus)}.`, whyIncluded, whyReduced].filter(Boolean).join(" ")
     };
   });
 
   const exerciseMap = new Map(selectedExercises.map((exercise) => [exercise.id, exercise]));
-  const fittedEntries = applyModerateSupersets(entries, exerciseMap, timeBudgetMin);
+  const timeFittedEntries = applyModerateSupersets(entries, exerciseMap, input, timeBudgetMin);
+  const fittedEntries = applyConservativeDropset(timeFittedEntries, exerciseMap, input);
   const targetMuscles = Array.from(new Set(entries.flatMap((entry) => getExercise(entry.exerciseId)?.primaryMuscles ?? [])));
   const fatigueNote = protectedMuscles.length ? ` Protect: ${formatMuscles(protectedMuscles)}.` : "";
   const readinessNote = typeof readinessValue === "number" ? ` Readiness ${readinessValue}/100.` : "";
   const addonNote = input.option.id === "addon" ? " Short add-on only: finish with gas left." : "";
-  const timeNote = timeBudgetMin < input.option.estimatedDurationMin || input.readiness.timeAvailableMin ? ` Fitted to ${timeBudgetMin} min.` : "";
+  const usedSuperset = fittedEntries.some((entry) => entry.supersetGroupId);
+  const plannedDropset = fittedEntries.some((entry) => entry.plannedSetTypes?.includes("dropset"));
+  const timeNote = timeBudgetMin < input.option.estimatedDurationMin || input.readiness.timeAvailableMin
+    ? usedSuperset
+      ? ` Fitted to ${timeBudgetMin} min by trimming volume and pairing low-interference work.`
+      : ` Fitted to ${timeBudgetMin} min by trimming accessories and keeping straight sets for quality.`
+    : "";
+  const dropsetNote = plannedDropset ? " Optional final-set dropset appears only on a low-risk accessory; skip it if fatigue is high." : "";
   const contextNote = input.trainingContext?.returnRamp.active
     ? " Re-entry rules active: cap load, trim volume, and leave 3+ RIR."
     : input.trainingContext?.performance.falling.length
@@ -1749,7 +1847,7 @@ export function buildPersonalizedWorkoutDraft(input: BuildPersonalizedWorkoutDra
     blockId: input.blockId,
     completed: false,
     durationMin: timeBudgetMin,
-    notes: `Today's focus: ${formatMuscles(targetMuscles)}.${timeNote}${readinessNote}${fatigueNote}${addonNote}${contextNote}`,
+    notes: `Today's focus: ${formatMuscles(targetMuscles)}.${timeNote}${readinessNote}${fatigueNote}${addonNote}${contextNote}${dropsetNote}`,
     exercises: fittedEntries
   };
 }

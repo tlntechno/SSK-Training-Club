@@ -199,6 +199,7 @@ export interface SetEntry {
   rir?: number;
   rpe?: number;
   restSeconds?: number;
+  restReason?: string;
   tempo?: string;
   pain: boolean;
   notes?: string;
@@ -230,6 +231,8 @@ export interface ExerciseEntry {
   progressionRule?: string;
   alternativeExerciseIds?: string[];
   trainingFocus?: TrainingFocus;
+  plannedSetTypes?: SetType[];
+  restReason?: string;
   supersetGroupId?: string;
   supersetRole?: "primary" | "secondary";
   supersetReason?: string;
@@ -659,6 +662,7 @@ export interface NextSetCoachResponse {
   targetRpe?: number;
   setType: SetType;
   restSeconds: number;
+  restReason?: string;
   reason: string;
   caution?: string;
   confidence: "low" | "medium" | "high";

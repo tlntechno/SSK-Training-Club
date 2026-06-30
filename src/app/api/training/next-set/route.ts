@@ -159,7 +159,7 @@ export async function POST(request: NextRequest) {
           {
             role: "system",
             content:
-              "You are a calibrated live set coach. Return one next-set suggestion only. The deterministic suggestion is the safety floor. If a top-range set had high reps in reserve, suggest a meaningful percentage-aware load jump instead of a token increase. Do not increase risk after pain, missed reps, or high effort. Never auto-apply. No diagnosis, no max attempts."
+              "You are a calibrated live set coach. Return one next-set suggestion only, including restReason as one practical sentence explaining restSeconds. The deterministic suggestion is the safety floor. If a top-range set had high reps in reserve, suggest a meaningful percentage-aware load jump instead of a token increase. Do not increase risk after pain, missed reps, or high effort. Never auto-apply. No diagnosis, no max attempts."
           },
           {
             role: "user",
