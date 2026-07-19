@@ -15,6 +15,7 @@ import {
   Zap
 } from "lucide-react";
 import { TravelActions } from "@/components/travel/TravelActions";
+import { DayWeatherBadge } from "@/components/travel/WeatherForecast";
 import {
   friendHotels,
   tripBookings,
@@ -119,6 +120,7 @@ export default function TravelPage() {
                     <small>{day.weekday}</small>
                     <strong>{day.date}</strong>
                   </span>
+                  <DayWeatherBadge cityId={day.weatherCityId} date={day.forecastDate} />
                   <span className="travel-day__heading">
                     <strong>{day.title}</strong>
                     <small>{day.summary}</small>

@@ -16,6 +16,8 @@ export type TripDay = {
   summary: string;
   distance: string;
   driveTime: string;
+  forecastDate: string;
+  weatherCityId: string;
   mapUrl: string;
   schedule: TripScheduleItem[];
   food: string[];
@@ -40,6 +42,18 @@ export type FriendHotel = {
   proximity: string;
   recommendation: string;
   href: string;
+};
+
+export type TripWeatherStop = {
+  id: string;
+  city: string;
+  latitude: number;
+  longitude: number;
+  dates: Array<{
+    date: string;
+    label: string;
+    moment: string;
+  }>;
 };
 
 export type TripBudgetItem = {
@@ -80,6 +94,41 @@ export const tripSummary = {
   checkedAt: "19 juli 2026"
 };
 
+export const tripWeatherStops: TripWeatherStop[] = [
+  {
+    id: "ystad",
+    city: "Ystad",
+    latitude: 55.4297,
+    longitude: 13.8204,
+    dates: [
+      { date: "2026-07-26", label: "Sön 26 juli", moment: "Ankomst och middag" },
+      { date: "2026-07-27", label: "Mån 27 juli", moment: "Kväll i Ystad" },
+      { date: "2026-07-28", label: "Tis 28 juli", moment: "Förmiddag och avresa" }
+    ]
+  },
+  {
+    id: "simrishamn",
+    city: "Simrishamn",
+    latitude: 55.5565,
+    longitude: 14.3504,
+    dates: [
+      { date: "2026-07-27", label: "Mån 27 juli", moment: "Utflykt 12.30–16.00" }
+    ]
+  },
+  {
+    id: "helsingborg",
+    city: "Helsingborg",
+    latitude: 56.0465,
+    longitude: 12.6945,
+    dates: [
+      { date: "2026-07-28", label: "Tis 28 juli", moment: "Incheckning och kväll" },
+      { date: "2026-07-29", label: "Ons 29 juli", moment: "Strand och första barrundan" },
+      { date: "2026-07-30", label: "Tors 30 juli", moment: "Strand och huvudkvällen" },
+      { date: "2026-07-31", label: "Fre 31 juli", moment: "Frukost och hemresa" }
+    ]
+  }
+];
+
 export const tripDays: TripDay[] = [
   {
     id: "sondag-26",
@@ -89,6 +138,8 @@ export const tripDays: TripDay[] = [
     summary: "En ren resdag med två riktiga pauser och en lugn första kväll på Fritiden.",
     distance: "cirka 650 km",
     driveTime: "7–8 timmars körning + pauser",
+    forecastDate: "2026-07-26",
+    weatherCityId: "ystad",
     mapUrl: directions("Södertälje", "Fritiden Hotell & Kongress, Ystad", ["Brahehus", "Värnamo"]),
     schedule: [
       {
@@ -137,6 +188,8 @@ export const tripDays: TripDay[] = [
     summary: "Resans stora utflyktsdag i en enkel slinga längs sydöstkusten.",
     distance: "cirka 105 km",
     driveTime: "2 timmar fördelat över dagen",
+    forecastDate: "2026-07-27",
+    weatherCityId: "simrishamn",
     mapUrl: directions("Fritiden Hotell & Kongress, Ystad", "Fritiden Hotell & Kongress, Ystad", [
       "Ales stenar",
       "Kåseberga Fisk",
@@ -197,6 +250,8 @@ export const tripDays: TripDay[] = [
     summary: "En kontrollerad transferdag med Ystad på förmiddagen och Hjularöd som enda omväg.",
     distance: "cirka 160 km",
     driveTime: "2,5–3 timmars körning",
+    forecastDate: "2026-07-28",
+    weatherCityId: "helsingborg",
     mapUrl: directions("Fritiden Hotell & Kongress, Ystad", "Home Hotel Grand, Helsingborg", ["Hjularöds slott"]),
     schedule: [
       {
@@ -251,6 +306,8 @@ export const tripDays: TripDay[] = [
     summary: "En öppen anslutningsdag med strand om solen visar sig och inga fasta tider före kvällen.",
     distance: "4–6 km till fots",
     driveTime: "Ingen bil behövs",
+    forecastDate: "2026-07-29",
+    weatherCityId: "helsingborg",
     mapUrl: directions("Home Hotel Grand, Helsingborg", "Home Hotel Grand, Helsingborg", ["Fria Bad", "Gröningen Helsingborg"], "walking"),
     schedule: [
       {
@@ -297,6 +354,8 @@ export const tripDays: TripDay[] = [
     summary: "Sen start, ett enkelt väderval och resans tydligaste utekväll med bilen parkerad.",
     distance: "3–6 km till fots",
     driveTime: "Ingen bil behövs",
+    forecastDate: "2026-07-30",
+    weatherCityId: "helsingborg",
     mapUrl: directions("Home Hotel Grand, Helsingborg", "Home Hotel Grand, Helsingborg", [
       "Tropical Beach Helsingborg",
       "Norra hamnen Helsingborg",
@@ -347,6 +406,8 @@ export const tripDays: TripDay[] = [
     summary: "En rak hemresedag med hotellfrukost, två pauser och marginal efter utekvällen.",
     distance: "cirka 560 km",
     driveTime: "6,5–7 timmar + pauser",
+    forecastDate: "2026-07-31",
+    weatherCityId: "helsingborg",
     mapUrl: directions("Home Hotel Grand, Helsingborg", "Södertälje", ["Ljungby", "Gränna"]),
     schedule: [
       {
@@ -499,6 +560,7 @@ export const tripFunFacts = [
 ];
 
 export const tripSources = [
+  { label: "Väderprognos · Open-Meteo", href: "https://open-meteo.com/en/docs" },
   { label: "Ales stenar · Visit Skåne", href: "https://visitskane.com/sv/sevardheter/ales-stenar" },
   { label: "Ystad · officiell besöksguide", href: "https://www.visitystad.se/" },
   { label: "Simrishamn · uppleva och göra", href: "https://www.simrishamn.se/kultur/uppleva-och-gora" },
