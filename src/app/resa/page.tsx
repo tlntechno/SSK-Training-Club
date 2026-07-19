@@ -45,7 +45,7 @@ export default function TravelPage() {
       <div className="travel-shell">
         <header className="travel-hero">
           <div className="travel-hero__topline">
-            <span>SSK Roadtrip · privat länk</span>
+            <span>Huvudet på berget, pattarna i luften · Roadtrip</span>
             <TravelActions />
           </div>
           <div className="travel-hero__grid">
