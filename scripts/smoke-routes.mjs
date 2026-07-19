@@ -13,7 +13,7 @@ const nextBin = join(rootDir, "node_modules", ".bin", process.platform === "win3
 const reusableBaseUrl = process.env.SMOKE_BASE_URL || "http://localhost:3000";
 
 const pageChecks = [
-  { path: "/", includes: "Sharp websites and tools for teams that need things to work." },
+  { path: "/", includes: "Sharp websites and tools for teams that need things to work.", excludes: "href=\"/resa\"" },
   { path: "/", includes: "Open portfolio menu" },
   { path: "/", includes: "Find fit" },
   { path: "/", includes: "Skills" },
@@ -84,8 +84,8 @@ const pageChecks = [
   { path: "/missing-portfolio-route", status: 404, includes: "Route recovery" },
   { path: "/work/not-a-case-study", status: 404, includes: "Open work archive" },
   { path: "/robots.txt", includes: "Sitemap: https://pontusthelin.se/sitemap.xml" },
-  { path: "/sitemap.xml", includes: "https://pontusthelin.se/work/enterprise-automation-concepts" },
-  { path: "/ssk", includes: "Training Club" },
+  { path: "/sitemap.xml", includes: "https://pontusthelin.se/work/enterprise-automation-concepts", excludes: "/resa" },
+  { path: "/ssk", includes: "Training Club", excludes: "href=\"/resa\"" },
   { path: "/ssk/om-oss", includes: "Training Club" },
   { path: "/ssk/traningspass", includes: "Training Club" },
   { path: "/ssk/pt", includes: "Training Club" },
@@ -94,7 +94,13 @@ const pageChecks = [
   { path: "/ssk/kontakt", includes: "Training Club" },
   { path: "/training", includes: "Training Companion" },
   { path: "/training", includes: "Adaptive Coach" },
-  { path: "/training/reset", includes: "Resetting Training Companion data and cache" }
+  { path: "/training/reset", includes: "Resetting Training Companion data and cache" },
+  { path: "/resa", includes: "Skåne runt" },
+  { path: "/resa", includes: "26–31 juli 2026" },
+  { path: "/resa", includes: "Hotel Svea, BW Signature Collection" },
+  { path: "/resa", includes: "15 000 kr" },
+  { path: "/resa", includes: "Skriv ut / spara som PDF" },
+  { path: "/resa", includes: "noindex, nofollow" }
 ];
 
 const redirectChecks = [
@@ -158,6 +164,10 @@ async function verifyPages() {
     const body = await response.text();
     if (!body.includes(check.includes)) {
       throw new Error(`Expected ${check.path} to include "${check.includes}".`);
+    }
+
+    if (check.excludes && body.includes(check.excludes)) {
+      throw new Error(`Expected ${check.path} not to include "${check.excludes}".`);
     }
   }
 }
