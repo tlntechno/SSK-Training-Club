@@ -97,10 +97,20 @@ const pageChecks = [
   { path: "/training/reset", includes: "Resetting Training Companion data and cache" },
   { path: "/resa", includes: "Skåne runt" },
   { path: "/resa", includes: "26–31 juli 2026" },
-  { path: "/resa", includes: "Hotel Svea, BW Signature Collection" },
+  { path: "/resa", includes: "Fritiden Hotell &amp; Kongress" },
+  { path: "/resa", includes: "Home Hotel Grand, Helsingborg" },
+  { path: "/resa", includes: "Bokad" },
+  { path: "/resa", includes: "11 000 kr" },
   { path: "/resa", includes: "15 000 kr" },
   { path: "/resa", includes: "Skriv ut / spara som PDF" },
-  { path: "/resa", includes: "noindex, nofollow" }
+  { path: "/resa", includes: "noindex, nofollow" },
+  { path: "/resa", includes: "Ystad, Greveholm och Helsingborg", excludes: "Hotel Svea" },
+  { path: "/resa", includes: "Fria Bad, kompisar och första barrundan", excludes: "First Camp Sibbarp" },
+  { path: "/resa", includes: "Strandhäng och huvudkvällen", excludes: "AromaSpa" },
+  { path: "/resa", includes: "Hjularöd – verklighetens Greveholm", excludes: "Brösarps backar" },
+  { path: "/resa", includes: "Kompisarnas eget rum", excludes: "Stenshuvud" },
+  { path: "/resa", includes: "Elite Hotel Mollberg", excludes: "Skanör" },
+  { path: "/resa", includes: "Radisson Blu Metropol", excludes: "Malmö Saluhall" }
 ];
 
 const redirectChecks = [

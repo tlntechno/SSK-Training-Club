@@ -5581,6 +5581,77 @@ body:has(.training-app) nextjs-portal {
 	color: var(--travel-muted);
 }
 
+.travel-friend-stay {
+	margin-top: 18px;
+	border-radius: 20px;
+	background: var(--travel-sky);
+	padding: clamp(20px, 4vw, 32px);
+}
+
+.travel-friend-stay > div:first-child {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) minmax(260px, 0.7fr);
+	align-items: end;
+	gap: 24px;
+	margin-bottom: 18px;
+}
+
+.travel-friend-stay h3,
+.travel-friend-hotels h4 {
+	margin: 0;
+	color: var(--travel-navy);
+}
+
+.travel-friend-stay h3 {
+	font-size: clamp(1.4rem, 3vw, 2.2rem);
+	letter-spacing: -0.035em;
+}
+
+.travel-friend-stay > div:first-child > p:last-child,
+.travel-friend-hotels p {
+	margin: 0;
+	line-height: 1.5;
+	color: var(--travel-muted);
+}
+
+.travel-friend-hotels {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 10px;
+}
+
+.travel-friend-hotels > a {
+	display: grid;
+	gap: 8px;
+	border: 1px solid rgb(23 77 104 / 13%);
+	border-radius: 14px;
+	background: var(--travel-paper);
+	color: inherit;
+	padding: 16px;
+	text-decoration: none;
+}
+
+.travel-friend-hotels > a:hover,
+.travel-friend-hotels > a:focus-visible {
+	border-color: var(--travel-blue);
+	box-shadow: 0 10px 24px rgb(11 41 66 / 9%);
+}
+
+.travel-friend-hotels span,
+.travel-friend-hotels small {
+	font-size: 0.7rem;
+	font-weight: 800;
+	letter-spacing: 0.06em;
+	text-transform: uppercase;
+	color: var(--travel-blue);
+}
+
+.travel-friend-hotels small {
+	display: flex;
+	align-items: center;
+	gap: 5px;
+}
+
 .travel-budget__grid {
 	display: grid;
 	grid-template-columns: minmax(220px, 0.34fr) minmax(0, 0.66fr);
@@ -5799,6 +5870,7 @@ body:has(.training-app) nextjs-portal {
 
 	.travel-section-heading,
 	.travel-bookings,
+	.travel-friend-stay > div:first-child,
 	.travel-budget__grid {
 		grid-template-columns: 1fr;
 	}
@@ -5911,6 +5983,7 @@ body:has(.training-app) nextjs-portal {
 
 	.travel-day__notes,
 	.travel-restaurants,
+	.travel-friend-hotels,
 	.travel-checklist ul {
 		grid-template-columns: 1fr;
 	}
@@ -6009,6 +6082,7 @@ body:has(.training-app) nextjs-portal {
 	.travel-timeline > li,
 	.travel-day__notes article,
 	.travel-booking-card,
+	.travel-friend-hotels > a,
 	.travel-restaurants > a,
 	.travel-facts li,
 	.travel-checklist li {
@@ -6020,6 +6094,7 @@ body:has(.training-app) nextjs-portal {
 	}
 
 	.travel-bookings,
+	.travel-friend-hotels,
 	.travel-restaurants,
 	.travel-checklist ul {
 		grid-template-columns: repeat(2, minmax(0, 1fr));

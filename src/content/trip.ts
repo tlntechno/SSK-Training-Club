@@ -28,11 +28,18 @@ export type TripBooking = {
   dates: string;
   description: string;
   price: string;
-  status: "Kontrollera och boka nu";
+  status: "Bokad" | "Kontrollera och boka nu";
   checkedAt: string;
   href: string;
   hrefLabel: string;
   note: string;
+};
+
+export type FriendHotel = {
+  name: string;
+  proximity: string;
+  recommendation: string;
+  href: string;
 };
 
 export type TripBudgetItem = {
@@ -49,13 +56,13 @@ export type TripRestaurant = {
   href: string;
 };
 
-const directions = (origin: string, destination: string, waypoints: string[] = []) => {
-  const params = new URLSearchParams({
-    api: "1",
-    origin,
-    destination,
-    travelmode: "driving"
-  });
+const directions = (
+  origin: string,
+  destination: string,
+  waypoints: string[] = [],
+  travelmode: "driving" | "walking" = "driving"
+) => {
+  const params = new URLSearchParams({ api: "1", origin, destination, travelmode });
 
   if (waypoints.length) {
     params.set("waypoints", waypoints.join("|"));
@@ -66,10 +73,10 @@ const directions = (origin: string, destination: string, waypoints: string[] = [
 
 export const tripSummary = {
   dates: "26–31 juli 2026",
-  travelers: "2 vuxna · 4 vuxna från 29 juli",
-  route: "Södertälje → Österlen → Ystad → västra Skåne",
-  budget: "Cirka 15 000 kr för er två",
-  nextAction: "Boka Simrishamn och laddstuga först",
+  travelers: "2 vuxna · kompisar ansluter 28 eller 29 juli",
+  route: "Södertälje → Ystad → Helsingborg → Södertälje",
+  budget: "15 000 kr för er två",
+  nextAction: "Kompisarna bokar eget rum nära Home Hotel Grand",
   checkedAt: "19 juli 2026"
 };
 
@@ -78,283 +85,282 @@ export const tripDays: TripDay[] = [
     id: "sondag-26",
     date: "26 juli",
     weekday: "Söndag",
-    title: "Södertälje → Simrishamn",
-    summary: "En ren resdag med två riktiga pauser och en mjuk landning vid havet.",
-    distance: "cirka 660 km",
+    title: "Södertälje → Ystad",
+    summary: "En ren resdag med två riktiga pauser och en lugn första kväll på Fritiden.",
+    distance: "cirka 650 km",
     driveTime: "7–8 timmars körning + pauser",
-    mapUrl: directions("Södertälje", "Hotel Svea, Simrishamn", ["Brahehus", "Värnamo"]),
+    mapUrl: directions("Södertälje", "Fritiden Hotell & Kongress, Ystad", ["Brahehus", "Värnamo"]),
     schedule: [
       {
         time: "07.00",
         title: "Avresa från Södertälje",
-        description: "Starta med fulladdad bil och sikta på en lugn morgon längs E4."
+        description: "Starta fulladdat och håll första etappen enkel. Målet är att nå Ystad med ork kvar till middag."
       },
       {
         time: "09.30",
         title: "Bensträckare vid Brahehus",
-        description: "Kort utsiktspaus över Vättern. Håll stoppet till 25–35 minuter så dagen inte drar iväg.",
-        duration: "30 min"
+        description: "Kort utsiktspaus över Vättern. Håll stoppet till ungefär en halvtimme.",
+        duration: "25–35 min"
       },
       {
         time: "12.30",
         title: "Lunch och laddning i Värnamotrakten",
-        description: "Välj ett laddläge nära mat och toalett. Ät ordentligt men snabbt nog för att undvika sen ankomst.",
-        duration: "60 min",
+        description: "Välj en snabbladdare med mat och toalett inom gångavstånd.",
+        duration: "50–70 min",
         price: "250–350 kr för två"
       },
       {
-        time: "16.30–17.30",
-        title: "Checka in i Simrishamn",
-        description: "Parkera, lämna väskorna och ta en kort promenad genom de gamla kvarteren ner till hamnen.",
-        link: "https://hotellsvea.se/",
-        linkLabel: "Hotel Svea"
+        time: "16.00–17.00",
+        title: "Checka in på Fritiden",
+        description: "Superior dubbelrum, frukost och wifi ingår. Parkera i garaget och anslut bilen via ChargeNode.",
+        link: "https://hotellfritiden.se/",
+        linkLabel: "Fritiden Hotell & Kongress"
       },
       {
         time: "19.00",
-        title: "Vedugnsmiddag",
-        description: "Boka bord på Gårdens Vedugn och dela gärna pizza eller mindre rätter efter kördagen.",
-        price: "450–700 kr för två",
-        link: "https://gardensvedugn.se/",
-        linkLabel: "Gårdens Vedugn"
+        title: "Lugn middag i Ystad",
+        description: "Välj Trampolino på hotellet för minsta möjliga logistik eller Grändens Mat för en första promenad genom centrum.",
+        price: "500–800 kr för två",
+        link: "https://hotellfritiden.se/restaurang-trampolino/",
+        linkLabel: "Trampolino"
       }
     ],
-    food: ["Lunch under laddstoppet", "Gårdens Vedugn i Simrishamn", "Kvällspromenad och glass i hamnen om energin finns"],
-    charging: "Starta fulladdat. Lägg huvudladdningen till lunchstoppet; kontrollera operatör och effekt i bilens laddapp samma morgon.",
-    weatherFallback: "Regn påverkar bara kvällspromenaden. Checka in tidigare och ta en lång middag om vädret är dåligt."
+    food: ["Lunch under laddstoppet", "Trampolino på hotellet", "Grändens Mat om ni vill gå en sväng"],
+    charging: "Samtliga garageplatser på Fritiden uppges ha ChargeNode-laddare. Kontrollera parkerings- och laddavgiften i receptionen.",
+    weatherFallback: "Resdagen påverkas knappt av regn. Checka in, ät på hotellet och spara Ystadpromenaden till nästa kväll."
   },
   {
     id: "mandag-27",
     date: "27 juli",
     weekday: "Måndag",
-    title: "Brösarps backar, Stenshuvud och Kivik",
-    summary: "Resans stora naturdag: böljande kullar på förmiddagen och kustutsikt på eftermiddagen.",
-    distance: "cirka 90 km",
+    title: "Ales stenar, Simrishamn och Ystad",
+    summary: "Resans stora utflyktsdag i en enkel slinga längs sydöstkusten.",
+    distance: "cirka 105 km",
     driveTime: "2 timmar fördelat över dagen",
-    mapUrl: directions("Hotel Svea, Simrishamn", "Hotel Svea, Simrishamn", [
-      "Brösarps norra backar",
-      "Brösarps Gästgifveri",
-      "Stenshuvuds nationalpark",
-      "Buhres på Kivik"
-    ]),
-    schedule: [
-      {
-        time: "08.00",
-        title: "Frukost och vattenflaskor",
-        description: "Ät på hotellet och ta med vatten, solskydd och skor med grepp."
-      },
-      {
-        time: "09.15",
-        title: "Norra Brösarps backar",
-        description: "Gå den cirka 6 km långa rundan via Backaleden. Den är måttlig men innehåller några branta sandiga stigningar.",
-        duration: "2–2,5 tim",
-        link: "https://www.skaneleden.se/en/item/rundvandring-langs-brosarps-backar/9x0kv3zfvytwsxrepaesxb5ulkiy5eum",
-        linkLabel: "Officiell vandringsbeskrivning"
-      },
-      {
-        time: "12.15",
-        title: "Skånsk lunch på Gästis",
-        description: "Boka bord och välj sommarens lunch eller klassisk äggakaga om ni vill gå fullt Skåne.",
-        duration: "75 min",
-        price: "cirka 450–650 kr för två",
-        link: "https://www.gastis.se/restaurang",
-        linkLabel: "Brösarps Gästgifveri"
-      },
-      {
-        time: "14.15",
-        title: "Stenshuvuds utsikt",
-        description: "Ta den röda leden från huvudentrén. Turen till utsikterna och tillbaka är cirka 2 km; lägg till stranden om vädret är bra.",
-        duration: "1,5–2 tim",
-        link: "https://www.sverigesnationalparker.se/sv/upptack-nationalparkerna/stenshuvuds-nationalpark/att-gora-i-parken/sevardheter/utsikten-fran-stenshuvud",
-        linkLabel: "Stenshuvuds nationalpark"
-      },
-      {
-        time: "16.30",
-        title: "Kivik och hamnen",
-        description: "Strosa i hamnen och ta fika eller tidig fiskmiddag på Buhres. Håll stoppet kort om vandringarna tagit längre tid.",
-        duration: "60–90 min",
-        link: "https://www.buhres.se/verandan",
-        linkLabel: "Buhres på Kivik"
-      }
-    ],
-    food: ["Brösarps Gästgifveri – boka lunch", "Buhres på Kivik – fisk, fika eller tidig middag", "En enkel kväll hemma i Simrishamn om lunchen blev stor"],
-    charging: "Ladda vid Simrishamns station under kvällen eller välj laddning i samband med ett Kivikstopp. Kontrollera livebeläggning innan ni lämnar Stenshuvud.",
-    weatherFallback: "Vid ihållande regn: kort stopp vid södra backarnas rastplats, lång lunch på Gästis och mer tid i Kivik/Simrishamn."
-  },
-  {
-    id: "tisdag-28",
-    date: "28 juli",
-    weekday: "Tisdag",
-    title: "Ales stenar, Ystad och Greveholm",
-    summary: "Tre tydliga stopp på vägen från Österlen till västra Skåne – utan onödig tillbakakörning.",
-    distance: "cirka 185 km",
-    driveTime: "3,5 timmar fördelat över dagen",
-    mapUrl: directions("Hotel Svea, Simrishamn", "First Camp Sibbarp, Malmö", [
+    mapUrl: directions("Fritiden Hotell & Kongress, Ystad", "Fritiden Hotell & Kongress, Ystad", [
       "Ales stenar",
-      "Ystad centrum",
-      "Hjularöds slott"
+      "Kåseberga Fisk",
+      "Simrishamn hamn"
     ]),
     schedule: [
       {
-        time: "07.30",
-        title: "Frukost och utcheckning",
-        description: "Packa bilen direkt så ni kan vara i Kåseberga innan den värsta sommartrafiken."
+        time: "08.30",
+        title: "Avresa efter frukost",
+        description: "Ta med vatten, vindjacka och skor som fungerar i gräsbacken upp från Kåseberga."
       },
       {
         time: "09.00",
-        title: "Ales stenar",
-        description: "Gå från stora parkeringen upp till skeppssättningen, njut av utsikten och gå tillbaka via hamnen.",
+        title: "Ales stenar före lunchrusningen",
+        description: "Gå från stora parkeringen upp till skeppssättningen, stanna vid utsikten och gå tillbaka via hamnen.",
         duration: "75–90 min",
         link: "https://visitskane.com/sv/sevardheter/ales-stenar",
         linkLabel: "Visit Skåne"
       },
       {
-        time: "11.00",
+        time: "10.45",
         title: "Tidig fisklunch i Kåseberga",
-        description: "Välj Kåseberga Fisk för en enkel lunch från havet innan ni fortsätter mot Ystad.",
-        price: "350–500 kr för två",
+        description: "Ta lunch när ni ändå är i hamnen. Då kan eftermiddagen i Simrishamn hållas helt flexibel.",
+        price: "350–550 kr för två",
         link: "https://www.kaseberga-fisk.se/",
         linkLabel: "Kåseberga Fisk"
       },
       {
         time: "12.30",
-        title: "Ystads gamla kvarter",
-        description: "Promenera runt Stortorget, klostret och korsvirkeskvarteren. Ta kaffe eller glass, men spara marginal till Hjularöd.",
-        duration: "1,5 tim"
+        title: "Simrishamn i egen takt",
+        description: "Parkera nära hamnen och promenera genom de äldre kvarteren. Ta fika, glass eller en tidig bit mat utan att lägga till fler utflyktsmål.",
+        duration: "3–3,5 tim",
+        link: "https://www.simrishamn.se/kultur/uppleva-och-gora",
+        linkLabel: "Upplev Simrishamn"
       },
       {
-        time: "15.00",
+        time: "16.15",
+        title: "Tillbaka mot Ystad",
+        description: "Sikta på hotellet runt 17.00, lämna bilen och utforska centrum till fots under kvällen."
+      },
+      {
+        time: "18.30",
+        title: "Ystadskväll i gränderna",
+        description: "Gå via Stortorget, Sankta Maria kyrka och korsvirkeskvarteren. Ät på Grändens Mat eller håll kvällen spontan.",
+        link: "https://www.grandensmat.se/",
+        linkLabel: "Grändens Mat"
+      }
+    ],
+    food: ["Kåseberga Fisk – tidig lunch", "Fika eller glass i Simrishamn", "Grändens Mat eller Trampolino i Ystad"],
+    charging: "Bilen bör klara dagsloopen på en laddning. Låt den annars ladda i Fritidens garage när ni är tillbaka i Ystad.",
+    weatherFallback: "Vid hård vind kortas Ales stenar. Lägg mer tid på caféer, butiker och lunch i Simrishamn och behåll Ystadskvällen."
+  },
+  {
+    id: "tisdag-28",
+    date: "28 juli",
+    weekday: "Tisdag",
+    title: "Ystad, Greveholm och Helsingborg",
+    summary: "En kontrollerad transferdag med Ystad på förmiddagen och Hjularöd som enda omväg.",
+    distance: "cirka 160 km",
+    driveTime: "2,5–3 timmars körning",
+    mapUrl: directions("Fritiden Hotell & Kongress, Ystad", "Home Hotel Grand, Helsingborg", ["Hjularöds slott"]),
+    schedule: [
+      {
+        time: "08.00",
+        title: "Frukost, packning och utcheckning",
+        description: "Packa bilen före promenaden och checka ut senast 10.00, även om hotellets ordinarie sluttid är 11.00."
+      },
+      {
+        time: "10.00",
+        title: "Ystad på riktigt",
+        description: "Promenera via Klostret, Stortorget, Sankta Maria kyrka och de bäst bevarade korsvirkesgränderna.",
+        duration: "2–2,25 tim",
+        link: "https://www.visitystad.se/",
+        linkLabel: "Visit Ystad"
+      },
+      {
+        time: "12.15",
+        title: "Lunch och avresa",
+        description: "Ät i Ystad och lämna staden omkring 12.30 för att behålla marginal till incheckningen.",
+        price: "300–500 kr för två"
+      },
+      {
+        time: "13.45",
         title: "Hjularöd – verklighetens Greveholm",
-        description: "Vandra i slottsparken men respektera att slottet är ett privat hem: gå inte närmare än 100 meter från vallgraven och försök inte komma in i byggnaderna.",
-        duration: "40–50 min",
+        description: "Slottet är ett privat hem. Håll minst 100 meters avstånd från vallgraven, följ besöksreglerna och försök inte gå in i byggnaderna.",
+        duration: "40–45 min",
         link: "https://hjularod.se/about/",
         linkLabel: "Hjularöd Gods"
       },
       {
-        time: "17.00–18.00",
-        title: "Checka in i Bunkeflostugan",
-        description: "Handla frukost och snacks på vägen. Ni har stugan själva första kvällen och kompisarna ansluter dagen efter.",
-        link: "https://firstcamp.se/destinationer/sibbarp-malmo/stugor/bunkeflostuga-8734",
-        linkLabel: "First Camp Sibbarp"
+        time: "15.30–16.00",
+        title: "Checka in på Home Hotel Grand",
+        description: "Ställ bilen för resten av dagen. Kompisarna kan ansluta redan ikväll eller när det passar under morgondagen.",
+        link: "https://www.strawberryhotels.com/hotels/sweden/helsingborg/home-hotel-grand-helsingborg/",
+        linkLabel: "Home Hotel Grand"
+      },
+      {
+        time: "18.00",
+        title: "Inkluderad middag och valfri välkomstdrink",
+        description: "Ät hotellets inkluderade middag och prova ginbaren om energin finns. Håll första Helsingborgskvällen lätt."
       }
     ],
-    food: ["Kåseberga Fisk – dagens viktigaste måltid", "Kaffe eller glass i Ystad", "Enkel stugmiddag eller bistron på First Camp"],
-    charging: "Boka uttryckligen Bunkeflostuga 61, 62 eller 63 för egen laddstolpe. Om de är upptagna: planera publik laddning i Hyllie eller Limhamn.",
-    weatherFallback: "Ales stenar flyttas till ett kortare stopp om vinden är hård. Lägg mer tid i Ystad och gör Hjularöd som ett kort fotostopp från tillåtet avstånd."
+    food: ["Lunch i Ystad före avresa", "Inkluderad middag på Home Hotel Grand", "Ginbar på hotellet som frivillig start"],
+    charging: "Kontrollera hotellgaragets laddare och avgifter i förväg. När alkoholen kommer fram står bilen parkerad resten av kvällen.",
+    weatherFallback: "Ystadpromenaden kan kortas och Hjularöd göras till ett snabbt stopp från tillåtet avstånd. Helsingborgsdelen är vädersäker."
   },
   {
     id: "onsdag-29",
     date: "29 juli",
     weekday: "Onsdag",
-    title: "Skanör och Falsterbo med vännerna",
-    summary: "En social och flexibel kustdag där kompisarna kan ansluta utan att ett tajt schema spricker.",
-    distance: "cirka 65 km",
-    driveTime: "1,5 timmar fördelat över dagen",
-    mapUrl: directions("First Camp Sibbarp, Malmö", "First Camp Sibbarp, Malmö", ["Skanörs hamn", "Falsterbo strandbad"]),
+    title: "Fria Bad, kompisar och första barrundan",
+    summary: "En öppen anslutningsdag med strand om solen visar sig och inga fasta tider före kvällen.",
+    distance: "4–6 km till fots",
+    driveTime: "Ingen bil behövs",
+    mapUrl: directions("Home Hotel Grand, Helsingborg", "Home Hotel Grand, Helsingborg", ["Fria Bad", "Gröningen Helsingborg"], "walking"),
     schedule: [
       {
-        time: "09.00",
-        title: "Långsam morgon vid Sibbarp",
-        description: "Frukost i stugan, promenad vid Öresund och tid att stämma av kompisarnas ankomst."
+        time: "09.30",
+        title: "Lång frukost och noll stress",
+        description: "Håll förmiddagen tom så planen fungerar oavsett om kompisarna kom igår kväll eller ansluter idag."
       },
       {
-        time: "11.30",
-        title: "Kompisarna ansluter",
-        description: "Möt dem vid stugan eller direkt i Skanör beroende på deras körtid. Ingen förbokad aktivitet före lunch."
+        time: "11.00",
+        title: "Fria Bad och Gröningen",
+        description: "Vid sol går ni till den centrala sandstranden. Ta bad, strandhäng och lunch utan någon sluttid som måste passas.",
+        duration: "3–4 tim",
+        link: "https://helsingborg.se/uppleva-och-gora/friluftsliv-och-motion/badplatser-och-strander/badplatser-i-helsingborg/fria-bad/",
+        linkLabel: "Fria Bad"
       },
       {
-        time: "13.00",
-        title: "Skanörs hamn och badhytter",
-        description: "Lunch nära hamnen följt av strandpromenad, bad och de klassiska färgglada badhytterna.",
-        duration: "2–3 tim"
+        time: "15.00",
+        title: "Kompisarna ansluter när det passar",
+        description: "Möt dem vid hotellet, stranden eller på eftermiddagsfikan. Deras eget hotellrum behöver inte styra dagens schema."
       },
       {
-        time: "16.30",
-        title: "Falsterbo i egen takt",
-        description: "Fortsätt till Falsterbo strandbad eller hyr cyklar om vädret och energin är rätt. Måkläppens skyddade delar lämnas ifred under sommarens tillträdesförbud."
+        time: "18.00",
+        title: "Fika och middag på hotellet",
+        description: "Använd den inkluderade maten som en stabil grund före kvällens dryck och håll parets matbudget intakt."
       },
       {
-        time: "19.00",
-        title: "Gemensam middag",
-        description: "Välj Gässlingen för skånsk hotellkrog eller Alm’s för vedugnspizza och en mer avslappnad kväll.",
-        price: "cirka 1 000–1 800 kr för fyra",
-        link: "https://gasslingen.com/restaurang/",
-        linkLabel: "Gässlingen"
+        time: "20.30",
+        title: "Mjuk barrunda till fots",
+        description: "Börja i hotellets ginbar, fortsätt till Barski eller Telegrafen och avsluta på Utposten endast om gruppen vill ha en sen kväll.",
+        price: "Sikta på högst 800–1 000 kr för paret",
+        link: "https://www.utposten.com/",
+        linkLabel: "Utposten"
       }
     ],
-    food: ["Lunch vid Skanörs hamn", "Gässlingen – boka för en finare kväll", "Alm’s – prisvärd pizza och burgare"],
-    charging: "Låt bilen ladda vid stugan under natten. Om två elbilar kommer behöva laddning, turas om och bestäm ordningen redan vid ankomst.",
-    weatherFallback: "Vid regn: sen lunch på Gässlingen, fika i Skanör och gemensam stugkväll med spel."
+    food: ["Hotellfrukost och eftermiddagsfika ingår", "Enkel strandlunch", "Inkluderad hotellmiddag före barrundan"],
+    charging: "Låt bilen stå vid hotellet hela dagen. Gå mellan stranden, hotellet och barerna; ingen kör efter första drinken.",
+    weatherFallback: "Vid regn: Dunkers kulturhus, Kärnan, hotellfika och tidigare start på en lugn barrunda."
   },
   {
     id: "torsdag-30",
     date: "30 juli",
     weekday: "Torsdag",
-    title: "Malmö, privat spa och middag",
-    summary: "Stad, mat och resans gemensamma lyxpunkt – med bilen parkerad större delen av dagen.",
-    distance: "cirka 35 km",
-    driveTime: "50 minuter fördelat över dagen",
-    mapUrl: directions("First Camp Sibbarp, Malmö", "First Camp Sibbarp, Malmö", [
-      "Malmö Saluhall",
-      "Västra Hamnen Malmö",
-      "AromaSpa Malmö",
-      "Ruths Malmö"
-    ]),
+    title: "Strandhäng och huvudkvällen",
+    summary: "Sen start, ett enkelt väderval och resans tydligaste utekväll med bilen parkerad.",
+    distance: "3–6 km till fots",
+    driveTime: "Ingen bil behövs",
+    mapUrl: directions("Home Hotel Grand, Helsingborg", "Home Hotel Grand, Helsingborg", [
+      "Tropical Beach Helsingborg",
+      "Norra hamnen Helsingborg",
+      "Utposten Helsingborg"
+    ], "walking"),
     schedule: [
       {
         time: "10.30",
-        title: "Malmö Saluhall och centrum",
-        description: "Börja med kaffe eller tidig lunch i Saluhallen och gå vidare genom Slottsparken mot centrum.",
-        duration: "2 tim"
+        title: "Sen frukost och återhämtning",
+        description: "Lägg inga måsten före lunch. Vatten, ordentlig frukost och en lugn förmiddag vinner över ännu ett sevärdhetsrace."
       },
       {
-        time: "13.00",
-        title: "Västra hamnen och havet",
-        description: "Promenera runt Bo01 och Scaniabadet. Välj bad, kaffe eller bara utsikten beroende på vädret."
+        time: "12.30",
+        title: "Välj rätt strand för humöret",
+        description: "Fria Bad är bäst för längre strandhäng. Tropical Beach är närmare centrum och passar bättre för ett kortare bad med servering.",
+        duration: "2–4 tim",
+        link: "https://helsingborg.se/uppleva-och-gora/friluftsliv-och-motion/badplatser-och-strander/badplatser-i-helsingborg/tropical-beach/",
+        linkLabel: "Tropical Beach"
       },
       {
-        time: "16.00",
-        title: "Privat bubbelpool för fyra",
-        description: "Boka en timmes egen spa-avdelning på AromaSpa. Ta med badkläder; kontrollera avbokningsvillkoren vid bokning.",
-        duration: "1 tim",
-        price: "1 750 kr totalt",
-        link: "https://aromaspamalmo.se/behandlingar/egen-spa-avdelning/",
-        linkLabel: "AromaSpa"
+        time: "15.30",
+        title: "Hotellfika, dusch och paus",
+        description: "Gå tillbaka i god tid och använd den inkluderade fikan. Lägg minst två lugna timmar mellan stranden och kvällen."
       },
       {
-        time: "19.00",
-        title: "Middag på Ruths",
-        description: "Boka bord för fyra. Dela flera mellanrätter och håll dryckesbudgeten tydlig om totalen ska stanna nära 15 000 kr.",
-        price: "cirka 1 400–2 200 kr för fyra",
-        link: "https://ruthsmalmo.se/en/",
-        linkLabel: "Ruths"
+        time: "18.00",
+        title: "Inkluderad middag",
+        description: "Ät ordentligt på hotellet innan ni går ut. Det sparar både budget och morgondagens energi."
+      },
+      {
+        time: "20.30",
+        title: "Norra Hamnen till Utposten",
+        description: "Ta första glaset vid hamnen, fortsätt genom centrum/Södra Storgatan och använd Utposten som sent vardagsalternativ. Kontrollera kvällens öppettider samma dag.",
+        price: "Sikta på högst 1 000–1 200 kr för paret",
+        link: "https://www.utposten.com/",
+        linkLabel: "Utposten"
       }
     ],
-    food: ["Malmö Saluhall – flexibel lunch", "Ruths – resans bokade middagsupplevelse", "Reserv: falafel eller take-away till stugan"],
-    charging: "Låt bilen stå vid stugan om någon annan kör. Annars: välj parkeringsgarage med laddning och undvik att flytta bilen mellan varje Malmöstopp.",
-    weatherFallback: "Planen fungerar även vid regn: förläng Saluhallen, lägg till Malmöhus och behåll spa samt middag."
+    food: ["Sen hotellfrukost", "Lätt lunch vid stranden", "Inkluderad fika och middag på hotellet"],
+    charging: "Bilen står parkerad hela dygnet. All förflyttning under kvällen sker till fots eller med taxi.",
+    weatherFallback: "Byt stranden mot Dunkers kulturhus, Kärnan, hotellsauna och fika. Behåll middag och barrunda men börja tidigare."
   },
   {
     id: "fredag-31",
     date: "31 juli",
     weekday: "Fredag",
-    title: "Västkusten → Södertälje",
-    summary: "En lugn hemresedag med marginal för semestertrafik och två väl valda stopp.",
-    distance: "cirka 620 km",
-    driveTime: "7 timmar + pauser",
-    mapUrl: directions("First Camp Sibbarp, Malmö", "Södertälje", ["Ljungby", "Gränna"]),
+    title: "Helsingborg → Södertälje",
+    summary: "En rak hemresedag med hotellfrukost, två pauser och marginal efter utekvällen.",
+    distance: "cirka 560 km",
+    driveTime: "6,5–7 timmar + pauser",
+    mapUrl: directions("Home Hotel Grand, Helsingborg", "Södertälje", ["Ljungby", "Gränna"]),
     schedule: [
       {
-        time: "08.00",
-        title: "Frukost och städning",
-        description: "Fördela städningen mellan fyra personer, packa bilen och kontrollera laddnivån före utcheckning."
+        time: "08.30",
+        title: "Frukost, vatten och packning",
+        description: "Ta en lugn morgon men lämna tillräcklig tid för en säker hemresa. Föraren ska vara helt återställd."
       },
       {
         time: "10.00",
-        title: "Avresa",
-        description: "Lämna Malmöområdet innan lunchtrafiken och undvik att lägga in fler sevärdheter."
+        title: "Utcheckning och avresa",
+        description: "Checka ut före 11.00 och undvik att lägga in fler sevärdheter."
       },
       {
-        time: "12.00",
+        time: "12.00–12.30",
         title: "Lunch och laddning i Ljungbytrakten",
         description: "Gör dagens längsta stopp här och välj mat inom gångavstånd från laddaren.",
         duration: "50–70 min",
@@ -363,75 +369,89 @@ export const tripDays: TripDay[] = [
       {
         time: "15.00",
         title: "Kaffe vid Gränna eller Brahehus",
-        description: "Kort paus för kaffe, toalett och förarbyte innan sista etappen.",
+        description: "Kort paus för kaffe, toalett och förarbyte före sista etappen.",
         duration: "25–35 min"
       },
       {
-        time: "18.30–19.30",
+        time: "18.00–19.00",
         title: "Hemma i Södertälje",
-        description: "Ankomsttiden beror på trafik och laddning. Behåll minst en timmes marginal."
+        description: "Behåll minst en timmes marginal för trafik och laddning."
       }
     ],
-    food: ["Frukost i stugan", "Lunch under laddstoppet", "Kaffe i Grännatrakten"],
-    charging: "Lämna Sibbarp med hög laddnivå och välj nästa stopp efter bilens aktuella räckvidd, temperatur och trafik – inte efter en låst procentsiffra.",
-    weatherFallback: "Hemresan är redan vädersäker. Lägg till extra tidsmarginal vid kraftigt regn."
+    food: ["Inkluderad hotellfrukost", "Lunch under laddstoppet", "Kaffe i Grännatrakten"],
+    charging: "Lämna Helsingborg med hög laddnivå och låt bilens ruttplanerare styra stoppen efter faktisk räckvidd och trafik.",
+    weatherFallback: "Hemresan är vädersäker. Lägg till mer marginal vid kraftigt regn eller om föraren behöver extra återhämtning."
   }
 ];
 
 export const tripBookings: TripBooking[] = [
   {
-    name: "Hotel Svea, BW Signature Collection",
-    dates: "26–28 juli · 2 vuxna",
-    description: "Havsnära läge mitt i Simrishamn, frukost, bastu och kostnadsfri parkering enligt hotellets aktuella information.",
-    price: "Dynamiskt pris – jämför två nätter direkt hos hotellet",
-    status: "Kontrollera och boka nu",
+    name: "Fritiden Hotell & Kongress",
+    dates: "26 juli kl. 16.00 – 28 juli kl. 11.00",
+    description: "Superior dubbelrum i centrala Ystad med frukost och wifi. Hotellet har restaurang, wellness och garage med ChargeNode-laddning.",
+    price: "4 600 kr · betalt/bokat",
+    status: "Bokad",
     checkedAt: "19 juli 2026",
-    href: "https://hotellsvea.se/",
-    hrefLabel: "Kontrollera pris och boka",
-    note: "Måltak: 4 500 kr för två nätter. Laddstation uppges finnas på plats, men be hotellet bekräfta pris, effekt och möjlighet att reservera."
+    href: "https://hotellfritiden.se/",
+    hrefLabel: "Öppna hotellets webbplats",
+    note: "Parkering, laddning och spa räknas inte som kostnadsfria om det inte uttryckligen står i bokningsbekräftelsen."
   },
   {
-    name: "Bunkeflostuga · First Camp Sibbarp",
-    dates: "28–31 juli · 2 vuxna, sedan 4",
-    description: "40 m², två sovrum, kök, badrum och 4+2 bäddar. Kompisarna delar kostnaden från den 29:e.",
-    price: "Dynamiskt pris – kontrollera totalen innan betalning",
-    status: "Kontrollera och boka nu",
+    name: "Home Hotel Grand, Helsingborg",
+    dates: "28 juli kl. 15.00 – 31 juli kl. 11.00",
+    description: "Standardrum med dubbelsäng. Frukost, eftermiddagsfika, middag och wifi ingår enligt hotellets information.",
+    price: "6 400 kr · betalt/bokat",
+    status: "Bokad",
     checkedAt: "19 juli 2026",
-    href: "https://firstcamp.se/destinationer/sibbarp-malmo/stugor/bunkeflostuga-8734",
-    hrefLabel: "Kontrollera stuga 61–63",
-    note: "Be uttryckligen om stuga 61, 62 eller 63 för egen laddare. Er budgeterade andel är högst 3 500 kr."
+    href: "https://www.strawberryhotels.com/hotels/sweden/helsingborg/home-hotel-grand-helsingborg/",
+    hrefLabel: "Öppna hotellets webbplats",
+    note: "Kontrollera garage, laddpris och eventuell platsreservation direkt med hotellet innan avresa."
+  }
+];
+
+export const friendHotels: FriendHotel[] = [
+  {
+    name: "Home Hotel Grand",
+    proximity: "Samma hotell · förstahandsval",
+    recommendation: "Minst logistik och enklast om kompisarna ansluter sent den 28:e eller under den 29:e.",
+    href: "https://www.strawberryhotels.com/hotels/sweden/helsingborg/home-hotel-grand-helsingborg/"
+  },
+  {
+    name: "Elite Hotel Mollberg",
+    proximity: "Vid Stortorget · kort promenad",
+    recommendation: "Närmaste tydliga reserv om Home Hotel Grand är fullt eller dyrt.",
+    href: "https://www.elite.se/hotell/helsingborg/elite-hotel-mollberg-helsingborg/"
+  },
+  {
+    name: "Radisson Blu Metropol",
+    proximity: "Centralt · promenadavstånd",
+    recommendation: "Bra andra reserv med enkel väg till centrum, stationen och kvällsstråken.",
+    href: "https://www.radissonhotels.com/sv-se/hotell/radisson-blu-helsingborg-metropol"
   }
 ];
 
 export const tripBudget: TripBudgetItem[] = [
-  { label: "Hotel Svea · 2 nätter", amount: "4 500 kr", note: "Måltak inklusive frukost; dynamiskt pris" },
-  { label: "Sibbarp · er andel", amount: "3 500 kr", note: "Hela första natten, halva de två sista" },
-  { label: "Mat för er två", amount: "5 000 kr", note: "Blandning av restaurang, lunch och stugfrukost" },
-  { label: "Privat spa · er andel", amount: "875 kr", note: "Hälften av 1 750 kr för fyra" },
-  { label: "Reserv", amount: "1 125 kr", note: "Prisändringar, fika och oförutsett" }
+  { label: "Fritiden Ystad · 2 nätter", amount: "4 600 kr", note: "Bokat superior dubbelrum" },
+  { label: "Home Hotel Grand · 3 nätter", amount: "6 400 kr", note: "Bokat rum med frukost, fika och middag" },
+  { label: "Mat utöver inkluderade mål", amount: "1 500 kr", note: "Kåseberga, Ystad, Simrishamn och vägmat" },
+  { label: "Alkohol och uteliv", amount: "2 000 kr", note: "Gemensamt tak för parets två Helsingborgskvällar" },
+  { label: "Reserv", amount: "500 kr", note: "Parkering, fika och mindre prisavvikelser" }
 ];
 
 export const tripRestaurants: TripRestaurant[] = [
   {
-    name: "Gårdens Vedugn",
-    area: "Simrishamn",
+    name: "Trampolino",
+    area: "Fritiden · Ystad",
     priceLevel: "Mellan",
-    recommendation: "Vedugnspizza och avslappnad första kväll.",
-    href: "https://gardensvedugn.se/"
+    recommendation: "Italienskt på hotellet – bäst när ni vill minimera logistiken första kvällen.",
+    href: "https://hotellfritiden.se/restaurang-trampolino/"
   },
   {
-    name: "Brösarps Gästgifveri",
-    area: "Brösarp",
+    name: "Grändens Mat",
+    area: "Ystad",
     priceLevel: "Mellan",
-    recommendation: "Sommarens lunch eller skånsk äggakaga efter vandringen.",
-    href: "https://www.gastis.se/restaurang"
-  },
-  {
-    name: "Buhres på Kivik",
-    area: "Kivik",
-    priceLevel: "Mellan",
-    recommendation: "Fisk, fika eller tidig middag med hamnläge.",
-    href: "https://www.buhres.se/verandan"
+    recommendation: "Kvällsmeny i centrum och ett bra ankare för Ystadpromenaden.",
+    href: "https://www.grandensmat.se/"
   },
   {
     name: "Kåseberga Fisk",
@@ -441,43 +461,51 @@ export const tripRestaurants: TripRestaurant[] = [
     href: "https://www.kaseberga-fisk.se/"
   },
   {
-    name: "Gässlingen",
-    area: "Skanör",
-    priceLevel: "Unna er",
-    recommendation: "Skånska smaker för gruppens finare kustmiddag.",
-    href: "https://gasslingen.com/restaurang/"
+    name: "Gårdens Vedugn",
+    area: "Simrishamn",
+    priceLevel: "Mellan",
+    recommendation: "Vedugnspizza om fikat utvecklas till en tidig middag.",
+    href: "https://gardensvedugn.se/"
   },
   {
-    name: "Alm’s",
-    area: "Falsterbo",
+    name: "Home Hotel Grand",
+    area: "Helsingborg",
     priceLevel: "Prisvärd",
-    recommendation: "Vedugnspizza eller smashburgare när ni vill hålla kvällen enkel.",
-    href: "https://www.almsifalsterbo.com/"
+    recommendation: "Frukost, fika och middag ingår – använd det innan båda utekvällarna.",
+    href: "https://www.strawberryhotels.com/hotels/sweden/helsingborg/home-hotel-grand-helsingborg/"
   },
   {
-    name: "Ruths",
-    area: "Malmö",
-    priceLevel: "Unna er",
-    recommendation: "Dela mellanrätter efter spa; boka bord för fyra.",
-    href: "https://ruthsmalmo.se/en/"
+    name: "Barski",
+    area: "Helsingborg",
+    priceLevel: "Mellan",
+    recommendation: "Avslappnad ölstart innan gruppen bestämmer om kvällen ska fortsätta.",
+    href: "https://barski.se/"
+  },
+  {
+    name: "Utposten",
+    area: "Helsingborg",
+    priceLevel: "Mellan",
+    recommendation: "Sent vardagsalternativ när ni vill ha mer puls än en vanlig pub.",
+    href: "https://www.utposten.com/"
   }
 ];
 
 export const tripFunFacts = [
   "Ales stenar består av 59 stenblock i en 67 meter lång skeppssättning, sannolikt rest för omkring 1 400 år sedan.",
-  "Brösarps backar formades när inlandsisen smälte för cirka 13 000 år sedan och spelade Nangijala i Bröderna Lejonhjärta.",
-  "Stenshuvuds högsta punkt ligger 97 meter över havet; vid klart väder kan Bornholm synas som en blå skugga.",
-  "Hjularöd byggdes 1894–1897 efter franska slottsförebilder och användes som Greveholms exteriör både 1996 och 2012.",
-  "En flygel vid Hjularöd uppfördes inför ett planerat besök av den ryske tsaren – ett besök som aldrig blev av."
+  "Fritiden är byggt i Ystads tidigare badhus från 1961 – därför finns fortfarande badhusdetaljer kvar i hotellet.",
+  "Hjularöd byggdes 1894–1897 efter franska slottsförebilder och spelade Greveholm både 1996 och 2012.",
+  "Helsingborg och Helsingør ligger bara omkring fyra kilometer från varandra över Öresund.",
+  "Tropical Beach anlades till bomässan H99 och får riktiga palmer varje sommar."
 ];
 
 export const tripSources = [
   { label: "Ales stenar · Visit Skåne", href: "https://visitskane.com/sv/sevardheter/ales-stenar" },
-  { label: "Brösarps backar · Skåneleden", href: "https://www.skaneleden.se/en/item/rundvandring-langs-brosarps-backar/9x0kv3zfvytwsxrepaesxb5ulkiy5eum" },
-  { label: "Stenshuvud · Sveriges nationalparker", href: "https://www.sverigesnationalparker.se/sv/upptack-nationalparkerna/stenshuvuds-nationalpark/att-gora-i-parken/sevardheter/utsikten-fran-stenshuvud" },
+  { label: "Ystad · officiell besöksguide", href: "https://www.visitystad.se/" },
+  { label: "Simrishamn · uppleva och göra", href: "https://www.simrishamn.se/kultur/uppleva-och-gora" },
   { label: "Hjularöd Gods · besöksregler", href: "https://hjularod.se/about/" },
-  { label: "Hotel Svea · officiell webbplats", href: "https://hotellsvea.se/" },
-  { label: "Hotel Svea · Best Western", href: "https://www.bestwestern.com/en_US/book/hotel-details.56009.html" },
-  { label: "Bunkeflostuga · First Camp", href: "https://firstcamp.se/destinationer/sibbarp-malmo/stugor/bunkeflostuga-8734" },
-  { label: "AromaSpa · privat spabad", href: "https://aromaspamalmo.se/behandlingar/egen-spa-avdelning/" }
+  { label: "Fritiden · faciliteter och laddning", href: "https://hotellfritiden.se/bekvamligheter/" },
+  { label: "Home Hotel Grand · hotellinformation", href: "https://www.strawberryhotels.com/hotels/sweden/helsingborg/home-hotel-grand-helsingborg/" },
+  { label: "Fria Bad · Helsingborgs stad", href: "https://helsingborg.se/uppleva-och-gora/friluftsliv-och-motion/badplatser-och-strander/badplatser-i-helsingborg/fria-bad/" },
+  { label: "Tropical Beach · Helsingborgs stad", href: "https://helsingborg.se/uppleva-och-gora/friluftsliv-och-motion/badplatser-och-strander/badplatser-i-helsingborg/tropical-beach/" },
+  { label: "Utposten · öppettider", href: "https://www.utposten.com/öppettider-bra-att-veta-33901494" }
 ];

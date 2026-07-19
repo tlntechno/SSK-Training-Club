@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { TravelActions } from "@/components/travel/TravelActions";
 import {
+  friendHotels,
   tripBookings,
   tripBudget,
   tripDays,
@@ -27,7 +28,7 @@ import {
 
 export const metadata: Metadata = {
   title: "Skåneresan 26–31 juli 2026",
-  description: "Mobil och utskriftsvänlig reseplan för Österlen, Ystad och västra Skåne.",
+  description: "Mobil och utskriftsvänlig reseplan för Ystad, sydöstkusten och Helsingborg.",
   robots: {
     index: false,
     follow: false,
@@ -49,18 +50,18 @@ export default function TravelPage() {
           </div>
           <div className="travel-hero__grid">
             <div>
-              <p className="travel-kicker">Östkust till västkust</p>
+              <p className="travel-kicker">Ystad till Helsingborg</p>
               <h1>Skåne runt</h1>
               <p className="travel-hero__lead">
-                Sex dagar med backar, hav, Greveholm, riktigt bra mat och plats för både spontanitet och vänner.
+                Sex dagar med sydkust, Greveholm, strandväder och två Helsingborgskvällar med vännerna.
               </p>
             </div>
             <div className="travel-route-mark" aria-label="Resans sträckning">
               <span>Södertälje</span>
               <i aria-hidden="true" />
-              <span>Österlen</span>
+              <span>Ystad</span>
               <i aria-hidden="true" />
-              <span>Västkusten</span>
+              <span>Helsingborg</span>
             </div>
           </div>
 
@@ -194,9 +195,9 @@ export default function TravelPage() {
           <div className="travel-section-heading">
             <div>
               <p className="travel-kicker">Boende</p>
-              <h2 id="travel-booking-title">Boka de här två först</h2>
+              <h2 id="travel-booking-title">Boendet är bokat</h2>
             </div>
-            <p>Priser och ledighet är färskvara. Uppgifterna nedan kontrollerades {tripSummary.checkedAt}.</p>
+            <p>Två hotell, fem nätter och exakt 11 000 kr. Uppgifterna nedan kontrollerades {tripSummary.checkedAt}.</p>
           </div>
           <div className="travel-bookings">
             {tripBookings.map((booking) => (
@@ -217,6 +218,24 @@ export default function TravelPage() {
               </article>
             ))}
           </div>
+
+          <div className="travel-friend-stay">
+            <div>
+              <p className="travel-kicker">Kompisarnas eget rum</p>
+              <h3>Bo nära – utan att låsa ankomstdagen</h3>
+              <p>Home Hotel Grand är enklast. De två reserverna ligger också centralt och priserna måste kontrolleras för 28 eller 29–31 juli.</p>
+            </div>
+            <div className="travel-friend-hotels">
+              {friendHotels.map((hotel) => (
+                <a href={hotel.href} target="_blank" rel="noreferrer" key={hotel.name}>
+                  <span>{hotel.proximity}</span>
+                  <h4>{hotel.name}</h4>
+                  <p>{hotel.recommendation}</p>
+                  <small>Kontrollera pris och ledighet <ExternalLink aria-hidden="true" size={13} /></small>
+                </a>
+              ))}
+            </div>
+          </div>
         </section>
 
         <section className="travel-section travel-budget" aria-labelledby="travel-budget-title">
@@ -225,13 +244,13 @@ export default function TravelPage() {
               <p className="travel-kicker">Budget för er två</p>
               <h2 id="travel-budget-title">15 000 kr – med reserv kvar</h2>
             </div>
-            <p>Transport och laddning är inte medräknade. Kompisarnas mat och deras del av boendet ligger utanför er total.</p>
+            <p>Transport och laddning är inte medräknade. Kompisarnas hotell, mat och dryck ligger helt utanför er total.</p>
           </div>
           <div className="travel-budget__grid">
             <div className="travel-budget__total">
               <span>Planerat tak</span>
               <strong>15 000 kr</strong>
-              <p>Håll framför allt koll på stugans totalpris och dryck på restaurang.</p>
+              <p>Hotellen tar 11 000 kr. Två större utekvällar kan snabbt äta upp både dryckespost och reserv.</p>
             </div>
             <dl>
               {tripBudget.map((item) => (
@@ -250,7 +269,7 @@ export default function TravelPage() {
               <p className="travel-kicker">Restauranglista</p>
               <h2 id="travel-food-title">Bra mat utan att varje måltid blir en sittning</h2>
             </div>
-            <p>Boka Gästis, Gässlingen och Ruths. Övriga stopp kan hållas flexibla.</p>
+            <p>Frukost ingår på båda hotellen och fika samt middag ingår i Helsingborg. Lägg pengarna på utflyktslunch och de kvällar ni faktiskt vill unna er.</p>
           </div>
           <div className="travel-restaurants">
             {tripRestaurants.map((restaurant) => (
@@ -289,11 +308,11 @@ export default function TravelPage() {
             </div>
           </div>
           <ul>
-            <li><CircleCheckBig aria-hidden="true" size={18} /> Boka Hotel Svea och Bunkeflostuga 61–63.</li>
-            <li><CircleCheckBig aria-hidden="true" size={18} /> Boka lunch på Brösarps Gästis och middag på Ruths.</li>
-            <li><CircleCheckBig aria-hidden="true" size={18} /> Boka AromaSpa för fyra när kompisarnas ankomst är bekräftad.</li>
-            <li><CircleCheckBig aria-hidden="true" size={18} /> Packa vandringsskor, badkläder, solskydd, regnjacka och Typ 2-kabel.</li>
-            <li><CircleCheckBig aria-hidden="true" size={18} /> Kontrollera väder, parkeringsläge och laddappar kvällen före varje naturdag.</li>
+            <li><CircleCheckBig aria-hidden="true" size={18} /> Kompisarna bokar eget rum på Home Hotel Grand eller något av reservhotellen.</li>
+            <li><CircleCheckBig aria-hidden="true" size={18} /> Bekräfta parkering, laddavgift och eventuell platsreservation med båda hotellen.</li>
+            <li><CircleCheckBig aria-hidden="true" size={18} /> Kontrollera Utpostens och övriga barers vardagsöppettider samma dag.</li>
+            <li><CircleCheckBig aria-hidden="true" size={18} /> Packa badkläder, vindjacka, solskydd, regnjacka och Typ 2-kabel.</li>
+            <li><CircleCheckBig aria-hidden="true" size={18} /> Låt bilen stå från första drinken och kontrollera att hemresans förare är helt återställd.</li>
           </ul>
         </section>
 

@@ -5,6 +5,10 @@ test.describe("private travel plan", () => {
     await page.goto("/resa");
 
     await expect(page.getByRole("heading", { level: 1, name: "Skåne runt" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Fritiden Hotell & Kongress", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Home Hotel Grand, Helsingborg", exact: true })).toBeVisible();
+    await expect(page.getByText(/exakt 11 000 kr/)).toBeVisible();
+    await expect(page.getByText("Bokad", { exact: true })).toHaveCount(2);
     await expect(page.getByRole("button", { name: "Skriv ut / spara som PDF" })).toBeVisible();
     await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", /noindex.*nofollow/);
 
@@ -19,6 +23,11 @@ test.describe("private travel plan", () => {
     const routeLinks = page.locator('.travel-day__meta a[href*="google.com/maps/dir"]');
     await expect(routeLinks).toHaveCount(6);
     await expect(routeLinks.first()).toHaveAttribute("href", /google\.com\/maps\/dir/);
+
+    await expect(page.getByRole("link", { name: /Elite Hotel Mollberg/ })).toHaveAttribute("href", /elite\.se/);
+    await expect(page.getByRole("link", { name: /Radisson Blu Metropol/ })).toHaveAttribute("href", /radissonhotels\.com/);
+    await expect(page.getByText("Brösarps backar")).toHaveCount(0);
+    await expect(page.getByText("First Camp Sibbarp")).toHaveCount(0);
 
     const hasHorizontalOverflow = await page.evaluate(
       () => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1
