@@ -90,7 +90,7 @@ export function getNextWorkoutGroup(groups: WorkoutEntryGroup[], activeEntryId?:
 }
 
 export function formatSetSummary(set: SetEntry) {
-  const load = typeof set.weightKg === "number" ? `${set.weightKg} kg` : "bodyweight";
+  const load = typeof set.assistanceKg === "number" ? `${set.assistanceKg} kg assist` : typeof set.weightKg === "number" ? `${set.weightKg} kg` : "bodyweight";
   const rir = typeof set.rir === "number" ? `${set.rir} RIR` : "RIR not set";
   return `${load} x ${set.reps} · ${rir}${set.pain ? " · pain flagged" : ""}`;
 }
@@ -160,9 +160,4 @@ export function canSuggestNextSetForEntry(workout: WorkoutSession, entry: Exerci
   }
 
   return true;
-}
-
-export function estimateWorkoutDuration(workout: WorkoutSession) {
-  const setCount = workout.exercises.reduce((total, entry) => total + entry.sets.length, 0);
-  return Math.max(35, Math.min(110, 25 + setCount * 4));
 }

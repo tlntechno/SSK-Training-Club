@@ -38,6 +38,45 @@ const kneePainMuscles = new Set<MuscleGroup>(["quads", "calves"]);
 const hingePainMuscles = new Set<MuscleGroup>(["hamstrings", "glutes", "lowerBack"]);
 const lowerBodyMuscles = new Set<MuscleGroup>(["quads", "hamstrings", "glutes", "lowerBack", "calves"]);
 const exerciseById = new Map(exercises.map((exercise) => [exercise.id, exercise]));
+export const trainingBlockTargets: Record<TrainingBlockId, number> = {
+  cutRecomp: 16,
+  strength: 12,
+  hypertrophy: 12,
+  explosive: 8,
+  workCapacity: 8,
+  deload: 4
+};
+export const trainingBlockSequence: TrainingBlockId[] = ["cutRecomp", "strength", "explosive", "workCapacity", "deload"];
+
+export function nextTrainingBlock(blockId: TrainingBlockId) {
+  if (blockId === "hypertrophy") {
+    return "explosive" as const;
+  }
+  const index = trainingBlockSequence.indexOf(blockId);
+  return trainingBlockSequence[(index + 1) % trainingBlockSequence.length] ?? "cutRecomp";
+}
+
+function trailingBlockSessionCount(workouts: WorkoutSession[], blockId: TrainingBlockId) {
+  const completed = completedWorkouts(workouts);
+  let count = 0;
+  for (const session of completed) {
+    if (session.blockId !== blockId) {
+      break;
+    }
+    count += 1;
+  }
+  return count;
+}
+
+export function deriveActiveCycleBlock(profile: UserProfile, workouts: WorkoutSession[]) {
+  const completed = completedWorkouts(workouts);
+  const latestBlock = completed[0]?.blockId;
+  if (!latestBlock) {
+    return profile.bodyCompMode === "cut" && profile.primaryGoals.includes("strength") ? "cutRecomp" : profile.primaryGoals.includes("conditioning") ? "workCapacity" : "strength";
+  }
+
+  return trailingBlockSessionCount(workouts, latestBlock) >= trainingBlockTargets[latestBlock] ? nextTrainingBlock(latestBlock) : latestBlock;
+}
 
 function dateKey(date: Date | string) {
   return new Date(date).toISOString().slice(0, 10);
@@ -255,23 +294,28 @@ function buildCycleSignal(input: BuildTrainingContextInput, completed: WorkoutSe
   const completedWorkouts14d = completed.filter((session) => new Date(session.date) >= new Date(now.getTime() - 13 * DAY_MS)).length;
   const recentPain = completed.some((session) => isWithinRollingWeek(session.date, now) && (session.postSession?.pain || session.exercises.some((entry) => entry.sets.some((set) => set.pain))));
   const reasons: string[] = [];
-  let suggestedBlockId: TrainingBlockId = input.activeBlockId;
+  const activeBlockId = input.activeBlockId;
+  const completedSessions = trailingBlockSessionCount(input.workouts, activeBlockId);
+  const targetSessions = trainingBlockTargets[activeBlockId];
+  const sessionsRemaining = Math.max(0, targetSessions - completedSessions);
+  const completed28d = completed.filter((session) => new Date(session.date) >= new Date(now.getTime() - 27 * DAY_MS)).length;
+  const sessionsPerWeek = Math.max(1, completed28d / 4 || input.profile.weeklyTrainingAvailability);
+  const addProjectedDays = (from: Date, sessions: number) => new Date(from.getTime() + Math.ceil((sessions / sessionsPerWeek) * 7) * DAY_MS);
+  const projectedCompletion = addProjectedDays(now, sessionsRemaining);
+  const nextBlockId = nextTrainingBlock(activeBlockId);
+  const secondBlockId = nextTrainingBlock(nextBlockId);
+  const nextCompletion = addProjectedDays(projectedCompletion, trainingBlockTargets[nextBlockId]);
+  const secondCompletion = addProjectedDays(nextCompletion, trainingBlockTargets[secondBlockId]);
+  let suggestedBlockId: TrainingBlockId = activeBlockId;
 
   if (input.readiness.pain || recentPain || completedWorkouts7d >= 6 || falling.length >= 2) {
     suggestedBlockId = "deload";
     reasons.push("Pain, high frequency, or falling performance points to a deload/recovery bias.");
-  } else if (input.profile.bodyCompMode === "cut" && input.profile.primaryGoals.includes("strength")) {
-    suggestedBlockId = "cutRecomp";
-    reasons.push("Cut/recomp with strength preservation remains the default block.");
-  } else if (input.profile.primaryGoals.includes("conditioning")) {
-    suggestedBlockId = "workCapacity";
-    reasons.push("Conditioning goal supports a work-capacity block.");
-  } else if (input.profile.primaryGoals.includes("hypertrophy")) {
-    suggestedBlockId = "hypertrophy";
-    reasons.push("Hypertrophy goal supports a hypertrophy-support block.");
+  } else if (completedSessions >= targetSessions) {
+    suggestedBlockId = nextBlockId;
+    reasons.push(`${targetSessions} completed sessions finish the current block, so the next phase is ready.`);
   } else {
-    suggestedBlockId = "strength";
-    reasons.push("Strength goal supports strength intensification.");
+    reasons.push(`${completedSessions} of ${targetSessions} sessions are complete in the current block.`);
   }
 
   return {
@@ -280,6 +324,26 @@ function buildCycleSignal(input: BuildTrainingContextInput, completed: WorkoutSe
     completedWorkouts14d,
     lastCompletedSessionType: completed[0]?.sessionType,
     suggestedBlockId,
+    activeBlockId,
+    completedSessions,
+    targetSessions,
+    sessionsRemaining,
+    nextBlockId,
+    projectedCompletionDate: projectedCompletion.toISOString(),
+    projectedMilestones: [
+      {
+        blockId: nextBlockId,
+        targetSessions: trainingBlockTargets[nextBlockId],
+        projectedStartDate: projectedCompletion.toISOString(),
+        projectedCompletionDate: nextCompletion.toISOString()
+      },
+      {
+        blockId: secondBlockId,
+        targetSessions: trainingBlockTargets[secondBlockId],
+        projectedStartDate: nextCompletion.toISOString(),
+        projectedCompletionDate: secondCompletion.toISOString()
+      }
+    ],
     reasons
   };
 }

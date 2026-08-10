@@ -1,4 +1,4 @@
-import { CheckCircle2, Copy, Plus, Shuffle, SkipForward, TimerReset, Zap } from "lucide-react";
+import { CheckCircle2, Copy, Ellipsis, Plus, Shuffle, SkipForward, TimerReset, Zap } from "lucide-react";
 import type { ExerciseEntry, NextSetCoachResponse, WorkoutSession } from "@/features/training/types";
 import type { NextSetSuggestionState } from "./trainingUiTypes";
 import { canSuggestNextSetForEntry, getEntryLabel, getEntryLoggedCount, getSupersetEntries, setIsLogged } from "./workoutUiUtils";
@@ -16,6 +16,7 @@ export function WorkoutNextActions({
   allWorkDone,
   nextSetState,
   isCardio,
+  restActive,
   onStartSet,
   onDuplicate,
   onRestLast,
@@ -35,6 +36,7 @@ export function WorkoutNextActions({
   allWorkDone: boolean;
   nextSetState?: NextSetSuggestionState;
   isCardio?: boolean;
+  restActive?: boolean;
   onStartSet: () => void;
   onDuplicate: () => void;
   onRestLast: () => void;
@@ -55,10 +57,11 @@ export function WorkoutNextActions({
   const nextSupersetIsBehind = nextSupersetLeg ? loggedSets > nextSupersetLoggedSets && nextSupersetLoggedSets < nextSupersetLeg.plannedSets : false;
   const firstSupersetLeg = getSupersetEntries(workout, entry)[0];
   const canStartNextRound = Boolean(!nextSupersetLeg && firstSupersetLeg && getEntryLoggedCount(firstSupersetLeg) < firstSupersetLeg.plannedSets && loggedSets > 0);
+  const transitionReady = !restActive && !nextSupersetIsBehind && !canStartNextRound && loggedSets >= entry.plannedSets;
   const testKey = entryTestKey(entry);
 
   return (
-    <div className="training-flow-actions">
+    <div className={`training-flow-actions ${transitionReady ? "is-transition-ready" : ""}`}>
       {!hasOpenSet ? (
         <div className="training-flow-actions__primary">
           {nextSupersetLeg && nextSupersetIsBehind ? (
@@ -76,13 +79,13 @@ export function WorkoutNextActions({
               <Plus size={17} />
               {isCardio ? "Log cardio" : `Set ${entry.sets.length + 1}`}
             </button>
-          ) : allWorkDone ? (
+          ) : restActive && loggedSets >= entry.plannedSets ? null : allWorkDone ? (
             <button type="button" className="training-primary-button" onClick={onPostSession}>
               <CheckCircle2 size={17} />
               Post-session check
             </button>
           ) : (
-            <button type="button" className="training-primary-button" onClick={onMoveNext}>
+            <button type="button" className="training-primary-button training-next-exercise-button" data-testid="next-exercise-prompt" onClick={onMoveNext}>
               Next exercise
             </button>
           )}
@@ -99,52 +102,52 @@ export function WorkoutNextActions({
             </div>
           ) : null}
 
-          {!nextSupersetIsBehind && loggedSets >= entry.plannedSets && nextVisibleEntry ? (
-            <div className="training-flow-next">
-              <span>Next exercise: {getEntryLabel(nextVisibleEntry)}</span>
-              <button type="button" onClick={onMoveNext}>
-                Continue
-              </button>
-            </div>
-          ) : null}
+          {transitionReady && nextVisibleEntry ? <span className="training-next-exercise-name">{getEntryLabel(nextVisibleEntry)}</span> : null}
         </div>
       ) : null}
 
-      <div className="training-card-actions">
-        {!isCardio ? (
-          <>
-            <button type="button" onClick={onDuplicate} disabled={entry.sets.length === 0}>
-              <Copy size={17} />
-              Duplicate last
-            </button>
-            <button type="button" data-testid={`start-rest-${testKey}`} onClick={onRestLast} disabled={!lastSet}>
-              <TimerReset size={17} />
-              Rest last
-            </button>
-          </>
-        ) : null}
-        <button type="button" onClick={onSkip}>
-          <SkipForward size={17} />
-          Skip exercise
-        </button>
-        {canSuggestNextSet ? (
-          <button type="button" data-testid={`suggest-next-set-${testKey}`} onClick={onSuggestNext}>
-            <Zap size={17} />
-            Suggest next set
+      <details className="training-workout-tools">
+        <summary><Ellipsis size={18} /> More</summary>
+        <div className="training-card-actions">
+          {!isCardio ? (
+            <>
+              <button type="button" onClick={onDuplicate} disabled={entry.sets.length === 0}>
+                <Copy size={17} />
+                Duplicate last
+              </button>
+              <button type="button" data-testid={`start-rest-${testKey}`} onClick={onRestLast} disabled={!lastSet}>
+                <TimerReset size={17} />
+                Rest last
+              </button>
+            </>
+          ) : null}
+          <button type="button" onClick={onSkip}>
+            <SkipForward size={17} />
+            Skip exercise
           </button>
-        ) : null}
-        <button type="button" onClick={onPostSession}>
-          <CheckCircle2 size={17} />
-          Post-session check
-        </button>
-      </div>
+          {canSuggestNextSet ? (
+            <button type="button" data-testid={`suggest-next-set-${testKey}`} onClick={onSuggestNext}>
+              <Zap size={17} />
+              Suggest next set
+            </button>
+          ) : null}
+          <button type="button" onClick={onPostSession}>
+            <CheckCircle2 size={17} />
+            Post-session check
+          </button>
+        </div>
+      </details>
 
       {canSuggestNextSet && nextSetState ? (
         <div className="training-next-set-panel" data-testid={`next-set-suggestion-${testKey}`} data-source={nextSet?.source ?? "rules"}>
           <div>
             <span className="training-label">Next set suggestion</span>
             <strong>
-              {nextSetState.busy ? "Checking..." : `${nextSet?.recommendedWeightKg ? `${nextSet.recommendedWeightKg} kg · ` : ""}${nextSet?.targetReps ?? entry.targetRepRange[1]} reps · ${nextSet?.targetRir ?? entry.targetRir ?? 2} RIR`}
+              {nextSetState.busy ? "Checking..." : `${typeof nextSet?.recommendedAssistanceKg === "number"
+                ? `${nextSet.recommendedAssistanceKg} kg assist · `
+                : nextSet?.recommendedWeightKg
+                  ? `${nextSet.recommendedWeightKg} kg · `
+                  : ""}${nextSet?.targetReps ?? entry.targetRepRange[1]} reps · ${nextSet?.targetRir ?? entry.targetRir ?? 2} RIR`}
             </strong>
             {nextSet?.reason ? <p>{nextSet.reason}</p> : null}
             {nextSet?.restReason ? <p>{nextSet.restReason}</p> : null}

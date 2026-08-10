@@ -1,5 +1,8 @@
 import { exerciseById } from "./seed";
-import type { CoachChatRequest, CoachChatResponse, CoachDraftRequest, CoachDraftResponse, CoachExerciseCatalogItem, CoachProposal, CoachProviderMode, ExerciseEntry, NextSetCoachRequest, NextSetCoachResponse, RecentMuscleRecoverySummary, SetEntry, TrainingContext, WorkoutSession } from "./types";
+import { estimateWorkoutDuration } from "./planner";
+import type { CoachChatRequest, CoachChatResponse, CoachDraftRequest, CoachDraftResponse, CoachExerciseCatalogItem, CoachProposal, ExerciseEntry, NextSetCoachRequest, NextSetCoachResponse, RecentMuscleRecoverySummary, SetEntry, TrainingContext, WorkoutSession } from "./types";
+
+export { getCoachModelForMode } from "./coachModels";
 
 const nullableString = { anyOf: [{ type: "string" }, { type: "null" }] } as const;
 const nullableNumber = { anyOf: [{ type: "number" }, { type: "null" }] } as const;
@@ -203,10 +206,6 @@ export const COACH_CHAT_RESPONSE_SCHEMA = {
   }
 } as const;
 
-export function getCoachModelForMode(mode?: CoachProviderMode) {
-  return mode === "aiAssistQuality" ? "gpt-5.4-mini" : "gpt-5.4-nano";
-}
-
 export function friendlyCoachDraftValidationMessage(issue: string) {
   switch (issue) {
     case "excessive_low_day_volume":
@@ -338,6 +337,7 @@ export function sanitizeCoachDraftRequest(request: CoachDraftRequest) {
         sets: entry.sets.slice(0, 6).map((set) => ({
           type: set.type,
           weightKg: set.weightKg,
+          assistanceKg: set.assistanceKg,
           reps: set.reps,
           rir: set.rir,
           rpe: set.rpe,
@@ -579,7 +579,9 @@ function getWorkoutDraftSafetyIssue(
     return "invalid_exercise_count";
   }
 
-  if (typeof value.durationMin === "number" && typeof localDraft?.durationMin === "number" && value.durationMin > localDraft.durationMin + 5) {
+  const candidateDuration = estimateWorkoutDuration(value as unknown as WorkoutSession);
+  const localDuration = localDraft ? estimateWorkoutDuration(localDraft) : undefined;
+  if (typeof localDuration === "number" && Math.max(candidateDuration, typeof value.durationMin === "number" ? value.durationMin : 0) > localDuration + 5) {
     return "duration_exceeds_time_cap";
   }
 
@@ -961,6 +963,7 @@ export function sanitizeNextSetCoachRequest(request: NextSetCoachRequest) {
     currentSets: request.currentSets.slice(-6).map((set) => ({
       type: set.type,
       weightKg: set.weightKg,
+      assistanceKg: set.assistanceKg,
       reps: set.reps,
       rir: set.rir,
       rpe: set.rpe,
@@ -969,6 +972,7 @@ export function sanitizeNextSetCoachRequest(request: NextSetCoachRequest) {
     previousSets: request.previousSets.slice(-6).map((set) => ({
       type: set.type,
       weightKg: set.weightKg,
+      assistanceKg: set.assistanceKg,
       reps: set.reps,
       rir: set.rir,
       rpe: set.rpe,
@@ -1011,6 +1015,7 @@ export function sanitizeCoachChatRequest(request: CoachChatRequest) {
               .map((set) => ({
                 type: set.type,
                 weightKg: set.weightKg,
+                assistanceKg: set.assistanceKg,
                 reps: set.reps,
                 rir: set.rir,
                 rpe: set.rpe,
@@ -1114,8 +1119,9 @@ export function validateNextSetCoachResponse(value: unknown, deterministic: Next
   const targetRir = normalizeNullableNumber(value.targetRir as number | null | undefined);
   const targetRpe = normalizeNullableNumber(value.targetRpe as number | null | undefined);
   const recommendedWeightKg = normalizeNullableNumber(value.recommendedWeightKg as number | null | undefined);
+  const recommendedAssistanceKg = normalizeNullableNumber(value.recommendedAssistanceKg as number | null | undefined) ?? deterministic.recommendedAssistanceKg;
 
-  if (recommendedWeightKg !== undefined && recommendedWeightKg < 0) {
+  if ((recommendedWeightKg !== undefined && recommendedWeightKg < 0) || (recommendedAssistanceKg !== undefined && recommendedAssistanceKg < 0)) {
     return null;
   }
 
@@ -1133,6 +1139,7 @@ export function validateNextSetCoachResponse(value: unknown, deterministic: Next
 
   return {
     recommendedWeightKg,
+    recommendedAssistanceKg,
     targetReps: Math.round(value.targetReps),
     targetRir,
     targetRpe,

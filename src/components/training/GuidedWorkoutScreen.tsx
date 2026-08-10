@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Brain, CheckCircle2, Eye, EyeOff, Plus, PlayCircle, RotateCcw, Shuffle } from "lucide-react";
-import { buildWorkoutWarmupPlan, recommendProgression, suggestRestRecommendation } from "@/features/training/planner";
+import { Brain, CheckCircle2, CircleHelp, Ellipsis, Eye, EyeOff, Plus, PlayCircle, RotateCcw, ShieldAlert, Shuffle } from "lucide-react";
+import { buildWorkoutWarmupPlan, estimateWorkoutDuration, recommendProgression, suggestRestRecommendation, supportsAssistanceLogging } from "@/features/training/planner";
 import { exerciseById } from "@/features/training/seed";
 import { muscleLabels } from "@/features/training/types";
 import type { CoachDraftResponse, Exercise, ExerciseEntry, ExercisePreviewResponse, NextSetCoachResponse, SetEntry, SetType, WorkoutSession } from "@/features/training/types";
@@ -14,7 +14,7 @@ import { WorkoutNextActions } from "./WorkoutNextActions";
 import { WorkoutWarmupPlanCard } from "./WorkoutWarmupPlanCard";
 import type { ActiveRestTimer, CoachChatMessage, ExercisePickerTab, ExercisePreviewState, NextSetSuggestionState, WorkoutFlowState } from "./trainingUiTypes";
 import { clearWorkoutFlow, defaultWorkoutFlow, readWorkoutFlow, writeWorkoutFlow } from "./workoutFlowStorage";
-import { estimateWorkoutDuration, formatCardioSummary, formatSetSummary, formatTrainingFocus, getEntryLabel, getEntryLoggedCount, getNextSupersetLeg, getNextWorkoutGroup, getPreferredGroupEntry, getSupersetEntries, getVisibleEntries, getWorkoutGroupProgress, groupWorkoutEntries, newId, selectNumericInput, setIsLogged, type WorkoutEntryGroup } from "./workoutUiUtils";
+import { formatCardioSummary, formatSetSummary, formatTrainingFocus, getEntryLabel, getEntryLoggedCount, getNextSupersetLeg, getNextWorkoutGroup, getPreferredGroupEntry, getSupersetEntries, getVisibleEntries, getWorkoutGroupProgress, groupWorkoutEntries, newId, selectNumericInput, setIsLogged, type WorkoutEntryGroup } from "./workoutUiUtils";
 
 type GuidedWorkoutScreenProps = {
   workout: WorkoutSession;
@@ -33,6 +33,7 @@ type GuidedWorkoutScreenProps = {
   onAddSet: (entryId: string, type?: SetType, initial?: Partial<SetEntry>) => string | undefined;
   onDuplicateSet: (entryId: string) => string | undefined;
   onUpdateSet: (entryId: string, setId: string, patch: Partial<SetEntry>) => void;
+  onSetLoadMode: (entryId: string, mode: NonNullable<ExerciseEntry["loadMode"]>) => void;
   onStartRest: (entry: ExerciseEntry, set: SetEntry, setNumber: number) => void;
   onSuggestNextSet: (entry: ExerciseEntry) => void;
   onClearNextSet: (entryId: string) => void;
@@ -48,7 +49,7 @@ type GuidedWorkoutScreenProps = {
   onAskCoachChat: (question: string, activeWorkout?: WorkoutSession, activeExerciseId?: string) => void;
   onApplyWorkoutAi: () => void;
   onSkip: (entryId: string) => void;
-  onFinish: (postSession?: WorkoutSession["postSession"]) => void;
+  onFinish: (postSession?: WorkoutSession["postSession"], startedAt?: string) => void;
   onReset: () => void;
 };
 
@@ -69,6 +70,7 @@ export function GuidedWorkoutScreen({
   onAddSet,
   onDuplicateSet,
   onUpdateSet,
+  onSetLoadMode,
   onStartRest,
   onSuggestNextSet,
   onClearNextSet,
@@ -369,43 +371,93 @@ export function GuidedWorkoutScreen({
       );
     }
 
+    const assistanceCapable = supportsAssistanceLogging(exercise);
+    const loadMode = assistanceCapable ? entry.loadMode ?? "load" : "load";
+    const setTypeLabel = set.type === "dropset" ? "Dropset" : set.type === "working" ? "Working" : set.type.charAt(0).toUpperCase() + set.type.slice(1);
+
     return (
-      <div className="training-set-row" key={set.id}>
-        <div className="training-set-number" aria-label={`Set ${index + 1}`}>
-          <small>Set</small>
-          <strong>{index + 1}</strong>
+      <div className="training-set-row training-set-composer" key={set.id}>
+        <div className="training-set-composer__header">
+          <div className="training-set-number" aria-label={`Set ${index + 1}`}>
+            <small>Set</small>
+            <strong>{index + 1}</strong>
+          </div>
+          <div>
+            <strong>{setTypeLabel}</strong>
+            <small>{entry.targetRepRange[0]}-{entry.targetRepRange[1]} reps · target {entry.targetRir ?? 2} RIR</small>
+          </div>
+          <details className="training-info-popover">
+            <summary aria-label="What RIR and RPE mean" title="What RIR and RPE mean"><CircleHelp size={18} /></summary>
+            <p><strong>RIR</strong> is how many clean reps you had left. <strong>RPE</strong> is the overall effort from 1-10.</p>
+          </details>
         </div>
-        <label className="training-set-field training-set-field--type">
-          <small>Type</small>
-          <select value={set.type} onChange={(event) => onUpdateSet(entry.id, set.id, { type: event.target.value as SetType })} aria-label={`Set ${index + 1} type`}>
-            <option value="warmup">Warmup</option>
-            <option value="working">Working</option>
-            <option value="backoff">Backoff</option>
-            <option value="dropset">Dropset</option>
-            <option value="superset">Superset</option>
-            <option value="amrap">AMRAP</option>
-            <option value="explosive">Explosive</option>
-            <option value="prehab">Prehab</option>
-          </select>
-        </label>
-        <label className="training-set-field training-set-field--load">
-          <small>Load · kg</small>
-          <span className="training-unit-input">
-            <input inputMode="decimal" aria-label={`Set ${index + 1} load in kg`} value={set.weightKg ?? ""} onFocus={selectNumericInput} onClick={selectNumericInput} onChange={(event) => onUpdateSet(entry.id, set.id, { weightKg: Number(event.target.value) || undefined })} />
-          </span>
-        </label>
-        <label className="training-set-field training-set-field--reps">
-          <small>Reps</small>
-          <input inputMode="numeric" aria-label={`Set ${index + 1} reps`} value={set.reps} onFocus={selectNumericInput} onClick={selectNumericInput} onChange={(event) => onUpdateSet(entry.id, set.id, { reps: Number(event.target.value) || 0 })} />
-        </label>
-        <label className="training-set-field training-set-field--rir">
-          <small>RIR</small>
-          <input inputMode="numeric" aria-label={`Set ${index + 1} reps in reserve`} value={set.rir ?? ""} onFocus={selectNumericInput} onClick={selectNumericInput} onChange={(event) => onUpdateSet(entry.id, set.id, { rir: Number(event.target.value) })} />
-        </label>
-        <button type="button" className={`training-pain-button ${set.pain ? "is-warning" : ""}`} onClick={() => onUpdateSet(entry.id, set.id, { pain: !set.pain })} aria-label={`Set ${index + 1} pain flag`} aria-pressed={set.pain}>
-          <small>Pain</small>
-          <span>{set.pain ? "Pain" : "No pain"}</span>
-        </button>
+        <div className="training-set-composer__inputs">
+          <label className="training-set-field training-set-field--load">
+            <small>{loadMode === "assistance" ? "Assistance · kg" : "Load · kg"}</small>
+            <input
+              inputMode="decimal"
+              aria-label={loadMode === "assistance" ? `Set ${index + 1} assistance in kg` : `Set ${index + 1} load in kg`}
+              value={loadMode === "assistance" ? set.assistanceKg ?? "" : set.weightKg ?? ""}
+              onFocus={selectNumericInput}
+              onClick={selectNumericInput}
+              onChange={(event) => {
+                const value = Number(event.target.value) || undefined;
+                onUpdateSet(entry.id, set.id, loadMode === "assistance" ? { assistanceKg: value, weightKg: undefined } : { weightKg: value, assistanceKg: undefined });
+              }}
+            />
+          </label>
+          <label className="training-set-field training-set-field--reps">
+            <small>Reps</small>
+            <input inputMode="numeric" aria-label={`Set ${index + 1} reps`} value={set.reps} onFocus={selectNumericInput} onClick={selectNumericInput} onChange={(event) => onUpdateSet(entry.id, set.id, { reps: Number(event.target.value) || 0 })} />
+          </label>
+          <label className="training-set-field training-set-field--rir">
+            <small>RIR</small>
+            <input inputMode="numeric" aria-label={`Set ${index + 1} reps in reserve`} value={set.rir ?? ""} onFocus={selectNumericInput} onClick={selectNumericInput} onChange={(event) => onUpdateSet(entry.id, set.id, { rir: Number(event.target.value) })} />
+          </label>
+        </div>
+        {assistanceCapable ? (
+          <div className="training-load-mode" role="group" aria-label={`Set ${index + 1} load mode`}>
+            <button type="button" className={loadMode === "load" ? "is-active" : ""} aria-pressed={loadMode === "load"} onClick={() => {
+              onSetLoadMode(entry.id, "load");
+              onUpdateSet(entry.id, set.id, { assistanceKg: undefined, weightKg: set.weightKg ?? entry.recommendedWeightKg });
+            }}>Load</button>
+            <button type="button" className={loadMode === "assistance" ? "is-active" : ""} aria-pressed={loadMode === "assistance"} onClick={() => {
+              onSetLoadMode(entry.id, "assistance");
+              onUpdateSet(entry.id, set.id, { weightKg: undefined, assistanceKg: set.assistanceKg ?? entry.recommendedAssistanceKg });
+            }}>Assist</button>
+            <small>Lower assistance means progress.</small>
+          </div>
+        ) : null}
+        <details className="training-set-options">
+          <summary><Ellipsis size={18} /> Set options</summary>
+          <div className="training-set-options__body">
+            <label className="training-set-field training-set-field--type">
+              <small>Type</small>
+              <select value={set.type} onChange={(event) => onUpdateSet(entry.id, set.id, { type: event.target.value as SetType })} aria-label={`Set ${index + 1} type`}>
+                <option value="warmup">Warmup</option>
+                <option value="working">Working</option>
+                <option value="backoff">Backoff</option>
+                <option value="dropset">Dropset</option>
+                <option value="superset">Superset</option>
+                <option value="amrap">AMRAP</option>
+                <option value="explosive">Explosive</option>
+                <option value="prehab">Prehab</option>
+              </select>
+            </label>
+            <label className="training-set-field">
+              <small>RPE</small>
+              <input inputMode="decimal" aria-label={`Set ${index + 1} effort RPE`} value={set.rpe ?? ""} onFocus={selectNumericInput} onClick={selectNumericInput} onChange={(event) => onUpdateSet(entry.id, set.id, { rpe: Number(event.target.value) || undefined })} />
+            </label>
+            <button type="button" className={`training-pain-button ${set.pain ? "is-warning" : ""}`} onClick={() => onUpdateSet(entry.id, set.id, { pain: !set.pain })} aria-label={`Set ${index + 1} pain flag`} aria-pressed={set.pain}>
+              <ShieldAlert size={17} />
+              <span>{set.pain ? "Pain flagged" : "No pain"}</span>
+            </button>
+            <label className="training-set-field training-set-field--notes">
+              <small>Note</small>
+              <input aria-label={`Set ${index + 1} note`} value={set.notes ?? ""} onChange={(event) => onUpdateSet(entry.id, set.id, { notes: event.target.value || undefined })} placeholder="Optional" />
+            </label>
+          </div>
+        </details>
         <button type="button" className="training-set-rest-button" onClick={() => saveSet(entry, set, index + 1)} aria-label={`Save set ${index + 1}`}>
           <CheckCircle2 size={16} />
           Save set
@@ -440,7 +492,7 @@ export function GuidedWorkoutScreen({
         </button>
       </section>
 
-      <button type="button" className="training-finish-button" onClick={() => onFinish({ sessionRpe: postRpe, pain: postPain, energyAfter, saunaColdPlanned })}>
+      <button type="button" className="training-finish-button" onClick={() => onFinish({ sessionRpe: postRpe, pain: postPain, energyAfter, saunaColdPlanned }, flow.startedAt)}>
         <CheckCircle2 size={19} />
         Finish session
       </button>
@@ -458,6 +510,7 @@ export function GuidedWorkoutScreen({
             <span>Session {workout.sameDaySequence ?? 1}</span>
             <span>{workout.sessionSlot ?? "today"}</span>
             <span>{workout.sessionIntent ?? "strength"}</span>
+            <span>{estimateWorkoutDuration(workout)} min</span>
           </div>
         </div>
         <details className="training-heading-actions training-workout-tools">
@@ -612,7 +665,11 @@ export function GuidedWorkoutScreen({
                   <strong>
                     {activeIsCardio
                       ? `${activeEntry.targetRepRange[0]}-${activeEntry.targetRepRange[1]} min · effort ${Math.round(activeEntry.targetRpe ?? 5)}/10`
-                      : `${activeEntry.recommendedWeightKg ? `${activeEntry.recommendedWeightKg} kg` : "Choose by feel"} · ${activeEntry.targetRepRange[0]}-${activeEntry.targetRepRange[1]} reps`}
+                      : `${activeEntry.loadMode === "assistance" && typeof activeEntry.recommendedAssistanceKg === "number"
+                        ? `${activeEntry.recommendedAssistanceKg} kg assist`
+                        : activeEntry.recommendedWeightKg
+                          ? `${activeEntry.recommendedWeightKg} kg`
+                          : "Choose by feel"} · ${activeEntry.targetRepRange[0]}-${activeEntry.targetRepRange[1]} reps`}
                   </strong>
                   <small>
                     {activeExercise.primaryMuscles.map((muscle) => muscleLabels[muscle]).slice(0, 3).join(" / ") || "General conditioning"} · {activeEntry.intensityZone ?? "moderate"}
@@ -652,7 +709,7 @@ export function GuidedWorkoutScreen({
               </details>
 
               <div className="training-set-list">
-                <p className="training-rir-help">{activeIsCardio ? "Log cardio once with minutes, effort, and optional watts or calories." : "RIR = reps left in reserve. Saved sets collapse; tap Edit to change one."}</p>
+                {activeIsCardio ? <p className="training-rir-help">Log one cardio effort when finished.</p> : null}
                 {activeEntry.sets.length === 0 ? <p className="training-empty">{activeIsCardio ? "No cardio logged yet. Add one simple effort log when finished." : "No sets logged yet. Start the first working set from the suggested load, reps, and target RIR."}</p> : null}
                 {activeEntry.sets.map((set, index) => renderSet(activeEntry, set, index))}
               </div>
@@ -680,6 +737,7 @@ export function GuidedWorkoutScreen({
                 allWorkDone={allWorkDone}
                 nextSetState={nextSetSuggestions[activeEntry.id]}
                 isCardio={activeIsCardio}
+                restActive={activeRestTimer?.exerciseEntryId === activeEntry.id}
                 onStartSet={() => startEditableSet(activeEntry)}
                 onDuplicate={() => duplicateLastSet(activeEntry)}
                 onRestLast={() => {

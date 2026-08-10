@@ -195,6 +195,7 @@ export interface SetEntry {
   id: string;
   type: SetType;
   weightKg?: number;
+  assistanceKg?: number;
   reps: number;
   rir?: number;
   rpe?: number;
@@ -221,6 +222,7 @@ export interface ExerciseEntry {
   skipped?: boolean;
   machineTaken?: boolean;
   recommendedWeightKg?: number;
+  recommendedAssistanceKg?: number;
   weightReason?: string;
   targetRir?: number;
   targetRpe?: number;
@@ -233,6 +235,7 @@ export interface ExerciseEntry {
   trainingFocus?: TrainingFocus;
   plannedSetTypes?: SetType[];
   restReason?: string;
+  loadMode?: "load" | "assistance";
   supersetGroupId?: string;
   supersetRole?: "primary" | "secondary";
   supersetReason?: string;
@@ -275,6 +278,11 @@ export interface WorkoutSession {
   exercises: ExerciseEntry[];
   completed: boolean;
   durationMin?: number;
+  timeBudgetMin?: number;
+  estimatedDurationMin?: number;
+  timeFitReason?: string;
+  startedAt?: string;
+  completedAt?: string;
   notes?: string;
   sessionSlot?: SessionSlot;
   sessionIntent?: SessionIntent;
@@ -457,7 +465,21 @@ export interface TrainingCycleSignal {
   completedWorkouts14d: number;
   lastCompletedSessionType?: SessionType;
   suggestedBlockId: TrainingBlockId;
+  activeBlockId: TrainingBlockId;
+  completedSessions: number;
+  targetSessions: number;
+  sessionsRemaining: number;
+  nextBlockId: TrainingBlockId;
+  projectedCompletionDate: string;
+  projectedMilestones: TrainingCycleMilestone[];
   reasons: string[];
+}
+
+export interface TrainingCycleMilestone {
+  blockId: TrainingBlockId;
+  targetSessions: number;
+  projectedStartDate: string;
+  projectedCompletionDate: string;
 }
 
 export interface TrainingContext {
@@ -657,6 +679,7 @@ export interface NextSetCoachRequest {
 
 export interface NextSetCoachResponse {
   recommendedWeightKg?: number;
+  recommendedAssistanceKg?: number;
   targetReps: number;
   targetRir?: number;
   targetRpe?: number;

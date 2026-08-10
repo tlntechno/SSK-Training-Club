@@ -62,12 +62,12 @@ const { freeExerciseDbExerciseIdByLocalId, getFreeExerciseDbExerciseId, hasTrust
 const { exercises, exerciseById, mergeCustomExercises } = require(join(buildDir, "seed.js"));
 const { LIBRARY_EXERCISE_RESPONSE_SCHEMA, buildCustomExerciseId, validateLibraryExerciseAiResponse } = require(join(buildDir, "exerciseLibraryAi.js"));
 const { buildRecentMuscleRecovery, scoreMuscleStimulus } = require(join(buildDir, "scoring.js"));
-const { buildTrainingContext } = require(join(buildDir, "trainingContext.js"));
-const { buildDeterministicNextSetSuggestion, buildPersonalizedWorkoutDraft, buildWeeklyPlan, buildWorkoutWarmupPlan, createManualExerciseEntry, generateWarmupSets, recommendProgression, suggestRestRecommendation, suggestRestSeconds } = require(join(buildDir, "planner.js"));
+const { buildTrainingContext, deriveActiveCycleBlock, nextTrainingBlock, trainingBlockTargets } = require(join(buildDir, "trainingContext.js"));
+const { buildDeterministicNextSetSuggestion, buildPersonalizedWorkoutDraft, buildWeeklyPlan, buildWorkoutWarmupPlan, createManualExerciseEntry, estimateWorkoutDuration, generateWarmupSets, getRecentAssistancePreference, recommendProgression, suggestRestRecommendation, suggestRestSeconds } = require(join(buildDir, "planner.js"));
 const { suggestSubstitutions } = require(join(buildDir, "substitutions.js"));
 const { buildAdaptiveCoachDecision, normalizeTrainingBackup } = require(join(buildDir, "adaptiveCoach.js"));
 const { createFreshTrainingData } = require(join(buildDir, "storage.js"));
-const { buildRulesCoachChatResponse, buildRulesFallbackResponse, COACH_CHAT_RESPONSE_SCHEMA, friendlyCoachDraftValidationMessage, getCoachDraftValidationIssue, sanitizeCoachChatRequest, sanitizeCoachDraftRequest, sanitizeNextSetCoachRequest, validateCoachAdviceResponse, validateCoachChatResponse, validateCoachDraftResponse, validateNextSetCoachResponse, validateReviewableRejectedCoachDraftResponse, NEXT_SET_RESPONSE_SCHEMA, TRAINING_COACH_RESPONSE_SCHEMA } = require(join(buildDir, "aiCoach.js"));
+const { buildRulesCoachChatResponse, buildRulesFallbackResponse, COACH_CHAT_RESPONSE_SCHEMA, friendlyCoachDraftValidationMessage, getCoachDraftValidationIssue, getCoachModelForMode, sanitizeCoachChatRequest, sanitizeCoachDraftRequest, sanitizeNextSetCoachRequest, validateCoachAdviceResponse, validateCoachChatResponse, validateCoachDraftResponse, validateNextSetCoachResponse, validateReviewableRejectedCoachDraftResponse, NEXT_SET_RESPONSE_SCHEMA, TRAINING_COACH_RESPONSE_SCHEMA } = require(join(buildDir, "aiCoach.js"));
 
 const bench = exerciseById.get("bench-press");
 const deadlift = exerciseById.get("conventional-deadlift");
@@ -77,6 +77,7 @@ const farmerWalk = exerciseById.get("farmer-s-walk");
 const crosstrainer = exerciseById.get("crosstrainer-easy");
 const facePull = exerciseById.get("face-pull");
 const overheadPress = exerciseById.get("overhead-press");
+const pullUp = exerciseById.get("pull-up");
 const requestedFavoriteExerciseIds = [
   "standing-cable-fly",
   "high-to-low-cable-fly",
@@ -100,6 +101,7 @@ assert.ok(farmerWalk, "Farmer's walk seed exists");
 assert.ok(crosstrainer, "Crosstrainer seed exists");
 assert.ok(facePull, "Face pull seed exists");
 assert.ok(overheadPress, "Overhead press seed exists");
+assert.ok(pullUp, "Pull-up seed exists");
 for (const exerciseId of requestedFavoriteExerciseIds) {
   assert.ok(exerciseById.get(exerciseId), `${exerciseId} is seeded in the exercise library`);
 }
@@ -305,6 +307,8 @@ const freshDraft = buildPersonalizedWorkoutDraft({
   readinessScore: highDecision.readiness
 });
 assert.ok(freshDraft.exercises.length >= 4, "Fresh user still gets a useful starter workout suggestion");
+assert.notEqual(freshDraft.estimatedDurationMin, 35, "Fresh planned workouts no longer inherit the old 35-minute floor");
+assert.equal(freshDraft.durationMin, estimateWorkoutDuration(freshDraft), "Fresh draft duration comes from planned work and rest");
 assert.ok(freshDraft.exercises.every((entry) => entry.whyIncluded && entry.targetRir && entry.targetRpe), "Personalized draft carries reasons and target effort");
 assert.ok(freshDraft.exercises.every((entry) => entry.sets.length === 0), "Suggested workouts do not fake completed set logs");
 assert.notEqual(generateWarmupSets(freshDraft.exercises[0].recommendedWeightKg ?? 0)[1].weightKg, 40, "Fresh warmups do not fall back to hardcoded 100 kg");
@@ -313,6 +317,23 @@ const freshHeavyLowerCount = freshDraft.exercises.filter((entry) => {
   return exercise?.mainLift && (exercise.movementPattern === "squat" || exercise.movementPattern === "hinge" || exercise.movementPattern === "singleLeg");
 }).length;
 assert.ok(freshHeavyLowerCount <= 1, "Fresh full-body drafts avoid stacking multiple heavy lower anchors");
+const fourSetBenchDuration = estimateWorkoutDuration({
+  id: "duration-four-sets",
+  date: now.toISOString(),
+  sessionType: "upper strength",
+  blockId: "strength",
+  completed: false,
+  exercises: [plannedEntry("bench-press", 4), plannedEntry("cable-row", 3)]
+});
+const twoSetBenchDuration = estimateWorkoutDuration({
+  id: "duration-two-sets",
+  date: now.toISOString(),
+  sessionType: "upper strength",
+  blockId: "strength",
+  completed: false,
+  exercises: [plannedEntry("bench-press", 2), plannedEntry("cable-row", 2)]
+});
+assert.ok(fourSetBenchDuration > twoSetBenchDuration, "Duration responds to planned set count before any rows are logged");
 const freshFullBodyDraft = buildPersonalizedWorkoutDraft({
   ...adaptiveInput,
   blockId: "cutRecomp",
@@ -346,7 +367,10 @@ const fiftyMinuteDraft = buildPersonalizedWorkoutDraft({
   readinessScore: fiftyMinuteDecision.readiness
 });
 assert.equal(fiftyMinuteDraft.durationMin, 50, "Workout draft duration follows the check-in time cap");
-assert.ok(fiftyMinuteDraft.exercises.length <= 4, "50-minute draft trims exercise count before changing the session goal");
+assert.ok(Math.abs(fiftyMinuteDraft.durationMin - 50) <= 5, "50-minute draft stays close to the selected time");
+assert.equal(fiftyMinuteDraft.estimatedDurationMin, estimateWorkoutDuration(fiftyMinuteDraft), "Draft duration uses the shared deterministic estimator");
+assert.equal(fiftyMinuteDraft.timeBudgetMin, 50, "Draft retains the selected time separately from its honest estimate");
+assert.ok(fiftyMinuteDraft.exercises.length <= 5, "50-minute draft fits optional work before changing the session goal");
 assert.ok(fiftyMinuteDraft.exercises.every((entry) => entry.trainingFocus), "Draft entries expose exercise training focus");
 const fiftySupersetEntries = fiftyMinuteDraft.exercises.filter((entry) => entry.supersetGroupId);
 assert.ok(fiftySupersetEntries.length === 0 || fiftySupersetEntries.length === 2, "Time-fitted draft creates at most one superset pair");
@@ -566,6 +590,57 @@ const lightAccessoryNextSet = buildDeterministicNextSetSuggestion(lateralRaise, 
 });
 assert.equal(lightAccessoryNextSet.recommendedWeightKg, 9, "Light isolation work uses the smallest practical jump when reserve is high");
 assert.ok((lightAccessoryNextSet.recommendedWeightKg - 8) / 8 <= 0.14, "Light isolation jumps are capped by percentage change");
+
+const assistedPullUpEntry = {
+  exerciseId: "pull-up",
+  plannedSets: 3,
+  targetRepRange: [5, 8],
+  loadMode: "assistance",
+  recommendedAssistanceKg: 35,
+  targetRir: 2,
+  targetRpe: 8,
+  trainingFocus: "strength",
+  sets: [{ id: "assisted-clean", type: "working", assistanceKg: 35, reps: 8, rir: 3, rpe: 7, pain: false }]
+};
+const assistedPullUpNextSet = buildDeterministicNextSetSuggestion(pullUp, assistedPullUpEntry);
+assert.equal(assistedPullUpNextSet.recommendedWeightKg, undefined, "Assistance suggestions do not masquerade as external load");
+assert.ok(assistedPullUpNextSet.recommendedAssistanceKg < 35, "Clean assisted pull-ups progress by reducing assistance");
+assert.match(recommendProgression(pullUp, assistedPullUpEntry), /reduce assistance/i, "Exercise progression explains that lower assistance is progress");
+assert.deepEqual(
+  getRecentAssistancePreference("pull-up", [{ ...workout, id: "assistance-history", exercises: [{ ...assistedPullUpEntry, id: "assisted-history-entry" }] }]),
+  { loadMode: "assistance", assistanceKg: 35 },
+  "Later sessions remember the most recent load mode and assistance for the exercise"
+);
+const assistanceContext = contextBundle({
+  workouts: [{ ...workout, id: "assistance-only", exercises: [{ ...assistedPullUpEntry, id: "assisted-entry" }] }]
+}).trainingContext;
+assert.equal(assistanceContext.performance.mainLiftTrends.length, 0, "Assistance kilograms are excluded from estimated-1RM trends");
+
+assert.deepEqual(trainingBlockTargets, {
+  cutRecomp: 16,
+  strength: 12,
+  hypertrophy: 12,
+  explosive: 8,
+  workCapacity: 8,
+  deload: 4
+}, "Training blocks use the intended session targets");
+assert.equal(nextTrainingBlock("cutRecomp"), "strength", "Cut/recomp advances to strength intensification");
+assert.equal(nextTrainingBlock("strength"), "explosive", "Strength intensification advances to explosive work");
+assert.equal(nextTrainingBlock("explosive"), "workCapacity", "Explosive work advances to work capacity");
+assert.equal(nextTrainingBlock("workCapacity"), "deload", "Work capacity advances to deload");
+assert.equal(nextTrainingBlock("deload"), "cutRecomp", "Deload returns to cut/recomp");
+const completedCutBlock = Array.from({ length: trainingBlockTargets.cutRecomp }, (_, index) => ({
+  ...workout,
+  id: `cut-block-${index}`,
+  date: new Date(now.getTime() - index * 2 * 24 * 60 * 60 * 1000).toISOString(),
+  blockId: "cutRecomp"
+}));
+assert.equal(deriveActiveCycleBlock(profile, completedCutBlock), "strength", "A completed cut/recomp block earns the next phase even when cutting remains the profile default");
+const completedCycleContext = contextBundle({ workouts: completedCutBlock, activeBlockId: "cutRecomp" }).trainingContext.cycle;
+assert.equal(completedCycleContext.completedSessions, 16, "Cycle progress counts completed planned sessions in the active block");
+assert.equal(completedCycleContext.sessionsRemaining, 0, "Completed blocks have no sessions remaining");
+assert.equal(completedCycleContext.nextBlockId, "strength", "Cycle context exposes the next phase");
+assert.ok(completedCycleContext.projectedMilestones.length >= 2, "Cycle context projects the next two phases");
 
 const manualBench = createManualExerciseEntry(bench, "cutRecomp");
 const manualCarry = createManualExerciseEntry(farmerWalk, "cutRecomp");
@@ -910,6 +985,25 @@ assert.equal(normalized.coachNotes.length, 0, "Missing V1 coach notes import as 
 assert.equal(normalized.coachProviderConfig.mode, "rulesOnly", "Provider config defaults to rules-only");
 assert.equal(normalized.coachProviderConfig.enabled, false, "Provider interface never enables live calls by default");
 assert.deepEqual(normalized.customExercises, [], "Missing custom exercise store imports as an empty list");
+const normalizedLegacyAi = normalizeTrainingBackup({
+  ...v1Backup,
+  version: 2,
+  readiness: [],
+  coachNotes: [],
+  customExercises: [],
+  coachProviderConfig: {
+    id: "coach-provider",
+    mode: "aiAssistCheap",
+    enabled: true,
+    providerName: "AI assist: cheap",
+    model: "gpt-5.4-nano",
+    dailyRequestLimit: 3,
+    timeoutMs: 40000,
+    updatedAt: now.toISOString()
+  }
+}, now);
+assert.equal(normalizedLegacyAi.coachProviderConfig.model, "gpt-5.6-luna", "Legacy value settings migrate to Luna without a storage migration");
+assert.equal(normalizedLegacyAi.coachProviderConfig.providerName, "AI assist: Luna", "Legacy provider labels migrate with the model");
 
 const fresh = createFreshTrainingData(now);
 assert.equal(fresh.version, 2, "Fresh local data uses V2 backup shape");
@@ -1500,7 +1594,8 @@ assert.doesNotMatch(storageSource, /apiKey|OPENAI_API_KEY/, "Storage never persi
 const aiCoachSource = readFileSync(join(rootDir, "src", "features", "training", "aiCoach.ts"), "utf8");
 assert.match(aiCoachSource, /validateCoachDraftResponse/, "AI validation helper exists");
 assert.match(aiCoachSource, /sanitizeCoachDraftRequest/, "AI request sanitizer exists");
-assert.match(aiCoachSource, /gpt-5\.4-nano/, "Cheap AI assist uses the requested nano model");
+assert.equal(getCoachModelForMode("aiAssistCheap"), "gpt-5.6-luna", "Value AI assist uses GPT-5.6 Luna");
+assert.equal(getCoachModelForMode("aiAssistQuality"), "gpt-5.6-terra", "Quality AI assist uses GPT-5.6 Terra");
 assert.deepEqual([...TRAINING_COACH_RESPONSE_SCHEMA.required].sort(), Object.keys(TRAINING_COACH_RESPONSE_SCHEMA.properties).sort(), "Strict AI response schema requires every top-level field");
 assert.deepEqual([...NEXT_SET_RESPONSE_SCHEMA.required].sort(), Object.keys(NEXT_SET_RESPONSE_SCHEMA.properties).sort(), "Strict next-set schema requires every top-level field");
 assert.deepEqual([...COACH_CHAT_RESPONSE_SCHEMA.required].sort(), Object.keys(COACH_CHAT_RESPONSE_SCHEMA.properties).sort(), "Strict coach chat schema requires every top-level field");

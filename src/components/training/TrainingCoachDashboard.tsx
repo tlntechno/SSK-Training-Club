@@ -1,10 +1,11 @@
 "use client";
 
 import { useState, type ComponentType, type ReactNode, type ToggleEvent } from "react";
-import { Activity, AlertTriangle, Brain, CheckCircle2, ChevronRight, Dumbbell, Flame, HeartPulse, Save, ShieldAlert, Snowflake, Zap } from "lucide-react";
+import { Activity, AlertTriangle, Brain, CheckCircle2, ChevronRight, CircleHelp, Dumbbell, Flame, HeartPulse, Save, ShieldAlert, Snowflake, Zap } from "lucide-react";
 import { MiniBarChart } from "./TrainingCharts";
 import { TrainingHeatmap } from "./TrainingHeatmap";
 import { exerciseById, getBlock } from "@/features/training/seed";
+import { getStoredCoachModel } from "@/features/training/coachModels";
 import { muscleLabels } from "@/features/training/types";
 import type {
   AdaptivePlanOption,
@@ -139,11 +140,7 @@ function cycleLabel(blockId: TrainingBlockId) {
   return getBlock(blockId).name;
 }
 
-function cycleFitCopy(blockId: TrainingBlockId, sessionType: WorkoutPlan["days"][number]["type"] | undefined, sameDayCount: number) {
-  if (sameDayCount > 0) {
-    return "You already trained today, so this plan keeps the signal and trims fatigue.";
-  }
-
+function cycleFitCopy(blockId: TrainingBlockId, sessionType: WorkoutPlan["days"][number]["type"] | undefined) {
   if (blockId === "cutRecomp") {
     return "Heavy-enough work to keep strength while the cut/recomp stays recoverable.";
   }
@@ -161,6 +158,14 @@ function cycleFitCopy(blockId: TrainingBlockId, sessionType: WorkoutPlan["days"]
   }
 
   return "The plan matches the current block and adjusts for readiness.";
+}
+
+function projectedWeekCopy(dateIso: string, currentDate: Date) {
+  const days = Math.max(0, Math.ceil((new Date(dateIso).getTime() - currentDate.getTime()) / (24 * 60 * 60 * 1000)));
+  if (days <= 7) {
+    return "within a week";
+  }
+  return `in about ${Math.ceil(days / 7)} weeks`;
 }
 
 function cycleWeekNumber(data: TrainingBackup, currentDate: Date) {
@@ -210,7 +215,7 @@ export function TrainingCoachDashboard({
   const protectedMuscles = decision.fatigueMuscles.slice(0, 5);
   const easierOption = decision.options.find((option) => option.id === "easier");
   const aiEnabled = providerConfig.mode !== "rulesOnly";
-  const coachEngineModel = providerConfig.model ?? (providerConfig.mode === "aiAssistQuality" ? "gpt-5.4-mini" : providerConfig.mode === "aiAssistCheap" ? "gpt-5.4-nano" : "rules");
+  const coachEngineModel = providerConfig.model ?? getStoredCoachModel(providerConfig.mode);
   const currentDateKey = currentDate.toISOString().slice(0, 10);
   const hasSavedCheckIn = data.readiness.some((item) => new Date(item.date).toISOString().slice(0, 10) === currentDateKey);
   const sameDayWorkouts = data.workouts.filter((workout) => workout.completed && new Date(workout.date).toISOString().slice(0, 10) === currentDateKey);
@@ -218,7 +223,6 @@ export function TrainingCoachDashboard({
   const sameDayRecovery = data.recovery.filter((session) => new Date(session.date).toISOString().slice(0, 10) === currentDateKey);
   const currentCycleLabel = cycleLabel(activeBlockId);
   const currentCycleWeek = cycleWeekNumber(data, currentDate);
-  const deloadHint = decision.readiness.band === "red" || protectedMuscles.length >= 3 || trainingContext?.cycle.suggestedBlockId === "deload" || data.workouts.some((workout) => workout.postSession?.pain);
   const addonOption = decision.options.find((option) => option.id === "addon");
   const recoveryOption = decision.options.find((option) => option.id === "recovery");
   const secondaryOptions = decision.options.filter((option) => option.id !== recommended.id);
@@ -250,7 +254,6 @@ export function TrainingCoachDashboard({
   const planContext = [
     `${decision.readiness.value}/100 readiness`,
     `${readinessCheckIn.timeAvailableMin ?? recommended.estimatedDurationMin} min`,
-    sameDayWorkouts.length > 0 ? `${sameDayWorkouts.length} earlier session${sameDayWorkouts.length === 1 ? "" : "s"} today` : "first session today",
     trainingContext?.returnRamp.active ? `re-entry ${trainingContext.returnRamp.daysSinceLastCompletedWorkout} days` : "",
     trainingContext?.pain.localizedPain ? "local pain routing" : "",
     trainingContext?.cardio.hardCardioCovered ? "hard cardio covered" : "",
@@ -258,17 +261,16 @@ export function TrainingCoachDashboard({
     targetMuscles.length > 0 ? `focus ${targetMuscles.map((muscle) => muscleLabels[muscle]).join(", ")}` : currentCycleLabel,
     protectedMuscles.length > 0 ? `protect ${protectedMuscles.map((muscle) => muscleLabels[muscle]).join(", ")}` : "no protected muscles"
   ].filter(Boolean);
-  const weekSignalsSummary = [
-    targetMuscles.length > 0 ? `Focus ${targetMuscles.slice(0, 3).map((muscle) => muscleLabels[muscle]).join(", ")}` : "No clear weekly gap",
-    protectedMuscles.length > 0 ? `Protect ${protectedMuscles.slice(0, 2).map((muscle) => muscleLabels[muscle]).join(", ")}` : "no protected muscles",
-    decision.warnings.length > 0 ? `${decision.warnings.length} warning${decision.warnings.length === 1 ? "" : "s"}` : "no major warnings"
-  ].join(" · ");
   const recoverySummary = [
     `${decision.readiness.label} day`,
     `${weeklyCardio.totalMinutes} cardio min`,
     `${weeklyRecovery.saunaSessions} sauna`
   ].join(" · ");
-  const cycleSummary = `${currentCycleLabel} · week ${trainingContext?.cycle.week ?? currentCycleWeek} · ${getBlock(activeBlockId).emphasis.strength}% strength emphasis`;
+  const cycleProgress = trainingContext?.cycle;
+  const cycleSummary = cycleProgress
+    ? `${currentCycleLabel} ${cycleProgress.completedSessions}/${cycleProgress.targetSessions} · ${cycleLabel(cycleProgress.nextBlockId)} ${projectedWeekCopy(cycleProgress.projectedCompletionDate, currentDate)}`
+    : `${currentCycleLabel} · week ${currentCycleWeek}`;
+  const recommendationDuration = recommendedDraft?.estimatedDurationMin ?? recommendedDraft?.durationMin ?? recommended.estimatedDurationMin;
 
   const toggleMuscleSoreness = (muscle: MuscleGroup) => {
     setDraftCheckIn((current) => {
@@ -433,10 +435,10 @@ export function TrainingCoachDashboard({
         <div className="training-recommendation-main">
           <span className="training-label">2 · Recommended now</span>
           <h2>{decision.primaryTitle}</h2>
-          <p>{recommended.summary} · {decision.readiness.value}/100 readiness · stop if pain changes movement.</p>
+          <p>{recommended.summary}</p>
           <div className="training-meta-row">
             <span><Dumbbell size={16} /> {recommended.sessionType}</span>
-            <span><Activity size={16} /> {recommended.estimatedDurationMin} min</span>
+            <span><Activity size={16} /> about {recommendationDuration} min</span>
             <span><HeartPulse size={16} /> {recommended.intensity}</span>
             <span><Flame size={16} /> fatigue {recommended.fatigueCost ?? 3}/5</span>
           </div>
@@ -520,11 +522,6 @@ export function TrainingCoachDashboard({
                   {aiCoachResponse.proposal?.cautions.slice(0, 1).map((caution) => <p key={caution} className="is-warning">{caution}</p>)}
                 </div>
               ) : null}
-              <div className="training-cycle-fit" data-testid="cycle-fit">
-                <span>Current cycle</span>
-                <strong>{currentCycleLabel}</strong>
-                <p>{cycleFitCopy(activeBlockId, recommended.sessionType, sameDayWorkouts.length)}</p>
-              </div>
               {recommendedDraft ? (
                 <div className="training-session-preview">
                   <strong>{planSourceLabel}</strong>
@@ -595,7 +592,39 @@ export function TrainingCoachDashboard({
         onAcceptOption={onAcceptOption}
       />
 
-      <DashboardDisclosure eyebrow="This week" title="Signals behind the plan" summary={weekSignalsSummary}>
+      <DashboardDisclosure eyebrow="This week" title="Week and cycle" summary={cycleSummary}>
+        {cycleProgress ? (
+          <div className="training-cycle-timeline" data-testid="cycle-status">
+            <div className="training-cycle-timeline__heading" data-testid="cycle-fit">
+              <div>
+                <span className="training-label">Current block</span>
+                <strong>{currentCycleLabel} · {cycleProgress.completedSessions}/{cycleProgress.targetSessions} sessions</strong>
+                <p>{cycleFitCopy(activeBlockId, recommended.sessionType)}</p>
+              </div>
+              <details className="training-info-popover">
+                <summary aria-label="How cycle dates are calculated" title="How cycle dates are calculated"><CircleHelp size={18} /></summary>
+                <p>Dates use completed sessions from the last 28 days, with your weekly availability as the fallback. Pain, fatigue, or falling performance can delay the next block or insert a deload.</p>
+              </details>
+            </div>
+            <div className="training-cycle-timeline__progress" aria-label={`${cycleProgress.completedSessions} of ${cycleProgress.targetSessions} sessions complete`}>
+              <i style={{ width: `${Math.min(100, (cycleProgress.completedSessions / cycleProgress.targetSessions) * 100)}%` }} />
+            </div>
+            <div className="training-cycle-milestones">
+              <article className="is-current">
+                <span>Now</span>
+                <strong>{currentCycleLabel}</strong>
+                <small>{cycleProgress.sessionsRemaining} sessions left</small>
+              </article>
+              {cycleProgress.projectedMilestones.map((milestone, index) => (
+                <article key={`${milestone.blockId}-${milestone.projectedStartDate}`}>
+                  <span>{index === 0 ? projectedWeekCopy(milestone.projectedStartDate, currentDate) : "Then"}</span>
+                  <strong>{cycleLabel(milestone.blockId)}</strong>
+                  <small>{milestone.targetSessions} sessions</small>
+                </article>
+              ))}
+            </div>
+          </div>
+        ) : null}
         <div className="training-disclosure-grid training-disclosure-grid--split training-coverage-panels">
           <div>
             <span className="training-label">Coverage gaps this week</span>
@@ -682,15 +711,13 @@ export function TrainingCoachDashboard({
           <RecoveryItem icon={Snowflake} title="Cold" body={decision.recoveryGuidance[1] ?? "Short exposure is enough."} stat={`${weeklyRecovery.coldSessions} this week`} />
           <RecoveryItem icon={HeartPulse} title="Hydrate" body={decision.recoveryGuidance[2] ?? "Hydrate and stop if symptoms show up."} stat={`${weeklyCardio.totalMinutes} cardio min`} />
         </div>
-      </DashboardDisclosure>
-
-      <DashboardDisclosure eyebrow="Local memory" title="Notes and training block" summary={cycleSummary}>
-        <div className="training-disclosure-grid training-disclosure-grid--split">
+        <details className="training-inner-disclosure training-note-disclosure">
+          <summary><span>Coach note</span><small>Optional local memory</small></summary>
           <div className="training-note-panel">
             <div className="training-section-heading">
               <div>
-                <span className="training-label">Coach notes</span>
-                <h2>Editable local note</h2>
+                <span className="training-label">Coach note</span>
+                <h2>What should carry forward?</h2>
               </div>
               <button type="button" className="training-ghost-button" onClick={saveNote}>
                 <Save size={17} />
@@ -700,31 +727,11 @@ export function TrainingCoachDashboard({
             <textarea
               value={noteBody}
               onChange={(event) => setNoteBody(event.target.value)}
-              placeholder="Add anything you want the local coach note to remember today."
+              placeholder="Anything the coach should remember."
               aria-label="Editable local coach note"
             />
           </div>
-            <div>
-              <div className="training-section-heading">
-                <div>
-                  <span className="training-label">Training block</span>
-                  <h2>{currentCycleLabel} · week {currentCycleWeek}</h2>
-                  <p>{deloadHint ? "Deload may be useful if this pattern continues." : cycleFitCopy(activeBlockId, recommended.sessionType, sameDayWorkouts.length)}</p>
-                </div>
-                <strong>{getBlock(activeBlockId).emphasis.strength}% strength</strong>
-              </div>
-              <div className="training-cycle-status" data-testid="cycle-status">
-                <span>Auto-selected from profile goals, recent completed workouts, pain flags, and recovery load.</span>
-                <span>Weekly focus: {plan.days[0]?.mainGoal ?? "Train the useful minimums"}</span>
-                <span>Next transition: Strength Cut/Recomp -&gt; Strength Intensification -&gt; Explosive/Athletic + Work Capacity -&gt; Deload/Recovery</span>
-                {trainingContext?.returnRamp.active ? <span>Return ramp: {trainingContext.returnRamp.reason}</span> : null}
-                {trainingContext?.pain.localizedPain ? <span>{trainingContext.pain.summary}</span> : null}
-                {trainingContext?.performance.falling.length ? <span>Progression cap: falling trend on {trainingContext.performance.falling.length} main lift{trainingContext.performance.falling.length === 1 ? "" : "s"}.</span> : null}
-                {trainingContext?.cardio.hardCardioCovered ? <span>Cardio cap: hard work is already covered this week.</span> : null}
-                <span>{deloadHint ? "Recovery flag: watch fatigue and pain." : "Recovery flag: no deload needed yet."}</span>
-              </div>
-            </div>
-        </div>
+        </details>
       </DashboardDisclosure>
 
       {quickLog}
@@ -751,13 +758,13 @@ function DashboardTodayLog({
   recoveryOption?: AdaptivePlanOption;
   onAcceptOption: (option: AdaptivePlanOption) => void;
 }) {
-  const [open, setOpen] = useState(loggedTodayCount > 0);
+  const [open, setOpen] = useState(false);
 
   return (
     <details className="training-panel training-disclosure-panel training-today-done" data-testid="completed-today" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary>
         <div>
-          <span className="training-label">3 · Log</span>
+          <span className="training-label">Today so far</span>
           <h2>{loggedTodayCount ? `${loggedTodayCount} session${loggedTodayCount === 1 ? "" : "s"} done today` : "Nothing logged yet"}</h2>
           <p>{todayLogSummary}</p>
         </div>

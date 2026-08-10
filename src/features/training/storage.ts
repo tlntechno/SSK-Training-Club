@@ -1,6 +1,7 @@
 "use client";
 
 import { createDefaultCoachProviderConfig, normalizeTrainingBackup } from "./adaptiveCoach";
+import { getCoachProviderName, getStoredCoachModel } from "./coachModels";
 import { createDemoData } from "./seed";
 import type { BodyMetric, CardioSession, CoachNote, CoachProviderConfig, Exercise, ReadinessCheckIn, RecoverySession, TrainingBackup, UserProfile, WorkoutSession } from "./types";
 
@@ -223,8 +224,8 @@ export async function saveCoachNote(note: CoachNote) {
 
 export async function saveCoachProviderConfig(config: CoachProviderConfig) {
   const mode = config.mode === "providerInterface" ? "rulesOnly" : config.mode;
-  const providerName = mode === "aiAssistCheap" ? "AI assist: cheap" : mode === "aiAssistQuality" ? "AI assist: higher quality" : "Rules only";
-  const model = mode === "aiAssistQuality" ? "gpt-5.4-mini" : mode === "aiAssistCheap" ? "gpt-5.4-nano" : "rules";
+  const providerName = getCoachProviderName(mode);
+  const model = getStoredCoachModel(mode);
   const requestedDailyLimit = config.dailyRequestLimit && config.dailyRequestLimit > 0 ? config.dailyRequestLimit : 3;
   const requestedTimeoutMs = config.timeoutMs && config.timeoutMs >= AI_TIMEOUT_MIN_MS ? config.timeoutMs : AI_TIMEOUT_DEFAULT_MS;
   const db = await openDatabase();

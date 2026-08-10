@@ -232,11 +232,11 @@ export async function openDetails(details: Locator) {
 }
 
 export async function openDashboardSignals(page: Page) {
-  await openDetails(page.locator(".training-disclosure-panel").filter({ hasText: "Signals behind the plan" }));
+  await openDetails(page.locator(".training-disclosure-panel").filter({ hasText: "Week and cycle" }));
 }
 
 export async function openPlanDetails(page: Page) {
-  await openDetails(page.locator(".training-inner-disclosure"));
+  await openDetails(page.locator(".training-inner-disclosure:not(.training-note-disclosure)"));
 }
 
 export async function openProfileDataTools(page: Page) {
@@ -379,6 +379,7 @@ export async function logExerciseSet(
   const setNumber = (await card.locator(".training-compact-set-row").count()) + (await card.locator(".training-set-row").count());
 
   if (set.type) {
+    await openDetails(card.locator(".training-set-options"));
     await card.getByLabel(`Set ${setNumber} type`).selectOption(set.type);
   }
   if (set.weightKg !== undefined) {
@@ -400,13 +401,15 @@ export async function skipActiveRest(scope: Locator | Page) {
 }
 
 export async function finishWorkout(page: Page) {
-  const finishButton = page.getByRole("button", { name: "Finish session" });
-  if (!(await finishButton.isVisible())) {
-    await page.getByRole("button", { name: "Post-session check" }).click();
-  }
   const stickyRest = page.getByTestId("sticky-rest-timer");
   if (await stickyRest.isVisible().catch(() => false)) {
     await stickyRest.getByRole("button", { name: "Skip" }).click();
+  }
+  const finishButton = page.getByRole("button", { name: "Finish session" });
+  if (!(await finishButton.isVisible())) {
+    const activeCard = page.locator(".training-exercise-card").first();
+    await openDetails(activeCard.locator(".training-workout-tools"));
+    await activeCard.getByRole("button", { name: "Post-session check" }).click();
   }
   await page.getByRole("button", { name: "Finish session" }).click();
   await expect(page.getByTestId("adaptive-coach")).toBeVisible();

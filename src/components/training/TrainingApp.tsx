@@ -38,7 +38,6 @@ import type {
   NextSetSuggestionState
 } from "./trainingUiTypes";
 import {
-  estimateWorkoutDuration,
   formatRestTime,
   canSuggestNextSetForEntry,
   getWorkoutLoggedCount,
@@ -47,7 +46,8 @@ import {
 } from "./workoutUiUtils";
 import { clearStoredWorkoutFlow, clearWorkoutFlow } from "./workoutFlowStorage";
 import { buildAdaptiveCoachDecision, getTodaysCoachNote, getTodaysReadiness, normalizeTrainingBackup } from "@/features/training/adaptiveCoach";
-import { buildDeterministicNextSetSuggestion, buildPersonalizedWorkoutDraft, buildWeeklyPlan, createManualExerciseEntry, getDefaultWorkoutEntries, recommendTrainingBlock, suggestRestRecommendation } from "@/features/training/planner";
+import { getCoachProviderName, getStoredCoachModel } from "@/features/training/coachModels";
+import { buildDeterministicNextSetSuggestion, buildPersonalizedWorkoutDraft, buildWeeklyPlan, createManualExerciseEntry, estimateWorkoutDuration, getDefaultWorkoutEntries, recommendTrainingBlock, suggestRestRecommendation } from "@/features/training/planner";
 import { exerciseById, exercises, getBlock, mergeCustomExercises } from "@/features/training/seed";
 import { buildRecentMuscleRecovery, scoreMuscleStimulus, summarizeRecovery, summarizeWeeklyCardio } from "@/features/training/scoring";
 import { buildTrainingContext } from "@/features/training/trainingContext";
@@ -961,14 +961,21 @@ export function TrainingApp() {
     );
   }
 
-  const persistWorkout = async (postSession?: WorkoutSession["postSession"]) => {
+  const persistWorkout = async (postSession?: WorkoutSession["postSession"], startedAt?: string) => {
     const now = trainingNow;
+    const parsedStartedAt = startedAt ? new Date(startedAt) : undefined;
+    const elapsedMinutes = parsedStartedAt && !Number.isNaN(parsedStartedAt.getTime()) ? Math.round((now.getTime() - parsedStartedAt.getTime()) / 60000) : undefined;
+    const elapsedDurationMin = typeof elapsedMinutes === "number" && elapsedMinutes >= 1 && elapsedMinutes <= 240 ? elapsedMinutes : undefined;
+    const estimatedDurationMin = estimateWorkoutDuration(draftWorkout, exercises);
     const workout = {
       ...draftWorkout,
       date: now.toISOString(),
       blockId: activeBlockId,
       completed: true,
-      durationMin: estimateWorkoutDuration(draftWorkout),
+      durationMin: elapsedDurationMin ?? estimatedDurationMin,
+      estimatedDurationMin,
+      startedAt: parsedStartedAt?.toISOString(),
+      completedAt: now.toISOString(),
       sessionSlot: draftWorkout.sessionSlot ?? todaysReadiness.sessionSlot ?? inferSessionSlot(now),
       sessionIntent: draftWorkout.sessionIntent ?? "strength",
       sameDaySequence: draftWorkout.sameDaySequence ?? countSameDaySessions(data, now) + 1,
@@ -1008,10 +1015,11 @@ export function TrainingApp() {
   };
 
   const updateDraftEntry = (entryId: string, updater: (entry: ExerciseEntry) => ExerciseEntry) => {
-    setDraftWorkout((current) => ({
-      ...current,
-      exercises: current.exercises.map((entry) => (entry.id === entryId ? updater(entry) : entry))
-    }));
+    setDraftWorkout((current) => {
+      const exercisesNext = current.exercises.map((entry) => (entry.id === entryId ? updater(entry) : entry));
+      const estimatedDurationMin = estimateWorkoutDuration({ ...current, exercises: exercisesNext }, exercises);
+      return { ...current, exercises: exercisesNext, durationMin: estimatedDurationMin, estimatedDurationMin };
+    });
   };
 
   const clearNextSetSuggestion = (entryId: string) => {
@@ -1072,7 +1080,8 @@ export function TrainingApp() {
       exercisesNext.splice(insertAfterIndex >= 0 ? insertAfterIndex + 1 : exercisesNext.length, 0, newEntry);
       return {
         ...current,
-        durationMin: Math.max(current.durationMin ?? 0, estimateWorkoutDuration({ ...current, exercises: exercisesNext })),
+        durationMin: estimateWorkoutDuration({ ...current, exercises: exercisesNext }, exercises),
+        estimatedDurationMin: estimateWorkoutDuration({ ...current, exercises: exercisesNext }, exercises),
         exercises: exercisesNext
       };
     });
@@ -1211,6 +1220,7 @@ export function TrainingApp() {
   const applyNextSetSuggestion = (entryId: string, suggestion: NextSetCoachResponse) => {
     const setId = addSet(entryId, suggestion.setType, {
       weightKg: suggestion.recommendedWeightKg,
+      assistanceKg: suggestion.recommendedAssistanceKg,
       reps: suggestion.targetReps,
       rir: suggestion.targetRir,
       rpe: suggestion.targetRpe,
@@ -2007,6 +2017,7 @@ export function TrainingApp() {
             onAddSet={addSet}
             onDuplicateSet={duplicateSet}
             onUpdateSet={updateSet}
+            onSetLoadMode={(entryId, loadMode) => updateDraftEntry(entryId, (entry) => ({ ...entry, loadMode }))}
             onStartRest={startRest}
             onSuggestNextSet={requestNextSetSuggestion}
             onClearNextSet={clearNextSetSuggestion}
@@ -2763,8 +2774,8 @@ function ProfileScreen({
                   }}
                 >
                   <option value="rulesOnly">Rules only</option>
-                  <option value="aiAssistCheap">AI assist: cheap</option>
-                  <option value="aiAssistQuality">AI assist: higher quality</option>
+                  <option value="aiAssistCheap">Luna · lowest cost</option>
+                  <option value="aiAssistQuality">Terra · better coach</option>
                 </select>
               </label>
               <label>
@@ -2976,7 +2987,7 @@ function Achievement({ icon: Icon, title, progress }: { icon: React.ComponentTyp
 }
 
 function createDraftWorkout(blockId: TrainingBlockId, now = new Date()): WorkoutSession {
-  return {
+  const workout: WorkoutSession = {
     id: newId("workout"),
     date: now.toISOString(),
     sessionType: "upper strength",
@@ -2984,6 +2995,8 @@ function createDraftWorkout(blockId: TrainingBlockId, now = new Date()): Workout
     completed: false,
     exercises: getDefaultWorkoutEntries(blockId)
   };
+  const estimatedDurationMin = estimateWorkoutDuration(workout, exercises);
+  return { ...workout, durationMin: estimatedDurationMin, estimatedDurationMin };
 }
 
 function enrichWorkoutForToday(workout: WorkoutSession, data: TrainingBackup, option?: AdaptivePlanOption, parentPlanId?: string, now = new Date()): WorkoutSession {
@@ -3222,7 +3235,15 @@ function createAcceptedAiWorkout(workout: WorkoutSession, blockId: TrainingBlock
     }))
   };
 
-  return enrichWorkoutForToday(accepted, data, option, parentPlanId, now);
+  const enriched = enrichWorkoutForToday(accepted, data, option, parentPlanId, now);
+  const estimatedDurationMin = estimateWorkoutDuration(enriched, exercises);
+  return {
+    ...enriched,
+    durationMin: estimatedDurationMin,
+    estimatedDurationMin,
+    timeBudgetMin: workout.timeBudgetMin ?? getTodaysReadiness(data.readiness, now).timeAvailableMin,
+    timeFitReason: workout.timeFitReason
+  };
 }
 
 function createAcceptedWorkoutAiEdits(workout: WorkoutSession, currentWorkout: WorkoutSession, blockId: TrainingBlockId, data: TrainingBackup, now = new Date()): WorkoutSession {
@@ -3263,8 +3284,8 @@ function incrementDailyAiRequestCount(now = new Date()) {
 
 function normalizeCoachProviderConfig(config: CoachProviderConfig): CoachProviderConfig {
   const mode = config.mode === "providerInterface" ? "rulesOnly" : config.mode;
-  const providerName = mode === "aiAssistCheap" ? "AI assist: cheap" : mode === "aiAssistQuality" ? "AI assist: higher quality" : "Rules only";
-  const model = mode === "aiAssistQuality" ? "gpt-5.4-mini" : mode === "aiAssistCheap" ? "gpt-5.4-nano" : "rules";
+  const providerName = getCoachProviderName(mode);
+  const model = getStoredCoachModel(mode);
   const requestedDailyLimit = config.dailyRequestLimit && config.dailyRequestLimit > 0 ? config.dailyRequestLimit : 3;
   const requestedTimeoutMs = config.timeoutMs && config.timeoutMs >= AI_TIMEOUT_MIN_MS ? config.timeoutMs : AI_TIMEOUT_DEFAULT_MS;
 
@@ -3327,11 +3348,13 @@ function buildNextSetCoachRequest(
 function createSet(entry: ExerciseEntry, exercise: Exercise, type: SetType): SetEntry {
   const last = entry.sets.at(-1);
   const suggestedWeight = type === "warmup" || type === "prehab" ? undefined : entry.recommendedWeightKg;
+  const suggestedAssistance = type === "warmup" || type === "prehab" ? undefined : entry.recommendedAssistanceKg;
   const rest = suggestRestRecommendation(exercise, type, entry.trainingFocus, Boolean(entry.supersetGroupId));
   return {
     id: newId("set"),
     type,
-    weightKg: last?.weightKg ?? suggestedWeight,
+    weightKg: entry.loadMode === "assistance" ? undefined : last?.weightKg ?? suggestedWeight,
+    assistanceKg: entry.loadMode === "assistance" ? last?.assistanceKg ?? suggestedAssistance : undefined,
     reps: last?.reps ?? entry.targetRepRange[1],
     rir: type === "warmup" || type === "prehab" ? 4 : entry.targetRir ?? 2,
     rpe: type === "warmup" || type === "prehab" ? 6 : entry.targetRpe ?? 8,

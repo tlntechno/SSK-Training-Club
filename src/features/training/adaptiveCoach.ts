@@ -1,3 +1,4 @@
+import { getCoachProviderName, getStoredCoachModel } from "./coachModels";
 import type {
   AdaptivePlanOption,
   BodyMetric,
@@ -143,8 +144,8 @@ export function getTodaysCoachNote(notes: CoachNote[], now = new Date()) {
 export function normalizeTrainingBackup(backup: BackupWithV2Defaults, now = new Date()): TrainingBackup {
   const providerConfig = backup.coachProviderConfig ?? createDefaultCoachProviderConfig(now);
   const normalizedProviderMode = providerConfig.mode === "providerInterface" ? "rulesOnly" : providerConfig.mode;
-  const providerName = normalizedProviderMode === "aiAssistCheap" ? "AI assist: cheap" : normalizedProviderMode === "aiAssistQuality" ? "AI assist: higher quality" : "Rules only";
-  const model = normalizedProviderMode === "aiAssistQuality" ? "gpt-5.4-mini" : normalizedProviderMode === "aiAssistCheap" ? "gpt-5.4-nano" : "rules";
+  const providerName = getCoachProviderName(normalizedProviderMode);
+  const model = getStoredCoachModel(normalizedProviderMode);
   const requestedDailyLimit = providerConfig.dailyRequestLimit && providerConfig.dailyRequestLimit > 0 ? providerConfig.dailyRequestLimit : 3;
   const requestedTimeoutMs = providerConfig.timeoutMs && providerConfig.timeoutMs >= AI_TIMEOUT_MIN_MS ? providerConfig.timeoutMs : AI_TIMEOUT_DEFAULT_MS;
 
@@ -160,7 +161,7 @@ export function normalizeTrainingBackup(backup: BackupWithV2Defaults, now = new 
       ...providerConfig,
       mode: normalizedProviderMode,
       enabled: normalizedProviderMode !== "rulesOnly" ? providerConfig.enabled === true : false,
-      providerName: providerConfig.providerName ?? providerName,
+      providerName,
       model,
       dailyRequestLimit: normalizedProviderMode === "rulesOnly" ? 0 : Math.max(1, Math.min(20, requestedDailyLimit)),
       timeoutMs: normalizedProviderMode === "rulesOnly" ? 0 : Math.max(AI_TIMEOUT_MIN_MS, Math.min(AI_TIMEOUT_MAX_MS, requestedTimeoutMs))

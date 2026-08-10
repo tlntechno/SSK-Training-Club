@@ -19,6 +19,7 @@ import {
   openPlanDetails,
   openProfileDataTools,
   readAiFixture,
+  readTrainingFixture,
   skipActiveRest
 } from "./helpers/training";
 
@@ -211,7 +212,7 @@ test.describe("Adaptive AI Training Coach", () => {
     await expect(page.locator(".training-history-set-row").first()).toBeVisible();
   });
 
-  test("50-minute plan fits time and uses superset flow instead of next-set suggestions", async ({ page }) => {
+  test("50-minute plan trims first and uses at most one compatible superset", async ({ page }) => {
     const nextSetPayloads: Record<string, unknown>[] = [];
     await page.route("**/api/training/next-set", async (route) => {
       const payload = route.request().postDataJSON() as Record<string, unknown>;
@@ -233,14 +234,17 @@ test.describe("Adaptive AI Training Coach", () => {
     await expect(recommendation.locator(".training-session-preview")).toBeVisible();
 
     await acceptWorkoutDraft(page);
-    await expect(page.getByTestId("workout-screen")).toContainText("Fitted to 50 min");
+    await expect(page.getByTestId("workout-screen")).toContainText(/selected 50 min|About 50 min/i);
+    await expect(page.getByTestId("workout-screen").locator(".training-meta-row")).toContainText("50 min");
     await expect(page.locator(".training-focus-row").first()).toBeVisible();
     const supersetTimelineItem = page.locator(".training-flow-timeline").getByRole("button", { name: /Superset/i });
-    await expect(supersetTimelineItem).toHaveCount(1);
-    await expect(supersetTimelineItem).toContainText("+");
-    await expect(supersetTimelineItem).not.toContainText("Conventional deadlift");
-    await supersetTimelineItem.click();
-    await expect(page.getByTestId("superset-group")).toContainText("Exercise: superset");
+    expect(await supersetTimelineItem.count()).toBeLessThanOrEqual(1);
+    if (await supersetTimelineItem.count()) {
+      await expect(supersetTimelineItem).toContainText("+");
+      await expect(supersetTimelineItem).not.toContainText("Conventional deadlift");
+      await supersetTimelineItem.click();
+      await expect(page.getByTestId("superset-group")).toContainText("Exercise: superset");
+    }
 
     const firstCard = page.locator(".training-exercise-card").first();
     await firstCard.getByRole("button", { name: "Set 1" }).click();
@@ -256,9 +260,11 @@ test.describe("Adaptive AI Training Coach", () => {
     await firstCard.getByLabel("Set 1 reps", { exact: true }).fill("6");
     await firstCard.getByLabel("Set 1 reps in reserve").fill("2");
     await firstCard.getByRole("button", { name: "Save set 1" }).click();
-    await expect(firstCard.locator(".training-next-set-panel")).toHaveCount(0);
-    await expect(firstCard.getByRole("button", { name: "Start next" })).toBeVisible();
-    expect(nextSetPayloads).toHaveLength(0);
+    if (await page.getByTestId("superset-group").count()) {
+      await expect(firstCard.locator(".training-next-set-panel")).toHaveCount(0);
+      await expect(firstCard.getByRole("button", { name: "Start next" })).toBeVisible();
+      expect(nextSetPayloads).toHaveLength(0);
+    }
     await expect(firstCard.locator(".training-compact-set-row")).toHaveCount(1);
     await expect(firstCard.getByRole("button", { name: "+ set" })).toHaveCount(0);
   });
@@ -296,6 +302,9 @@ test.describe("Adaptive AI Training Coach", () => {
     await expect(firstCard.locator(".training-next-set-panel")).toHaveCount(0);
     await expect(firstCard.getByRole("button", { name: "Suggest next set" })).toHaveCount(0);
     expect(nextSetPayloads).toHaveLength(Math.max(0, plannedSets - 1));
+    await skipActiveRest(page);
+    await expect(page.getByTestId("next-exercise-prompt")).toHaveCount(1);
+    await expect(firstCard.getByRole("button", { name: "Continue" })).toHaveCount(0);
   });
 
   test("draft acceptance supports fast gym logging, rest timer, substitutions, and heatmap updates", async ({ page }) => {
@@ -311,6 +320,7 @@ test.describe("Adaptive AI Training Coach", () => {
     expect(firstExerciseId).toBeTruthy();
 
     await logExerciseSet(page, firstExerciseName, { weightKg: 80, reps: 6, rir: 2 });
+    await openDetails(firstCard.locator(".training-workout-tools"));
     await firstCard.getByRole("button", { name: "Duplicate last" }).click();
     await expect(firstCard.locator(".training-compact-set-row")).toHaveCount(1);
     await expect(firstCard.locator(".training-set-row")).toHaveCount(1);
@@ -444,16 +454,16 @@ test.describe("Adaptive AI Training Coach", () => {
     const coverageBox = await coverage.boundingBox();
     expect(recommendationBox?.y ?? 0).toBeLessThan(coverageBox?.y ?? 0);
     await expect(page.locator("body")).not.toContainText(/V3|rules suggestion|deterministic|debug/i);
-    await openPlanDetails(page);
-    await expect(page.getByTestId("cycle-fit")).toContainText("Current cycle");
+    const weekAndCycle = page.locator(".training-disclosure-panel").filter({ hasText: "Week and cycle" });
+    await openDetails(weekAndCycle);
+    await expect(page.getByTestId("cycle-fit")).toContainText("Current block");
     await expect(page.getByTestId("cycle-fit")).toContainText(/Strength|Work Capacity|Explosive|Deload|Hypertrophy/);
+    await expect(page.getByTestId("cycle-status")).toContainText(/\d+\/\d+ sessions/);
+    await expect(page.getByTestId("cycle-status").locator(".training-cycle-milestones article")).toHaveCount(3);
+    await expect(page.locator('summary[aria-label="How cycle dates are calculated"]')).toBeVisible();
     await openDetails(page.locator(".training-disclosure-panel").filter({ hasText: "Why, warnings, recovery" }));
     await expect(page.getByRole("heading", { name: "Why this session fits today" })).toBeVisible();
-    await openDetails(page.locator(".training-disclosure-panel").filter({ hasText: "Notes and training block" }));
-    await expect(page.getByTestId("cycle-status")).toContainText("Next transition");
-    await expect(page.getByTestId("cycle-status")).toContainText("Auto-selected");
     await expect(page.locator(".training-block-picker")).toHaveCount(0);
-    await expect(page.getByTestId("cycle-status")).toContainText(/week \d+|Weekly focus/i);
     await expect(page.locator(".training-workflow-strip")).toContainText("1 Check-in");
     await expect(page.locator(".training-workflow-strip")).toContainText("2 Plan");
     await expect(page.locator("body")).not.toContainText("Offline local data ready.");
@@ -507,7 +517,6 @@ test.describe("Adaptive AI Training Coach", () => {
       });
     });
 
-    await expect(card.getByText("RIR = reps left in reserve. Saved sets collapse; tap Edit to change one.")).toBeVisible();
     const guidance = card.locator(".training-exercise-guidance");
     await expect(guidance).toBeVisible();
     await expect(guidance).toHaveJSProperty("open", false);
@@ -532,11 +541,15 @@ test.describe("Adaptive AI Training Coach", () => {
     await card.getByRole("button", { name: "Set 1" }).click();
     const firstRow = card.locator(".training-set-row").first();
     await expect(firstRow.locator(".training-set-number small")).toHaveText("Set");
-    await expect(firstRow.locator(".training-set-field--type small")).toHaveText("Type");
     await expect(firstRow.locator(".training-set-field--load small")).toHaveText("Load · kg");
     await expect(firstRow.locator(".training-set-field--reps small")).toHaveText("Reps");
     await expect(firstRow.locator(".training-set-field--rir small")).toHaveText("RIR");
-    await expect(firstRow.locator(".training-pain-button small")).toHaveText("Pain");
+    const effortHelp = firstRow.locator('summary[aria-label="What RIR and RPE mean"]');
+    await expect(effortHelp).toBeVisible();
+    await effortHelp.click();
+    await expect(firstRow.getByText(/how many clean reps you had left/i)).toBeVisible();
+    await openDetails(firstRow.locator(".training-set-options"));
+    await expect(firstRow.locator(".training-set-field--type small")).toHaveText("Type");
     await expect(firstRow.getByText("No pain")).toBeVisible();
     await expect(card.getByLabel("Set 1 type")).toHaveValue("working");
     await expect(card.getByLabel("Set 1 load in kg")).toBeVisible();
@@ -572,6 +585,76 @@ test.describe("Adaptive AI Training Coach", () => {
     await expect(restoredCard.getByText(`Resting after ${exerciseName} - Set 1`)).toBeVisible();
   });
 
+  test("assisted pull-up logging remembers assist mode and keeps the composer compact", async ({ page }) => {
+    await page.route("**/api/training/next-set", async (route) => {
+      const payload = route.request().postDataJSON() as { request?: { deterministic?: Record<string, unknown> } };
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ ok: true, configured: true, response: { ...payload.request?.deterministic, source: "rules" } })
+      });
+    });
+    await importBackup(page, await readTrainingFixture("demo-strength-cut-user"));
+
+    const now = new Date().toISOString();
+    const activeWorkout = {
+      id: "assisted-pull-up-workout",
+      date: now,
+      sessionType: "upper strength",
+      blockId: "cutRecomp",
+      completed: false,
+      durationMin: 25,
+      estimatedDurationMin: 25,
+      timeBudgetMin: 30,
+      sessionSlot: "evening",
+      sessionIntent: "strength",
+      exercises: [{
+        id: "assisted-pull-up-entry",
+        exerciseId: "pull-up",
+        plannedSets: 3,
+        targetRepRange: [5, 8],
+        recommendedAssistanceKg: 35,
+        targetRir: 2,
+        targetRpe: 8,
+        trainingFocus: "strength",
+        restReason: "Strength pull: enough rest to keep the reps clean.",
+        sets: []
+      }]
+    };
+    await page.evaluate(({ workout, startedAt }) => {
+      localStorage.setItem("ssk-training-active-workout", JSON.stringify(workout));
+      localStorage.setItem("ssk-training-active-tab", "workout");
+      localStorage.setItem("ssk-training-workout-flow", JSON.stringify({
+        workoutSessionId: workout.id,
+        phase: "exercise",
+        activeEntryId: "assisted-pull-up-entry",
+        expandedSetId: null,
+        warmupDone: true,
+        startedAt
+      }));
+    }, { workout: activeWorkout, startedAt: now });
+    await page.reload();
+
+    const card = page.getByTestId("exercise-card-pull-up");
+    await expect(card).toBeVisible();
+    await card.getByRole("button", { name: "Set 1" }).click();
+    const composer = card.locator(".training-set-composer");
+    await expect(composer.locator(".training-set-composer__inputs input")).toHaveCount(3);
+    await composer.getByRole("button", { name: "Assist", exact: true }).click();
+    await composer.getByLabel("Set 1 assistance in kg").fill("35");
+    await composer.getByLabel("Set 1 reps", { exact: true }).fill("8");
+    await composer.getByLabel("Set 1 reps in reserve").fill("3");
+    await composer.getByRole("button", { name: "Save set 1" }).click();
+    await expect(card.getByTestId("compact-set-1")).toContainText("35 kg assist");
+
+    await page.reload();
+    await skipActiveRest(page);
+    const restoredCard = page.getByTestId("exercise-card-pull-up");
+    await restoredCard.getByRole("button", { name: "Set 2" }).click();
+    await expect(restoredCard.getByRole("button", { name: "Assist", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await expect(restoredCard.getByLabel("Set 2 assistance in kg")).toHaveValue("35");
+  });
+
   test("second same-day session adapts after the morning workout", async ({ page }) => {
     await importBackup(page, "demo-strength-cut-user");
     await completeReadinessCheckIn(page, { sleep: 5, soreness: 1, focus: 5, stress: 1, pain: false });
@@ -592,8 +675,9 @@ test.describe("Adaptive AI Training Coach", () => {
     await openDetails(page.locator(".training-plan-sidebar--details").filter({ hasText: "Why and alternatives" }));
     await expect(page.getByRole("button", { name: /Conditioning \/ carry finisher/i })).toBeVisible();
     await expect(page.getByRole("button", { name: /Recovery \/ mobility/i })).toBeVisible();
-    await expect(page.getByTestId("cycle-fit")).toContainText("already trained today");
     await expect(page.getByTestId("completed-today")).toContainText("session done today");
+    await expect(page.getByText("session done today", { exact: false })).toHaveCount(1);
+    await openDetails(page.getByTestId("completed-today"));
     await expect(page.getByRole("button", { name: "Start second session / short add-on" })).toBeVisible();
   });
 
@@ -644,7 +728,7 @@ test.describe("Adaptive AI Training Coach", () => {
     const swappedCard = page.locator(".training-exercise-card").filter({ has: page.getByRole("heading", { name: substitutionName }) });
     await expect(swappedCard.locator(".training-compact-set-row")).toHaveCount(1);
 
-    await openDetails(page.locator(".training-workout-tools"));
+    await openDetails(page.locator(".training-heading-actions"));
     await page.getByTestId("add-exercise").click();
     const addPicker = page.getByTestId("exercise-picker-modal");
     await expect(addPicker).toBeVisible();
@@ -662,6 +746,7 @@ test.describe("Adaptive AI Training Coach", () => {
     const heavyCard = page.locator(".training-exercise-card").first();
     await expect(heavyCard).toBeVisible();
     await heavyCard.getByRole("button", { name: "Set 1" }).click();
+    await openDetails(heavyCard.locator(".training-set-options"));
     await heavyCard.getByLabel("Set 1 type").selectOption("dropset");
     await heavyCard.getByLabel("Set 1 reps", { exact: true }).fill("5");
     await heavyCard.getByLabel("Set 1 reps in reserve").fill("2");
@@ -697,7 +782,7 @@ test.describe("Adaptive AI Training Coach", () => {
 
     const cardioCard = await openExercise(page, "Crosstrainer easy");
     await expect(cardioCard).toContainText("cardio log");
-    await expect(cardioCard).toContainText("Log cardio once");
+    await expect(cardioCard).toContainText("Log one cardio effort when finished");
     await expect(cardioCard.getByRole("button", { name: "Duplicate last" })).toHaveCount(0);
     await expect(cardioCard.getByRole("button", { name: "Rest last" })).toHaveCount(0);
     await expect(cardioCard.getByRole("button", { name: "Suggest next set" })).toHaveCount(0);

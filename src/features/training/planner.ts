@@ -1,5 +1,6 @@
 import { estimateOneRepMax } from "./scoring";
 import { exercises, getBlock, getExercise } from "./seed";
+import { deriveActiveCycleBlock } from "./trainingContext";
 import { muscleLabels } from "./types";
 import type {
   AdaptivePlanOption,
@@ -100,10 +101,6 @@ export function recommendTrainingBlock(profile: UserProfile, recentWorkouts: Wor
       return "deload";
     }
 
-    if (bodyCompMode === "cut" && profile.primaryGoals.includes("strength")) {
-      return "cutRecomp";
-    }
-
     return trainingContext.cycle.suggestedBlockId;
   }
 
@@ -115,19 +112,11 @@ export function recommendTrainingBlock(profile: UserProfile, recentWorkouts: Wor
 
   const hardLowerSessions = recentWorkouts.filter((session) => session.sessionType === "lower strength").length;
 
-  if (bodyCompMode === "cut" && profile.primaryGoals.includes("strength")) {
-    return "cutRecomp";
-  }
-
-  if (profile.primaryGoals.includes("conditioning") && hardLowerSessions < 2) {
+  const cycleBlock = deriveActiveCycleBlock({ ...profile, bodyCompMode }, recentWorkouts);
+  if (cycleBlock === "workCapacity" && profile.primaryGoals.includes("conditioning") && hardLowerSessions < 2) {
     return "workCapacity";
   }
-
-  if (profile.primaryGoals.includes("hypertrophy")) {
-    return "hypertrophy";
-  }
-
-  return "strength";
+  return cycleBlock;
 }
 
 function rotateTemplateForContext(template: Omit<WorkoutPlanDay, "id" | "dayName">[], trainingContext?: TrainingContext) {
@@ -478,6 +467,63 @@ export function buildWorkoutWarmupPlan(workout: Pick<WorkoutSession, "sessionTyp
   };
 }
 
+function plannedSetCount(entry: ExerciseEntry) {
+  return Math.max(entry.plannedSets, entry.sets.filter((set) => set.reps > 0 || Boolean(set.durationMin)).length);
+}
+
+function estimateEntrySeconds(entry: ExerciseEntry, exercise: Exercise) {
+  const setCount = plannedSetCount(entry);
+  if (exercise.category === "cardio") {
+    const loggedDuration = entry.sets.reduce((total, set) => total + (set.durationMin ?? 0), 0);
+    const plannedDuration = Math.round((entry.targetRepRange[0] + entry.targetRepRange[1]) / 2);
+    return Math.max(loggedDuration, plannedDuration) * 60;
+  }
+
+  const rest = entry.supersetRestSeconds ?? suggestRestRecommendation(exercise, "working", entry.trainingFocus, Boolean(entry.supersetGroupId)).seconds;
+  const workSeconds = exercise.mainLift ? 50 : exercise.category === "recovery" ? 45 : 40;
+  const includesDropset = entry.plannedSetTypes?.includes("dropset") || entry.sets.some((set) => set.type === "dropset");
+  const dropsetSeconds = includesDropset ? 35 : 0;
+  return setCount * workSeconds + Math.max(0, setCount - 1) * rest + dropsetSeconds;
+}
+
+export function estimateWorkoutDuration(workout: Pick<WorkoutSession, "sessionType" | "exercises">, exerciseCatalog: Exercise[] = exercises) {
+  const catalogById = new Map(exerciseCatalog.map((exercise) => [exercise.id, exercise]));
+  const visible = workout.exercises.filter((entry) => !entry.skipped && catalogById.has(entry.exerciseId));
+  const groups = new Map<string, ExerciseEntry[]>();
+  const singles: ExerciseEntry[] = [];
+
+  for (const entry of visible) {
+    if (entry.supersetGroupId) {
+      groups.set(entry.supersetGroupId, [...(groups.get(entry.supersetGroupId) ?? []), entry]);
+    } else {
+      singles.push(entry);
+    }
+  }
+
+  let seconds = buildWorkoutWarmupPlan({ sessionType: workout.sessionType, exercises: visible }, exerciseCatalog).durationMin * 60;
+  for (const entry of singles) {
+    const exercise = catalogById.get(entry.exerciseId);
+    if (exercise) {
+      seconds += estimateEntrySeconds(entry, exercise);
+    }
+  }
+
+  for (const entries of groups.values()) {
+    const groupExercises = entries.flatMap((entry) => {
+      const exercise = catalogById.get(entry.exerciseId);
+      return exercise ? [{ entry, exercise }] : [];
+    });
+    const rounds = Math.max(...groupExercises.map(({ entry }) => plannedSetCount(entry)), 0);
+    const workPerRound = groupExercises.reduce((total, { exercise }) => total + (exercise.mainLift ? 50 : 40), 0);
+    const restPerRound = Math.max(...groupExercises.map(({ entry, exercise }) => entry.supersetRestSeconds ?? suggestRestRecommendation(exercise, "working", entry.trainingFocus, true).seconds), 90);
+    seconds += rounds * workPerRound + Math.max(0, rounds - 1) * restPerRound;
+  }
+
+  const flowUnits = singles.length + groups.size;
+  seconds += Math.max(0, flowUnits - 1) * 75;
+  return Math.max(10, Math.round(seconds / 300) * 5);
+}
+
 export function recommendProgression(exercise: Exercise, entry: ExerciseEntry) {
   const workingSets = entry.sets.filter((set) => set.type === "working" || set.type === "backoff");
   if (workingSets.length === 0) {
@@ -488,6 +534,14 @@ export function recommendProgression(exercise: Exercise, entry: ExerciseEntry) {
   const lowerTarget = entry.targetRepRange[0];
   const allTop = workingSets.every((set) => set.reps >= upperTarget && (set.rir ?? 1) >= 1 && (set.rpe ?? 8) < 9.5);
   const missed = workingSets.some((set) => set.reps < lowerTarget || (set.rpe ?? 8) >= 10);
+
+  if (entry.loadMode === "assistance") {
+    const lastAssistance = workingSets.at(-1)?.assistanceKg;
+    if (allTop && typeof lastAssistance === "number") {
+      return `Progress next time: reduce assistance slightly from ${lastAssistance} kg.`;
+    }
+    return missed ? "Keep or add a little assistance until every rep is clean." : "Repeat this assistance and add a rep before reducing it.";
+  }
 
   if (allTop) {
     const increment = exercise.mainLift && (exercise.movementPattern === "squat" || exercise.movementPattern === "hinge") ? "2.5-5 kg" : exercise.mainLift ? "2.5 kg" : "the smallest jump or 1-2 reps";
@@ -513,10 +567,13 @@ export function buildDeterministicNextSetSuggestion(exercise: Exercise, entry: E
   const rest = suggestRestRecommendation(exercise, "working", focus, Boolean(entry.supersetGroupId));
   const defaultRest = entry.supersetRestSeconds ?? rest.seconds;
   const defaultRestReason = entry.restReason ?? rest.reason;
+  const assistanceMode = entry.loadMode === "assistance";
+  const lastAssistance = lastSet?.assistanceKg ?? entry.recommendedAssistanceKg;
 
   if (!lastSet) {
     return {
       recommendedWeightKg: defaultWeight,
+      recommendedAssistanceKg: assistanceMode ? lastAssistance : undefined,
       targetReps: targetHigh,
       targetRir: defaultRir,
       targetRpe: defaultRpe,
@@ -539,6 +596,7 @@ export function buildDeterministicNextSetSuggestion(exercise: Exercise, entry: E
   const cleanTop = lastSet.reps >= targetHigh && reserve >= 2 && (lastSet.rpe ?? 8) < 9;
   const highReserveUsefulSet = lastSet.reps >= targetLow && reserve >= 3 && (lastSet.rpe ?? 8) < 8.5;
   let recommendedWeightKg = lastWeight;
+  let recommendedAssistanceKg = assistanceMode ? lastAssistance : undefined;
   let targetReps = Math.max(targetLow, Math.min(targetHigh, lastSet.reps));
   let targetRir = defaultRir;
   let targetRpe = defaultRpe;
@@ -546,13 +604,30 @@ export function buildDeterministicNextSetSuggestion(exercise: Exercise, entry: E
   let caution: string | undefined;
   let confidence: NextSetCoachResponse["confidence"] = "medium";
 
-  if (lastSet.type === "warmup") {
+  if (assistanceMode && typeof lastAssistance === "number") {
+    const reserve = lastSet?.rir ?? Math.max(0, Math.round(10 - (lastSet?.rpe ?? 8)));
+    const cleanTop = Boolean(lastSet && lastSet.reps >= targetHigh && reserve >= 2 && (lastSet.rpe ?? 8) < 9);
+    const struggled = Boolean(lastSet && (lastSet.reps < targetLow || reserve <= 0 || (lastSet.rpe ?? 0) >= 9.5));
+    recommendedWeightKg = undefined;
+    recommendedAssistanceKg = cleanTop ? Math.max(0, roundLoad(lastAssistance - 2.5) ?? lastAssistance) : struggled ? roundLoad(lastAssistance + 2.5) : lastAssistance;
+    targetReps = cleanTop ? targetLow : Math.max(targetLow, Math.min(targetHigh, lastSet?.reps ?? targetHigh));
+    targetRir = struggled ? Math.max(defaultRir, 3) : defaultRir;
+    targetRpe = struggled ? Math.min(defaultRpe, 7) : defaultRpe;
+    reason = cleanTop
+      ? "Clean top-range set: reduce assistance slightly and rebuild from the lower rep target."
+      : struggled
+        ? "The last set was too hard, so use a little more assistance and keep the reps clean."
+        : "Keep the same assistance and add quality reps before reducing it.";
+    confidence = "high";
+  }
+
+  if (!assistanceMode && lastSet.type === "warmup") {
     recommendedWeightKg = defaultWeight ?? (lastWeight ? roundLoad(lastWeight * 1.2) : undefined);
     targetReps = targetHigh;
     targetRir = Math.max(defaultRir, 2);
     targetRpe = defaultRpe;
     reason = "Warmup logged. Move to the planned working target if it moved well.";
-  } else if (pain) {
+  } else if (!assistanceMode && pain) {
     recommendedWeightKg = lastWeight ? roundLoad(lastWeight * 0.9) : undefined;
     targetReps = targetLow;
     targetRir = 4;
@@ -560,14 +635,14 @@ export function buildDeterministicNextSetSuggestion(exercise: Exercise, entry: E
     reason = "Pain was flagged, so reduce load and keep the next set clearly easy.";
     caution = "Stop or swap the movement if pain changes your mechanics.";
     confidence = "high";
-  } else if (missed || highEffort) {
+  } else if (!assistanceMode && (missed || highEffort)) {
     recommendedWeightKg = lastWeight ? roundLoad(lastWeight * 0.975) : undefined;
     targetReps = targetLow;
     targetRir = Math.max(defaultRir, 2);
     targetRpe = Math.min(defaultRpe, 8);
     reason = missed ? "Last set missed the lower rep target. Hold or trim slightly." : "Last set was high effort. Keep the next one controlled.";
     confidence = "high";
-  } else if ((cleanTop || highReserveUsefulSet) && lastWeight) {
+  } else if (!assistanceMode && (cleanTop || highReserveUsefulSet) && lastWeight) {
     const progression = getCleanTopSetProgression(exercise, entry, lastSet, lastWeight, targetLow, cleanTop ? targetHigh : lastSet.reps, defaultRir);
     if (progression) {
       recommendedWeightKg = progression.recommendedWeightKg;
@@ -579,7 +654,7 @@ export function buildDeterministicNextSetSuggestion(exercise: Exercise, entry: E
       targetRir = defaultRir;
       reason = "Top of the range was clean. Repeat the load and keep quality high.";
     }
-  } else if (cleanTop) {
+  } else if (!assistanceMode && cleanTop) {
     targetReps = targetHigh;
     targetRir = defaultRir;
     reason = "Top of the range was clean. Repeat the load and keep quality high.";
@@ -587,6 +662,7 @@ export function buildDeterministicNextSetSuggestion(exercise: Exercise, entry: E
 
   return {
     recommendedWeightKg,
+    recommendedAssistanceKg,
     targetReps,
     targetRir,
     targetRpe,
@@ -848,7 +924,7 @@ function getDraftExerciseLimit(option: AdaptivePlanOption, timeBudgetMin: number
   }
 
   if (timeBudgetMin <= 55) {
-    return 4;
+    return 5;
   }
 
   if (timeBudgetMin <= 75) {
@@ -995,6 +1071,26 @@ function getRecentExerciseSummary(exerciseId: string, workouts: WorkoutSession[]
     missedTarget,
     trend
   };
+}
+
+export function supportsAssistanceLogging(exercise?: Exercise) {
+  const name = exercise?.name.toLowerCase() ?? "";
+  return Boolean(exercise?.movementPattern === "verticalPull" && (name.includes("pull-up") || name.includes("chin-up") || name.includes("assisted")));
+}
+
+export function getRecentAssistancePreference(exerciseId: string, workouts: WorkoutSession[]) {
+  const completed = [...workouts].filter((session) => session.completed).sort((a, b) => b.date.localeCompare(a.date));
+  for (const session of completed) {
+    const entry = session.exercises.find((item) => item.exerciseId === exerciseId && !item.skipped);
+    if (!entry) {
+      continue;
+    }
+    const assistance = [...entry.sets].reverse().find((set) => typeof set.assistanceKg === "number")?.assistanceKg;
+    if (entry.loadMode || typeof assistance === "number") {
+      return { loadMode: entry.loadMode ?? "assistance" as const, assistanceKg: assistance };
+    }
+  }
+  return undefined;
 }
 
 function getTargetRepRange(exercise: Exercise, blockId: TrainingBlockId, option: AdaptivePlanOption, focus: TrainingFocus): [number, number] {
@@ -1174,7 +1270,7 @@ function getPlannedSetCount(exercise: Exercise, option: AdaptivePlanOption, prot
   }
 
   const base = exercise.mainLift && focus === "strength" ? 4 : focus === "prehab" ? 2 : 3;
-  const timeReduction = timeBudgetMin <= 35 ? 2 : timeBudgetMin <= 55 ? 1 : 0;
+  const timeReduction = timeBudgetMin <= 35 ? 2 : 0;
   const contextReduction = trainingContext?.returnRamp.active ? 1 : 0;
   const optionReduction = option.id === "addon" ? 2 : option.id === "easier" || protectedHit ? 1 : 0;
   const reduced = base - Math.max(timeReduction, optionReduction);
@@ -1595,7 +1691,8 @@ function getPairedRest(entries: ExerciseEntry[], exerciseMap: Map<string, Exerci
 }
 
 function applyModerateSupersets(entries: ExerciseEntry[], exerciseMap: Map<string, Exercise>, input: BuildPersonalizedWorkoutDraftInput, timeBudgetMin: number) {
-  if (!shouldUseTimeSavingSuperset(input, timeBudgetMin) || entries.length < 3) {
+  const straightSetEstimate = estimateWorkoutDuration({ sessionType: input.option.sessionType, exercises: entries });
+  if (!shouldUseTimeSavingSuperset(input, timeBudgetMin) || straightSetEstimate <= timeBudgetMin || entries.length < 3) {
     return entries;
   }
 
@@ -1695,6 +1792,28 @@ function applyConservativeDropset(entries: ExerciseEntry[], exerciseMap: Map<str
   });
 }
 
+function fitEntriesToTimeBudget(entries: ExerciseEntry[], sessionType: SessionType, timeBudgetMin: number) {
+  let fitted = entries.map((entry) => ({ ...entry, plannedSetTypes: entry.plannedSetTypes ? [...entry.plannedSetTypes] : undefined }));
+  const estimate = () => estimateWorkoutDuration({ sessionType, exercises: fitted });
+
+  for (let index = fitted.length - 1; index >= 0 && estimate() > timeBudgetMin; index -= 1) {
+    const exercise = getExercise(fitted[index].exerciseId);
+    if (!exercise?.mainLift && exercise?.category !== "cardio" && fitted[index].plannedSets > 2) {
+      fitted[index] = { ...fitted[index], plannedSets: fitted[index].plannedSets - 1 };
+    }
+  }
+
+  for (let index = fitted.length - 1; index >= 0 && estimate() > timeBudgetMin && fitted.length > 3; index -= 1) {
+    const entry = fitted[index];
+    const exercise = getExercise(entry.exerciseId);
+    if (!exercise?.mainLift && !entry.supersetGroupId && exercise?.category !== "cardio") {
+      fitted = fitted.filter((item) => item.id !== entry.id);
+    }
+  }
+
+  return fitted;
+}
+
 function buildRecoveryDraft(input: BuildPersonalizedWorkoutDraftInput): WorkoutSession {
   const sameDayContext = getSameDayTrainingContext(input.workouts, input.now);
   const recentProtectedSet = getRecentProtectedSet(input.recentMuscleRecovery, input.trainingContext);
@@ -1738,16 +1857,18 @@ function buildRecoveryDraft(input: BuildPersonalizedWorkoutDraftInput): WorkoutS
     ];
   });
 
-  return {
+  const workout: WorkoutSession = {
     id: draftId("workout"),
     date: (input.now ?? new Date()).toISOString(),
     sessionType: "recovery",
     blockId: input.blockId,
     completed: false,
-    durationMin: timeBudgetMin,
+    timeBudgetMin,
     notes: "Recovery day: keep it easy and stop if pain, dizziness, or unusual symptoms show up.",
     exercises: entries
   };
+  const estimatedDurationMin = estimateWorkoutDuration(workout);
+  return { ...workout, durationMin: estimatedDurationMin, estimatedDurationMin };
 }
 
 export function buildPersonalizedWorkoutDraft(input: BuildPersonalizedWorkoutDraftInput): WorkoutSession {
@@ -1796,6 +1917,7 @@ export function buildPersonalizedWorkoutDraft(input: BuildPersonalizedWorkoutDra
     }
 
     const rest = suggestRestRecommendation(exercise, "working", trainingFocus);
+    const assistancePreference = supportsAssistanceLogging(exercise) ? getRecentAssistancePreference(exercise.id, input.workouts) : undefined;
 
     return {
       id: draftId(`v3-${exercise.id}`),
@@ -1804,6 +1926,8 @@ export function buildPersonalizedWorkoutDraft(input: BuildPersonalizedWorkoutDra
       targetRepRange,
       sets: [],
       recommendedWeightKg: load.recommendedWeightKg,
+      recommendedAssistanceKg: assistancePreference?.assistanceKg,
+      loadMode: assistancePreference?.loadMode,
       weightReason: load.weightReason,
       targetRir: effort.rir,
       targetRpe: effort.rpe,
@@ -1820,7 +1944,9 @@ export function buildPersonalizedWorkoutDraft(input: BuildPersonalizedWorkoutDra
   });
 
   const exerciseMap = new Map(selectedExercises.map((exercise) => [exercise.id, exercise]));
-  const timeFittedEntries = applyModerateSupersets(entries, exerciseMap, input, timeBudgetMin);
+  const timeTrimmedEntries = fitEntriesToTimeBudget(entries, input.option.sessionType, timeBudgetMin);
+  const timePairedEntries = applyModerateSupersets(timeTrimmedEntries, exerciseMap, input, timeBudgetMin);
+  const timeFittedEntries = fitEntriesToTimeBudget(timePairedEntries, input.option.sessionType, timeBudgetMin);
   const fittedEntries = applyConservativeDropset(timeFittedEntries, exerciseMap, input);
   const targetMuscles = Array.from(new Set(entries.flatMap((entry) => getExercise(entry.exerciseId)?.primaryMuscles ?? [])));
   const fatigueNote = protectedMuscles.length ? ` Protect: ${formatMuscles(protectedMuscles)}.` : "";
@@ -1828,10 +1954,17 @@ export function buildPersonalizedWorkoutDraft(input: BuildPersonalizedWorkoutDra
   const addonNote = input.option.id === "addon" ? " Short add-on only: finish with gas left." : "";
   const usedSuperset = fittedEntries.some((entry) => entry.supersetGroupId);
   const plannedDropset = fittedEntries.some((entry) => entry.plannedSetTypes?.includes("dropset"));
+  const estimatedDurationMin = estimateWorkoutDuration({ sessionType: input.option.sessionType, exercises: fittedEntries });
+  const timeOverflow = Math.max(0, estimatedDurationMin - timeBudgetMin);
+  const timeFitReason = timeOverflow > 0
+    ? `About ${estimatedDurationMin} min because the main lift and full-quality rest need ${timeOverflow} min beyond the selected time.`
+    : estimatedDurationMin < timeBudgetMin
+      ? `About ${estimatedDurationMin} min after trimming optional work to fit the selected time.`
+      : `Estimated to match the selected ${timeBudgetMin} min.`;
   const timeNote = timeBudgetMin < input.option.estimatedDurationMin || input.readiness.timeAvailableMin
     ? usedSuperset
-      ? ` Fitted to ${timeBudgetMin} min by trimming volume and pairing low-interference work.`
-      : ` Fitted to ${timeBudgetMin} min by trimming accessories and keeping straight sets for quality.`
+      ? ` ${timeFitReason} Volume is trimmed and low-interference work is paired.`
+      : ` ${timeFitReason} Optional accessories are trimmed while straight-set quality stays intact.`
     : "";
   const dropsetNote = plannedDropset ? " Optional final-set dropset appears only on a low-risk accessory; skip it if fatigue is high." : "";
   const contextNote = input.trainingContext?.returnRamp.active
@@ -1846,7 +1979,10 @@ export function buildPersonalizedWorkoutDraft(input: BuildPersonalizedWorkoutDra
     sessionType: input.option.sessionType,
     blockId: input.blockId,
     completed: false,
-    durationMin: timeBudgetMin,
+    durationMin: estimatedDurationMin,
+    timeBudgetMin,
+    estimatedDurationMin,
+    timeFitReason,
     notes: `Today's focus: ${formatMuscles(targetMuscles)}.${timeNote}${readinessNote}${fatigueNote}${addonNote}${contextNote}${dropsetNote}`,
     exercises: fittedEntries
   };
