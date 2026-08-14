@@ -1,6 +1,7 @@
 import { estimateOneRepMax } from "./scoring";
+import { countsTowardPerformance, countsTowardPlannedWork } from "./setSemantics";
 import { exercises, getBlock, getExercise } from "./seed";
-import { deriveActiveCycleBlock } from "./trainingContext";
+import { deriveActiveCycleBlock, recentExposureBlocksExercise } from "./trainingContext";
 import { muscleLabels } from "./types";
 import type {
   AdaptivePlanOption,
@@ -468,7 +469,7 @@ export function buildWorkoutWarmupPlan(workout: Pick<WorkoutSession, "sessionTyp
 }
 
 function plannedSetCount(entry: ExerciseEntry) {
-  return Math.max(entry.plannedSets, entry.sets.filter((set) => set.reps > 0 || Boolean(set.durationMin)).length);
+  return Math.max(entry.plannedSets, entry.sets.filter((set) => countsTowardPlannedWork(set) && (set.reps > 0 || Boolean(set.durationMin))).length);
 }
 
 function estimateEntrySeconds(entry: ExerciseEntry, exercise: Exercise) {
@@ -481,9 +482,11 @@ function estimateEntrySeconds(entry: ExerciseEntry, exercise: Exercise) {
 
   const rest = entry.supersetRestSeconds ?? suggestRestRecommendation(exercise, "working", entry.trainingFocus, Boolean(entry.supersetGroupId)).seconds;
   const workSeconds = exercise.mainLift ? 50 : exercise.category === "recovery" ? 45 : 40;
+  const warmupSets = entry.sets.filter((set) => set.type === "warmup" && (set.reps > 0 || Boolean(set.durationMin))).length;
   const includesDropset = entry.plannedSetTypes?.includes("dropset") || entry.sets.some((set) => set.type === "dropset");
   const dropsetSeconds = includesDropset ? 35 : 0;
-  return setCount * workSeconds + Math.max(0, setCount - 1) * rest + dropsetSeconds;
+  const warmupSeconds = warmupSets * 35 + Math.max(0, warmupSets - 1) * Math.min(90, rest);
+  return setCount * workSeconds + Math.max(0, setCount - 1) * rest + dropsetSeconds + warmupSeconds;
 }
 
 export function estimateWorkoutDuration(workout: Pick<WorkoutSession, "sessionType" | "exercises">, exerciseCatalog: Exercise[] = exercises) {
@@ -525,9 +528,13 @@ export function estimateWorkoutDuration(workout: Pick<WorkoutSession, "sessionTy
 }
 
 export function recommendProgression(exercise: Exercise, entry: ExerciseEntry) {
-  const workingSets = entry.sets.filter((set) => set.type === "working" || set.type === "backoff");
+  const workingSets = entry.sets.filter(countsTowardPerformance);
   if (workingSets.length === 0) {
     return "Log working sets first, then progression gets specific.";
+  }
+
+  if (workingSets.some((set) => set.pain)) {
+    return "Pain beats progression today. Reduce load, shorten the range, or swap the movement next time.";
   }
 
   const upperTarget = entry.targetRepRange[1];
@@ -557,7 +564,7 @@ export function recommendProgression(exercise: Exercise, entry: ExerciseEntry) {
 
 export function buildDeterministicNextSetSuggestion(exercise: Exercise, entry: ExerciseEntry): NextSetCoachResponse {
   const focus = entry.trainingFocus;
-  const loggedSets = entry.sets.filter((set) => set.reps > 0);
+  const loggedSets = entry.sets.filter(countsTowardPerformance);
   const lastSet = loggedSets.at(-1);
   const targetLow = entry.targetRepRange[0];
   const targetHigh = entry.targetRepRange[1];
@@ -1000,6 +1007,10 @@ function contextAllowsExercise(trainingContext: TrainingContext | undefined, exe
     return exercise.goals.includes("prehab") || exercise.goals.includes("recovery");
   }
 
+  if (recentExposureBlocksExercise(trainingContext, exercise)) {
+    return false;
+  }
+
   if (
     trainingContext.returnRamp.active &&
     trainingContext.returnRamp.level === "strong" &&
@@ -1269,12 +1280,14 @@ function getPlannedSetCount(exercise: Exercise, option: AdaptivePlanOption, prot
     return exercise.category === "cardio" ? 1 : 2;
   }
 
-  const base = exercise.mainLift && focus === "strength" ? 4 : focus === "prehab" ? 2 : 3;
-  const timeReduction = timeBudgetMin <= 35 ? 2 : 0;
+  const normalMainLift = exercise.mainLift && focus === "strength" && option.id === "planned" && !protectedHit && !trainingContext?.returnRamp.active;
+  const base = normalMainLift ? (timeBudgetMin >= 50 ? 4 : 3) : focus === "prehab" ? 2 : exercise.mainLift ? 3 : 2;
+  const timeReduction = timeBudgetMin <= 35 && !normalMainLift ? 1 : 0;
   const contextReduction = trainingContext?.returnRamp.active ? 1 : 0;
   const optionReduction = option.id === "addon" ? 2 : option.id === "easier" || protectedHit ? 1 : 0;
-  const reduced = base - Math.max(timeReduction, optionReduction);
-  const minimum = focus === "prehab" ? 2 : timeBudgetMin <= 35 ? 2 : 2;
+  const weeklyGapBonus = !exercise.mainLift && option.id === "planned" && !protectedHit && timeBudgetMin >= 60 ? 1 : 0;
+  const reduced = base + weeklyGapBonus - Math.max(timeReduction, optionReduction);
+  const minimum = normalMainLift ? 3 : 2;
   return clamp(reduced - contextReduction, minimum, exercise.mainLift ? 4 : 3);
 }
 

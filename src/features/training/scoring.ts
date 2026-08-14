@@ -131,6 +131,9 @@ export function scoreExerciseEntry(entry: ExerciseEntry, exercise = getExercise(
   }
 
   for (const set of entry.sets) {
+    if (set.type === "warmup") {
+      continue;
+    }
     const setStimulus = getSetStimulus(set, exercise);
     const hardSet = isHardSet(set);
 
@@ -438,7 +441,7 @@ export function summarizeRecovery(recovery: RecoverySession[], now = new Date())
 
 export function calculateVolumeLoad(session: WorkoutSession) {
   return session.exercises.reduce((sessionTotal, entry) => {
-    const exerciseTotal = entry.sets.reduce((setTotal, set) => setTotal + (set.weightKg ?? 0) * set.reps, 0);
+    const exerciseTotal = entry.sets.reduce((setTotal, set) => setTotal + (set.type === "warmup" ? 0 : (set.weightKg ?? 0) * set.reps), 0);
     return sessionTotal + exerciseTotal;
   }, 0);
 }

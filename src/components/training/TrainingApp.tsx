@@ -33,12 +33,12 @@ import { TrainingHeatmap } from "./TrainingHeatmap";
 import { TrainingPwaRegistrar } from "./TrainingPwaRegistrar";
 import type {
   ActiveRestTimer,
+  AiProgressState,
   CoachChatMessage,
   ExercisePickerState,
   NextSetSuggestionState
 } from "./trainingUiTypes";
 import {
-  formatRestTime,
   canSuggestNextSetForEntry,
   getWorkoutLoggedCount,
   newId,
@@ -69,6 +69,7 @@ import {
   saveWorkout
 } from "@/features/training/storage";
 import { buildCustomExerciseId } from "@/features/training/exerciseLibraryAi";
+import { AI_TIMEOUT_DEFAULT_MS, AI_TIMEOUT_MAX_MS, AI_TIMEOUT_MIN_MS, AI_TIMEOUT_TERRA_DEFAULT_MS } from "@/features/training/types";
 import type {
   AdaptivePlanOption,
   BodyMetric,
@@ -111,6 +112,10 @@ type CoachRouteResult = {
     code?: string;
     detail?: string;
   };
+  requestId?: string;
+  modelUsed?: string;
+  job?: { id: string; status: "queued" | "in_progress" | "cancelled" };
+  error?: { code: string; message: string; requestId?: string };
 };
 
 type NextSetRouteResult = {
@@ -125,6 +130,9 @@ type CoachChatRouteResult = {
   configured?: boolean;
   response?: CoachChatResponse;
   message?: string;
+  requestId?: string;
+  job?: { id: string; status: "queued" | "in_progress" | "cancelled" };
+  error?: { code: string; message: string; requestId?: string };
 };
 
 type LibraryExerciseRouteResult = {
@@ -148,9 +156,6 @@ type TrainingSyncState = {
   lastSyncedAt?: string;
 };
 
-const AI_TIMEOUT_DEFAULT_MS = 40000;
-const AI_TIMEOUT_MIN_MS = 10000;
-const AI_TIMEOUT_MAX_MS = 45000;
 const REST_TIMER_STORAGE_KEY = "ssk-training-active-rest-timer";
 const REST_ALERTS_STORAGE_KEY = "ssk-training-rest-alerts-enabled";
 const WORKOUT_DRAFT_STORAGE_KEY = "ssk-training-active-workout";
@@ -159,6 +164,69 @@ const AUTH_MARKER_STORAGE_KEY = "ssk-training-authenticated";
 const OFFLINE_MODE_STORAGE_KEY = "ssk-training-offline-mode";
 const DEV_TRAINING_TIME_STORAGE_KEY = "ssk-training-dev-now";
 const isTrainingDevMode = process.env.NODE_ENV !== "production" || process.env.NEXT_PUBLIC_TRAINING_DEV_TOOLS === "true";
+
+type AiRequestScope = "plan" | "workout" | "chat";
+type AiRequestHandle = { controller: AbortController; endpoint: string; payload: Record<string, unknown>; jobId?: string; cancelled?: boolean };
+
+function effectiveAiTimeoutMs(config: CoachProviderConfig) {
+  const configured = config.timeoutMs && config.timeoutMs >= AI_TIMEOUT_MIN_MS ? config.timeoutMs : AI_TIMEOUT_DEFAULT_MS;
+  const requested = config.mode === "aiAssistQuality" ? Math.max(AI_TIMEOUT_TERRA_DEFAULT_MS, configured) : configured;
+  return Math.max(AI_TIMEOUT_MIN_MS, Math.min(AI_TIMEOUT_MAX_MS, requested));
+}
+
+function waitForAiPoll(signal: AbortSignal, delayMs = 1500) {
+  return new Promise<void>((resolve, reject) => {
+    const timer = window.setTimeout(resolve, delayMs);
+    signal.addEventListener("abort", () => {
+      window.clearTimeout(timer);
+      reject(new DOMException("AI request cancelled", "AbortError"));
+    }, { once: true });
+  });
+}
+
+function urlBase64ToUint8Array(value: string) {
+  const padding = "=".repeat((4 - value.length % 4) % 4);
+  const raw = window.atob((value + padding).replace(/-/g, "+").replace(/_/g, "/"));
+  return Uint8Array.from([...raw].map((character) => character.charCodeAt(0)));
+}
+
+async function runAiJob<T extends { ok: boolean; job?: { id: string; status: string } }>(
+  endpoint: string,
+  payload: Record<string, unknown>,
+  handle: AiRequestHandle,
+  timeoutMs: number,
+  onProgress: (progress: AiProgressState) => void
+) {
+  const startedAt = Date.now();
+  const deadline = startedAt + timeoutMs + 5000;
+
+  while (true) {
+    if (Date.now() >= deadline) {
+      handle.controller.abort();
+      throw new DOMException("AI request timed out", "AbortError");
+    }
+    const response = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(handle.jobId ? { "x-training-ai-poll": "1" } : {})
+      },
+      body: JSON.stringify({ ...payload, ...(handle.jobId ? { jobId: handle.jobId } : {}) }),
+      signal: handle.controller.signal
+    });
+    const result = (await response.json()) as T;
+    if (response.status !== 202 || !result.job?.id) {
+      onProgress({ stage: "validating", elapsedSec: Math.max(0, Math.round((Date.now() - startedAt) / 1000)) });
+      return { response, result };
+    }
+    handle.jobId = result.job.id;
+    onProgress({
+      stage: result.job.status === "queued" ? "queued" : "generating",
+      elapsedSec: Math.max(0, Math.round((Date.now() - startedAt) / 1000))
+    });
+    await waitForAiPoll(handle.controller.signal);
+  }
+}
 
 const tabs: { id: Tab; label: string; icon: React.ComponentType<{ size?: number }> }[] = [
   { id: "dashboard", label: "Dashboard", icon: Activity },
@@ -494,24 +562,44 @@ export function TrainingApp() {
   const [restAlertStatus, setRestAlertStatus] = useState(() => (readStoredRestAlertsEnabled() ? "Rest alerts on when browser permission is available." : "Rest alerts off"));
   const restAudioContextRef = useRef<AudioContext | null>(null);
   const restBeepsPlayedRef = useRef<Set<string>>(new Set());
-  const restNotificationsScheduledRef = useRef<Set<string>>(new Set());
+  const restAlertScheduledIdRef = useRef<string | null>(null);
+  const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null);
   const [devTrainingNow, setDevTrainingNow] = useState<Date | null>(() => readStoredDevTrainingTime());
   const [exercisePicker, setExercisePicker] = useState<ExercisePickerState | null>(null);
   const [notice, setNotice] = useState("Loading local training data...");
   const [aiCoachResponse, setAiCoachResponse] = useState<CoachDraftResponse | null>(null);
   const [aiCoachBusy, setAiCoachBusy] = useState(false);
   const [aiCoachNotice, setAiCoachNotice] = useState<string | null>(null);
+  const [aiCoachProgress, setAiCoachProgress] = useState<AiProgressState | null>(null);
   const [workoutAiResponse, setWorkoutAiResponse] = useState<CoachDraftResponse | null>(null);
   const [workoutAiBusy, setWorkoutAiBusy] = useState(false);
   const [workoutAiNotice, setWorkoutAiNotice] = useState<string | null>(null);
+  const [workoutAiProgress, setWorkoutAiProgress] = useState<AiProgressState | null>(null);
   const [coachChatMessages, setCoachChatMessages] = useState<CoachChatMessage[]>([]);
   const [coachChatBusy, setCoachChatBusy] = useState(false);
   const [coachChatNotice, setCoachChatNotice] = useState<string | null>(null);
+  const [coachChatProgress, setCoachChatProgress] = useState<AiProgressState | null>(null);
+  const aiRequestHandlesRef = useRef<Partial<Record<AiRequestScope, AiRequestHandle>>>({});
   const [libraryAiResponse, setLibraryAiResponse] = useState<LibraryExerciseAiResponse | null>(null);
   const [libraryAiBusy, setLibraryAiBusy] = useState(false);
   const [libraryAiNotice, setLibraryAiNotice] = useState<string | null>(null);
   const [nextSetSuggestions, setNextSetSuggestions] = useState<Record<string, NextSetSuggestionState>>({});
   const trainingNow = useMemo(() => devTrainingNow ?? new Date(), [devTrainingNow]);
+
+  const cancelAiRequest = async (scope: AiRequestScope) => {
+    const handle = aiRequestHandlesRef.current[scope];
+    if (!handle) return;
+    handle.cancelled = true;
+    handle.controller.abort();
+    if (handle.jobId) {
+      void fetch(handle.endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-training-ai-poll": "1" },
+        body: JSON.stringify({ ...handle.payload, cancelJobId: handle.jobId })
+      }).catch(() => undefined);
+    }
+    delete aiRequestHandlesRef.current[scope];
+  };
 
   const unlockRestAudio = async () => {
     if (typeof window === "undefined" || restAudioContextRef.current) {
@@ -539,66 +627,101 @@ export function TrainingApp() {
     oscillator.type = "sine";
     oscillator.frequency.value = remaining === 1 ? 1040 : remaining === 2 ? 920 : 800;
     gain.gain.setValueAtTime(0.001, context.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.14, context.currentTime + 0.02);
-    gain.gain.exponentialRampToValueAtTime(0.001, context.currentTime + 0.18);
+    gain.gain.exponentialRampToValueAtTime(0.55, context.currentTime + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.001, context.currentTime + 0.32);
     oscillator.connect(gain).connect(context.destination);
     oscillator.start();
-    oscillator.stop(context.currentTime + 0.2);
+    oscillator.stop(context.currentTime + 0.34);
+  };
+
+  const requestWorkoutWakeLock = async () => {
+    if (!restAlertsEnabled || document.visibilityState !== "visible" || wakeLockRef.current || !("wakeLock" in navigator)) return false;
+    try {
+      wakeLockRef.current = await navigator.wakeLock.request("screen");
+      return true;
+    } catch {
+      return false;
+    }
   };
 
   const enableRestAlerts = async () => {
     const audioReady = await unlockRestAudio();
-    let notificationReady = false;
-    if (typeof window !== "undefined" && "Notification" in window) {
-      if (Notification.permission === "granted") {
-        notificationReady = true;
-      } else if (Notification.permission === "default") {
-        notificationReady = (await Notification.requestPermission()) === "granted";
+    let pushReady = false;
+    if (typeof window !== "undefined" && "Notification" in window && "serviceWorker" in navigator && "PushManager" in window) {
+      const permission = Notification.permission === "default" ? await Notification.requestPermission() : Notification.permission;
+      if (permission === "granted") {
+        try {
+          const configResponse = await fetch("/api/training/rest-alert", { cache: "no-store" });
+          const config = await configResponse.json() as { ok?: boolean; supported?: boolean; publicKey?: string };
+          if (configResponse.ok && config.supported && config.publicKey) {
+            const registration = await navigator.serviceWorker.ready;
+            const subscription = await registration.pushManager.getSubscription() ?? await registration.pushManager.subscribe({
+              userVisibleOnly: true,
+              applicationServerKey: urlBase64ToUint8Array(config.publicKey)
+            });
+            const saveResponse = await fetch("/api/training/rest-alert", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ action: "subscribe", subscription: subscription.toJSON() })
+            });
+            pushReady = saveResponse.ok;
+          }
+        } catch {
+          pushReady = false;
+        }
       }
     }
 
-    const enabled = audioReady || notificationReady;
+    const enabled = audioReady || pushReady;
     setRestAlertsEnabled(enabled);
     if (typeof localStorage !== "undefined") {
       localStorage.setItem(REST_ALERTS_STORAGE_KEY, enabled ? "true" : "false");
     }
     setRestAlertStatus(
-      notificationReady
-        ? "Rest alerts on: beeps plus locked-screen notification."
+      pushReady
+        ? "Rest alerts on: pings while visible, notification while locked."
         : audioReady
-          ? "Rest alerts on: beeps work while this app stays active."
+          ? "Pings on. Screen stays awake when supported; locked-screen push is unavailable."
           : "Rest alerts need browser audio or notification permission."
     );
+    if (enabled) void requestWorkoutWakeLock();
   };
 
-  const scheduleRestNotification = (timer: ActiveRestTimer, remainingSec: number) => {
-    if (typeof window === "undefined" || !("Notification" in window) || Notification.permission !== "granted" || !("serviceWorker" in navigator)) {
-      return;
-    }
+  const restAlertId = (timer: ActiveRestTimer) => `${timer.workoutSessionId}-${timer.setId}-${timer.startedAt}`;
 
-    const registrationPromise = navigator.serviceWorker.ready;
+  const scheduleRestNotification = async (timer: ActiveRestTimer) => {
+    if (Notification.permission !== "granted" || timer.status !== "running") return;
     const alertId = `${timer.workoutSessionId}-${timer.setId}-${timer.startedAt}`;
-    const delayMs = Math.max(0, Math.min((remainingSec - 3) * 1000, 30 * 60 * 1000));
-    restNotificationsScheduledRef.current.add(alertId);
-    void registrationPromise
-      .then((registration) => {
-        const message = {
-          type: "training-rest-alert-schedule",
-          payload: {
-            id: alertId,
-            delayMs,
-            title: "Rest nearly done",
-            body: `${timer.exerciseName} set ${timer.setNumber}: 3 seconds left.`
-          }
-        };
-        registration.active?.postMessage(message);
-        registration.waiting?.postMessage(message);
-        registration.installing?.postMessage(message);
-        navigator.serviceWorker.controller?.postMessage(message);
-      })
-      .catch(() => {
-        setRestAlertStatus("Locked-screen alerts need the training app installed or service worker support.");
+    if (restAlertScheduledIdRef.current === alertId) return;
+    restAlertScheduledIdRef.current = alertId;
+    const remainingSec = getRestTimerRemaining(timer, Date.now());
+    try {
+      const response = await fetch("/api/training/rest-alert", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "schedule",
+          id: alertId,
+          dueAt: new Date(Date.now() + remainingSec * 1000).toISOString(),
+          title: "Rest complete",
+          body: `${timer.exerciseName} set ${timer.setNumber}: start the next set when ready.`
+        })
       });
+      const result = await response.json() as { queued?: boolean };
+      if (!response.ok || !result.queued) setRestAlertStatus("Pings and wake lock are on; server push is unavailable here.");
+    } catch {
+      setRestAlertStatus("Pings and wake lock are on; locked-screen push could not be scheduled.");
+    }
+  };
+
+  const cancelRestNotification = async (timer: ActiveRestTimer) => {
+    const id = restAlertId(timer);
+    if (restAlertScheduledIdRef.current === id) restAlertScheduledIdRef.current = null;
+    await fetch("/api/training/rest-alert", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "cancel", id })
+    }).catch(() => undefined);
   };
 
   useEffect(() => {
@@ -855,7 +978,7 @@ export function TrainingApp() {
   useEffect(() => {
     if (!activeRestTimer) {
       restBeepsPlayedRef.current.clear();
-      restNotificationsScheduledRef.current.clear();
+      restAlertScheduledIdRef.current = null;
       return;
     }
 
@@ -868,16 +991,39 @@ export function TrainingApp() {
   }, [activeRestTimer]);
 
   useEffect(() => {
+    if (!restAlertsEnabled || activeTab !== "workout") {
+      void wakeLockRef.current?.release().catch(() => undefined);
+      wakeLockRef.current = null;
+      return;
+    }
+
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        if (activeRestTimer) void cancelRestNotification(activeRestTimer);
+        void requestWorkoutWakeLock();
+      } else {
+        wakeLockRef.current = null;
+        if (activeRestTimer?.status === "running") void scheduleRestNotification(activeRestTimer);
+      }
+    };
+    void requestWorkoutWakeLock();
+    document.addEventListener("visibilitychange", handleVisibility);
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibility);
+      if (activeRestTimer) void cancelRestNotification(activeRestTimer);
+    };
+  // These helpers intentionally use the current timer snapshot owned by this effect.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeRestTimer, activeTab, restAlertsEnabled]);
+
+  useEffect(() => {
     if (!activeRestTimer || activeRestTimer.status !== "running" || !restAlertsEnabled) {
       return;
     }
 
     const timerKey = `${activeRestTimer.workoutSessionId}-${activeRestTimer.setId}-${activeRestTimer.startedAt}`;
-    if (activeRestRemainingSec <= 15 && !restNotificationsScheduledRef.current.has(timerKey)) {
-      scheduleRestNotification(activeRestTimer, activeRestRemainingSec);
-    }
 
-    if (activeRestRemainingSec >= 1 && activeRestRemainingSec <= 3) {
+    if (document.visibilityState === "visible" && activeRestRemainingSec >= 1 && activeRestRemainingSec <= 3) {
       const beepKey = `${timerKey}-${activeRestRemainingSec}`;
       if (!restBeepsPlayedRef.current.has(beepKey)) {
         restBeepsPlayedRef.current.add(beepKey);
@@ -1112,7 +1258,8 @@ export function TrainingApp() {
         return entry;
       }
 
-      const plannedType = !initial?.type && type === "working" ? entry.plannedSetTypes?.[entry.sets.length] : undefined;
+      const plannedWorkCount = entry.sets.filter((set) => set.type !== "warmup").length;
+      const plannedType = !initial?.type && type === "working" ? entry.plannedSetTypes?.[plannedWorkCount] : undefined;
       const resolvedType = initial?.type ?? plannedType ?? type;
       const base = createSet(entry, exercise, resolvedType);
       return { ...entry, sets: [...entry.sets, { ...base, ...initial, id: setId, type: resolvedType, completedAt: undefined }] };
@@ -1255,7 +1402,7 @@ export function TrainingApp() {
       startedAt: Date.now(),
       status: "running"
     });
-    if (canSuggestNextSetForEntry(workoutForSuggestion, entry)) {
+    if (set.type !== "warmup" && canSuggestNextSetForEntry(workoutForSuggestion, entry)) {
       void requestNextSetSuggestion(entry, workoutForSuggestion);
     } else {
       clearNextSetSuggestion(entry.id);
@@ -1464,28 +1611,21 @@ export function TrainingApp() {
 
     const requestPayload = buildCoachDraftRequest(data, todaysReadiness, adaptiveDecision, recommendedDraftPreview, trainingNow);
     const controller = new AbortController();
-    const timeoutMs = Math.max(AI_TIMEOUT_MIN_MS, Math.min(AI_TIMEOUT_MAX_MS, data.coachProviderConfig.timeoutMs ?? AI_TIMEOUT_DEFAULT_MS));
-    const timeout = window.setTimeout(() => controller.abort(), timeoutMs);
+    const timeoutMs = effectiveAiTimeoutMs(data.coachProviderConfig);
+    const payload = { mode: data.coachProviderConfig.mode, timeoutMs, request: requestPayload };
+    const handle: AiRequestHandle = { controller, endpoint: "/api/training/coach", payload };
+    aiRequestHandlesRef.current.plan = handle;
 
     setAiCoachBusy(true);
     setAiCoachNotice(null);
+    setAiCoachProgress({ stage: "queued", elapsedSec: 0 });
     setNotice("AI is building a tailored workout from your check-in and recent training...");
 
     try {
-      const response = await fetch("/api/training/coach", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          mode: data.coachProviderConfig.mode,
-          timeoutMs,
-          request: requestPayload
-        }),
-        signal: controller.signal
-      });
-      const result = (await response.json()) as CoachRouteResult;
+      const { response, result } = await runAiJob<CoachRouteResult>(handle.endpoint, payload, handle, timeoutMs, setAiCoachProgress);
 
       if (!response.ok || !result.ok || !result.response) {
-        throw new Error(result.message ?? "AI assist request failed.");
+        throw new Error(result.error?.message ?? result.message ?? "AI assist request failed.");
       }
 
       if (result.configured) {
@@ -1506,18 +1646,22 @@ export function TrainingApp() {
         setAiCoachNotice("AI is not configured yet, so the prebuilt plan stayed active.");
         setNotice("AI assist needs the server key before it can run.");
       } else {
-        const fallbackMessage = result.debug?.detail ?? result.response.message ?? "Local workout plan stayed active.";
+        const fallbackMessage = result.error?.message ?? result.debug?.detail ?? result.response.message ?? "Local workout plan stayed active.";
         setAiCoachNotice(fallbackMessage);
         setNotice(fallbackMessage);
       }
     } catch (error) {
-      const message = error instanceof DOMException && error.name === "AbortError" ? `AI request timed out after ${timeoutMs} ms; using the prebuilt plan.` : "AI unavailable; using the prebuilt plan.";
+      const cancelled = handle.cancelled === true;
+      const message = error instanceof DOMException && error.name === "AbortError"
+        ? cancelled ? "AI generation cancelled; the prebuilt plan stayed active." : `AI request timed out after ${Math.round(timeoutMs / 1000)} seconds; using the prebuilt plan.`
+        : error instanceof Error ? `${error.message} The prebuilt plan stayed active.` : "AI request failed; the prebuilt plan stayed active.";
       setAiCoachResponse(null);
       setAiCoachNotice(message);
       setNotice(message);
     } finally {
-      window.clearTimeout(timeout);
+      delete aiRequestHandlesRef.current.plan;
       setAiCoachBusy(false);
+      setAiCoachProgress(null);
     }
   };
 
@@ -1541,29 +1685,22 @@ export function TrainingApp() {
         : "Review this editable workout draft. Suggest useful add/change/reduce edits from the active exercise library based on today's check-in, recent training, muscle gaps, soreness, and current cycle. Return a complete workoutDraft if changes are useful.";
     const requestPayload = buildCoachDraftRequest(data, todaysReadiness, adaptiveDecision, draftWorkout, trainingNow, userRequest);
     const controller = new AbortController();
-    const timeoutMs = Math.max(AI_TIMEOUT_MIN_MS, Math.min(AI_TIMEOUT_MAX_MS, data.coachProviderConfig.timeoutMs ?? AI_TIMEOUT_DEFAULT_MS));
-    const timeout = window.setTimeout(() => controller.abort(), timeoutMs);
+    const timeoutMs = effectiveAiTimeoutMs(data.coachProviderConfig);
+    const payload = { mode: data.coachProviderConfig.mode, timeoutMs, request: requestPayload };
+    const handle: AiRequestHandle = { controller, endpoint: "/api/training/coach", payload };
+    aiRequestHandlesRef.current.workout = handle;
 
     setWorkoutAiBusy(true);
     setWorkoutAiNotice(null);
     setWorkoutAiResponse(null);
+    setWorkoutAiProgress({ stage: "queued", elapsedSec: 0 });
     setNotice("AI is reviewing this workout against your recent logs and check-in...");
 
     try {
-      const response = await fetch("/api/training/coach", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          mode: data.coachProviderConfig.mode,
-          timeoutMs,
-          request: requestPayload
-        }),
-        signal: controller.signal
-      });
-      const result = (await response.json()) as CoachRouteResult;
+      const { response, result } = await runAiJob<CoachRouteResult>(handle.endpoint, payload, handle, timeoutMs, setWorkoutAiProgress);
 
       if (!response.ok || !result.ok || !result.response) {
-        throw new Error(result.message ?? "Workout AI request failed.");
+        throw new Error(result.error?.message ?? result.message ?? "Workout AI request failed.");
       }
 
       if (result.configured) {
@@ -1585,18 +1722,21 @@ export function TrainingApp() {
         setWorkoutAiNotice("AI is not configured yet, so the workout stayed unchanged.");
         setNotice("AI assist needs the server key before it can run.");
       } else {
-        const fallbackMessage = result.debug?.detail ?? result.response.message ?? "Workout stayed unchanged.";
+        const fallbackMessage = result.error?.message ?? result.debug?.detail ?? result.response.message ?? "Workout stayed unchanged.";
         setWorkoutAiNotice(fallbackMessage);
         setNotice(fallbackMessage);
       }
     } catch (error) {
-      const message = error instanceof DOMException && error.name === "AbortError" ? `Workout AI timed out after ${timeoutMs} ms.` : "Workout AI unavailable.";
+      const message = error instanceof DOMException && error.name === "AbortError"
+        ? handle.cancelled ? "Workout AI cancelled." : `Workout AI timed out after ${Math.round(timeoutMs / 1000)} seconds.`
+        : error instanceof Error ? error.message : "Workout AI request failed.";
       setWorkoutAiResponse(null);
       setWorkoutAiNotice(`${message} Keep the current workout or adjust it manually.`);
       setNotice(`${message} Keep the current workout or adjust it manually.`);
     } finally {
-      window.clearTimeout(timeout);
+      delete aiRequestHandlesRef.current.workout;
       setWorkoutAiBusy(false);
+      setWorkoutAiProgress(null);
     }
   };
 
@@ -1633,27 +1773,20 @@ export function TrainingApp() {
       activeExerciseId
     };
     const controller = new AbortController();
-    const timeoutMs = Math.max(AI_TIMEOUT_MIN_MS, Math.min(AI_TIMEOUT_MAX_MS, data.coachProviderConfig.timeoutMs ?? AI_TIMEOUT_DEFAULT_MS));
-    const timeout = window.setTimeout(() => controller.abort(), timeoutMs);
+    const timeoutMs = effectiveAiTimeoutMs(data.coachProviderConfig);
+    const payload = { mode: data.coachProviderConfig.mode, timeoutMs, request: requestPayload };
+    const handle: AiRequestHandle = { controller, endpoint: "/api/training/coach-chat", payload };
+    aiRequestHandlesRef.current.chat = handle;
 
     setCoachChatBusy(true);
+    setCoachChatProgress({ stage: "queued", elapsedSec: 0 });
     setCoachChatNotice(data.coachProviderConfig.mode === "rulesOnly" ? "Coach chat is using local rules." : "Coach chat is checking your plan and logs...");
 
     try {
-      const response = await fetch("/api/training/coach-chat", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          mode: data.coachProviderConfig.mode,
-          timeoutMs,
-          request: requestPayload
-        }),
-        signal: controller.signal
-      });
-      const result = (await response.json()) as CoachChatRouteResult;
+      const { response, result } = await runAiJob<CoachChatRouteResult>(handle.endpoint, payload, handle, timeoutMs, setCoachChatProgress);
 
       if (!response.ok || !result.ok || !result.response) {
-        throw new Error(result.message ?? "Coach chat request failed.");
+        throw new Error(result.error?.message ?? result.message ?? "Coach chat request failed.");
       }
 
       if (result.configured && data.coachProviderConfig.mode !== "rulesOnly") {
@@ -1661,14 +1794,17 @@ export function TrainingApp() {
       }
 
       setCoachChatMessages((current) => [...current, { id: newId("chat-assistant"), role: "assistant", response: result.response }]);
-      setCoachChatNotice(result.response.source === "ai" ? "Coach chat answered from AI assist." : "Coach chat answered from local rules.");
+      setCoachChatNotice(result.error?.message ?? (result.response.source === "ai" ? "Coach chat answered from AI assist." : "Coach chat answered from local rules."));
     } catch (error) {
-      const message = error instanceof DOMException && error.name === "AbortError" ? `Coach chat timed out after ${timeoutMs} ms.` : "Coach chat unavailable. Use the prebuilt plan as the safety floor.";
+      const message = error instanceof DOMException && error.name === "AbortError"
+        ? handle.cancelled ? "Coach chat cancelled." : `Coach chat timed out after ${Math.round(timeoutMs / 1000)} seconds.`
+        : error instanceof Error ? error.message : "Coach chat failed. Use the prebuilt plan as the safety floor.";
       setCoachChatMessages((current) => [...current, { id: newId("chat-assistant"), role: "assistant", text: message }]);
       setCoachChatNotice(message);
     } finally {
-      window.clearTimeout(timeout);
+      delete aiRequestHandlesRef.current.chat;
       setCoachChatBusy(false);
+      setCoachChatProgress(null);
     }
   };
 
@@ -1974,6 +2110,7 @@ export function TrainingApp() {
             aiCoachResponse={aiCoachResponse}
             aiCoachBusy={aiCoachBusy}
             aiCoachNotice={aiCoachNotice}
+            aiCoachProgress={aiCoachProgress}
             readinessCheckIn={todaysReadiness}
             coachNote={todaysCoachNote}
             muscleScores={muscleScores}
@@ -1984,14 +2121,17 @@ export function TrainingApp() {
             onAcceptOption={acceptAdaptiveOption}
             onAcceptRulesOption={(option) => acceptAdaptiveOption(option, "rules")}
             onRefineWithAi={refineRecommendedDraftWithAi}
+            onCancelAi={() => void cancelAiRequest("plan")}
             coachChat={
               <CoachChatPanel
                 messages={coachChatMessages}
                 busy={coachChatBusy}
                 notice={coachChatNotice}
+                progress={coachChatProgress}
                 title="Coach chat"
                 subtitle="Ask about today's plan, fatigue, technique, or whether to keep going."
                 onAsk={(question) => askCoachChat(question, effectiveRecommendedDraft ?? recommendedDraftPreview ?? draftWorkout)}
+                onCancel={() => void cancelAiRequest("chat")}
               />
             }
             quickLog={<QuickLogPanel onSaveCardio={saveQuickCardio} onSaveRecovery={saveQuickRecovery} onSaveMetric={saveQuickMetric} />}
@@ -2010,10 +2150,12 @@ export function TrainingApp() {
             workoutAiResponse={workoutAiResponse}
             workoutAiBusy={workoutAiBusy}
             workoutAiNotice={workoutAiNotice}
+            workoutAiProgress={workoutAiProgress}
             workoutAiCanApply={Boolean(workoutAiResponse?.workoutDraft && getWorkoutLoggedCount(draftWorkout) === 0)}
             coachChatMessages={coachChatMessages}
             coachChatBusy={coachChatBusy}
             coachChatNotice={coachChatNotice}
+            coachChatProgress={coachChatProgress}
             onAddSet={addSet}
             onDuplicateSet={duplicateSet}
             onUpdateSet={updateSet}
@@ -2034,6 +2176,8 @@ export function TrainingApp() {
             onRefineWorkoutWithAi={refineActiveWorkoutWithAi}
             onAskCoachChat={askCoachChat}
             onApplyWorkoutAi={applyWorkoutAiEdits}
+            onCancelWorkoutAi={() => void cancelAiRequest("workout")}
+            onCancelCoachChat={() => void cancelAiRequest("chat")}
             onSkip={(entryId) => {
               updateDraftEntry(entryId, (entry) => ({ ...entry, skipped: !entry.skipped }));
               clearNextSetSuggestion(entryId);
@@ -2095,13 +2239,6 @@ export function TrainingApp() {
           );
         })}
       </nav>
-      {activeRestTimer ? (
-        <div className="training-rest-mini" data-testid="sticky-rest-timer">
-          <span title={activeRestTimer.reason}>{activeRestTimer.exerciseName} set {activeRestTimer.setNumber}</span>
-          <strong>{formatRestTime(activeRestRemainingSec)}</strong>
-          <button type="button" onClick={() => setActiveRestTimer(null)}>Skip</button>
-        </div>
-      ) : null}
       {exercisePicker ? (
         <ExercisePickerModal
           state={exercisePicker}
@@ -2769,7 +2906,11 @@ function ProfileScreen({
                       ...providerDraft,
                       mode,
                       dailyRequestLimit: mode === "rulesOnly" ? 0 : providerDraft.dailyRequestLimit && providerDraft.dailyRequestLimit > 0 ? providerDraft.dailyRequestLimit : 3,
-                      timeoutMs: mode === "rulesOnly" ? 0 : providerDraft.timeoutMs && providerDraft.timeoutMs >= AI_TIMEOUT_MIN_MS ? providerDraft.timeoutMs : AI_TIMEOUT_DEFAULT_MS
+                      timeoutMs: mode === "rulesOnly"
+                        ? 0
+                        : mode === "aiAssistQuality"
+                          ? Math.max(providerDraft.timeoutMs ?? 0, AI_TIMEOUT_TERRA_DEFAULT_MS)
+                          : providerDraft.timeoutMs && providerDraft.timeoutMs >= AI_TIMEOUT_MIN_MS ? providerDraft.timeoutMs : AI_TIMEOUT_DEFAULT_MS
                     });
                   }}
                 >
@@ -2784,7 +2925,7 @@ function ProfileScreen({
               </label>
               <label>
                 Timeout ms
-                <input inputMode="numeric" value={providerDraft.timeoutMs ?? AI_TIMEOUT_DEFAULT_MS} onChange={(event) => setProviderDraft({ ...providerDraft, timeoutMs: Number(event.target.value) || AI_TIMEOUT_DEFAULT_MS })} />
+                <input type="number" inputMode="numeric" min={AI_TIMEOUT_MIN_MS} max={AI_TIMEOUT_MAX_MS} step={5000} value={providerDraft.timeoutMs ?? AI_TIMEOUT_DEFAULT_MS} onChange={(event) => setProviderDraft({ ...providerDraft, timeoutMs: Number(event.target.value) || AI_TIMEOUT_DEFAULT_MS })} />
               </label>
               <div className="training-provider-panel__status">
                 <strong>{providerDraft.mode === "rulesOnly" ? "Local rules only" : "Server-key AI assist"}</strong>

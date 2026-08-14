@@ -18,9 +18,10 @@ export const muscleGroups = [
   "rotatorCuffScapula"
 ] as const;
 
-export const AI_TIMEOUT_DEFAULT_MS = 40000;
+export const AI_TIMEOUT_DEFAULT_MS = 45000;
 export const AI_TIMEOUT_MIN_MS = 10000;
-export const AI_TIMEOUT_MAX_MS = 45000;
+export const AI_TIMEOUT_MAX_MS = 180000;
+export const AI_TIMEOUT_TERRA_DEFAULT_MS = 120000;
 
 export type MuscleGroup = (typeof muscleGroups)[number];
 
@@ -449,6 +450,24 @@ export interface TrainingPerformanceTrend {
   affectedMovementPattern: MovementPattern;
 }
 
+export interface TrainingExerciseExposure {
+  exerciseId: string;
+  performedAt: string;
+  hoursSince: number;
+  workingSets: number;
+  highEffort: boolean;
+  pain: boolean;
+  fallingPerformance: boolean;
+  mainLift: boolean;
+  movementPattern: MovementPattern;
+  primaryMuscles: MuscleGroup[];
+}
+
+export interface TrainingRecentExposure {
+  items: TrainingExerciseExposure[];
+  excludedExerciseIds: string[];
+}
+
 export interface TrainingPainProfile {
   globalPain: boolean;
   localizedPain: boolean;
@@ -492,6 +511,7 @@ export interface TrainingContext {
     falling: TrainingPerformanceTrend[];
     mainLiftTrends: TrainingPerformanceTrend[];
   };
+  recentExposure?: TrainingRecentExposure;
   pain: TrainingPainProfile;
   cycle: TrainingCycleSignal;
 }

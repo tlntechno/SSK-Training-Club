@@ -1590,6 +1590,43 @@ body:has(.training-app) nextjs-portal {
 	align-items: center;
 }
 
+.training-ai-progress {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px 12px;
+  align-items: center;
+  width: 100%;
+  margin-top: 10px;
+}
+
+.training-ai-progress > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.training-ai-progress progress {
+  grid-column: 1;
+  width: 100%;
+  height: 6px;
+  border: 0;
+  overflow: hidden;
+}
+
+.training-ai-progress progress:indeterminate {
+  animation: training-ai-pulse 1.2s ease-in-out infinite;
+}
+
+.training-ai-progress > button {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  min-height: 44px;
+}
+
+@keyframes training-ai-pulse {
+  50% { opacity: 0.55; }
+}
+
 .training-coach-chat {
 	display: block;
 	overflow: hidden;
@@ -2434,19 +2471,17 @@ body:has(.training-app) nextjs-portal {
 
 .training-rest-timer {
 	display: grid;
-	gap: 11px;
-	padding: 14px;
-	border-color: rgba(119, 215, 255, 0.38);
-	background:
-		linear-gradient(135deg, rgba(119, 215, 255, 0.14), transparent 64%),
-		rgba(18, 24, 29, 0.98);
+	gap: 7px;
+	min-width: 0;
+	border-top: 1px solid rgba(119, 215, 255, 0.24);
+	padding-top: 8px;
 }
 
-.training-rest-timer > div:first-child {
+.training-rest-timer__summary {
 	display: grid;
-	grid-template-columns: minmax(0, 1fr) auto;
-	align-items: end;
-	gap: 14px;
+	grid-template-columns: 36px minmax(0, 1fr) auto auto;
+	align-items: center;
+	gap: 8px;
 }
 
 .training-rest-timer span {
@@ -2456,13 +2491,13 @@ body:has(.training-app) nextjs-portal {
 }
 
 .training-rest-timer strong {
-	font-size: clamp(24px, 7vw, 34px);
+	color: var(--training-cyan);
+	font-size: 15px;
 	line-height: 1;
 }
 
 .training-rest-timer p {
-	grid-column: 1 / -1;
-	margin: -6px 0 0;
+	margin: 0;
 	color: var(--training-muted);
 	font-size: 13px;
 	font-weight: 750;
@@ -2470,7 +2505,7 @@ body:has(.training-app) nextjs-portal {
 
 .training-rest-timer__bar {
 	overflow: hidden;
-	height: 10px;
+	height: 4px;
 	border-radius: 8px;
 	background: rgba(255, 255, 255, 0.08);
 }
@@ -2488,6 +2523,23 @@ body:has(.training-app) nextjs-portal {
 	grid-template-columns: repeat(2, minmax(0, 1fr));
 	gap: 8px;
 	scroll-margin-bottom: calc(190px + env(safe-area-inset-bottom));
+}
+
+.training-rest-timer__toggle,
+.training-rest-timer__skip {
+	min-height: 36px;
+	padding: 0 9px;
+}
+
+.training-rest-timer__toggle {
+	width: 36px;
+	padding: 0;
+}
+
+.training-rest-timer__details {
+	display: grid;
+	gap: 9px;
+	padding-top: 3px;
 }
 
 .training-rest-timer__actions button,
@@ -2753,13 +2805,35 @@ body:has(.training-app) nextjs-portal {
 }
 
 .training-flow-timeline {
+	position: sticky;
+	top: max(6px, env(safe-area-inset-top));
+	z-index: 24;
 	display: flex;
 	gap: 6px;
 	max-width: 100%;
 	min-width: 0;
 	overflow-x: auto;
-	padding-bottom: 1px;
+	padding: 3px 0;
+	background: rgba(9, 13, 16, 0.96);
+	backdrop-filter: blur(14px);
 	scrollbar-width: thin;
+}
+
+.training-flow-timeline-sentinel {
+	height: 1px;
+	margin-bottom: -13px;
+}
+
+.training-flow-timeline.is-stuck {
+	margin-inline: -4px;
+	padding: 5px 4px;
+	box-shadow: 0 10px 22px rgba(0, 0, 0, 0.28);
+}
+
+.training-flow-timeline.is-stuck button {
+	flex-basis: 104px;
+	min-height: 40px;
+	padding-block: 5px;
 }
 
 .training-flow-timeline button {
@@ -2820,6 +2894,7 @@ body:has(.training-app) nextjs-portal {
 	display: grid;
 	gap: 12px;
 	min-width: 0;
+	touch-action: pan-y;
 }
 
 .training-exercise-stack {
@@ -3487,6 +3562,45 @@ body:has(.training-app) nextjs-portal {
 	gap: 10px;
 }
 
+.training-workout-dock {
+	position: fixed;
+	right: max(10px, env(safe-area-inset-right));
+	bottom: calc(78px + env(safe-area-inset-bottom));
+	left: max(10px, env(safe-area-inset-left));
+	z-index: 60;
+	display: grid;
+	gap: 8px;
+	width: min(560px, calc(100% - 20px));
+	margin: 0 auto;
+	border: 1px solid rgba(119, 215, 255, 0.34);
+	border-radius: 8px;
+	padding: 9px;
+	background: rgba(10, 17, 21, 0.97);
+	box-shadow: var(--training-shadow);
+	backdrop-filter: blur(16px);
+}
+
+.training-flow-actions.is-transition-ready .training-workout-dock {
+	border-color: rgba(49, 245, 138, 0.58);
+}
+
+.training-flow-actions > .training-workout-tools {
+	width: 100%;
+	max-width: none;
+}
+
+.training-flow-actions > .training-workout-tools > summary {
+	display: flex;
+	width: 100%;
+	min-height: 44px;
+	padding: 7px 10px;
+}
+
+.training-flow-actions > .training-workout-tools .training-card-actions {
+	width: 100%;
+	padding: 8px;
+}
+
 .training-flow-actions__primary {
 	display: grid;
 	gap: 8px;
@@ -3603,15 +3717,7 @@ body:has(.training-app) nextjs-portal {
 }
 
 .training-flow-actions.is-transition-ready {
-	position: sticky;
-	z-index: 12;
-	bottom: calc(76px + env(safe-area-inset-bottom));
-	border: 1px solid rgba(49, 245, 138, 0.48);
-	border-radius: 8px;
-	padding: 9px;
-	background: rgba(10, 20, 17, 0.96);
-	box-shadow: 0 14px 36px rgba(0, 0, 0, 0.38);
-	backdrop-filter: blur(14px);
+	position: static;
 }
 
 .training-next-exercise-button {
@@ -5193,6 +5299,10 @@ body:has(.training-app) nextjs-portal {
 		display: grid;
 		gap: 8px;
 		overflow: visible;
+	}
+
+	.training-flow-timeline-sentinel {
+		display: none;
 	}
 
 	.training-flow-timeline button {

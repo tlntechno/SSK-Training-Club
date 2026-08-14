@@ -3,16 +3,13 @@
 import { createDefaultCoachProviderConfig, normalizeTrainingBackup } from "./adaptiveCoach";
 import { getCoachProviderName, getStoredCoachModel } from "./coachModels";
 import { createDemoData } from "./seed";
+import { AI_TIMEOUT_DEFAULT_MS, AI_TIMEOUT_MAX_MS, AI_TIMEOUT_MIN_MS } from "./types";
 import type { BodyMetric, CardioSession, CoachNote, CoachProviderConfig, Exercise, ReadinessCheckIn, RecoverySession, TrainingBackup, UserProfile, WorkoutSession } from "./types";
 
 const DB_NAME = "ssk-training-companion";
 const DB_VERSION = 3;
 const PROFILE_KEY = "local-user";
 const STORE_NAMES = ["profile", "workouts", "cardio", "recovery", "metrics", "readiness", "coachNotes", "coachProvider", "customExercises"] as const;
-const AI_TIMEOUT_DEFAULT_MS = 40000;
-const AI_TIMEOUT_MIN_MS = 10000;
-const AI_TIMEOUT_MAX_MS = 45000;
-
 type StoreName = (typeof STORE_NAMES)[number];
 type StoreRecord = UserProfile | WorkoutSession | CardioSession | RecoverySession | BodyMetric | ReadinessCheckIn | CoachNote | CoachProviderConfig | Exercise;
 

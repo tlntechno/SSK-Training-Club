@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type TouchEvent as ReactTouchEvent } from "react";
 import { Brain, CheckCircle2, CircleHelp, Ellipsis, Eye, EyeOff, Plus, PlayCircle, RotateCcw, ShieldAlert, Shuffle } from "lucide-react";
 import { buildWorkoutWarmupPlan, estimateWorkoutDuration, recommendProgression, suggestRestRecommendation, supportsAssistanceLogging } from "@/features/training/planner";
+import { countsTowardPlannedWork, getPlannedWorkSetCount } from "@/features/training/setSemantics";
 import { exerciseById } from "@/features/training/seed";
 import { muscleLabels } from "@/features/training/types";
 import type { CoachDraftResponse, Exercise, ExerciseEntry, ExercisePreviewResponse, NextSetCoachResponse, SetEntry, SetType, WorkoutSession } from "@/features/training/types";
@@ -12,7 +13,7 @@ import { RestTimer } from "./RestTimer";
 import { WorkoutAiReviewPanel } from "./WorkoutAiReviewPanel";
 import { WorkoutNextActions } from "./WorkoutNextActions";
 import { WorkoutWarmupPlanCard } from "./WorkoutWarmupPlanCard";
-import type { ActiveRestTimer, CoachChatMessage, ExercisePickerTab, ExercisePreviewState, NextSetSuggestionState, WorkoutFlowState } from "./trainingUiTypes";
+import type { ActiveRestTimer, AiProgressState, CoachChatMessage, ExercisePickerTab, ExercisePreviewState, NextSetSuggestionState, WorkoutFlowState } from "./trainingUiTypes";
 import { clearWorkoutFlow, defaultWorkoutFlow, readWorkoutFlow, writeWorkoutFlow } from "./workoutFlowStorage";
 import { formatCardioSummary, formatSetSummary, formatTrainingFocus, getEntryLabel, getEntryLoggedCount, getNextSupersetLeg, getNextWorkoutGroup, getPreferredGroupEntry, getSupersetEntries, getVisibleEntries, getWorkoutGroupProgress, groupWorkoutEntries, newId, selectNumericInput, setIsLogged, type WorkoutEntryGroup } from "./workoutUiUtils";
 
@@ -26,10 +27,12 @@ type GuidedWorkoutScreenProps = {
   workoutAiResponse: CoachDraftResponse | null;
   workoutAiBusy: boolean;
   workoutAiNotice: string | null;
+  workoutAiProgress: AiProgressState | null;
   workoutAiCanApply: boolean;
   coachChatMessages: CoachChatMessage[];
   coachChatBusy: boolean;
   coachChatNotice: string | null;
+  coachChatProgress: AiProgressState | null;
   onAddSet: (entryId: string, type?: SetType, initial?: Partial<SetEntry>) => string | undefined;
   onDuplicateSet: (entryId: string) => string | undefined;
   onUpdateSet: (entryId: string, setId: string, patch: Partial<SetEntry>) => void;
@@ -48,6 +51,8 @@ type GuidedWorkoutScreenProps = {
   onRefineWorkoutWithAi: () => void;
   onAskCoachChat: (question: string, activeWorkout?: WorkoutSession, activeExerciseId?: string) => void;
   onApplyWorkoutAi: () => void;
+  onCancelWorkoutAi: () => void;
+  onCancelCoachChat: () => void;
   onSkip: (entryId: string) => void;
   onFinish: (postSession?: WorkoutSession["postSession"], startedAt?: string) => void;
   onReset: () => void;
@@ -63,10 +68,12 @@ export function GuidedWorkoutScreen({
   workoutAiResponse,
   workoutAiBusy,
   workoutAiNotice,
+  workoutAiProgress,
   workoutAiCanApply,
   coachChatMessages,
   coachChatBusy,
   coachChatNotice,
+  coachChatProgress,
   onAddSet,
   onDuplicateSet,
   onUpdateSet,
@@ -85,6 +92,8 @@ export function GuidedWorkoutScreen({
   onRefineWorkoutWithAi,
   onAskCoachChat,
   onApplyWorkoutAi,
+  onCancelWorkoutAi,
+  onCancelCoachChat,
   onSkip,
   onFinish,
   onReset
@@ -95,7 +104,11 @@ export function GuidedWorkoutScreen({
   const [saunaColdPlanned, setSaunaColdPlanned] = useState(false);
   const [flow, setFlow] = useState<WorkoutFlowState>(() => readWorkoutFlow(workout.id));
   const [previewStates, setPreviewStates] = useState<Record<string, ExercisePreviewState>>({});
+  const [timelineStuck, setTimelineStuck] = useState(false);
   const previewRequestTokens = useRef<Record<string, string>>({});
+  const timelineSentinelRef = useRef<HTMLDivElement | null>(null);
+  const timelineRef = useRef<HTMLElement | null>(null);
+  const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
   const visibleEntries = getVisibleEntries(workout);
   const flowUnits = groupWorkoutEntries(visibleEntries);
   const activeUnit = flowUnits.find((unit) => unit.entries.some((entry) => entry.id === flow.activeEntryId)) ?? flowUnits[0];
@@ -103,18 +116,33 @@ export function GuidedWorkoutScreen({
   const activeExercise = activeEntry ? exerciseById.get(activeEntry.exerciseId) : undefined;
   const activePreviewState = activeExercise ? previewStates[activeExercise.id] : undefined;
   const activeIsCardio = activeExercise?.category === "cardio";
-  const activeRest = activeExercise && activeEntry ? suggestRestRecommendation(activeExercise, activeEntry.plannedSetTypes?.[activeEntry.sets.length] ?? "working", activeEntry.trainingFocus, Boolean(activeEntry.supersetGroupId)) : undefined;
+  const activeRest = activeExercise && activeEntry ? suggestRestRecommendation(activeExercise, activeEntry.plannedSetTypes?.[getPlannedWorkSetCount(activeEntry)] ?? "working", activeEntry.trainingFocus, Boolean(activeEntry.supersetGroupId)) : undefined;
   const activeUnitIndex = activeUnit ? flowUnits.findIndex((unit) => unit.id === activeUnit.id) : -1;
   const activeGroup = activeUnit?.type === "superset" ? activeUnit.entries : [];
   const nextSupersetLeg = activeEntry ? getNextSupersetLeg(workout, activeEntry) : undefined;
   const nextVisibleEntry = getPreferredGroupEntry(getNextWorkoutGroup(flowUnits, activeEntry?.id));
-  const allWorkDone = visibleEntries.every((entry) => entry.sets.filter(setIsLogged).length >= entry.plannedSets);
+  const allWorkDone = visibleEntries.every((entry) => getEntryLoggedCount(entry) >= entry.plannedSets);
   const firstFlowEntryId = flowUnits[0]?.entries[0]?.id;
   const warmupPlan = useMemo(() => buildWorkoutWarmupPlan(workout), [workout]);
 
   useEffect(() => {
     writeWorkoutFlow(flow);
   }, [flow]);
+
+  useEffect(() => {
+    const sentinel = timelineSentinelRef.current;
+    if (!sentinel || typeof IntersectionObserver === "undefined") {
+      return;
+    }
+    const observer = new IntersectionObserver(([entry]) => setTimelineStuck(!entry.isIntersecting), { threshold: 1 });
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [flow.phase]);
+
+  useEffect(() => {
+    const activeButton = timelineRef.current?.querySelector<HTMLElement>("button.is-active");
+    activeButton?.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "center" });
+  }, [flow.activeEntryId]);
 
   const updateFlow = (patch: Partial<WorkoutFlowState>) => {
     setFlow((current) => ({
@@ -156,6 +184,34 @@ export function GuidedWorkoutScreen({
     const entry = getPreferredGroupEntry(unit, flow.activeEntryId);
     if (entry) {
       startEntry(entry.id);
+    }
+  };
+
+  const handleSwipeStart = (event: ReactTouchEvent<HTMLDivElement>) => {
+    const target = event.target as HTMLElement;
+    if (flow.expandedSetId || target.closest("button, input, select, textarea, summary, details, a, [role='dialog'], .training-flow-timeline")) {
+      swipeStartRef.current = null;
+      return;
+    }
+    const touch = event.touches[0];
+    swipeStartRef.current = touch ? { x: touch.clientX, y: touch.clientY } : null;
+  };
+
+  const handleSwipeEnd = (event: ReactTouchEvent<HTMLDivElement>) => {
+    const start = swipeStartRef.current;
+    const touch = event.changedTouches[0];
+    swipeStartRef.current = null;
+    if (!start || !touch || activeUnitIndex < 0) {
+      return;
+    }
+    const deltaX = touch.clientX - start.x;
+    const deltaY = touch.clientY - start.y;
+    if (Math.abs(deltaX) < 56 || Math.abs(deltaX) < Math.abs(deltaY) * 1.25) {
+      return;
+    }
+    const nextUnit = flowUnits[activeUnitIndex + (deltaX < 0 ? 1 : -1)];
+    if (nextUnit) {
+      startFlowUnit(nextUnit);
     }
   };
 
@@ -303,11 +359,16 @@ export function GuidedWorkoutScreen({
     const editable = flow.expandedSetId === set.id;
     const exercise = exerciseById.get(entry.exerciseId);
     const isCardio = exercise?.category === "cardio";
+    const precedingSets = entry.sets.slice(0, index);
+    const displayNumber = set.type === "warmup"
+      ? precedingSets.filter((item) => item.type === "warmup").length + 1
+      : precedingSets.filter(countsTowardPlannedWork).length + 1;
+    const displayLabel = set.type === "warmup" ? `Warmup ${displayNumber}` : `Set ${displayNumber}`;
 
     if (!editable) {
       return (
         <div className="training-compact-set-row" key={set.id} data-testid={`compact-set-${index + 1}`}>
-          <span>{isCardio ? "Cardio" : `Set ${index + 1}`}</span>
+          <span>{isCardio ? "Cardio" : displayLabel}</span>
           <strong>{isCardio ? formatCardioSummary(set) : formatSetSummary(set)}</strong>
           <button type="button" onClick={() => editSet(entry.id, set.id)}>
             Edit
@@ -378,9 +439,9 @@ export function GuidedWorkoutScreen({
     return (
       <div className="training-set-row training-set-composer" key={set.id}>
         <div className="training-set-composer__header">
-          <div className="training-set-number" aria-label={`Set ${index + 1}`}>
-            <small>Set</small>
-            <strong>{index + 1}</strong>
+          <div className="training-set-number" aria-label={displayLabel}>
+            <small>{set.type === "warmup" ? "Warmup" : "Set"}</small>
+            <strong>{displayNumber}</strong>
           </div>
           <div>
             <strong>{setTypeLabel}</strong>
@@ -539,8 +600,10 @@ export function GuidedWorkoutScreen({
           response={workoutAiResponse}
           notice={workoutAiNotice}
           busy={workoutAiBusy}
+          progress={workoutAiProgress}
           canApply={workoutAiCanApply}
           onApply={onApplyWorkoutAi}
+          onCancel={onCancelWorkoutAi}
         />
       ) : null}
 
@@ -559,7 +622,8 @@ export function GuidedWorkoutScreen({
       ) : null}
 
       <div className="training-flow-shell">
-        <aside className="training-flow-timeline" aria-label="Workout exercise flow">
+        <div ref={timelineSentinelRef} className="training-flow-timeline-sentinel" aria-hidden="true" />
+        <aside ref={timelineRef} className={`training-flow-timeline ${timelineStuck ? "is-stuck" : ""}`} aria-label="Workout exercise flow">
           {flowUnits.map((unit, index) => {
             const primaryEntry = unit.entries[0];
             const exercise = exerciseById.get(primaryEntry.exerciseId);
@@ -572,7 +636,7 @@ export function GuidedWorkoutScreen({
                 : `${progress.logged}/${primaryEntry.plannedSets} ${exercise?.category === "cardio" ? "logs" : "sets"}`;
 
             return (
-              <button key={unit.id} type="button" className={active ? "is-active" : ""} onClick={() => startFlowUnit(unit)}>
+              <button key={unit.id} type="button" className={active ? "is-active" : ""} data-flow-unit-id={unit.id} onClick={() => startFlowUnit(unit)}>
                 <span>{index + 1}</span>
                 <strong>{label}</strong>
                 <small>{detail}</small>
@@ -581,7 +645,7 @@ export function GuidedWorkoutScreen({
           })}
         </aside>
 
-        <div className="training-flow-main">
+        <div className="training-flow-main" onTouchStart={handleSwipeStart} onTouchEnd={handleSwipeEnd}>
           {flow.phase === "warmup" ? (
             <WorkoutWarmupPlanCard
               plan={warmupPlan}
@@ -714,20 +778,6 @@ export function GuidedWorkoutScreen({
                 {activeEntry.sets.map((set, index) => renderSet(activeEntry, set, index))}
               </div>
 
-              {activeRestTimer?.exerciseEntryId === activeEntry.id ? (
-                <RestTimer
-                  timer={activeRestTimer}
-                  remainingSec={activeRestRemainingSec}
-                  alertsEnabled={restAlertsEnabled}
-                  alertStatus={restAlertStatus}
-                  onPause={onPauseRest}
-                  onSkip={onSkipRest}
-                  onAddThirty={() => onAddRestTime(30)}
-                  onDone={onCompleteRest}
-                  onEnableAlerts={onEnableRestAlerts}
-                />
-              ) : null}
-
               <WorkoutNextActions
                 workout={workout}
                 entry={activeEntry}
@@ -737,7 +787,19 @@ export function GuidedWorkoutScreen({
                 allWorkDone={allWorkDone}
                 nextSetState={nextSetSuggestions[activeEntry.id]}
                 isCardio={activeIsCardio}
-                restActive={activeRestTimer?.exerciseEntryId === activeEntry.id}
+                restTimer={activeRestTimer ? (
+                  <RestTimer
+                    timer={activeRestTimer}
+                    remainingSec={activeRestRemainingSec}
+                    alertsEnabled={restAlertsEnabled}
+                    alertStatus={restAlertStatus}
+                    onPause={onPauseRest}
+                    onSkip={onSkipRest}
+                    onAddThirty={() => onAddRestTime(30)}
+                    onDone={onCompleteRest}
+                    onEnableAlerts={onEnableRestAlerts}
+                  />
+                ) : null}
                 onStartSet={() => startEditableSet(activeEntry)}
                 onDuplicate={() => duplicateLastSet(activeEntry)}
                 onRestLast={() => {
@@ -776,9 +838,11 @@ export function GuidedWorkoutScreen({
         messages={coachChatMessages}
         busy={coachChatBusy}
         notice={coachChatNotice}
+        progress={coachChatProgress}
         title="Coach chat"
         subtitle={activeExercise ? `Ask about ${activeExercise.name}, fatigue, technique, or what to log.` : "Ask about this workout, fatigue, technique, or what to log."}
         onAsk={(question) => onAskCoachChat(question, workout, activeExercise?.id)}
+        onCancel={onCancelCoachChat}
       />
     </section>
   );

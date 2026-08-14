@@ -3,6 +3,7 @@ import { estimateOneRepMax, isWithinRollingWeek } from "./scoring";
 import type {
   BodyMetric,
   CardioSession,
+  Exercise,
   MovementPattern,
   MuscleGroup,
   MuscleStimulusScore,
@@ -15,10 +16,12 @@ import type {
   TrainingCycleSignal,
   TrainingPainProfile,
   TrainingPerformanceTrend,
+  TrainingRecentExposure,
   TrainingReturnRamp,
   UserProfile,
   WorkoutSession
 } from "./types";
+import { countsTowardPerformance } from "./setSemantics";
 
 interface BuildTrainingContextInput {
   profile: UserProfile;
@@ -54,6 +57,31 @@ export function nextTrainingBlock(blockId: TrainingBlockId) {
   }
   const index = trainingBlockSequence.indexOf(blockId);
   return trainingBlockSequence[(index + 1) % trainingBlockSequence.length] ?? "cutRecomp";
+}
+
+export function recentExposureBlocksExercise(
+  trainingContext: TrainingContext | undefined,
+  exercise: Pick<Exercise, "id" | "mainLift" | "riskLevel" | "movementPattern" | "primaryMuscles" | "goals">
+) {
+  const exposure = trainingContext?.recentExposure;
+  if (!exposure || exercise.goals.includes("prehab") || exercise.goals.includes("recovery")) {
+    return false;
+  }
+
+  if (exposure.excludedExerciseIds.includes(exercise.id)) {
+    return true;
+  }
+
+  if (!exercise.mainLift && exercise.riskLevel !== "high") {
+    return false;
+  }
+
+  return exposure.items.some((item) =>
+    item.hoursSince < 24 &&
+    item.workingSets >= 2 &&
+    item.movementPattern === exercise.movementPattern &&
+    item.primaryMuscles.some((muscle) => exercise.primaryMuscles.includes(muscle))
+  );
 }
 
 function trailingBlockSessionCount(workouts: WorkoutSession[], blockId: TrainingBlockId) {
@@ -260,6 +288,51 @@ function buildPerformanceTrends(workouts: WorkoutSession[]): TrainingPerformance
   });
 }
 
+function buildRecentExposure(workouts: WorkoutSession[], performance: TrainingPerformanceTrend[], now: Date): TrainingRecentExposure {
+  const fallingIds = new Set(performance.filter((trend) => trend.trend === "falling").map((trend) => trend.exerciseId));
+  const latestByExercise = new Map<string, TrainingRecentExposure["items"][number]>();
+
+  for (const session of completedWorkouts(workouts)) {
+    const hoursSince = Math.max(0, (now.getTime() - new Date(session.date).getTime()) / (60 * 60 * 1000));
+    if (hoursSince > 72) {
+      continue;
+    }
+
+    for (const entry of session.exercises) {
+      const exercise = exerciseById.get(entry.exerciseId);
+      if (!exercise || entry.skipped || latestByExercise.has(entry.exerciseId)) {
+        continue;
+      }
+
+      const workingSets = entry.sets.filter(countsTowardPerformance);
+      if (workingSets.length === 0) {
+        continue;
+      }
+
+      latestByExercise.set(entry.exerciseId, {
+        exerciseId: entry.exerciseId,
+        performedAt: session.date,
+        hoursSince: Math.round(hoursSince * 10) / 10,
+        workingSets: workingSets.length,
+        highEffort: workingSets.some((set) => (set.rpe ?? 0) >= 9 || (set.rir ?? 3) <= 1),
+        pain: Boolean(session.postSession?.pain) || entry.sets.some((set) => set.pain),
+        fallingPerformance: fallingIds.has(entry.exerciseId),
+        mainLift: exercise.mainLift,
+        movementPattern: exercise.movementPattern,
+        primaryMuscles: exercise.primaryMuscles
+      });
+    }
+  }
+
+  const items = Array.from(latestByExercise.values());
+  return {
+    items,
+    excludedExerciseIds: items
+      .filter((item) => item.hoursSince < 24 || (item.mainLift && item.workingSets >= 2 && item.hoursSince < 48) || ((item.pain || item.highEffort || item.fallingPerformance) && item.hoursSince < 72))
+      .map((item) => item.exerciseId)
+  };
+}
+
 function buildCardioLoad(cardio: CardioSession[], pain: TrainingPainProfile, muscleScores: MuscleStimulusScore[], now: Date): TrainingCardioLoad {
   const weekly = cardio.filter((session) => isWithinRollingWeek(session.date, now));
   const hard = weekly.filter((session) => session.intensity === "hard" || session.intervals || session.rpe >= 8);
@@ -360,6 +433,7 @@ export function buildTrainingContext(input: BuildTrainingContextInput): Training
   const falling = performanceTrends.filter((trend) => trend.trend === "falling");
   const cardio = buildCardioLoad(input.cardio, pain, input.muscleScores, now);
   const cycle = buildCycleSignal(input, completed, falling, now);
+  const recentExposure = buildRecentExposure(input.workouts, performanceTrends, now);
 
   return {
     generatedAt: now.toISOString(),
@@ -371,6 +445,7 @@ export function buildTrainingContext(input: BuildTrainingContextInput): Training
       falling,
       mainLiftTrends: performanceTrends
     },
+    recentExposure,
     pain,
     cycle
   };

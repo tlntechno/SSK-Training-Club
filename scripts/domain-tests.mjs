@@ -61,7 +61,8 @@ const require = createRequire(import.meta.url);
 const { freeExerciseDbExerciseIdByLocalId, getFreeExerciseDbExerciseId, hasTrustedExternalExerciseNameMatch } = require(join(buildDir, "exercisePreview.js"));
 const { exercises, exerciseById, mergeCustomExercises } = require(join(buildDir, "seed.js"));
 const { LIBRARY_EXERCISE_RESPONSE_SCHEMA, buildCustomExerciseId, validateLibraryExerciseAiResponse } = require(join(buildDir, "exerciseLibraryAi.js"));
-const { buildRecentMuscleRecovery, scoreMuscleStimulus } = require(join(buildDir, "scoring.js"));
+const { buildRecentMuscleRecovery, calculateVolumeLoad, scoreMuscleStimulus } = require(join(buildDir, "scoring.js"));
+const { countsTowardPerformance, countsTowardPlannedWork, getCompletedPlannedWorkSetCount } = require(join(buildDir, "setSemantics.js"));
 const { buildTrainingContext, deriveActiveCycleBlock, nextTrainingBlock, trainingBlockTargets } = require(join(buildDir, "trainingContext.js"));
 const { buildDeterministicNextSetSuggestion, buildPersonalizedWorkoutDraft, buildWeeklyPlan, buildWorkoutWarmupPlan, createManualExerciseEntry, estimateWorkoutDuration, generateWarmupSets, getRecentAssistancePreference, recommendProgression, suggestRestRecommendation, suggestRestSeconds } = require(join(buildDir, "planner.js"));
 const { suggestSubstitutions } = require(join(buildDir, "substitutions.js"));
@@ -311,6 +312,8 @@ assert.notEqual(freshDraft.estimatedDurationMin, 35, "Fresh planned workouts no 
 assert.equal(freshDraft.durationMin, estimateWorkoutDuration(freshDraft), "Fresh draft duration comes from planned work and rest");
 assert.ok(freshDraft.exercises.every((entry) => entry.whyIncluded && entry.targetRir && entry.targetRpe), "Personalized draft carries reasons and target effort");
 assert.ok(freshDraft.exercises.every((entry) => entry.sets.length === 0), "Suggested workouts do not fake completed set logs");
+const freshMainLift = freshDraft.exercises.find((entry) => exerciseById.get(entry.exerciseId)?.mainLift && entry.trainingFocus === "strength");
+assert.ok(!freshMainLift || freshMainLift.plannedSets >= 3, "Normal main strength lifts keep at least three working sets");
 assert.notEqual(generateWarmupSets(freshDraft.exercises[0].recommendedWeightKg ?? 0)[1].weightKg, 40, "Fresh warmups do not fall back to hardcoded 100 kg");
 const freshHeavyLowerCount = freshDraft.exercises.filter((entry) => {
   const exercise = exerciseById.get(entry.exerciseId);
@@ -334,6 +337,34 @@ const twoSetBenchDuration = estimateWorkoutDuration({
   exercises: [plannedEntry("bench-press", 2), plannedEntry("cable-row", 2)]
 });
 assert.ok(fourSetBenchDuration > twoSetBenchDuration, "Duration responds to planned set count before any rows are logged");
+const warmupDuration = estimateWorkoutDuration({
+  id: "duration-with-warmup",
+  date: now.toISOString(),
+  sessionType: "upper strength",
+  blockId: "strength",
+  completed: false,
+  exercises: [{ ...plannedEntry("bench-press", 3), sets: [{ id: "warmup-row", type: "warmup", weightKg: 40, reps: 8, pain: false }] }]
+});
+const noWarmupDuration = estimateWorkoutDuration({
+  id: "duration-without-warmup",
+  date: now.toISOString(),
+  sessionType: "upper strength",
+  blockId: "strength",
+  completed: false,
+  exercises: [plannedEntry("bench-press", 3)]
+});
+assert.ok(warmupDuration >= noWarmupDuration, "Warmup rows add time without replacing planned working sets");
+const warmupProgressEntry = {
+  ...plannedEntry("bench-press", 3),
+  sets: [
+    { id: "warmup-complete", type: "warmup", weightKg: 40, reps: 8, pain: false, completedAt: now.toISOString() },
+    { id: "working-complete", type: "working", weightKg: 80, reps: 6, pain: false, completedAt: now.toISOString() }
+  ]
+};
+assert.equal(getCompletedPlannedWorkSetCount(warmupProgressEntry), 1, "Warmups never advance planned working-set progress");
+assert.equal(warmupProgressEntry.sets.filter(countsTowardPlannedWork).length, 1, "Only non-warmup rows occupy planned work slots");
+assert.equal(warmupProgressEntry.sets.filter(countsTowardPerformance).length, 1, "Warmups never become performance evidence");
+assert.equal(calculateVolumeLoad({ exercises: [warmupProgressEntry] }), 480, "Warmup load is excluded from completed external-load volume");
 const freshFullBodyDraft = buildPersonalizedWorkoutDraft({
   ...adaptiveInput,
   blockId: "cutRecomp",
@@ -765,11 +796,19 @@ assert.ok(recentRecovery.protectedMuscles.includes("lowerBack"), "Hard deadlift 
 assert.ok(recentRecovery.protectedMuscles.includes("forearmsGrip"), "Hard deadlift yesterday protects grip/forearms");
 
 const nextDayScores = scoreMuscleStimulus([yesterdayHardDeadlift], exercises, nextDayNow);
+const nextDayContextBundle = contextBundle({
+  workouts: [yesterdayHardDeadlift],
+  nowDate: nextDayNow,
+  muscleScores: nextDayScores,
+  readinessPatch: { sleepQuality: 4, soreness: 3, motivation: 4, stress: 2 }
+});
+assert.ok(nextDayContextBundle.trainingContext.recentExposure.excludedExerciseIds.includes("overhead-press"), "Yesterday's two-set overhead press is an excluded recent exposure");
 const nextDayDecision = buildAdaptiveCoachDecision({
   ...adaptiveInput,
   workouts: [yesterdayHardDeadlift],
   muscleScores: nextDayScores,
   recentMuscleRecovery: recentRecovery,
+  trainingContext: nextDayContextBundle.trainingContext,
   now: nextDayNow,
   readiness: readiness({ date: nextDayNow.toISOString(), sleepQuality: 4, soreness: 3, motivation: 4, stress: 2 })
 });
@@ -781,12 +820,14 @@ const nextDayDraft = buildPersonalizedWorkoutDraft({
   workouts: [yesterdayHardDeadlift],
   muscleScores: nextDayScores,
   recentMuscleRecovery: recentRecovery,
+  trainingContext: nextDayContextBundle.trainingContext,
   readinessScore: nextDayDecision.readiness,
   readiness: readiness({ date: nextDayNow.toISOString(), sleepQuality: 4, soreness: 3, motivation: 4, stress: 2 }),
   now: nextDayNow
 });
 const nextDayExerciseIds = nextDayDraft.exercises.map((entry) => entry.exerciseId);
 assert.ok(!nextDayExerciseIds.includes("conventional-deadlift"), "Next-day draft avoids repeating yesterday's deadlift anchor");
+assert.ok(!nextDayExerciseIds.includes("overhead-press"), "Next-day deterministic draft avoids repeating yesterday's overhead press");
 assert.ok(!nextDayDraft.exercises.some((entry) => exerciseById.get(entry.exerciseId)?.movementPattern === "hinge" && exerciseById.get(entry.exerciseId)?.mainLift), "Next-day draft avoids heavy hinge anchors");
 assert.ok(
   nextDayDraft.exercises.some((entry) => {
@@ -795,6 +836,31 @@ assert.ok(
   }),
   "Next-day draft steers toward non-overlapping chest, arms, core, calves, or delts"
 );
+
+const exposureContextAt = (hoursSince, setCount, { highEffort = false, pain = false } = {}) => {
+  const exposureWorkout = {
+    id: `exposure-${hoursSince}-${setCount}`,
+    date: new Date(nextDayNow.getTime() - hoursSince * 60 * 60 * 1000).toISOString(),
+    sessionType: "upper strength",
+    blockId: "cutRecomp",
+    completed: true,
+    postSession: { sessionRpe: highEffort ? 9 : 7, energyAfter: 3, pain },
+    exercises: [{
+      id: `exposure-entry-${hoursSince}`,
+      exerciseId: "overhead-press",
+      plannedSets: Math.max(2, setCount),
+      targetRepRange: [5, 8],
+      sets: Array.from({ length: setCount }, (_, index) => ({ id: `exposure-set-${index}`, type: "working", weightKg: 50, reps: 6, rir: highEffort ? 0 : 3, rpe: highEffort ? 10 : 7, pain }))
+    }]
+  };
+  return contextBundle({ workouts: [exposureWorkout], nowDate: nextDayNow }).trainingContext;
+};
+assert.ok(exposureContextAt(23.9, 1).recentExposure.excludedExerciseIds.includes("overhead-press"), "Exact exercise is excluded inside 24 hours");
+assert.ok(!exposureContextAt(24, 1).recentExposure.excludedExerciseIds.includes("overhead-press"), "One ordinary set recovers at the 24-hour boundary");
+assert.ok(exposureContextAt(47.9, 2).recentExposure.excludedExerciseIds.includes("overhead-press"), "Two main-lift sets are excluded inside 48 hours");
+assert.ok(!exposureContextAt(48, 2).recentExposure.excludedExerciseIds.includes("overhead-press"), "Ordinary main-lift work recovers at the 48-hour boundary");
+assert.ok(exposureContextAt(71.9, 2, { highEffort: true }).recentExposure.excludedExerciseIds.includes("overhead-press"), "High-effort work extends exclusion inside 72 hours");
+assert.ok(!exposureContextAt(72, 2, { highEffort: true }).recentExposure.excludedExerciseIds.includes("overhead-press"), "High-effort exclusion ends at the 72-hour boundary");
 
 const soreHamstringsRecovery = buildRecentMuscleRecovery(
   [],
@@ -1308,11 +1374,11 @@ const protectedDeadliftAiPayload = {
   }
 };
 assert.equal(
-  getCoachDraftValidationIssue(protectedDeadliftAiPayload, nextDayDraft, aiCatalog, recentRecovery),
-  "protected_muscle_loaded",
-  "AI validation exposes a reject code when it reloads protected posterior-chain muscles"
+  getCoachDraftValidationIssue(protectedDeadliftAiPayload, nextDayDraft, aiCatalog, recentRecovery, nextDayContextBundle.trainingContext),
+  "recent_exercise_repeated",
+  "AI validation exposes a reject code when it repeats a recently trained main lift"
 );
-assert.equal(validateCoachDraftResponse(protectedDeadliftAiPayload, nextDayDraft, aiCatalog, recentRecovery), null, "AI validation rejects drafts that reload recently protected muscles");
+assert.equal(validateCoachDraftResponse(protectedDeadliftAiPayload, nextDayDraft, aiCatalog, recentRecovery, nextDayContextBundle.trainingContext), null, "AI validation rejects drafts that repeat a recently trained main lift");
 
 const chatRequest = {
   question: "I don't feel that 2 sets are enough, but I'm tired. Should I keep going?",
@@ -1605,6 +1671,9 @@ const apiRouteSource = readFileSync(join(rootDir, "src", "app", "api", "training
 assert.match(apiRouteSource, /OPENAI_API_KEY/, "AI coach route reads the server-only OpenAI key");
 assert.match(apiRouteSource, /store: false/, "AI coach route disables response storage");
 assert.match(apiRouteSource, /json_schema/, "AI coach route requests structured JSON");
+assert.match(apiRouteSource, /background/, "Terra coach drafts use Responses background jobs");
+assert.match(apiRouteSource, /\/cancel/, "Terra coach jobs can be cancelled");
+assert.match(apiRouteSource, /model_unavailable/, "AI coach route exposes model access failures separately");
 assert.doesNotMatch(apiRouteSource, /NEXT_PUBLIC_OPENAI/, "AI coach route does not expose a frontend API-key path");
 
 const nextSetRouteSource = readFileSync(join(rootDir, "src", "app", "api", "training", "next-set", "route.ts"), "utf8");
@@ -1615,6 +1684,7 @@ assert.doesNotMatch(nextSetRouteSource, /NEXT_PUBLIC_OPENAI/, "Next-set route do
 const coachChatRouteSource = readFileSync(join(rootDir, "src", "app", "api", "training", "coach-chat", "route.ts"), "utf8");
 assert.match(coachChatRouteSource, /OPENAI_API_KEY/, "Coach chat route reads the server-only OpenAI key");
 assert.match(coachChatRouteSource, /COACH_CHAT_RESPONSE_SCHEMA/, "Coach chat route uses structured JSON schema");
+assert.match(coachChatRouteSource, /background/, "Terra coach chat uses Responses background jobs");
 assert.doesNotMatch(coachChatRouteSource, /NEXT_PUBLIC_OPENAI/, "Coach chat route does not expose a frontend API-key path");
 
 const libraryExerciseRouteSource = readFileSync(join(rootDir, "src", "app", "api", "training", "library-exercise", "route.ts"), "utf8");
@@ -1635,14 +1705,23 @@ const guidedWorkoutSource = readFileSync(join(rootDir, "src", "components", "tra
 const workoutAiPanelSource = readFileSync(join(rootDir, "src", "components", "training", "WorkoutAiReviewPanel.tsx"), "utf8");
 const coachChatPanelSource = readFileSync(join(rootDir, "src", "components", "training", "CoachChatPanel.tsx"), "utf8");
 const libraryScreenSource = readFileSync(join(rootDir, "src", "components", "training", "LibraryScreen.tsx"), "utf8");
-assert.match(trainingAppSource, /fetch\("\/api\/training\/coach"/, "Training app can call the AI coach route");
-assert.match(trainingAppSource, /fetch\("\/api\/training\/coach-chat"/, "Training app can call the coach chat route");
+assert.match(trainingAppSource, /endpoint: "\/api\/training\/coach"/, "Training app can poll the AI coach route");
+assert.match(trainingAppSource, /endpoint: "\/api\/training\/coach-chat"/, "Training app can poll the coach chat route");
+assert.match(trainingAppSource, /AI_TIMEOUT_TERRA_DEFAULT_MS/, "Terra uses its longer default timeout");
+assert.match(trainingAppSource, /x-training-ai-poll/, "Background AI jobs are polled without consuming the request rate limit");
 assert.match(trainingAppSource, /fetch\("\/api\/training\/library-exercise"/, "Training app can call the library exercise AI route");
 assert.match(trainingAppSource, /fetch\("\/api\/training\/next-set"/, "Training app can call the live next-set route");
 assert.match(trainingAppSource, /readDailyAiRequestCount/, "Training app enforces local daily AI request guardrails");
 assert.match(guidedWorkoutSource, /data-testid="workout-ai-check"/, "Workout screen exposes an AI review action");
 assert.match(workoutAiPanelSource, /Apply AI edits/, "Workout AI edits require explicit user approval");
 assert.match(coachChatPanelSource, /data-testid="coach-chat-panel"/, "Training app exposes a compact coach chat panel");
+const restAlertRouteSource = readFileSync(join(rootDir, "src", "app", "api", "training", "rest-alert", "route.ts"), "utf8");
+const restAlertFunctionSource = readFileSync(join(rootDir, "netlify", "functions", "training-rest-alert-background.mts"), "utf8");
+const serviceWorkerSource = readFileSync(join(rootDir, "public", "training-sw.js"), "utf8");
+assert.match(restAlertRouteSource, /isTrainingSessionValid/, "Rest-alert subscriptions and timers require training authentication");
+assert.match(restAlertFunctionSource, /alert\.visibility !== "hidden"/, "Background delivery rechecks that the app is hidden");
+assert.match(serviceWorkerSource, /addEventListener\("push"/, "Training service worker handles server push delivery");
+assert.doesNotMatch(serviceWorkerSource, /setTimeout/, "Service worker does not depend on suspended background timers");
 assert.match(libraryScreenSource, /data-testid="library-ai-panel"/, "Training app exposes AI exercise creation in the library");
 assert.match(libraryScreenSource, /Add to library/, "Library AI drafts require explicit user approval before saving");
 assert.doesNotMatch(trainingAppSource, /process\.env\.OPENAI_API_KEY|NEXT_PUBLIC_OPENAI/, "Training app client code never reads the server OpenAI key");

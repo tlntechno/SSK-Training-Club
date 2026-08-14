@@ -28,6 +28,11 @@ export type CoachChatMessage = {
   text?: string;
 };
 
+export type AiProgressState = {
+  stage: "queued" | "generating" | "validating";
+  elapsedSec: number;
+};
+
 export type NextSetSuggestionState = {
   busy: boolean;
   response?: NextSetCoachResponse;

@@ -1,7 +1,8 @@
 import { CheckCircle2, Copy, Ellipsis, Plus, Shuffle, SkipForward, TimerReset, Zap } from "lucide-react";
 import type { ExerciseEntry, NextSetCoachResponse, WorkoutSession } from "@/features/training/types";
+import type { ReactNode } from "react";
 import type { NextSetSuggestionState } from "./trainingUiTypes";
-import { canSuggestNextSetForEntry, getEntryLabel, getEntryLoggedCount, getSupersetEntries, setIsLogged } from "./workoutUiUtils";
+import { canSuggestNextSetForEntry, getEntryLabel, getEntryLoggedCount, getEntryWorkingRowCount, getSupersetEntries } from "./workoutUiUtils";
 
 function entryTestKey(entry: ExerciseEntry) {
   return getEntryLabel(entry).toLowerCase().replace(/[^a-z0-9]+/g, "-");
@@ -16,7 +17,7 @@ export function WorkoutNextActions({
   allWorkDone,
   nextSetState,
   isCardio,
-  restActive,
+  restTimer,
   onStartSet,
   onDuplicate,
   onRestLast,
@@ -36,7 +37,7 @@ export function WorkoutNextActions({
   allWorkDone: boolean;
   nextSetState?: NextSetSuggestionState;
   isCardio?: boolean;
-  restActive?: boolean;
+  restTimer?: ReactNode;
   onStartSet: () => void;
   onDuplicate: () => void;
   onRestLast: () => void;
@@ -48,7 +49,7 @@ export function WorkoutNextActions({
   onApplyNext: (suggestion: NextSetCoachResponse) => void;
   onPostSession: () => void;
 }) {
-  const loggedSets = entry.sets.filter(setIsLogged).length;
+  const loggedSets = getEntryLoggedCount(entry);
   const hasOpenSet = Boolean(expandedSetId);
   const lastSet = entry.sets.at(-1);
   const nextSet = nextSetState?.response;
@@ -57,13 +58,14 @@ export function WorkoutNextActions({
   const nextSupersetIsBehind = nextSupersetLeg ? loggedSets > nextSupersetLoggedSets && nextSupersetLoggedSets < nextSupersetLeg.plannedSets : false;
   const firstSupersetLeg = getSupersetEntries(workout, entry)[0];
   const canStartNextRound = Boolean(!nextSupersetLeg && firstSupersetLeg && getEntryLoggedCount(firstSupersetLeg) < firstSupersetLeg.plannedSets && loggedSets > 0);
-  const transitionReady = !restActive && !nextSupersetIsBehind && !canStartNextRound && loggedSets >= entry.plannedSets;
+  const transitionReady = !nextSupersetIsBehind && !canStartNextRound && loggedSets >= entry.plannedSets;
   const testKey = entryTestKey(entry);
 
   return (
     <div className={`training-flow-actions ${transitionReady ? "is-transition-ready" : ""}`}>
-      {!hasOpenSet ? (
-        <div className="training-flow-actions__primary">
+      {!hasOpenSet || restTimer ? (
+        <div className="training-workout-dock" data-testid="workout-dock">
+        {!hasOpenSet ? <div className="training-flow-actions__primary">
           {nextSupersetLeg && nextSupersetIsBehind ? (
             <button type="button" className="training-primary-button" onClick={onStartNextSuperset}>
               <Shuffle size={17} />
@@ -77,9 +79,9 @@ export function WorkoutNextActions({
           ) : loggedSets < entry.plannedSets ? (
             <button type="button" className="training-primary-button" data-testid={`add-set-${testKey}`} onClick={onStartSet}>
               <Plus size={17} />
-              {isCardio ? "Log cardio" : `Set ${entry.sets.length + 1}`}
+              {isCardio ? "Log cardio" : `Set ${getEntryWorkingRowCount(entry) + 1}`}
             </button>
-          ) : restActive && loggedSets >= entry.plannedSets ? null : allWorkDone ? (
+          ) : allWorkDone ? (
             <button type="button" className="training-primary-button" onClick={onPostSession}>
               <CheckCircle2 size={17} />
               Post-session check
@@ -103,6 +105,8 @@ export function WorkoutNextActions({
           ) : null}
 
           {transitionReady && nextVisibleEntry ? <span className="training-next-exercise-name">{getEntryLabel(nextVisibleEntry)}</span> : null}
+        </div> : null}
+        {restTimer}
         </div>
       ) : null}
 
@@ -131,10 +135,6 @@ export function WorkoutNextActions({
               Suggest next set
             </button>
           ) : null}
-          <button type="button" onClick={onPostSession}>
-            <CheckCircle2 size={17} />
-            Post-session check
-          </button>
         </div>
       </details>
 

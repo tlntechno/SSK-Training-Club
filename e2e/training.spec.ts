@@ -302,8 +302,14 @@ test.describe("Adaptive AI Training Coach", () => {
     await expect(firstCard.locator(".training-next-set-panel")).toHaveCount(0);
     await expect(firstCard.getByRole("button", { name: "Suggest next set" })).toHaveCount(0);
     expect(nextSetPayloads).toHaveLength(Math.max(0, plannedSets - 1));
-    await skipActiveRest(page);
     await expect(page.getByTestId("next-exercise-prompt")).toHaveCount(1);
+    await expect(page.getByTestId("workout-dock")).toHaveCount(1);
+    const actionBox = await page.getByTestId("next-exercise-prompt").boundingBox();
+    const timerBox = await page.getByTestId("sticky-rest-timer").boundingBox();
+    expect(actionBox?.y ?? 0).toBeLessThan(timerBox?.y ?? 0);
+    await page.getByTestId("next-exercise-prompt").click();
+    await expect(page.getByTestId("sticky-rest-timer")).toBeVisible();
+    await skipActiveRest(page);
     await expect(firstCard.getByRole("button", { name: "Continue" })).toHaveCount(0);
   });
 
@@ -326,8 +332,8 @@ test.describe("Adaptive AI Training Coach", () => {
     await expect(firstCard.locator(".training-set-row")).toHaveCount(1);
     await firstCard.getByRole("button", { name: "Save set 2" }).click();
 
-    await expect(firstCard.getByText(`Resting after ${firstExerciseName} - Set 2`)).toBeVisible();
-    await firstCard.locator(".training-rest-timer").getByRole("button", { name: "Skip" }).click();
+    await expect(page.getByTestId("sticky-rest-timer")).toContainText(`${firstExerciseName} set 2`);
+    await page.getByTestId("sticky-rest-timer").getByRole("button", { name: "Skip" }).click();
 
     await firstCard.getByTestId(`machine-taken-${firstExerciseId}`).click();
     const picker = page.getByTestId("exercise-picker-modal");
@@ -394,7 +400,7 @@ test.describe("Adaptive AI Training Coach", () => {
       await skipActiveRest(page);
       await expect(rowCard.locator(".training-compact-set-row")).toHaveCount(2);
 
-      const restTimer = rowCard.locator(".training-rest-timer");
+      const restTimer = page.getByTestId("sticky-rest-timer");
       if (await restTimer.isVisible().catch(() => false)) {
         await restTimer.getByRole("button", { name: "Skip" }).click();
       }
@@ -563,6 +569,40 @@ test.describe("Adaptive AI Training Coach", () => {
     expect(overflow).toBe(false);
   });
 
+  test("mobile workout timeline sticks and guarded swipes move between exercises", async ({ page }) => {
+    test.skip((page.viewportSize()?.width ?? 1000) > 700, "Mobile interaction only");
+    await importBackup(page, "demo-strength-cut-user");
+    await acceptWorkoutDraft(page);
+
+    const card = page.locator(".training-exercise-card").first();
+    const tools = card.locator(".training-workout-tools");
+    const cardBox = await card.boundingBox();
+    const toolsBox = await tools.boundingBox();
+    expect((toolsBox?.width ?? 0) / (cardBox?.width ?? 1)).toBeGreaterThan(0.9);
+
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight / 2));
+    await expect(page.locator(".training-flow-timeline")).toHaveClass(/is-stuck/);
+
+    const activeBefore = await page.locator(".training-flow-timeline button.is-active").getAttribute("data-flow-unit-id");
+    await page.evaluate(() => {
+      const button = document.querySelector<HTMLElement>(".training-exercise-card button");
+      if (!button) return;
+      const touch = (x: number) => new Touch({ identifier: 1, target: button, clientX: x, clientY: 300 });
+      button.dispatchEvent(new TouchEvent("touchstart", { bubbles: true, touches: [touch(300)], changedTouches: [touch(300)] }));
+      button.dispatchEvent(new TouchEvent("touchend", { bubbles: true, touches: [], changedTouches: [touch(80)] }));
+    });
+    await expect(page.locator(`.training-flow-timeline button[data-flow-unit-id="${activeBefore}"]`)).toHaveClass(/is-active/);
+
+    await page.evaluate(() => {
+      const surface = document.querySelector<HTMLElement>(".training-flow-main");
+      if (!surface) return;
+      const touch = (x: number) => new Touch({ identifier: 2, target: surface, clientX: x, clientY: 300 });
+      surface.dispatchEvent(new TouchEvent("touchstart", { bubbles: true, touches: [touch(300)], changedTouches: [touch(300)] }));
+      surface.dispatchEvent(new TouchEvent("touchend", { bubbles: true, touches: [], changedTouches: [touch(80)] }));
+    });
+    await expect(page.locator(".training-flow-timeline button.is-active")).not.toHaveAttribute("data-flow-unit-id", activeBefore ?? "");
+  });
+
   test("active workout, logged set, and rest timer survive reload", async ({ page }) => {
     await importBackup(page, "demo-strength-cut-user");
     await acceptWorkoutDraft(page);
@@ -575,14 +615,13 @@ test.describe("Adaptive AI Training Coach", () => {
     await firstCard.getByLabel("Set 1 reps", { exact: true }).fill("6");
     await firstCard.getByLabel("Set 1 reps in reserve").fill("2");
     await firstCard.getByRole("button", { name: "Save set 1" }).click();
-    await expect(firstCard.getByText(`Resting after ${exerciseName} - Set 1`)).toBeVisible();
+    await expect(page.getByTestId("sticky-rest-timer")).toContainText(`${exerciseName} set 1`);
 
     await page.reload();
     await expect(page.getByTestId("workout-screen")).toBeVisible();
     const restoredCard = page.locator(".training-exercise-card").filter({ has: page.getByRole("heading", { name: exerciseName }) });
     await expect(restoredCard.locator(".training-compact-set-row")).toHaveCount(1);
     await expect(page.getByTestId("sticky-rest-timer")).toContainText(`${exerciseName} set 1`);
-    await expect(restoredCard.getByText(`Resting after ${exerciseName} - Set 1`)).toBeVisible();
   });
 
   test("assisted pull-up logging remembers assist mode and keeps the composer compact", async ({ page }) => {
@@ -688,8 +727,10 @@ test.describe("Adaptive AI Training Coach", () => {
 
     const benchCard = await openExercise(page, "Bench press");
     await logExerciseSet(page, "Bench press", { weightKg: 100, reps: 6, rir: 2 });
-    await expect(benchCard.getByText("Resting after Bench press - Set 1")).toBeVisible();
-    await expect(benchCard.locator(".training-rest-timer")).toContainText(/Heavy strength set|longer rest|force output/i);
+    const restTimer = page.getByTestId("sticky-rest-timer");
+    await expect(restTimer).toContainText("Bench press set 1");
+    await restTimer.getByRole("button", { name: "Show rest controls" }).click();
+    await expect(restTimer).toContainText(/Heavy strength set|longer rest|force output/i);
     await page.evaluate(() => {
       class MockNotification {
         static permission = "default";
@@ -700,8 +741,8 @@ test.describe("Adaptive AI Training Coach", () => {
       }
       Object.defineProperty(window, "Notification", { value: MockNotification, configurable: true });
     });
-    await benchCard.locator(".training-rest-timer").getByRole("button", { name: "Enable alerts" }).click();
-    await expect(benchCard.locator(".training-rest-timer")).toContainText(/Rest alerts on/i);
+    await restTimer.getByRole("button", { name: "Enable alerts" }).click();
+    await expect(restTimer).toContainText(/Pings|Rest alerts on|wake lock/i);
     await expect(page.getByTestId("sticky-rest-timer")).toContainText("Bench press set 1");
 
     await expect(page.getByTestId("sticky-rest-timer")).toBeVisible();
@@ -835,8 +876,30 @@ test.describe("Adaptive AI Training Coach", () => {
     await expect(page.getByTestId("adaptive-coach")).toBeVisible();
     await openPlanDetails(page);
     await page.getByTestId("generate-ai-plan").click();
-    await expect(page.getByTestId("adaptive-coach").getByText("AI unavailable; using the prebuilt plan.").first()).toBeVisible();
+    await expect(page.getByTestId("adaptive-coach").getByText(/E2E forced AI failure.*prebuilt plan stayed active/i).first()).toBeVisible();
     await expect(page.getByRole("button", { name: "Start prebuilt plan" })).toBeVisible();
+  });
+
+  test("Terra background plan reports progress, polls, and validates before ready", async ({ page }) => {
+    const completed = await readAiFixture("ai-success-response");
+    let polls = 0;
+    await page.route("**/api/training/coach", async (route) => {
+      const payload = route.request().postDataJSON() as { jobId?: string };
+      if (!payload.jobId) {
+        await route.fulfill({ status: 202, contentType: "application/json", body: JSON.stringify({ ok: true, configured: true, job: { id: "resp-terra-e2e", status: "queued" } }) });
+        return;
+      }
+      polls += 1;
+      expect(route.request().headers()["x-training-ai-poll"]).toBe("1");
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(completed) });
+    });
+
+    await importBackup(page, "demo-strength-cut-user");
+    await openPlanDetails(page);
+    await page.getByTestId("generate-ai-plan").click();
+    await expect(page.locator(".training-ai-progress").first()).toContainText("Queued");
+    await expect(page.getByText("AI plan is ready; review it below, then start.")).toBeVisible({ timeout: 8000 });
+    expect(polls).toBe(1);
   });
 
   test("rejected AI draft can still be selected with a manual override", async ({ page }) => {

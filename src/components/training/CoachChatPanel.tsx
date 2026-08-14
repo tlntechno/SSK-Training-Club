@@ -2,21 +2,26 @@ import { useState, type FormEvent } from "react";
 import { MessageCircle, Send } from "lucide-react";
 import { FormattedAiText } from "./FormattedAiText";
 import type { CoachChatMessage } from "./trainingUiTypes";
+import type { AiProgressState } from "./trainingUiTypes";
 
 export function CoachChatPanel({
   messages,
   busy,
   notice,
+  progress,
   title,
   subtitle,
-  onAsk
+  onAsk,
+  onCancel
 }: {
   messages: CoachChatMessage[];
   busy: boolean;
   notice: string | null;
+  progress?: AiProgressState | null;
   title: string;
   subtitle: string;
   onAsk: (question: string) => void | Promise<void>;
+  onCancel?: () => void;
 }) {
   const [draft, setDraft] = useState("");
   const visibleMessages = messages.slice(-6);
@@ -94,6 +99,13 @@ export function CoachChatPanel({
           </button>
         </form>
         {notice ? <p className="training-coach-chat__notice">{notice}</p> : null}
+        {busy && progress ? (
+          <div className="training-ai-progress" role="status">
+            <div><span>{progress.stage === "queued" ? "Queued" : progress.stage === "generating" ? "Generating" : "Validating"}</span><small>{progress.elapsedSec}s</small></div>
+            <progress aria-label="Coach AI request in progress" />
+            {onCancel ? <button type="button" className="training-ghost-button" onClick={onCancel}>Cancel</button> : null}
+          </div>
+        ) : null}
       </div>
     </details>
   );

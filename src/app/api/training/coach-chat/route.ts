@@ -13,6 +13,8 @@ type IncomingPayload = {
   mode?: CoachProviderMode;
   request?: CoachChatRequest;
   timeoutMs?: number;
+  jobId?: string;
+  cancelJobId?: string;
 };
 
 function clientIp(request: NextRequest): string {
@@ -91,13 +93,39 @@ function errorDetails(error: unknown) {
   };
 }
 
+function buildOpenAiChatBody(chatRequest: CoachChatRequest, mode: CoachProviderMode | undefined, background: boolean) {
+  return {
+    model: getCoachModelForMode(mode),
+    store: false,
+    background,
+    input: [
+      {
+        role: "system",
+        content:
+          "You are a conservative live training coach for one known user. Answer the user's question using the provided check-in, current plan, active workout, recent training, recent exercise exposures, and exercise library. Deterministic coach rules are the safety floor. Never save changes, invent completed sets, override pain/fatigue/recent-exposure constraints, or recommend max attempts. Give practical gym-floor guidance in the required fields."
+      },
+      { role: "user", content: JSON.stringify(sanitizeCoachChatRequest(chatRequest)) }
+    ],
+    text: {
+      format: {
+        type: "json_schema",
+        name: "training_coach_chat_response",
+        strict: true,
+        schema: COACH_CHAT_RESPONSE_SCHEMA
+      }
+    },
+    max_output_tokens: 900
+  };
+}
+
 export async function POST(request: NextRequest) {
   const requestId = request.headers.get("x-nf-request-id") ?? crypto.randomUUID();
   const startedAt = Date.now();
 
-  if (!checkRateLimit(clientIp(request))) {
+  if (request.headers.get("x-training-ai-poll") !== "1" && !checkRateLimit(clientIp(request))) {
     logCoachChatEvent("warn", "rate_limited", { requestId });
-    return NextResponse.json({ ok: false, message: "Too many coach chat requests right now. Try again shortly." }, { status: 429 });
+    const message = "Too many coach chat requests right now. Try again shortly.";
+    return NextResponse.json({ ok: false, message, requestId, error: { code: "rate_limited", message, requestId } }, { status: 429 });
   }
 
   let body: IncomingPayload;
@@ -106,6 +134,10 @@ export async function POST(request: NextRequest) {
   } catch {
     logCoachChatEvent("warn", "invalid_json", { requestId });
     return NextResponse.json({ ok: false, message: "Invalid coach chat request JSON." }, { status: 400 });
+  }
+
+  if ((body.jobId || body.cancelJobId) && !isTrainingSessionValid(request)) {
+    return unauthorizedTrainingResponse("Sign in to continue the AI coach job.");
   }
 
   if (!isCoachChatRequest(body.request)) {
@@ -143,36 +175,23 @@ export async function POST(request: NextRequest) {
       timeoutMs
     });
 
-    const response = await fetch("https://api.openai.com/v1/responses", {
-      method: "POST",
+    if (body.cancelJobId) {
+      await fetch(`https://api.openai.com/v1/responses/${encodeURIComponent(body.cancelJobId)}/cancel`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${apiKey}` },
+        signal: controller.signal
+      });
+      return NextResponse.json({ ok: true, configured: true, requestId, job: { id: body.cancelJobId, status: "cancelled" } });
+    }
+
+    const useBackground = body.mode === "aiAssistQuality";
+    let response = await fetch(body.jobId ? `https://api.openai.com/v1/responses/${encodeURIComponent(body.jobId)}` : "https://api.openai.com/v1/responses", {
+      method: body.jobId ? "GET" : "POST",
       headers: {
         Authorization: `Bearer ${apiKey}`,
         "Content-Type": "application/json"
       },
-      body: JSON.stringify({
-        model: getCoachModelForMode(body.mode),
-        store: false,
-        input: [
-          {
-            role: "system",
-            content:
-              "You are a conservative live training coach for one known user. Answer the user's question using the provided check-in, current plan, active workout, recent training, and exercise library. Deterministic coach rules are the safety floor. Never save changes, never invent completed sets, never override pain/fatigue/protected-muscle constraints, and never recommend max attempts. Give practical gym-floor guidance in the required fields."
-          },
-          {
-            role: "user",
-            content: JSON.stringify(sanitizeCoachChatRequest(chatRequest))
-          }
-        ],
-        text: {
-          format: {
-            type: "json_schema",
-            name: "training_coach_chat_response",
-            strict: true,
-            schema: COACH_CHAT_RESPONSE_SCHEMA
-          }
-        },
-        max_output_tokens: 900
-      }),
+      body: body.jobId ? undefined : JSON.stringify(buildOpenAiChatBody(chatRequest, body.mode, useBackground)),
       signal: controller.signal
     });
 
@@ -184,10 +203,28 @@ export async function POST(request: NextRequest) {
         durationMs: Date.now() - startedAt,
         bodyPreview: errorText.slice(0, 500)
       });
-      return NextResponse.json({ ok: true, configured: true, response: fallback });
+      if (!body.jobId && body.mode === "aiAssistQuality" && (response.status === 403 || response.status === 404)) {
+        response = await fetch("https://api.openai.com/v1/responses", {
+          method: "POST",
+          headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+          body: JSON.stringify(buildOpenAiChatBody(chatRequest, "aiAssistCheap", false)),
+          signal: controller.signal
+        });
+      }
+      if (!response.ok) {
+        const code = response.status === 429 ? "rate_limited" : response.status === 403 || response.status === 404 ? "model_unavailable" : "provider_error";
+        return NextResponse.json({ ok: true, configured: true, response: fallback, requestId, error: { code, message: `AI provider returned HTTP ${response.status}.`, requestId } });
+      }
     }
 
     const payload = await response.json();
+    const providerRecord = typeof payload === "object" && payload !== null ? payload as { id?: unknown; status?: unknown } : {};
+    if (useBackground && typeof providerRecord.id === "string" && (providerRecord.status === "queued" || providerRecord.status === "in_progress")) {
+      return NextResponse.json({ ok: true, configured: true, requestId, job: { id: providerRecord.id, status: providerRecord.status } }, { status: 202 });
+    }
+    if (providerRecord.status === "failed" || providerRecord.status === "cancelled" || providerRecord.status === "incomplete") {
+      return NextResponse.json({ ok: true, configured: true, response: fallback, requestId, error: { code: "provider_error", message: `Terra job ended with status ${String(providerRecord.status)}.`, requestId } });
+    }
     const outputText = extractOutputText(payload);
     let parsed: unknown;
     try {
@@ -200,7 +237,7 @@ export async function POST(request: NextRequest) {
         outputPreview: outputText.slice(0, 300),
         error: errorDetails(error)
       });
-      return NextResponse.json({ ok: true, configured: true, response: fallback });
+      return NextResponse.json({ ok: true, configured: true, response: fallback, requestId, error: { code: "invalid_output", message: "AI returned unreadable output.", requestId } });
     }
 
     const validated = validateCoachChatResponse(parsed);
@@ -209,14 +246,16 @@ export async function POST(request: NextRequest) {
       durationMs: Date.now() - startedAt,
       usedFallback: !validated
     });
-    return NextResponse.json({ ok: true, configured: true, response: validated ?? fallback });
+    return NextResponse.json({ ok: true, configured: true, response: validated ?? fallback, requestId, error: validated ? undefined : { code: "validation_rejected", message: "AI answer failed local validation.", requestId } });
   } catch (error) {
+    const code = error instanceof Error && error.name === "AbortError" ? "timeout" : "request_failed";
+    const message = code === "timeout" ? `Coach AI timed out after ${timeoutMs} ms.` : "Coach AI request failed.";
     logCoachChatEvent("error", "request_failed", {
       requestId,
       durationMs: Date.now() - startedAt,
       error: errorDetails(error)
     });
-    return NextResponse.json({ ok: true, configured: true, response: fallback });
+    return NextResponse.json({ ok: true, configured: true, response: fallback, requestId, error: { code, message, requestId } });
   } finally {
     clearTimeout(timeout);
   }

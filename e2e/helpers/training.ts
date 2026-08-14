@@ -407,10 +407,29 @@ export async function finishWorkout(page: Page) {
   }
   const finishButton = page.getByRole("button", { name: "Finish session" });
   if (!(await finishButton.isVisible())) {
-    const activeCard = page.locator(".training-exercise-card").first();
-    await openDetails(activeCard.locator(".training-workout-tools"));
-    await activeCard.getByRole("button", { name: "Post-session check" }).click();
+    for (let step = 0; step < 20; step += 1) {
+      if (await finishButton.isVisible().catch(() => false)) break;
+      const postSession = page.getByRole("button", { name: "Post-session check" });
+      if (await postSession.isVisible().catch(() => false)) {
+        await postSession.click();
+        break;
+      }
+      const nextExercise = page.getByTestId("next-exercise-prompt");
+      if (await nextExercise.isVisible().catch(() => false)) {
+        await nextExercise.click();
+        continue;
+      }
+      const activeCard = page.locator(".training-exercise-card").first();
+      if (!(await activeCard.isVisible().catch(() => false))) {
+        await page.waitForTimeout(100);
+        continue;
+      }
+      const tools = activeCard.locator(".training-workout-tools");
+      await openDetails(tools);
+      await tools.getByRole("button", { name: "Skip exercise" }).click();
+    }
   }
+  await expect(finishButton).toBeVisible();
   await page.getByRole("button", { name: "Finish session" }).click();
   await expect(page.getByTestId("adaptive-coach")).toBeVisible();
 }

@@ -13,6 +13,8 @@ type IncomingPayload = {
   mode?: CoachProviderMode;
   request?: CoachDraftRequest;
   timeoutMs?: number;
+  jobId?: string;
+  cancelJobId?: string;
 };
 
 function debugResponse(response: ReturnType<typeof buildRulesFallbackResponse>, code: string, detail: string) {
@@ -140,13 +142,39 @@ function summarizeParsedDraft(value: unknown) {
   };
 }
 
+function buildOpenAiRequestBody(coachRequest: CoachDraftRequest, mode: CoachProviderMode | undefined, background: boolean) {
+  return {
+    model: getCoachModelForMode(mode),
+    store: false,
+    background,
+    input: [
+      {
+        role: "system",
+        content:
+          "You are an AI-first personal training planner for one known user. Build a complete review-only workoutDraft for today using only exercise IDs from availableExerciseCatalog. You may change exercises, order, muscles emphasized, sets, reps, intensity, rest targets, and moderate supersets when that improves the plan. Local deterministic rules are safety guardrails: respect pain, fatigue, same-day training, recentMuscleRecovery, muscle-specific soreness, check-in notes, protected muscles, recent exercise exposures, time cap, recovery days, and exercise risk. Never repeat a recently excluded exercise or yesterday's main lift. Never invent completed sets or saved logs; every exercise sets array should be empty. Do not diagnose injuries or recommend max attempts when readiness is low. shouldApplyAutomatically must always be false. If you cannot safely improve the draft, return the safest valid workoutDraft close to the deterministic draft and explain why."
+      },
+      { role: "user", content: JSON.stringify(sanitizeCoachDraftRequest(coachRequest)) }
+    ],
+    text: {
+      format: {
+        type: "json_schema",
+        name: "training_coach_response",
+        strict: true,
+        schema: TRAINING_COACH_RESPONSE_SCHEMA
+      }
+    },
+    max_output_tokens: 5000
+  };
+}
+
 export async function POST(request: NextRequest) {
   const requestId = request.headers.get("x-nf-request-id") ?? crypto.randomUUID();
   const startedAt = Date.now();
 
-  if (!checkRateLimit(clientIp(request))) {
+  if (!bodyIsPollCandidate(request) && !checkRateLimit(clientIp(request))) {
     logCoachEvent("warn", "rate_limited", { requestId });
-    return NextResponse.json({ ok: false, message: "Too many coach requests right now. Try again shortly." }, { status: 429 });
+    const message = "Too many coach requests right now. Try again shortly.";
+    return NextResponse.json({ ok: false, message, requestId, error: { code: "rate_limited", message, requestId } }, { status: 429 });
   }
 
   let body: IncomingPayload;
@@ -156,6 +184,10 @@ export async function POST(request: NextRequest) {
   } catch {
     logCoachEvent("warn", "invalid_json", { requestId });
     return NextResponse.json({ ok: false, message: "Invalid coach request JSON." }, { status: 400 });
+  }
+
+  if ((body.jobId || body.cancelJobId) && !isTrainingSessionValid(request)) {
+    return unauthorizedTrainingResponse("Sign in to continue the AI training job.");
   }
 
   if (!isCoachRequest(body.request)) {
@@ -203,36 +235,24 @@ export async function POST(request: NextRequest) {
       timeoutMs
     });
 
-    const response = await fetch("https://api.openai.com/v1/responses", {
-      method: "POST",
+    if (body.cancelJobId) {
+      await fetch(`https://api.openai.com/v1/responses/${encodeURIComponent(body.cancelJobId)}/cancel`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${apiKey}` },
+        signal: controller.signal
+      });
+      return NextResponse.json({ ok: true, configured: true, requestId, job: { id: body.cancelJobId, status: "cancelled" } });
+    }
+
+    const useBackground = body.mode === "aiAssistQuality";
+    let usedLunaFallback = false;
+    let response = await fetch(body.jobId ? `https://api.openai.com/v1/responses/${encodeURIComponent(body.jobId)}` : "https://api.openai.com/v1/responses", {
+      method: body.jobId ? "GET" : "POST",
       headers: {
         Authorization: `Bearer ${apiKey}`,
         "Content-Type": "application/json"
       },
-      body: JSON.stringify({
-        model: getCoachModelForMode(body.mode),
-        store: false,
-        input: [
-          {
-            role: "system",
-            content:
-              "You are an AI-first personal training planner for one known user. Build a complete review-only workoutDraft for today using only exercise IDs from availableExerciseCatalog. You may change exercises, order, muscles emphasized, sets, reps, intensity, rest targets, and moderate supersets when that improves the plan. Local deterministic rules are safety guardrails: respect pain, fatigue, same-day training, recentMuscleRecovery, muscle-specific soreness, check-in notes, protected muscles, time cap, recovery days, and exercise risk. Avoid muscles marked protected by recentMuscleRecovery or very sore unless the choice is clearly low-risk recovery/prehab with low RPE. Never repeat yesterday's main lift when its primary muscles are protected. Never invent completed sets or saved logs; every exercise sets array should be empty. Do not diagnose injuries or recommend max attempts when readiness is low. shouldApplyAutomatically must always be false. If you cannot safely improve the draft, return the safest valid workoutDraft close to the deterministic draft and explain why."
-          },
-          {
-            role: "user",
-            content: JSON.stringify(sanitizeCoachDraftRequest(coachRequest))
-          }
-        ],
-        text: {
-          format: {
-            type: "json_schema",
-            name: "training_coach_response",
-            strict: true,
-            schema: TRAINING_COACH_RESPONSE_SCHEMA
-          }
-        },
-        max_output_tokens: 5000
-      }),
+      body: body.jobId ? undefined : JSON.stringify(buildOpenAiRequestBody(coachRequest, body.mode, useBackground)),
       signal: controller.signal
     });
 
@@ -244,11 +264,34 @@ export async function POST(request: NextRequest) {
         durationMs: Date.now() - startedAt,
         bodyPreview: errorText.slice(0, 500)
       });
-      const detail = `OpenAI returned HTTP ${response.status}; using the prebuilt plan.`;
-      return NextResponse.json(debugResponse(buildRulesFallbackResponse(coachRequest, detail), "openai_non_ok", detail));
+      if (!body.jobId && body.mode === "aiAssistQuality" && (response.status === 403 || response.status === 404)) {
+        usedLunaFallback = true;
+        response = await fetch("https://api.openai.com/v1/responses", {
+          method: "POST",
+          headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+          body: JSON.stringify(buildOpenAiRequestBody(coachRequest, "aiAssistCheap", false)),
+          signal: controller.signal
+        });
+        if (!response.ok) {
+          const detail = `Terra and Luna were unavailable (HTTP ${response.status}); the prebuilt plan stayed active.`;
+          return NextResponse.json({ ...debugResponse(buildRulesFallbackResponse(coachRequest, detail), "model_unavailable", detail), requestId });
+        }
+      } else {
+        const code = response.status === 429 ? "rate_limited" : response.status === 403 || response.status === 404 ? "model_unavailable" : "provider_error";
+        const detail = `AI provider returned HTTP ${response.status}; the prebuilt plan stayed active.`;
+        return NextResponse.json({ ...debugResponse(buildRulesFallbackResponse(coachRequest, detail), code, detail), requestId });
+      }
     }
 
     const payload = await response.json();
+    const providerRecord = typeof payload === "object" && payload !== null ? payload as { id?: unknown; status?: unknown } : {};
+    if (useBackground && typeof providerRecord.id === "string" && (providerRecord.status === "queued" || providerRecord.status === "in_progress")) {
+      return NextResponse.json({ ok: true, configured: true, requestId, job: { id: providerRecord.id, status: providerRecord.status } }, { status: 202 });
+    }
+    if (providerRecord.status === "failed" || providerRecord.status === "cancelled" || providerRecord.status === "incomplete") {
+      const detail = `Terra job ended with status ${String(providerRecord.status)}; the prebuilt plan stayed active.`;
+      return NextResponse.json({ ...debugResponse(buildRulesFallbackResponse(coachRequest, detail), "provider_error", detail), requestId });
+    }
     const outputText = extractOutputText(payload);
     logCoachEvent("info", "openai_response_ok", {
       requestId,
@@ -269,7 +312,7 @@ export async function POST(request: NextRequest) {
         error: errorDetails(error)
       });
       const detail = "AI returned unreadable JSON; using the prebuilt plan.";
-      return NextResponse.json(debugResponse(buildRulesFallbackResponse(coachRequest, detail), "parse_failed", detail));
+      return NextResponse.json({ ...debugResponse(buildRulesFallbackResponse(coachRequest, detail), "invalid_output", detail), requestId });
     }
 
     const recentMuscleRecovery = coachRequest.recentSummary?.recentMuscleRecovery ?? coachRequest.localDecision.recentMuscleRecovery;
@@ -278,7 +321,9 @@ export async function POST(request: NextRequest) {
     const validated = validateCoachDraftResponse(parsed, deterministicDraft, coachRequest.availableExerciseCatalog, recentMuscleRecovery, trainingContext);
 
     if (!validated) {
-      const reviewableRejectedDraft = validateReviewableRejectedCoachDraftResponse(parsed, validationIssue, coachRequest.availableExerciseCatalog);
+      const reviewableRejectedDraft = validationIssue === "recent_exercise_repeated"
+        ? null
+        : validateReviewableRejectedCoachDraftResponse(parsed, validationIssue, coachRequest.availableExerciseCatalog);
       if (reviewableRejectedDraft) {
         logCoachEvent("warn", "validation_reviewable_rejected_draft", {
           requestId,
@@ -290,7 +335,9 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({
           ok: true,
           configured: true,
-          response: reviewableRejectedDraft
+          response: reviewableRejectedDraft,
+          requestId,
+          error: { code: "validation_rejected", message: friendlyCoachDraftValidationMessage(validationIssue), requestId }
         });
       }
 
@@ -307,6 +354,7 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({
           ok: true,
           configured: true,
+          requestId,
           response: {
             ...adviceOnly,
             note: adviceOnly.note ?? detail,
@@ -324,13 +372,13 @@ export async function POST(request: NextRequest) {
         parsed: summarizeParsedDraft(parsed)
       });
       const detail = friendlyCoachDraftValidationMessage(validationIssue);
-      return NextResponse.json(debugResponse(buildRulesFallbackResponse(coachRequest, detail), validationIssue, detail));
+      return NextResponse.json({ ...debugResponse(buildRulesFallbackResponse(coachRequest, detail), "validation_rejected", detail), requestId, error: { code: "validation_rejected", message: detail, requestId } });
     }
 
     const workoutDraft = validated.workoutDraft;
     if (!workoutDraft) {
       const detail = friendlyCoachDraftValidationMessage("missing_workout_draft");
-      return NextResponse.json(debugResponse(buildRulesFallbackResponse(coachRequest, detail), "missing_workout_draft", detail));
+      return NextResponse.json({ ...debugResponse(buildRulesFallbackResponse(coachRequest, detail), "invalid_output", detail), requestId });
     }
 
     logCoachEvent("info", "success", {
@@ -339,7 +387,7 @@ export async function POST(request: NextRequest) {
       exerciseCount: workoutDraft.exercises.length,
       durationMin: workoutDraft.durationMin
     });
-    return NextResponse.json({ ok: true, configured: true, response: validated });
+    return NextResponse.json({ ok: true, configured: true, response: validated, requestId, modelUsed: usedLunaFallback ? "gpt-5.6-luna" : getCoachModelForMode(body.mode) });
   } catch (error) {
     const code = error instanceof Error && error.name === "AbortError" ? "timeout" : "request_failed";
     const detail = code === "timeout" ? `AI request timed out after ${timeoutMs} ms.` : "AI request failed before a valid plan was returned.";
@@ -349,8 +397,12 @@ export async function POST(request: NextRequest) {
       timeoutMs,
       error: errorDetails(error)
     });
-    return NextResponse.json(debugResponse(buildRulesFallbackResponse(coachRequest, `${detail} Using the prebuilt plan.`), code, detail));
+    return NextResponse.json({ ...debugResponse(buildRulesFallbackResponse(coachRequest, `${detail} Using the prebuilt plan.`), code, detail), requestId, error: { code, message: detail, requestId } });
   } finally {
     clearTimeout(timeout);
   }
+}
+
+function bodyIsPollCandidate(request: NextRequest) {
+  return request.headers.get("x-training-ai-poll") === "1";
 }

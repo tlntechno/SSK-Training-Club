@@ -1,5 +1,6 @@
 import { exerciseById } from "@/features/training/seed";
 import type { ExerciseEntry, SetEntry, WorkoutSession } from "@/features/training/types";
+import { countsTowardPlannedWork, getCompletedPlannedWorkSetCount } from "@/features/training/setSemantics";
 import type { FocusEvent, MouseEvent } from "react";
 
 export type WorkoutEntryGroup = { id: string; type: "single" | "superset"; entries: ExerciseEntry[]; reason?: string };
@@ -58,7 +59,7 @@ export function setIsLogged(set: SetEntry) {
 }
 
 export function getEntryLoggedCount(entry: ExerciseEntry) {
-  return entry.sets.filter(setIsLogged).length;
+  return getCompletedPlannedWorkSetCount(entry);
 }
 
 export function getWorkoutLoggedCount(workout: WorkoutSession) {
@@ -70,6 +71,10 @@ export function getWorkoutGroupProgress(group: WorkoutEntryGroup) {
     logged: group.entries.reduce((total, entry) => total + getEntryLoggedCount(entry), 0),
     planned: group.entries.reduce((total, entry) => total + entry.plannedSets, 0)
   };
+}
+
+export function getEntryWorkingRowCount(entry: ExerciseEntry) {
+  return entry.sets.filter(countsTowardPlannedWork).length;
 }
 
 export function getPreferredGroupEntry(group: WorkoutEntryGroup | undefined, activeEntryId?: string | null) {

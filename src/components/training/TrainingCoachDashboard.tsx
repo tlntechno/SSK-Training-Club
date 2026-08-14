@@ -22,6 +22,7 @@ import type {
   WorkoutSession,
   WorkoutPlan
 } from "@/features/training/types";
+import type { AiProgressState } from "./trainingUiTypes";
 
 interface TrainingCoachDashboardProps {
   data: TrainingBackup;
@@ -34,6 +35,7 @@ interface TrainingCoachDashboardProps {
   aiCoachResponse: CoachDraftResponse | null;
   aiCoachBusy: boolean;
   aiCoachNotice: string | null;
+  aiCoachProgress: AiProgressState | null;
   readinessCheckIn: ReadinessCheckIn;
   coachNote: CoachNote;
   muscleScores: MuscleStimulusScore[];
@@ -58,6 +60,7 @@ interface TrainingCoachDashboardProps {
   onAcceptOption: (option: AdaptivePlanOption) => void;
   onAcceptRulesOption: (option: AdaptivePlanOption) => void;
   onRefineWithAi: () => void;
+  onCancelAi: () => void;
   coachChat?: ReactNode;
   quickLog: ReactNode;
 }
@@ -189,6 +192,7 @@ export function TrainingCoachDashboard({
   aiCoachResponse,
   aiCoachBusy,
   aiCoachNotice,
+  aiCoachProgress,
   readinessCheckIn,
   coachNote,
   muscleScores,
@@ -199,6 +203,7 @@ export function TrainingCoachDashboard({
   onAcceptOption,
   onAcceptRulesOption,
   onRefineWithAi,
+  onCancelAi,
   coachChat,
   quickLog
 }: TrainingCoachDashboardProps) {
@@ -465,6 +470,13 @@ export function TrainingCoachDashboard({
                   {aiCoachBusy ? "Generating..." : aiPlanReady ? "Regenerate AI plan" : "Generate AI plan"}
                 </button>
               </div>
+              {aiCoachBusy && aiCoachProgress ? (
+                <div className="training-ai-progress" role="status">
+                  <div><span>{aiCoachProgress.stage === "queued" ? "Queued" : aiCoachProgress.stage === "generating" ? "Generating" : "Validating"}</span><small>{aiCoachProgress.elapsedSec}s</small></div>
+                  <progress aria-label="AI plan generation in progress" />
+                  <button type="button" className="training-ghost-button" onClick={onCancelAi}>Cancel</button>
+                </div>
+              ) : null}
               {secondaryStartCount > 0 ? (
                 <details className="training-start-options">
                   <summary>

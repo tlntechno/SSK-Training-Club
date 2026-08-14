@@ -1,20 +1,25 @@
 import { CheckCircle2 } from "lucide-react";
 import { exerciseById } from "@/features/training/seed";
 import type { CoachDraftResponse } from "@/features/training/types";
+import type { AiProgressState } from "./trainingUiTypes";
 import { FormattedAiText } from "./FormattedAiText";
 
 export function WorkoutAiReviewPanel({
   response,
   notice,
   busy,
+  progress,
   canApply,
-  onApply
+  onApply,
+  onCancel
 }: {
   response: CoachDraftResponse | null;
   notice: string | null;
   busy: boolean;
+  progress: AiProgressState | null;
   canApply: boolean;
   onApply: () => void;
+  onCancel: () => void;
 }) {
   const draft = response?.workoutDraft;
   const summary = response?.proposal?.summary ?? response?.note ?? notice ?? "AI is checking the workout.";
@@ -35,6 +40,13 @@ export function WorkoutAiReviewPanel({
         <span className="training-label">{overrideRequired ? "Workout AI · manual override" : "Workout AI"}</span>
         <strong>{busy ? "Reviewing workout..." : <FormattedAiText text={summary} />}</strong>
       </div>
+      {busy && progress ? (
+        <div className="training-ai-progress" role="status" data-stage={progress.stage}>
+          <div><span>{progress.stage === "queued" ? "Queued" : progress.stage === "generating" ? "Generating" : "Validating"}</span><small>{progress.elapsedSec}s</small></div>
+          <progress aria-label="AI request in progress" />
+          <button type="button" className="training-ghost-button" onClick={onCancel}>Cancel</button>
+        </div>
+      ) : null}
       {notice && notice !== summary ? <p><FormattedAiText text={notice} /></p> : null}
       {explanation.length > 0 ? (
         <ul>

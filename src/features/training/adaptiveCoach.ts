@@ -1,4 +1,5 @@
 import { getCoachProviderName, getStoredCoachModel } from "./coachModels";
+import { AI_TIMEOUT_DEFAULT_MS, AI_TIMEOUT_MAX_MS, AI_TIMEOUT_MIN_MS } from "./types";
 import type {
   AdaptivePlanOption,
   BodyMetric,
@@ -50,10 +51,6 @@ const lowerBodyTypes = new Set<SessionType>(["lower strength", "lower volume"]);
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
 const dateKey = (date: Date | string) => new Date(date).toISOString().slice(0, 10);
 const titleCase = (value: string) => value.replace(/\b\w/g, (letter) => letter.toUpperCase());
-const AI_TIMEOUT_DEFAULT_MS = 40000;
-const AI_TIMEOUT_MIN_MS = 10000;
-const AI_TIMEOUT_MAX_MS = 45000;
-
 function inferSlot(now = new Date()) {
   const hour = now.getHours();
   if (hour < 11) {

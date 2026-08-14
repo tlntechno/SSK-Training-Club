@@ -1,5 +1,6 @@
 import { exerciseById } from "./seed";
 import { estimateWorkoutDuration } from "./planner";
+import { recentExposureBlocksExercise } from "./trainingContext";
 import type { CoachChatRequest, CoachChatResponse, CoachDraftRequest, CoachDraftResponse, CoachExerciseCatalogItem, CoachProposal, ExerciseEntry, NextSetCoachRequest, NextSetCoachResponse, RecentMuscleRecoverySummary, SetEntry, TrainingContext, WorkoutSession } from "./types";
 
 export { getCoachModelForMode } from "./coachModels";
@@ -214,6 +215,8 @@ export function friendlyCoachDraftValidationMessage(issue: string) {
       return "AI pushed the low-day intensity too high, so the prebuilt plan stayed active.";
     case "protected_muscle_loaded":
       return "AI tried to load a muscle that needs recovery, so the prebuilt plan stayed active.";
+    case "recent_exercise_repeated":
+      return "AI repeated an exercise that is still inside its recovery window, so the prebuilt plan stayed active.";
     case "excessive_volume":
       return "AI added too much total volume, so the prebuilt plan stayed active.";
     case "unsafe_entry_progression":
@@ -621,6 +624,9 @@ function getWorkoutDraftSafetyIssue(
 
     const candidate = entry as unknown as ExerciseEntry;
     const localEntry = localEntries.get(entry.exerciseId);
+    if (recentExposureBlocksExercise(trainingContext, exercise)) {
+      return "recent_exercise_repeated";
+    }
     if (trainingContext?.pain.avoidPatterns.includes(exercise.movementPattern) && !exercise.goals.includes("prehab") && !exercise.goals.includes("recovery")) {
       return "protected_muscle_loaded";
     }
