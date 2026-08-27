@@ -61,10 +61,11 @@ const require = createRequire(import.meta.url);
 const { freeExerciseDbExerciseIdByLocalId, getFreeExerciseDbExerciseId, hasTrustedExternalExerciseNameMatch } = require(join(buildDir, "exercisePreview.js"));
 const { exercises, exerciseById, mergeCustomExercises } = require(join(buildDir, "seed.js"));
 const { LIBRARY_EXERCISE_RESPONSE_SCHEMA, buildCustomExerciseId, validateLibraryExerciseAiResponse } = require(join(buildDir, "exerciseLibraryAi.js"));
-const { buildRecentMuscleRecovery, calculateVolumeLoad, scoreMuscleStimulus } = require(join(buildDir, "scoring.js"));
+const { buildRecentMuscleRecovery, calculateVolumeLoad, getSetTargetDeviationPct, scoreMuscleStimulus } = require(join(buildDir, "scoring.js"));
 const { countsTowardPerformance, countsTowardPlannedWork, getCompletedPlannedWorkSetCount } = require(join(buildDir, "setSemantics.js"));
 const { buildTrainingContext, deriveActiveCycleBlock, nextTrainingBlock, trainingBlockTargets } = require(join(buildDir, "trainingContext.js"));
-const { buildDeterministicNextSetSuggestion, buildPersonalizedWorkoutDraft, buildWeeklyPlan, buildWorkoutWarmupPlan, createManualExerciseEntry, estimateWorkoutDuration, generateWarmupSets, getRecentAssistancePreference, recommendProgression, suggestRestRecommendation, suggestRestSeconds } = require(join(buildDir, "planner.js"));
+const { buildDeterministicNextSetSuggestion, buildPersonalizedWorkoutDraft, buildSetTargetSnapshot, buildWeeklyPlan, buildWorkoutWarmupPlan, createManualExerciseEntry, estimateWorkoutDuration, generateWarmupSets, getRecentAssistancePreference, recommendProgression, suggestRestRecommendation, suggestRestSeconds, supportsPerHandLogging } = require(join(buildDir, "planner.js"));
+const { buildTrainingDurationPolicy } = require(join(buildDir, "durationPolicy.js"));
 const { suggestSubstitutions } = require(join(buildDir, "substitutions.js"));
 const { buildAdaptiveCoachDecision, normalizeTrainingBackup } = require(join(buildDir, "adaptiveCoach.js"));
 const { createFreshTrainingData } = require(join(buildDir, "storage.js"));
@@ -157,6 +158,9 @@ const scores = scoreMuscleStimulus([workout], exercises);
 const chestScore = scores.find((score) => score.muscle === "chest");
 assert.ok(chestScore.hardSets >= 3, "Bench press contributes hard sets to chest");
 assert.notEqual(chestScore.status, "undertrained", "Three hard chest sets reaches at least minimum status");
+assert.deepEqual([chestScore.targetMin, chestScore.targetMax], [6, 10], "Cut/recomp chest coverage uses its phase target range");
+const hypertrophyChestScore = scoreMuscleStimulus([workout], exercises, new Date(), "hypertrophy").find((score) => score.muscle === "chest");
+assert.deepEqual([hypertrophyChestScore.targetMin, hypertrophyChestScore.targetMax], [10, 14], "Hypertrophy support raises the intended chest volume range");
 
 const substitutions = suggestSubstitutions(legPress, exercises, { fatigued: false, preferSameEquipment: true });
 const substitutionNames = substitutions.map((suggestion) => suggestion.exercise.name);
@@ -397,7 +401,6 @@ const fiftyMinuteDraft = buildPersonalizedWorkoutDraft({
   readiness: readiness({ sleepQuality: 5, soreness: 1, motivation: 5, stress: 1, timeAvailableMin: 50 }),
   readinessScore: fiftyMinuteDecision.readiness
 });
-assert.equal(fiftyMinuteDraft.durationMin, 50, "Workout draft duration follows the check-in time cap");
 assert.ok(Math.abs(fiftyMinuteDraft.durationMin - 50) <= 5, "50-minute draft stays close to the selected time");
 assert.equal(fiftyMinuteDraft.estimatedDurationMin, estimateWorkoutDuration(fiftyMinuteDraft), "Draft duration uses the shared deterministic estimator");
 assert.equal(fiftyMinuteDraft.timeBudgetMin, 50, "Draft retains the selected time separately from its honest estimate");
@@ -423,6 +426,21 @@ const normalTimeDraft = buildPersonalizedWorkoutDraft({
   readinessScore: normalTimeDecision.readiness
 });
 assert.equal(normalTimeDraft.exercises.filter((entry) => entry.supersetGroupId).length, 0, "Normal-length plans default to straight sets instead of automatic supersets");
+
+const ninetyMinuteReadiness = readiness({ sleepQuality: 5, soreness: 1, motivation: 5, stress: 1, energy: 5, timeAvailableMin: 90 });
+const ninetyMinuteDecision = buildAdaptiveCoachDecision({ ...adaptiveInput, readiness: ninetyMinuteReadiness });
+const ninetyMinuteOption = ninetyMinuteDecision.options.find((option) => option.id === "planned");
+const ninetyMinuteDraft = buildPersonalizedWorkoutDraft({
+  ...adaptiveInput,
+  blockId: "cutRecomp",
+  option: ninetyMinuteOption,
+  readiness: ninetyMinuteReadiness,
+  readinessScore: ninetyMinuteDecision.readiness
+});
+assert.equal(buildTrainingDurationPolicy(90).preferredMin, 90, "A 90-minute preference is not collapsed to the template duration");
+assert.equal(ninetyMinuteDraft.timeBudgetMin, 90, "The draft preserves the entered 90-minute preference");
+assert.equal(ninetyMinuteDraft.exercises.filter((entry) => entry.supersetGroupId).length, 0, "Long workouts stay on straight sets instead of being shortened through supersets");
+assert.ok(ninetyMinuteDraft.exercises.length >= normalTimeDraft.exercises.length, "Longer preferences allow at least as much useful work as a normal session");
 
 const mostlyCoveredScores = emptyScores.map((score) => ({
   ...score,
@@ -642,6 +660,54 @@ assert.deepEqual(
   { loadMode: "assistance", assistanceKg: 35 },
   "Later sessions remember the most recent load mode and assistance for the exercise"
 );
+const inclineDumbbellPress = exerciseById.get("incline-dumbbell-press");
+assert.equal(supportsPerHandLogging(inclineDumbbellPress), true, "Dumbbell exercises support per-hand logging");
+const perHandEntry = {
+  id: "per-hand-entry",
+  exerciseId: "incline-dumbbell-press",
+  plannedSets: 3,
+  targetRepRange: [6, 10],
+  loadMode: "perHand",
+  recommendedWeightKg: 50,
+  recommendedPerHandKg: 25,
+  targetRir: 2,
+  sets: []
+};
+const perHandTarget = buildSetTargetSnapshot(perHandEntry, "working");
+assert.equal(perHandTarget.perHandKg, 25, "Per-hand targets keep the value shown to the user");
+assert.equal(perHandTarget.weightKg, 50, "Per-hand targets normalize to combined load for progression and volume");
+assert.equal(getSetTargetDeviationPct({ ...perHandTarget, id: "per-hand-set", type: "working", reps: 10, pain: false }), 0, "A per-hand set performed as suggested scores against the combined target without a false penalty");
+const perHandNextSet = buildDeterministicNextSetSuggestion(inclineDumbbellPress, {
+  ...perHandEntry,
+  sets: [{ id: "per-hand-clean", type: "working", perHandKg: 25, weightKg: 50, reps: 10, rir: 3, rpe: 7, pain: false }]
+});
+assert.equal(perHandNextSet.recommendedWeightKg, (perHandNextSet.recommendedPerHandKg ?? 0) * 2, "Per-hand next-set suggestions remain consistent with normalized total load");
+
+const targetShortfallWorkouts = [
+  {
+    ...workout,
+    id: "target-shortfall-latest",
+    date: "2026-06-14T08:00:00Z",
+    exercises: [{ ...workout.exercises[0], sets: [
+      { id: "shortfall-a1", type: "working", weightKg: 90, reps: 6, rir: 2, rpe: 8, pain: false, suggestedWeightKg: 100, suggestedReps: 6 },
+      { id: "shortfall-a2", type: "working", weightKg: 90, reps: 6, rir: 2, rpe: 8, pain: false, suggestedWeightKg: 100, suggestedReps: 6 }
+    ] }]
+  },
+  {
+    ...workout,
+    id: "target-shortfall-previous",
+    date: "2026-06-07T08:00:00Z",
+    exercises: [{ ...workout.exercises[0], sets: [
+      { id: "shortfall-b1", type: "working", weightKg: 90, reps: 6, rir: 2, rpe: 8, pain: false, suggestedWeightKg: 100, suggestedReps: 6 },
+      { id: "shortfall-b2", type: "working", weightKg: 90, reps: 6, rir: 2, rpe: 8, pain: false, suggestedWeightKg: 100, suggestedReps: 6 }
+    ] }]
+  }
+];
+const targetShortfallBundle = contextBundle({ workouts: targetShortfallWorkouts });
+const targetShortfallTrend = targetShortfallBundle.trainingContext.performance.falling.find((trend) => trend.exerciseId === "bench-press");
+assert.equal(targetShortfallTrend?.sustainedTargetShortfall, true, "Two consecutive 5% target misses become a global performance caution");
+const cutShortfallDecision = buildAdaptiveCoachDecision({ ...adaptiveInput, workouts: targetShortfallWorkouts, ...targetShortfallBundle });
+assert.equal(cutShortfallDecision.recommendedOptionId, "planned", "One affected lift does not automatically downgrade an otherwise high-readiness cut session");
 const assistanceContext = contextBundle({
   workouts: [{ ...workout, id: "assistance-only", exercises: [{ ...assistedPullUpEntry, id: "assisted-entry" }] }]
 }).trainingContext;
@@ -1719,12 +1785,17 @@ const restAlertRouteSource = readFileSync(join(rootDir, "src", "app", "api", "tr
 const restAlertFunctionSource = readFileSync(join(rootDir, "netlify", "functions", "training-rest-alert-background.mts"), "utf8");
 const serviceWorkerSource = readFileSync(join(rootDir, "public", "training-sw.js"), "utf8");
 assert.match(restAlertRouteSource, /isTrainingSessionValid/, "Rest-alert subscriptions and timers require training authentication");
+assert.match(restAlertRouteSource, /updateRestAlertVisibility/, "Rest-alert delivery tracks whether the workout is visible at delivery time");
 assert.match(restAlertFunctionSource, /alert\.visibility !== "hidden"/, "Background delivery rechecks that the app is hidden");
 assert.match(serviceWorkerSource, /addEventListener\("push"/, "Training service worker handles server push delivery");
+assert.match(serviceWorkerSource, /client\.visibilityState === "visible" && client\.focused/, "Service worker suppresses notifications while the workout is focused");
 assert.doesNotMatch(serviceWorkerSource, /setTimeout/, "Service worker does not depend on suspended background timers");
 assert.match(libraryScreenSource, /data-testid="library-ai-panel"/, "Training app exposes AI exercise creation in the library");
 assert.match(libraryScreenSource, /Add to library/, "Library AI drafts require explicit user approval before saving");
 assert.doesNotMatch(trainingAppSource, /process\.env\.OPENAI_API_KEY|NEXT_PUBLIC_OPENAI/, "Training app client code never reads the server OpenAI key");
+assert.match(trainingAppSource, /DEVICE_PREFERENCES_STORAGE_KEY/, "Workout alert and screen preferences persist per device");
+assert.match(trainingAppSource, /alertVolume/, "Rest pings use the saved volume control");
+assert.match(trainingAppSource, /context\.state !== "running"/, "Rest audio resumes suspended browser audio contexts");
 
 const dashboardSource = readFileSync(join(rootDir, "src", "components", "training", "TrainingCoachDashboard.tsx"), "utf8");
 assert.match(dashboardSource, /data-testid="generate-ai-plan"/, "Coach dashboard exposes an AI plan generation action");

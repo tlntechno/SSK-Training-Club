@@ -3017,6 +3017,23 @@ body:has(.training-app) nextjs-portal {
 		rgba(255, 255, 255, 0.035);
 }
 
+.training-superset-flow-card > div:first-child {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+}
+
+.training-superset-flow-card > div:first-child > div {
+	min-width: 0;
+}
+
+.training-superset-flow-card > div:first-child > button {
+	flex: 0 0 auto;
+	min-height: 40px;
+	padding-inline: 10px;
+}
+
 .training-superset-flow-card strong {
 	display: block;
 	margin-top: 3px;
@@ -3646,13 +3663,14 @@ body:has(.training-app) nextjs-portal {
 }
 
 .training-load-mode {
-	display: grid;
-	grid-template-columns: repeat(2, minmax(76px, 0.25fr)) minmax(0, 1fr);
+	display: flex;
+	flex-wrap: wrap;
 	gap: 6px;
 	align-items: center;
 }
 
 .training-load-mode button {
+	flex: 1 1 80px;
 	min-height: 38px;
 }
 
@@ -3663,9 +3681,64 @@ body:has(.training-app) nextjs-portal {
 }
 
 .training-load-mode small {
+	flex: 1 0 100%;
 	color: var(--training-muted);
 	font-size: 11px;
 	font-weight: 750;
+}
+
+.training-device-settings {
+	display: grid;
+	gap: 10px;
+}
+
+.training-device-toggle,
+.training-device-volume {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 14px;
+	min-height: 48px;
+	padding: 10px 12px;
+	border: 1px solid rgba(255, 255, 255, 0.1);
+	border-radius: 8px;
+	background: rgba(255, 255, 255, 0.025);
+}
+
+.training-device-toggle span,
+.training-device-volume span {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	font-weight: 800;
+}
+
+.training-device-toggle input {
+	width: 24px;
+	height: 24px;
+	accent-color: var(--training-green);
+}
+
+.training-device-volume {
+	display: grid;
+}
+
+.training-device-volume input {
+	width: 100%;
+	accent-color: var(--training-green);
+}
+
+.training-device-settings__footer {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	flex-wrap: wrap;
+}
+
+.training-device-settings__footer small {
+	flex: 1 1 220px;
+	color: var(--training-muted);
+	font-weight: 700;
 }
 
 .training-set-options,

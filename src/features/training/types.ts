@@ -196,7 +196,14 @@ export interface SetEntry {
   id: string;
   type: SetType;
   weightKg?: number;
+  perHandKg?: number;
   assistanceKg?: number;
+  suggestedWeightKg?: number;
+  suggestedPerHandKg?: number;
+  suggestedAssistanceKg?: number;
+  suggestedReps?: number;
+  suggestedRir?: number;
+  suggestedSetType?: SetType;
   reps: number;
   rir?: number;
   rpe?: number;
@@ -223,6 +230,7 @@ export interface ExerciseEntry {
   skipped?: boolean;
   machineTaken?: boolean;
   recommendedWeightKg?: number;
+  recommendedPerHandKg?: number;
   recommendedAssistanceKg?: number;
   weightReason?: string;
   targetRir?: number;
@@ -236,7 +244,7 @@ export interface ExerciseEntry {
   trainingFocus?: TrainingFocus;
   plannedSetTypes?: SetType[];
   restReason?: string;
-  loadMode?: "load" | "assistance";
+  loadMode?: "load" | "assistance" | "perHand";
   supersetGroupId?: string;
   supersetRole?: "primary" | "secondary";
   supersetReason?: string;
@@ -446,6 +454,10 @@ export interface TrainingPerformanceTrend {
   previousEstimatedOneRepMax?: number;
   missedTargets: number;
   highEffortSets: number;
+  latestAverageTargetDeviationPct?: number;
+  previousAverageTargetDeviationPct?: number;
+  sustainedTargetShortfall?: boolean;
+  severeTargetShortfall?: boolean;
   affectedMuscles: MuscleGroup[];
   affectedMovementPattern: MovementPattern;
 }
@@ -597,6 +609,8 @@ export interface CoachDraftRequest {
     cardio14Days: number;
     recovery10Days: number;
     hardSetsByMuscle?: Partial<Record<MuscleGroup, number>>;
+    qualitySetsByMuscle?: Partial<Record<MuscleGroup, number>>;
+    targetRangeByMuscle?: Partial<Record<MuscleGroup, [number, number]>>;
     hardSetsByMovement?: Partial<Record<MovementPattern, number>>;
     underTargetMuscles?: MuscleGroup[];
     protectedMuscles?: MuscleGroup[];
@@ -699,6 +713,7 @@ export interface NextSetCoachRequest {
 
 export interface NextSetCoachResponse {
   recommendedWeightKg?: number;
+  recommendedPerHandKg?: number;
   recommendedAssistanceKg?: number;
   targetReps: number;
   targetRir?: number;
@@ -754,6 +769,10 @@ export interface Achievement {
 export interface MuscleStimulusScore {
   muscle: MuscleGroup;
   hardSets: number;
+  qualitySets?: number;
+  targetMin?: number;
+  targetMax?: number;
+  blockId?: TrainingBlockId;
   totalStimulus: number;
   strengthScore: number;
   hypertrophyScore: number;

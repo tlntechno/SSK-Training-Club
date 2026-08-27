@@ -1,4 +1,5 @@
 import { getCoachProviderName, getStoredCoachModel } from "./coachModels";
+import { buildTrainingDurationPolicy } from "./durationPolicy";
 import { AI_TIMEOUT_DEFAULT_MS, AI_TIMEOUT_MAX_MS, AI_TIMEOUT_MIN_MS } from "./types";
 import type {
   AdaptivePlanOption,
@@ -47,6 +48,10 @@ interface BuildAdaptiveCoachDecisionInput {
 }
 
 const lowerBodyTypes = new Set<SessionType>(["lower strength", "lower volume"]);
+
+function isGlobalPerformanceConcern(trend: TrainingContext["performance"]["falling"][number]) {
+  return trend.severeTargetShortfall === true || trend.sustainedTargetShortfall === true || trend.missedTargets >= 2 || trend.highEffortSets >= 3;
+}
 
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
 const dateKey = (date: Date | string) => new Date(date).toISOString().slice(0, 10);
@@ -199,7 +204,6 @@ function buildReadinessScore(input: BuildAdaptiveCoachDecisionInput, now: Date):
   const latestMetric = [...metrics].sort((a, b) => b.date.localeCompare(a.date))[0];
   const fatigueMuscles = muscleScores.filter((score) => score.status === "highFatigue" || score.status === "overdoing");
   const recentProtectedCount = input.recentMuscleRecovery?.protectedMuscles.length ?? 0;
-  const hardSetTotal = muscleScores.reduce((total, score) => total + score.hardSets, 0);
   const hardCardioCount = recentCardio.filter((session) => session.intensity === "hard" || session.intervals || session.rpe >= 8).length;
   const hardCardioMinutes = recentCardio
     .filter((session) => session.intensity === "hard" || session.intervals || session.rpe >= 8)
@@ -282,26 +286,6 @@ function buildReadinessScore(input: BuildAdaptiveCoachDecisionInput, now: Date):
     });
   }
 
-  if (hardSetTotal >= 38) {
-    score -= 8;
-    addFactor(factors, {
-      id: "hard-sets",
-      label: "Weekly hard sets",
-      impact: -8,
-      tone: "caution",
-      detail: "Hard set load is high this week."
-    });
-  } else if (hardSetTotal >= 28) {
-    score -= 5;
-    addFactor(factors, {
-      id: "hard-sets",
-      label: "Weekly hard sets",
-      impact: -5,
-      tone: "caution",
-      detail: "Hard set load is already meaningful."
-    });
-  }
-
   if (fatigueMuscles.length > 0) {
     const impact = -Math.min(12, fatigueMuscles.length * 3);
     score += impact;
@@ -350,8 +334,9 @@ function buildReadinessScore(input: BuildAdaptiveCoachDecisionInput, now: Date):
     });
   }
 
-  if (input.trainingContext?.performance.falling.length) {
-    const impact = -Math.min(10, input.trainingContext.performance.falling.length * 5);
+  const globalPerformanceConcerns = input.trainingContext?.performance.falling.filter(isGlobalPerformanceConcern) ?? [];
+  if (globalPerformanceConcerns.length) {
+    const impact = -Math.min(10, globalPerformanceConcerns.length * 5);
     score += impact;
     addFactor(factors, {
       id: "performance-trend",
@@ -438,11 +423,7 @@ function getRecommendedOptionId(score: number, pain: boolean): AdaptivePlanOptio
 }
 
 function fitDuration(templateMin: number, timeAvailableMin?: number) {
-  if (!timeAvailableMin || timeAvailableMin < 15) {
-    return templateMin;
-  }
-
-  return Math.max(20, Math.min(templateMin, Math.round(timeAvailableMin)));
+  return buildTrainingDurationPolicy(timeAvailableMin, templateMin).preferredMin;
 }
 
 function buildPlanOptions(input: BuildAdaptiveCoachDecisionInput, recommendedOptionId: AdaptivePlanOption["id"], sameDayCompletedCount = 0) {
@@ -450,7 +431,8 @@ function buildPlanOptions(input: BuildAdaptiveCoachDecisionInput, recommendedOpt
   const plannedTitle = currentDay ? titleCase(currentDay.type) : "Planned session";
   const hasSameDaySession = sameDayCompletedCount > 0;
   const context = input.trainingContext;
-  const contextCaution = Boolean(context?.returnRamp.active || context?.pain.localizedPain || context?.performance.falling.length);
+  const globalPerformanceConcerns = context?.performance.falling.filter(isGlobalPerformanceConcern) ?? [];
+  const contextCaution = Boolean(context?.returnRamp.active || context?.pain.localizedPain || globalPerformanceConcerns.length);
   const hardCardioCap = context?.cardio.hardCardioCovered === true;
   const avoidToday = Array.from(new Set([
     ...(hasSameDaySession ? ["Hard intervals", "Extra failure sets"] : ["Random fatigue"]),
@@ -469,7 +451,9 @@ function buildPlanOptions(input: BuildAdaptiveCoachDecisionInput, recommendedOpt
   const addonDuration = fitDuration(25, input.readiness.timeAvailableMin);
   const recoveryDuration = fitDuration(30, input.readiness.timeAvailableMin);
   const timeFitAction = input.readiness.timeAvailableMin
-    ? `Fit the work into ${plannedDuration} min by trimming accessories, rest, or pairing compatible work.`
+    ? input.readiness.timeAvailableMin >= 60
+      ? `Use ${plannedDuration} min as the preferred target; keep straight sets and stop when the useful work is covered.`
+      : `Fit toward ${plannedDuration} min by trimming optional accessories before pairing compatible work.`
     : "Use planned exercises and sets.";
   const options: AdaptivePlanOption[] = [
     {
@@ -544,6 +528,7 @@ function buildPlanOptions(input: BuildAdaptiveCoachDecisionInput, recommendedOpt
 export function buildAdaptiveCoachDecision(input: BuildAdaptiveCoachDecisionInput): CoachDecision {
   const now = input.now ?? new Date();
   const context = input.trainingContext;
+  const globalPerformanceConcerns = context?.performance.falling.filter(isGlobalPerformanceConcern) ?? [];
   const readiness = buildReadinessScore(input, now);
   const currentDay = input.plan.days[0];
   const nextDay = input.plan.days[1];
@@ -574,7 +559,7 @@ export function buildAdaptiveCoachDecision(input: BuildAdaptiveCoachDecisionInpu
     recommendedOptionId = "easier";
   } else if (context?.pain.localizedPain && recommendedOptionId === "planned") {
     recommendedOptionId = "easier";
-  } else if (context?.performance.falling.length && recommendedOptionId === "planned") {
+  } else if (globalPerformanceConcerns.length && (context?.cycle.activeBlockId !== "cutRecomp" || globalPerformanceConcerns.length >= 2) && recommendedOptionId === "planned") {
     recommendedOptionId = "easier";
   } else if (sameDayWorkouts.length > 0 && recommendedOptionId === "planned") {
     recommendedOptionId = "easier";

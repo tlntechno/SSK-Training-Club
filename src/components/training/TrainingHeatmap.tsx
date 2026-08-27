@@ -119,13 +119,23 @@ export function TrainingHeatmap({ scores, compact = false }: TrainingHeatmapProp
 
       {!compact && selectedScore ? (
         <div className="training-heatmap__readout">
-          <span>{muscleLabels[selectedScore.muscle]}</span>
-          <strong>{selectedScore.hardSets.toFixed(1)} hard sets</strong>
+          <span>{muscleLabels[selectedScore.muscle]} · {blockLabel(selectedScore.blockId)} target</span>
+          <strong>{(selectedScore.qualitySets ?? selectedScore.hardSets).toFixed(1)}/{selectedScore.targetMin ?? 3}-{selectedScore.targetMax ?? 12} quality sets</strong>
           <p>{statusText(selectedScore.status)}</p>
         </div>
       ) : null}
     </div>
   );
+}
+
+function blockLabel(blockId: MuscleStimulusScore["blockId"]) {
+  if (blockId === "cutRecomp") return "Strength Cut/Recomp";
+  if (blockId === "strength") return "Strength";
+  if (blockId === "hypertrophy") return "Hypertrophy Support";
+  if (blockId === "explosive") return "Explosive";
+  if (blockId === "workCapacity") return "Work Capacity";
+  if (blockId === "deload") return "Deload";
+  return "Current block";
 }
 
 function MuscleSelector({ scores, onSelect }: { scores: MuscleStimulusScore[]; onSelect: (muscle: MuscleGroup) => void }) {

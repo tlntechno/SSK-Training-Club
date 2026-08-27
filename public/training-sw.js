@@ -6,15 +6,22 @@ const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "::1"]);
 const IS_LOCAL_DEV = LOCAL_HOSTS.has(self.location.hostname);
 self.addEventListener("push", (event) => {
   const payload = event.data?.json?.() ?? {};
-  event.waitUntil(self.registration.showNotification(payload.title || "Rest complete", {
-    body: payload.body || "Start the next set when ready.",
-    tag: payload.tag || "training-rest",
-    renotify: true,
-    silent: false,
-    icon: "/training/icon.svg",
-    badge: "/training/icon.svg",
-    data: { url: "/training" }
-  }));
+  event.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clients) => {
+      if (clients.some((client) => client.visibilityState === "visible" && client.focused)) {
+        return undefined;
+      }
+      return self.registration.showNotification(payload.title || "Rest complete", {
+        body: payload.body || "Start the next set when ready.",
+        tag: payload.tag || "training-rest",
+        renotify: true,
+        silent: false,
+        icon: "/training/icon.svg",
+        badge: "/training/icon.svg",
+        data: { url: "/training" }
+      });
+    })
+  );
 });
 
 self.addEventListener("notificationclick", (event) => {

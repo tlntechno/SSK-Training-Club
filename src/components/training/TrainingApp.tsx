@@ -5,6 +5,7 @@ import {
   Activity,
   AlertTriangle,
   BarChart3,
+  BellRing,
   CheckCircle2,
   Cloud,
   Copy,
@@ -17,6 +18,7 @@ import {
   LogOut,
   Save,
   Settings2,
+  Smartphone,
   Trash2,
   Upload,
   UserRound,
@@ -47,7 +49,7 @@ import {
 import { clearStoredWorkoutFlow, clearWorkoutFlow } from "./workoutFlowStorage";
 import { buildAdaptiveCoachDecision, getTodaysCoachNote, getTodaysReadiness, normalizeTrainingBackup } from "@/features/training/adaptiveCoach";
 import { getCoachProviderName, getStoredCoachModel } from "@/features/training/coachModels";
-import { buildDeterministicNextSetSuggestion, buildPersonalizedWorkoutDraft, buildWeeklyPlan, createManualExerciseEntry, estimateWorkoutDuration, getDefaultWorkoutEntries, recommendTrainingBlock, suggestRestRecommendation } from "@/features/training/planner";
+import { buildDeterministicNextSetSuggestion, buildPersonalizedWorkoutDraft, buildSetTargetSnapshot, buildWeeklyPlan, createManualExerciseEntry, estimateWorkoutDuration, getDefaultWorkoutEntries, recommendTrainingBlock, suggestRestRecommendation } from "@/features/training/planner";
 import { exerciseById, exercises, getBlock, mergeCustomExercises } from "@/features/training/seed";
 import { buildRecentMuscleRecovery, scoreMuscleStimulus, summarizeRecovery, summarizeWeeklyCardio } from "@/features/training/scoring";
 import { buildTrainingContext } from "@/features/training/trainingContext";
@@ -158,6 +160,7 @@ type TrainingSyncState = {
 
 const REST_TIMER_STORAGE_KEY = "ssk-training-active-rest-timer";
 const REST_ALERTS_STORAGE_KEY = "ssk-training-rest-alerts-enabled";
+const DEVICE_PREFERENCES_STORAGE_KEY = "ssk-training-device-preferences";
 const WORKOUT_DRAFT_STORAGE_KEY = "ssk-training-active-workout";
 const ACTIVE_TAB_STORAGE_KEY = "ssk-training-active-tab";
 const AUTH_MARKER_STORAGE_KEY = "ssk-training-authenticated";
@@ -167,6 +170,20 @@ const isTrainingDevMode = process.env.NODE_ENV !== "production" || process.env.N
 
 type AiRequestScope = "plan" | "workout" | "chat";
 type AiRequestHandle = { controller: AbortController; endpoint: string; payload: Record<string, unknown>; jobId?: string; cancelled?: boolean };
+
+type TrainingDevicePreferences = {
+  restAlertsEnabled: boolean;
+  alertVolume: number;
+  wakeLockEnabled: boolean;
+  portraitLockEnabled: boolean;
+};
+
+const defaultDevicePreferences: TrainingDevicePreferences = {
+  restAlertsEnabled: false,
+  alertVolume: 80,
+  wakeLockEnabled: true,
+  portraitLockEnabled: true
+};
 
 function effectiveAiTimeoutMs(config: CoachProviderConfig) {
   const configured = config.timeoutMs && config.timeoutMs >= AI_TIMEOUT_MIN_MS ? config.timeoutMs : AI_TIMEOUT_DEFAULT_MS;
@@ -320,12 +337,21 @@ function readStoredRestTimer(): ActiveRestTimer | null {
   }
 }
 
-function readStoredRestAlertsEnabled() {
+function readStoredDevicePreferences(): TrainingDevicePreferences {
   if (typeof localStorage === "undefined") {
-    return false;
+    return defaultDevicePreferences;
   }
-
-  return localStorage.getItem(REST_ALERTS_STORAGE_KEY) === "true";
+  try {
+    const stored = JSON.parse(localStorage.getItem(DEVICE_PREFERENCES_STORAGE_KEY) ?? "null") as Partial<TrainingDevicePreferences> | null;
+    return {
+      ...defaultDevicePreferences,
+      ...stored,
+      restAlertsEnabled: stored?.restAlertsEnabled ?? localStorage.getItem(REST_ALERTS_STORAGE_KEY) === "true",
+      alertVolume: Math.max(0, Math.min(100, stored?.alertVolume ?? defaultDevicePreferences.alertVolume))
+    };
+  } catch {
+    return { ...defaultDevicePreferences, restAlertsEnabled: localStorage.getItem(REST_ALERTS_STORAGE_KEY) === "true" };
+  }
 }
 
 function readStoredDraftWorkout(now = new Date()): WorkoutSession | null {
@@ -558,10 +584,13 @@ export function TrainingApp() {
   const [draftWorkout, setDraftWorkout] = useState<WorkoutSession>(() => createDraftWorkout("cutRecomp"));
   const [activeRestTimer, setActiveRestTimer] = useState<ActiveRestTimer | null>(() => readStoredRestTimer());
   const [restClockNow, setRestClockNow] = useState(() => Date.now());
-  const [restAlertsEnabled, setRestAlertsEnabled] = useState(() => readStoredRestAlertsEnabled());
-  const [restAlertStatus, setRestAlertStatus] = useState(() => (readStoredRestAlertsEnabled() ? "Rest alerts on when browser permission is available." : "Rest alerts off"));
+  const [devicePreferences, setDevicePreferences] = useState<TrainingDevicePreferences>(() => readStoredDevicePreferences());
+  const restAlertsEnabled = devicePreferences.restAlertsEnabled;
+  const [restAlertStatus, setRestAlertStatus] = useState(() => (readStoredDevicePreferences().restAlertsEnabled ? "Rest alerts enabled." : "Rest alerts off."));
+  const devicePreferencesRef = useRef(devicePreferences);
   const restAudioContextRef = useRef<AudioContext | null>(null);
   const restBeepsPlayedRef = useRef<Set<string>>(new Set());
+  const previousRestRemainingRef = useRef<number | null>(null);
   const restAlertScheduledIdRef = useRef<string | null>(null);
   const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null);
   const [devTrainingNow, setDevTrainingNow] = useState<Date | null>(() => readStoredDevTrainingTime());
@@ -602,15 +631,20 @@ export function TrainingApp() {
   };
 
   const unlockRestAudio = async () => {
-    if (typeof window === "undefined" || restAudioContextRef.current) {
-      return Boolean(restAudioContextRef.current);
+    if (typeof window === "undefined") {
+      return false;
     }
 
     try {
-      const context = new AudioContext();
-      await context.resume();
-      restAudioContextRef.current = context;
-      return true;
+      let context = restAudioContextRef.current;
+      if (!context || context.state === "closed") {
+        context = new AudioContext();
+        restAudioContextRef.current = context;
+      }
+      if (context.state !== "running") {
+        await context.resume();
+      }
+      return context.state === "running";
     } catch {
       return false;
     }
@@ -618,24 +652,26 @@ export function TrainingApp() {
 
   const playRestBeep = (remaining: number) => {
     const context = restAudioContextRef.current;
-    if (!context) {
+    const configuredVolume = devicePreferencesRef.current.alertVolume / 100;
+    if (!context || context.state !== "running" || configuredVolume <= 0) {
       return;
     }
 
     const oscillator = context.createOscillator();
     const gain = context.createGain();
-    oscillator.type = "sine";
-    oscillator.frequency.value = remaining === 1 ? 1040 : remaining === 2 ? 920 : 800;
+    oscillator.type = "triangle";
+    oscillator.frequency.value = remaining === 1 ? 1180 : remaining === 2 ? 1040 : 900;
+    const volume = Math.min(1, configuredVolume);
     gain.gain.setValueAtTime(0.001, context.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.55, context.currentTime + 0.015);
-    gain.gain.exponentialRampToValueAtTime(0.001, context.currentTime + 0.32);
+    gain.gain.exponentialRampToValueAtTime(volume, context.currentTime + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.001, context.currentTime + 0.42);
     oscillator.connect(gain).connect(context.destination);
     oscillator.start();
-    oscillator.stop(context.currentTime + 0.34);
+    oscillator.stop(context.currentTime + 0.44);
   };
 
   const requestWorkoutWakeLock = async () => {
-    if (!restAlertsEnabled || document.visibilityState !== "visible" || wakeLockRef.current || !("wakeLock" in navigator)) return false;
+    if (!devicePreferencesRef.current.wakeLockEnabled || document.visibilityState !== "visible" || wakeLockRef.current || !("wakeLock" in navigator)) return false;
     try {
       wakeLockRef.current = await navigator.wakeLock.request("screen");
       return true;
@@ -644,7 +680,25 @@ export function TrainingApp() {
     }
   };
 
-  const enableRestAlerts = async () => {
+  const updateDevicePreferences = (patch: Partial<TrainingDevicePreferences>) => {
+    setDevicePreferences((current) => {
+      const next = { ...current, ...patch };
+      devicePreferencesRef.current = next;
+      if (typeof localStorage !== "undefined") {
+        localStorage.setItem(DEVICE_PREFERENCES_STORAGE_KEY, JSON.stringify(next));
+        localStorage.setItem(REST_ALERTS_STORAGE_KEY, next.restAlertsEnabled ? "true" : "false");
+      }
+      return next;
+    });
+  };
+
+  const configureRestAlerts = async (enabled = true) => {
+    updateDevicePreferences({ restAlertsEnabled: enabled });
+    if (!enabled) {
+      setRestAlertStatus("Rest alerts off.");
+      if (activeRestTimer) void cancelRestNotification(activeRestTimer);
+      return;
+    }
     const audioReady = await unlockRestAudio();
     let pushReady = false;
     if (typeof window !== "undefined" && "Notification" in window && "serviceWorker" in navigator && "PushManager" in window) {
@@ -672,26 +726,31 @@ export function TrainingApp() {
       }
     }
 
-    const enabled = audioReady || pushReady;
-    setRestAlertsEnabled(enabled);
-    if (typeof localStorage !== "undefined") {
-      localStorage.setItem(REST_ALERTS_STORAGE_KEY, enabled ? "true" : "false");
-    }
     setRestAlertStatus(
       pushReady
         ? "Rest alerts on: pings while visible, notification while locked."
         : audioReady
-          ? "Pings on. Screen stays awake when supported; locked-screen push is unavailable."
-          : "Rest alerts need browser audio or notification permission."
+          ? "Pings are ready. Locked-screen push is unavailable on this device."
+          : "Alerts are saved, but this browser has not unlocked audio or notifications yet."
     );
-    if (enabled) void requestWorkoutWakeLock();
+    if (devicePreferencesRef.current.wakeLockEnabled) void requestWorkoutWakeLock();
   };
 
-  const restAlertId = (timer: ActiveRestTimer) => `${timer.workoutSessionId}-${timer.setId}-${timer.startedAt}`;
+  const testRestAlert = async () => {
+    const audioReady = await unlockRestAudio();
+    if (!audioReady) {
+      setRestAlertStatus("Sound could not start. Check browser audio and silent-mode settings.");
+      return;
+    }
+    [3, 2, 1].forEach((remaining, index) => window.setTimeout(() => playRestBeep(remaining), index * 520));
+    setRestAlertStatus(`Playing three test pings at ${devicePreferencesRef.current.alertVolume}% volume.`);
+  };
+
+  const restAlertId = (timer: ActiveRestTimer) => timer.alertId ?? `${timer.workoutSessionId}-${timer.setId}-${timer.startedAt}`;
 
   const scheduleRestNotification = async (timer: ActiveRestTimer) => {
-    if (Notification.permission !== "granted" || timer.status !== "running") return;
-    const alertId = `${timer.workoutSessionId}-${timer.setId}-${timer.startedAt}`;
+    if (typeof Notification === "undefined" || Notification.permission !== "granted" || timer.status !== "running") return;
+    const alertId = restAlertId(timer);
     if (restAlertScheduledIdRef.current === alertId) return;
     restAlertScheduledIdRef.current = alertId;
     const remainingSec = getRestTimerRemaining(timer, Date.now());
@@ -704,7 +763,8 @@ export function TrainingApp() {
           id: alertId,
           dueAt: new Date(Date.now() + remainingSec * 1000).toISOString(),
           title: "Rest complete",
-          body: `${timer.exerciseName} set ${timer.setNumber}: start the next set when ready.`
+          body: `${timer.exerciseName} set ${timer.setNumber}: start the next set when ready.`,
+          visibility: document.visibilityState === "hidden" ? "hidden" : "visible"
         })
       });
       const result = await response.json() as { queued?: boolean };
@@ -721,6 +781,14 @@ export function TrainingApp() {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action: "cancel", id })
+    }).catch(() => undefined);
+  };
+
+  const updateRestAlertVisibility = async (timer: ActiveRestTimer, visibility: "hidden" | "visible") => {
+    await fetch("/api/training/rest-alert", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "visibility", id: restAlertId(timer), visibility })
     }).catch(() => undefined);
   };
 
@@ -909,12 +977,27 @@ export function TrainingApp() {
 
   useEffect(() => {
     if (!activeRestTimer || activeRestTimer.status !== "running") {
+      previousRestRemainingRef.current = null;
       return;
     }
 
     const interval = window.setInterval(() => {
       const now = Date.now();
+      const remainingExact = Math.max(0, (activeRestTimer.startedAt + activeRestTimer.durationSec * 1000 - now) / 1000);
+      const previous = previousRestRemainingRef.current ?? activeRestTimer.durationSec;
       setRestClockNow(now);
+      if (devicePreferencesRef.current.restAlertsEnabled && document.visibilityState === "visible") {
+        for (const threshold of [3, 2, 1]) {
+          if (previous > threshold && remainingExact <= threshold) {
+            const beepKey = `${restAlertId(activeRestTimer)}-${threshold}`;
+            if (!restBeepsPlayedRef.current.has(beepKey)) {
+              restBeepsPlayedRef.current.add(beepKey);
+              playRestBeep(threshold);
+            }
+          }
+        }
+      }
+      previousRestRemainingRef.current = remainingExact;
       setActiveRestTimer((current) => {
         if (!current || current.status !== "running") {
           return current;
@@ -922,12 +1005,12 @@ export function TrainingApp() {
 
         return getRestTimerRemaining(current, now) <= 0 ? null : current;
       });
-    }, 1000);
+    }, 200);
 
     return () => window.clearInterval(interval);
   }, [activeRestTimer]);
 
-  const muscleScores = useMemo(() => (data ? scoreMuscleStimulus(data.workouts, exercises, trainingNow) : []), [data, trainingNow]);
+  const muscleScores = useMemo(() => (data ? scoreMuscleStimulus(data.workouts, exercises, trainingNow, activeBlockId) : []), [activeBlockId, data, trainingNow]);
   const weeklyCardio = useMemo(() => (data ? summarizeWeeklyCardio(data.cardio, trainingNow) : null), [data, trainingNow]);
   const weeklyRecovery = useMemo(() => (data ? summarizeRecovery(data.recovery, trainingNow) : null), [data, trainingNow]);
   const todaysReadiness = useMemo(() => (data ? getTodaysReadiness(data.readiness, trainingNow) : null), [data, trainingNow]);
@@ -979,6 +1062,7 @@ export function TrainingApp() {
     if (!activeRestTimer) {
       restBeepsPlayedRef.current.clear();
       restAlertScheduledIdRef.current = null;
+      previousRestRemainingRef.current = null;
       return;
     }
 
@@ -991,46 +1075,58 @@ export function TrainingApp() {
   }, [activeRestTimer]);
 
   useEffect(() => {
-    if (!restAlertsEnabled || activeTab !== "workout") {
+    if (!devicePreferences.wakeLockEnabled || activeTab !== "workout") {
       void wakeLockRef.current?.release().catch(() => undefined);
       wakeLockRef.current = null;
-      return;
     }
+
+    if (activeTab === "workout" && devicePreferences.wakeLockEnabled) void requestWorkoutWakeLock();
+  }, [activeTab, devicePreferences.wakeLockEnabled]);
+
+  useEffect(() => {
+    if (!restAlertsEnabled || !activeRestTimer || activeRestTimer.status !== "running") return;
+    restAlertScheduledIdRef.current = null;
+    const timeout = window.setTimeout(() => void scheduleRestNotification(activeRestTimer), 0);
+    return () => window.clearTimeout(timeout);
+  // Schedule changes whenever the due time changes after pause or added rest.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeRestTimer?.alertId, activeRestTimer?.durationSec, activeRestTimer?.startedAt, activeRestTimer?.status, restAlertsEnabled]);
+
+  useEffect(() => {
+    if (activeTab !== "workout") return;
 
     const handleVisibility = () => {
       if (document.visibilityState === "visible") {
-        if (activeRestTimer) void cancelRestNotification(activeRestTimer);
-        void requestWorkoutWakeLock();
+        if (activeRestTimer) void updateRestAlertVisibility(activeRestTimer, "visible");
+        if (devicePreferencesRef.current.wakeLockEnabled) void requestWorkoutWakeLock();
       } else {
         wakeLockRef.current = null;
-        if (activeRestTimer?.status === "running") void scheduleRestNotification(activeRestTimer);
+        if (activeRestTimer?.status === "running") void updateRestAlertVisibility(activeRestTimer, "hidden");
       }
     };
-    void requestWorkoutWakeLock();
     document.addEventListener("visibilitychange", handleVisibility);
+    const heartbeat = window.setInterval(() => {
+      if (document.visibilityState === "visible" && activeRestTimer?.status === "running") {
+        void updateRestAlertVisibility(activeRestTimer, "visible");
+      }
+    }, 15000);
     return () => {
       document.removeEventListener("visibilitychange", handleVisibility);
-      if (activeRestTimer) void cancelRestNotification(activeRestTimer);
+      window.clearInterval(heartbeat);
     };
   // These helpers intentionally use the current timer snapshot owned by this effect.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeRestTimer, activeTab, restAlertsEnabled]);
+  }, [activeRestTimer, activeTab]);
 
   useEffect(() => {
-    if (!activeRestTimer || activeRestTimer.status !== "running" || !restAlertsEnabled) {
+    if (!devicePreferences.portraitLockEnabled || activeTab !== "workout") {
+      const orientation = screen.orientation as ScreenOrientation & { unlock?: () => void };
+      orientation?.unlock?.();
       return;
     }
-
-    const timerKey = `${activeRestTimer.workoutSessionId}-${activeRestTimer.setId}-${activeRestTimer.startedAt}`;
-
-    if (document.visibilityState === "visible" && activeRestRemainingSec >= 1 && activeRestRemainingSec <= 3) {
-      const beepKey = `${timerKey}-${activeRestRemainingSec}`;
-      if (!restBeepsPlayedRef.current.has(beepKey)) {
-        restBeepsPlayedRef.current.add(beepKey);
-        playRestBeep(activeRestRemainingSec);
-      }
-    }
-  }, [activeRestRemainingSec, activeRestTimer, restAlertsEnabled]);
+    const orientation = screen.orientation as ScreenOrientation & { lock?: (orientation: string) => Promise<void> };
+    void orientation?.lock?.("portrait-primary").catch(() => undefined);
+  }, [activeTab, devicePreferences.portraitLockEnabled]);
 
   if (!data || !plan || !weeklyCardio || !weeklyRecovery || !todaysReadiness || !todaysCoachNote || !adaptiveDecision) {
     return (
@@ -1138,7 +1234,7 @@ export function TrainingApp() {
     clearWorkoutFlow();
     setActiveTab("dashboard");
     setNotice("Workout saved locally.");
-    const nextMuscleScores = scoreMuscleStimulus(nextData.workouts, exercises, now);
+    const nextMuscleScores = scoreMuscleStimulus(nextData.workouts, exercises, now, activeBlockId);
     const nextTrainingContext = buildTrainingContext({
       profile: nextData.profile,
       activeBlockId,
@@ -1178,6 +1274,40 @@ export function TrainingApp() {
       delete next[entryId];
       return next;
     });
+  };
+
+  const splitSuperset = (entryId: string) => {
+    const source = draftWorkout.exercises.find((entry) => entry.id === entryId);
+    if (!source?.supersetGroupId) {
+      return;
+    }
+    const groupId = source.supersetGroupId;
+    const splitIds = draftWorkout.exercises.filter((entry) => entry.supersetGroupId === groupId).map((entry) => entry.id);
+    setDraftWorkout((current) => {
+      const exercisesNext = current.exercises.map((entry) => {
+        if (entry.supersetGroupId !== groupId) {
+          return entry;
+        }
+        const exercise = exerciseById.get(entry.exerciseId);
+        const rest = exercise ? suggestRestRecommendation(exercise, "working", entry.trainingFocus, false) : undefined;
+        return {
+          ...entry,
+          supersetGroupId: undefined,
+          supersetRole: undefined,
+          supersetReason: undefined,
+          supersetRestSeconds: undefined,
+          restReason: rest?.reason ?? entry.restReason
+        };
+      });
+      const estimatedDurationMin = estimateWorkoutDuration({ ...current, exercises: exercisesNext }, exercises);
+      return { ...current, exercises: exercisesNext, durationMin: estimatedDurationMin, estimatedDurationMin };
+    });
+    setNextSetSuggestions((current) => {
+      const next = { ...current };
+      splitIds.forEach((id) => delete next[id]);
+      return next;
+    });
+    setNotice("Superset split into straight sets. Your logged work and active rest were kept.");
   };
 
   const replaceDraftExercise = (entryId: string, exerciseId: string) => {
@@ -1367,12 +1497,19 @@ export function TrainingApp() {
   const applyNextSetSuggestion = (entryId: string, suggestion: NextSetCoachResponse) => {
     const setId = addSet(entryId, suggestion.setType, {
       weightKg: suggestion.recommendedWeightKg,
+      perHandKg: suggestion.recommendedPerHandKg,
       assistanceKg: suggestion.recommendedAssistanceKg,
       reps: suggestion.targetReps,
       rir: suggestion.targetRir,
       rpe: suggestion.targetRpe,
       restSeconds: suggestion.restSeconds,
-      restReason: suggestion.restReason
+      restReason: suggestion.restReason,
+      suggestedWeightKg: suggestion.recommendedWeightKg,
+      suggestedPerHandKg: suggestion.recommendedPerHandKg,
+      suggestedAssistanceKg: suggestion.recommendedAssistanceKg,
+      suggestedReps: suggestion.targetReps,
+      suggestedRir: suggestion.targetRir,
+      suggestedSetType: suggestion.setType
     });
     setNextSetSuggestions((current) => {
       const next = { ...current };
@@ -1391,7 +1528,10 @@ export function TrainingApp() {
       ...draftWorkout,
       exercises: draftWorkout.exercises.map((item) => (item.id === entry.id ? entry : item))
     };
+    if (restAlertsEnabled) void unlockRestAudio();
+    if (activeRestTimer) void cancelRestNotification(activeRestTimer);
     setActiveRestTimer({
+      alertId: `${draftWorkout.id}-${set.id}-${Date.now()}`,
       workoutSessionId: draftWorkout.id,
       exerciseEntryId: entry.id,
       exerciseName: exercise?.name ?? "Exercise",
@@ -1410,6 +1550,7 @@ export function TrainingApp() {
   };
 
   const pauseRestTimer = () => {
+    if (activeRestTimer) void cancelRestNotification(activeRestTimer);
     setActiveRestTimer((current) => {
       if (!current) {
         return current;
@@ -1436,6 +1577,7 @@ export function TrainingApp() {
   };
 
   const addRestTime = (seconds: number) => {
+    if (activeRestTimer) void cancelRestNotification(activeRestTimer);
     setActiveRestTimer((current) => {
       if (!current) {
         return current;
@@ -1447,6 +1589,11 @@ export function TrainingApp() {
         remainingSec: current.status === "paused" ? (current.remainingSec ?? current.durationSec) + seconds : current.remainingSec
       };
     });
+  };
+
+  const clearActiveRest = () => {
+    if (activeRestTimer) void cancelRestNotification(activeRestTimer);
+    setActiveRestTimer(null);
   };
 
   const saveQuickCardio = async (session: CardioSession) => {
@@ -1578,10 +1725,13 @@ export function TrainingApp() {
     }
   };
 
-  const acceptAdaptiveOption = (option: AdaptivePlanOption, source: "ai-if-ready" | "rules" = "ai-if-ready") => {
+  const acceptAdaptiveOption = (option: AdaptivePlanOption, source: "ai-if-ready" | "rules" = "ai-if-ready", readinessOverride?: ReadinessCheckIn) => {
+    const draftData = readinessOverride
+      ? { ...data, readiness: [{ ...readinessOverride, date: trainingNow.toISOString() }, ...data.readiness] }
+      : data;
     const aiDraft = source === "ai-if-ready" && option.id === adaptiveDecision.recommendedOptionId ? aiCoachResponse?.workoutDraft : undefined;
     const aiDraftSourceCopy = aiCoachResponse?.requiresUserOverride ? " from the AI override draft you chose manually" : " from the AI plan";
-    setDraftWorkout(aiDraft ? createAcceptedAiWorkout(aiDraft, activeBlockId, data, option, adaptiveDecision.id, trainingNow) : createPersonalizedDraftFromData(data, activeBlockId, option, trainingNow));
+    setDraftWorkout(aiDraft ? createAcceptedAiWorkout(aiDraft, activeBlockId, draftData, option, adaptiveDecision.id, trainingNow) : createPersonalizedDraftFromData(draftData, activeBlockId, option, trainingNow));
     setActiveRestTimer(null);
     setWorkoutAiResponse(null);
     setWorkoutAiNotice(null);
@@ -1591,8 +1741,13 @@ export function TrainingApp() {
     setNotice(`${option.title} loaded as an editable workout${aiDraft ? aiDraftSourceCopy : " from the prebuilt plan"}.`);
   };
 
-  const refineRecommendedDraftWithAi = async () => {
-    if (!recommendedDraftPreview) {
+  const refineRecommendedDraftWithAi = async (readinessOverride?: ReadinessCheckIn) => {
+    const requestData = readinessOverride
+      ? { ...data, readiness: [{ ...readinessOverride, date: trainingNow.toISOString() }, ...data.readiness] }
+      : data;
+    const requestReadiness = readinessOverride ?? todaysReadiness;
+    const deterministicDraft = createPersonalizedDraftFromData(requestData, activeBlockId, undefined, trainingNow);
+    if (!deterministicDraft) {
       setAiCoachNotice("No workout plan is ready yet.");
       return;
     }
@@ -1609,7 +1764,7 @@ export function TrainingApp() {
       return;
     }
 
-    const requestPayload = buildCoachDraftRequest(data, todaysReadiness, adaptiveDecision, recommendedDraftPreview, trainingNow);
+    const requestPayload = buildCoachDraftRequest(requestData, requestReadiness, adaptiveDecision, deterministicDraft, trainingNow);
     const controller = new AbortController();
     const timeoutMs = effectiveAiTimeoutMs(data.coachProviderConfig);
     const payload = { mode: data.coachProviderConfig.mode, timeoutMs, request: requestPayload };
@@ -2118,8 +2273,8 @@ export function TrainingApp() {
             weeklyRecovery={weeklyRecovery}
             onSaveReadiness={persistReadiness}
             onSaveCoachNote={persistCoachNote}
-            onAcceptOption={acceptAdaptiveOption}
-            onAcceptRulesOption={(option) => acceptAdaptiveOption(option, "rules")}
+            onAcceptOption={(option, checkIn) => acceptAdaptiveOption(option, "ai-if-ready", checkIn)}
+            onAcceptRulesOption={(option, checkIn) => acceptAdaptiveOption(option, "rules", checkIn)}
             onRefineWithAi={refineRecommendedDraftWithAi}
             onCancelAi={() => void cancelAiRequest("plan")}
             coachChat={
@@ -2144,7 +2299,6 @@ export function TrainingApp() {
             workout={draftWorkout}
             activeRestTimer={activeRestTimer}
             activeRestRemainingSec={activeRestRemainingSec}
-            restAlertsEnabled={restAlertsEnabled}
             restAlertStatus={restAlertStatus}
             nextSetSuggestions={nextSetSuggestions}
             workoutAiResponse={workoutAiResponse}
@@ -2165,12 +2319,10 @@ export function TrainingApp() {
             onClearNextSet={clearNextSetSuggestion}
             onApplyNextSet={applyNextSetSuggestion}
             onPauseRest={pauseRestTimer}
-            onSkipRest={() => setActiveRestTimer(null)}
+            onSkipRest={clearActiveRest}
             onAddRestTime={addRestTime}
-            onCompleteRest={() => setActiveRestTimer(null)}
-            onEnableRestAlerts={() => {
-              void enableRestAlerts();
-            }}
+            onCompleteRest={clearActiveRest}
+            onSplitSuperset={splitSuperset}
             onOpenReplaceExercise={(entry, sourceExercise, initialTab = "similar") => setExercisePicker({ mode: "replace", entryId: entry.id, sourceExerciseId: sourceExercise.id, initialTab })}
             onOpenAddExercise={(afterEntryId, sourceExerciseId) => setExercisePicker({ mode: "add", afterEntryId, sourceExerciseId, initialTab: sourceExerciseId ? "similar" : "all" })}
             onRefineWorkoutWithAi={refineActiveWorkoutWithAi}
@@ -2212,8 +2364,13 @@ export function TrainingApp() {
             key={data.profile.updatedAt}
             profile={data.profile}
             providerConfig={data.coachProviderConfig}
+            devicePreferences={devicePreferences}
+            restAlertStatus={restAlertStatus}
             onSave={persistProfile}
             onSaveProvider={persistCoachProvider}
+            onUpdateDevicePreferences={updateDevicePreferences}
+            onConfigureRestAlerts={(enabled) => void configureRestAlerts(enabled)}
+            onTestRestAlert={() => void testRestAlert()}
             onExport={exportBackup}
             onImport={importBackup}
             onResetData={resetLocalData}
@@ -2628,10 +2785,15 @@ function AuthScreen({
 function ProfileScreen({
   profile,
   providerConfig,
+  devicePreferences,
+  restAlertStatus,
   authState,
   syncState,
   onSave,
   onSaveProvider,
+  onUpdateDevicePreferences,
+  onConfigureRestAlerts,
+  onTestRestAlert,
   onExport,
   onImport,
   onResetData,
@@ -2643,10 +2805,15 @@ function ProfileScreen({
 }: {
   profile: UserProfile;
   providerConfig: CoachProviderConfig;
+  devicePreferences: TrainingDevicePreferences;
+  restAlertStatus: string;
   authState: TrainingAuthState;
   syncState: TrainingSyncState;
   onSave: (profile: UserProfile) => void;
   onSaveProvider: (config: CoachProviderConfig) => void;
+  onUpdateDevicePreferences: (patch: Partial<TrainingDevicePreferences>) => void;
+  onConfigureRestAlerts: (enabled: boolean) => void;
+  onTestRestAlert: () => void;
   onExport: () => void;
   onImport: (file: File) => void;
   onResetData: () => Promise<void>;
@@ -2764,6 +2931,36 @@ function ProfileScreen({
                 <Save size={17} />
                 Save profile
               </button>
+            </div>
+          </TrainingDisclosure>
+          <TrainingDisclosure
+            eyebrow="Workout device"
+            title="Alerts and screen"
+            summary={`${devicePreferences.restAlertsEnabled ? "alerts on" : "alerts off"} · ${devicePreferences.alertVolume}% volume · ${devicePreferences.wakeLockEnabled ? "screen awake" : "normal screen sleep"}`}
+          >
+            <div className="training-device-settings">
+              <label className="training-device-toggle">
+                <span><BellRing size={18} /> Rest alerts</span>
+                <input type="checkbox" checked={devicePreferences.restAlertsEnabled} onChange={(event) => onConfigureRestAlerts(event.target.checked)} />
+              </label>
+              <label className="training-device-volume">
+                <span>Alert volume <strong>{devicePreferences.alertVolume}%</strong></span>
+                <input type="range" min="0" max="100" step="5" value={devicePreferences.alertVolume} onChange={(event) => onUpdateDevicePreferences({ alertVolume: Number(event.target.value) })} />
+              </label>
+              <label className="training-device-toggle">
+                <span><Smartphone size={18} /> Keep screen awake</span>
+                <input type="checkbox" checked={devicePreferences.wakeLockEnabled} onChange={(event) => onUpdateDevicePreferences({ wakeLockEnabled: event.target.checked })} />
+              </label>
+              <label className="training-device-toggle">
+                <span><Smartphone size={18} /> Lock workout to portrait</span>
+                <input type="checkbox" checked={devicePreferences.portraitLockEnabled} onChange={(event) => onUpdateDevicePreferences({ portraitLockEnabled: event.target.checked })} />
+              </label>
+              <div className="training-device-settings__footer">
+                <button type="button" className="training-ghost-button" onClick={onTestRestAlert}>
+                  <BellRing size={17} /> Test sound
+                </button>
+                <small>{restAlertStatus}</small>
+              </div>
             </div>
           </TrainingDisclosure>
         </div>
@@ -3154,7 +3351,7 @@ function enrichWorkoutForToday(workout: WorkoutSession, data: TrainingBackup, op
 }
 
 function createPersonalizedDraftFromData(data: TrainingBackup, blockId: TrainingBlockId, option?: AdaptivePlanOption, now = new Date()): WorkoutSession {
-  const muscleScores = scoreMuscleStimulus(data.workouts, exercises, now);
+  const muscleScores = scoreMuscleStimulus(data.workouts, exercises, now, blockId);
   const readiness = getTodaysReadiness(data.readiness, now);
   const recentMuscleRecovery = buildRecentMuscleRecovery(data.workouts, readiness, exercises, now);
   const trainingContext = buildTrainingContext({
@@ -3262,8 +3459,10 @@ function buildCoachDraftRequest(data: TrainingBackup, readiness: ReadinessCheckI
   const recentWorkouts = data.workouts.slice(0, 14);
   const recentCardio = data.cardio.slice(0, 14);
   const recentRecovery = data.recovery.slice(0, 10);
-  const scoredMuscles = scoreMuscleStimulus(data.workouts, exercises, now);
+  const scoredMuscles = scoreMuscleStimulus(data.workouts, exercises, now, deterministicDraft.blockId);
   const hardSetsByMuscle = Object.fromEntries(scoredMuscles.map((score) => [score.muscle, score.hardSets]));
+  const qualitySetsByMuscle = Object.fromEntries(scoredMuscles.map((score) => [score.muscle, score.qualitySets ?? score.hardSets]));
+  const targetRangeByMuscle = Object.fromEntries(scoredMuscles.map((score) => [score.muscle, [score.targetMin ?? 3, score.targetMax ?? 12]]));
   const recentMuscleRecovery = buildRecentMuscleRecovery(data.workouts, readiness, exercises, now);
   const trainingContext = buildTrainingContext({
     profile: data.profile,
@@ -3339,6 +3538,8 @@ function buildCoachDraftRequest(data: TrainingBackup, readiness: ReadinessCheckI
       cardio14Days: recentCardio.length,
       recovery10Days: recentRecovery.length,
       hardSetsByMuscle,
+      qualitySetsByMuscle,
+      targetRangeByMuscle,
       hardSetsByMovement,
       underTargetMuscles: localDecision.heatmapTargets,
       protectedMuscles: Array.from(new Set([...localDecision.fatigueMuscles, ...recentMuscleRecovery.protectedMuscles])),
@@ -3487,17 +3688,14 @@ function buildNextSetCoachRequest(
 }
 
 function createSet(entry: ExerciseEntry, exercise: Exercise, type: SetType): SetEntry {
-  const last = entry.sets.at(-1);
-  const suggestedWeight = type === "warmup" || type === "prehab" ? undefined : entry.recommendedWeightKg;
-  const suggestedAssistance = type === "warmup" || type === "prehab" ? undefined : entry.recommendedAssistanceKg;
+  const target = buildSetTargetSnapshot(entry, type);
   const rest = suggestRestRecommendation(exercise, type, entry.trainingFocus, Boolean(entry.supersetGroupId));
   return {
     id: newId("set"),
     type,
-    weightKg: entry.loadMode === "assistance" ? undefined : last?.weightKg ?? suggestedWeight,
-    assistanceKg: entry.loadMode === "assistance" ? last?.assistanceKg ?? suggestedAssistance : undefined,
-    reps: last?.reps ?? entry.targetRepRange[1],
-    rir: type === "warmup" || type === "prehab" ? 4 : entry.targetRir ?? 2,
+    ...target,
+    reps: target.reps ?? entry.targetRepRange[1],
+    rir: target.rir ?? (type === "warmup" || type === "prehab" ? 4 : entry.targetRir ?? 2),
     rpe: type === "warmup" || type === "prehab" ? 6 : entry.targetRpe ?? 8,
     restSeconds: entry.supersetRestSeconds ?? rest.seconds,
     restReason: entry.restReason ?? rest.reason,

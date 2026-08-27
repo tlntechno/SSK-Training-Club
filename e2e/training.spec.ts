@@ -234,8 +234,8 @@ test.describe("Adaptive AI Training Coach", () => {
     await expect(recommendation.locator(".training-session-preview")).toBeVisible();
 
     await acceptWorkoutDraft(page);
-    await expect(page.getByTestId("workout-screen")).toContainText(/selected 50 min|About 50 min/i);
-    await expect(page.getByTestId("workout-screen").locator(".training-meta-row")).toContainText("50 min");
+    await expect(page.getByTestId("workout-screen")).toContainText(/Preferred 50|About 4[5-9] min/i);
+    await expect(page.getByTestId("workout-screen").locator(".training-meta-row")).toContainText("Preferred 50");
     await expect(page.locator(".training-focus-row").first()).toBeVisible();
     const supersetTimelineItem = page.locator(".training-flow-timeline").getByRole("button", { name: /Superset/i });
     expect(await supersetTimelineItem.count()).toBeLessThanOrEqual(1);
@@ -244,6 +244,8 @@ test.describe("Adaptive AI Training Coach", () => {
       await expect(supersetTimelineItem).not.toContainText("Conventional deadlift");
       await supersetTimelineItem.click();
       await expect(page.getByTestId("superset-group")).toContainText("Exercise: superset");
+      await page.getByTestId("superset-group").getByRole("button", { name: "Split exercises" }).click();
+      await expect(page.getByTestId("superset-group")).toHaveCount(0);
     }
 
     const firstCard = page.locator(".training-exercise-card").first();
@@ -267,6 +269,17 @@ test.describe("Adaptive AI Training Coach", () => {
     }
     await expect(firstCard.locator(".training-compact-set-row")).toHaveCount(1);
     await expect(firstCard.getByRole("button", { name: "+ set" })).toHaveCount(0);
+  });
+
+  test("90-minute preference stays intact and keeps straight sets", async ({ page }) => {
+    await importBackup(page, "demo-strength-cut-user");
+    await completeReadinessCheckIn(page, { sleep: 5, soreness: 1, focus: 5, stress: 1, pain: false, time: 90 });
+
+    const recommendation = page.locator(".training-recommendation-main");
+    await expect(recommendation).toContainText("Preferred 90");
+    await acceptWorkoutDraft(page);
+    await expect(page.getByTestId("workout-screen").locator(".training-meta-row")).toContainText("Preferred 90");
+    await expect(page.locator(".training-flow-timeline").getByRole("button", { name: /Superset/i })).toHaveCount(0);
   });
 
   test("final planned set does not request or show a next-set suggestion", async ({ page }) => {
@@ -547,7 +560,7 @@ test.describe("Adaptive AI Training Coach", () => {
     await card.getByRole("button", { name: "Set 1" }).click();
     const firstRow = card.locator(".training-set-row").first();
     await expect(firstRow.locator(".training-set-number small")).toHaveText("Set");
-    await expect(firstRow.locator(".training-set-field--load small")).toHaveText("Load · kg");
+    await expect(firstRow.locator(".training-set-field--load small")).toHaveText("Total load · kg");
     await expect(firstRow.locator(".training-set-field--reps small")).toHaveText("Reps");
     await expect(firstRow.locator(".training-set-field--rir small")).toHaveText("RIR");
     const effortHelp = firstRow.locator('summary[aria-label="What RIR and RPE mean"]');
@@ -722,15 +735,6 @@ test.describe("Adaptive AI Training Coach", () => {
 
   test("rest timer is contextual and can be skipped without losing set data", async ({ page }) => {
     await importBackup(page, "demo-strength-cut-user");
-    await completeReadinessCheckIn(page, { sleep: 5, soreness: 1, focus: 5, stress: 1, pain: false });
-    await acceptWorkoutDraft(page);
-
-    const benchCard = await openExercise(page, "Bench press");
-    await logExerciseSet(page, "Bench press", { weightKg: 100, reps: 6, rir: 2 });
-    const restTimer = page.getByTestId("sticky-rest-timer");
-    await expect(restTimer).toContainText("Bench press set 1");
-    await restTimer.getByRole("button", { name: "Show rest controls" }).click();
-    await expect(restTimer).toContainText(/Heavy strength set|longer rest|force output/i);
     await page.evaluate(() => {
       class MockNotification {
         static permission = "default";
@@ -741,8 +745,27 @@ test.describe("Adaptive AI Training Coach", () => {
       }
       Object.defineProperty(window, "Notification", { value: MockNotification, configurable: true });
     });
-    await restTimer.getByRole("button", { name: "Enable alerts" }).click();
-    await expect(restTimer).toContainText(/Pings|Rest alerts on|wake lock/i);
+    await page.getByRole("button", { name: "Open settings and profile" }).click();
+    await page.getByRole("button", { name: "2 Training" }).click();
+    const deviceSettings = page.locator("details").filter({ hasText: "Alerts and screen" });
+    await openDetails(deviceSettings);
+    await deviceSettings.getByLabel("Rest alerts").check();
+    await expect(deviceSettings.getByLabel("Keep screen awake")).toBeChecked();
+    await expect(deviceSettings.getByLabel("Lock workout to portrait")).toBeChecked();
+    await deviceSettings.getByLabel("Alert volume").fill("65");
+    await deviceSettings.getByRole("button", { name: "Test sound" }).click();
+    await expect(deviceSettings).toContainText(/three test pings|audio|notifications/i);
+    await bottomNav(page, "Dashboard").click();
+    await completeReadinessCheckIn(page, { sleep: 5, soreness: 1, focus: 5, stress: 1, pain: false });
+    await acceptWorkoutDraft(page);
+
+    const benchCard = await openExercise(page, "Bench press");
+    await logExerciseSet(page, "Bench press", { weightKg: 100, reps: 6, rir: 2 });
+    const restTimer = page.getByTestId("sticky-rest-timer");
+    await expect(restTimer).toContainText("Bench press set 1");
+    await restTimer.getByRole("button", { name: "Show rest controls" }).click();
+    await expect(restTimer).toContainText(/Heavy strength set|longer rest|force output/i);
+    await expect(restTimer).toContainText(/Pings|Rest alerts|locked-screen/i);
     await expect(page.getByTestId("sticky-rest-timer")).toContainText("Bench press set 1");
 
     await expect(page.getByTestId("sticky-rest-timer")).toBeVisible();

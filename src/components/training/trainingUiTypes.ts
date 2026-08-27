@@ -7,6 +7,7 @@ import type {
 } from "@/features/training/types";
 
 export interface ActiveRestTimer {
+  alertId?: string;
   workoutSessionId: string;
   exerciseEntryId: string;
   exerciseName: string;

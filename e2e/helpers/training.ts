@@ -295,7 +295,7 @@ export async function completeReadinessCheckIn(
     }
   }
   if (values.time !== undefined) {
-    await page.getByLabel("Time available in minutes").fill(String(values.time));
+    await page.getByLabel("Preferred workout duration in minutes").fill(String(values.time));
   }
   if (values.note !== undefined) {
     await page.getByPlaceholder("Anything the rules should consider today?").fill(values.note);

@@ -6,23 +6,19 @@ import { formatRestTime } from "./workoutUiUtils";
 export function RestTimer({
   timer,
   remainingSec,
-  alertsEnabled,
   alertStatus,
   onPause,
   onSkip,
   onAddThirty,
-  onDone,
-  onEnableAlerts
+  onDone
 }: {
   timer: ActiveRestTimer;
   remainingSec: number;
-  alertsEnabled: boolean;
   alertStatus: string;
   onPause: () => void;
   onSkip: () => void;
   onAddThirty: () => void;
   onDone: () => void;
-  onEnableAlerts: () => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const elapsed = Math.max(0, timer.durationSec - remainingSec);
@@ -45,7 +41,6 @@ export function RestTimer({
         <div className="training-rest-timer__details">
           {timer.reason ? <p>{timer.reason}</p> : null}
           <div className="training-rest-timer__actions">
-            <button type="button" onClick={onEnableAlerts} aria-pressed={alertsEnabled}>{alertsEnabled ? "Alerts on" : "Enable alerts"}</button>
             <button type="button" onClick={onPause}>{timer.status === "paused" ? "Resume" : "Pause"}</button>
             <button type="button" onClick={onAddThirty}>Add 30 sec</button>
             <button type="button" onClick={onDone}>Done</button>

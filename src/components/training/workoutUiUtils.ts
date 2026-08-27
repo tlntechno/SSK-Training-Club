@@ -95,7 +95,11 @@ export function getNextWorkoutGroup(groups: WorkoutEntryGroup[], activeEntryId?:
 }
 
 export function formatSetSummary(set: SetEntry) {
-  const load = typeof set.assistanceKg === "number" ? `${set.assistanceKg} kg assist` : typeof set.weightKg === "number" ? `${set.weightKg} kg` : "bodyweight";
+  const load = typeof set.assistanceKg === "number"
+    ? `${set.assistanceKg} kg assist`
+    : typeof set.perHandKg === "number"
+      ? `${set.perHandKg} kg/hand (${set.weightKg ?? set.perHandKg * 2} kg total)`
+      : typeof set.weightKg === "number" ? `${set.weightKg} kg` : "bodyweight";
   const rir = typeof set.rir === "number" ? `${set.rir} RIR` : "RIR not set";
   return `${load} x ${set.reps} · ${rir}${set.pain ? " · pain flagged" : ""}`;
 }

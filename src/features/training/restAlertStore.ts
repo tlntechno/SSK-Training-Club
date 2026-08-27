@@ -18,6 +18,7 @@ export type StoredRestAlert = {
   body: string;
   active: boolean;
   visibility: "hidden" | "visible";
+  lastVisibleAt?: string;
   updatedAt: string;
 };
 
@@ -75,4 +76,22 @@ export async function cancelRestAlert(id: string) {
   const state = await readLocalState();
   const current = state.alerts?.[id];
   if (current) await writeLocalState({ ...state, alerts: { ...state.alerts, [id]: { ...current, active: false, visibility: "visible", updatedAt: new Date().toISOString() } } });
+}
+
+export async function updateRestAlertVisibility(id: string, visibility: StoredRestAlert["visibility"]) {
+  const store = await getNetlifyStore();
+  if (store) {
+    const current = await store.get(`alert-${id}`, { type: "json" }) as StoredRestAlert | null;
+    if (current) {
+      const now = new Date().toISOString();
+      await store.setJSON(`alert-${id}`, { ...current, visibility, lastVisibleAt: visibility === "visible" ? now : current.lastVisibleAt, updatedAt: now });
+    }
+    return;
+  }
+  const state = await readLocalState();
+  const current = state.alerts?.[id];
+  if (current) {
+    const now = new Date().toISOString();
+    await writeLocalState({ ...state, alerts: { ...state.alerts, [id]: { ...current, visibility, lastVisibleAt: visibility === "visible" ? now : current.lastVisibleAt, updatedAt: now } } });
+  }
 }

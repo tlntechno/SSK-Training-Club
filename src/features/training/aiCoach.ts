@@ -1,5 +1,6 @@
 import { exerciseById } from "./seed";
 import { estimateWorkoutDuration } from "./planner";
+import { buildTrainingDurationPolicy } from "./durationPolicy";
 import { recentExposureBlocksExercise } from "./trainingContext";
 import type { CoachChatRequest, CoachChatResponse, CoachDraftRequest, CoachDraftResponse, CoachExerciseCatalogItem, CoachProposal, ExerciseEntry, NextSetCoachRequest, NextSetCoachResponse, RecentMuscleRecoverySummary, SetEntry, TrainingContext, WorkoutSession } from "./types";
 
@@ -41,6 +42,9 @@ const EXERCISE_ENTRY_SCHEMA = {
     "skipped",
     "machineTaken",
     "recommendedWeightKg",
+    "recommendedPerHandKg",
+    "recommendedAssistanceKg",
+    "loadMode",
     "weightReason",
     "targetRir",
     "targetRpe",
@@ -66,6 +70,9 @@ const EXERCISE_ENTRY_SCHEMA = {
     skipped: nullableBoolean,
     machineTaken: nullableBoolean,
     recommendedWeightKg: nullableNumber,
+    recommendedPerHandKg: nullableNumber,
+    recommendedAssistanceKg: nullableNumber,
+    loadMode: { anyOf: [{ type: "string", enum: ["load", "assistance", "perHand"] }, { type: "null" }] },
     weightReason: nullableString,
     targetRir: nullableNumber,
     targetRpe: nullableNumber,
@@ -175,9 +182,11 @@ export const TRAINING_COACH_RESPONSE_SCHEMA = {
 export const NEXT_SET_RESPONSE_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["recommendedWeightKg", "targetReps", "targetRir", "targetRpe", "setType", "restSeconds", "restReason", "reason", "caution", "confidence", "shouldApplyAutomatically"],
+  required: ["recommendedWeightKg", "recommendedPerHandKg", "recommendedAssistanceKg", "targetReps", "targetRir", "targetRpe", "setType", "restSeconds", "restReason", "reason", "caution", "confidence", "shouldApplyAutomatically"],
   properties: {
     recommendedWeightKg: nullableNumber,
+    recommendedPerHandKg: nullableNumber,
+    recommendedAssistanceKg: nullableNumber,
     targetReps: { type: "number", minimum: 1, maximum: 60 },
     targetRir: nullableNumber,
     targetRpe: nullableNumber,
@@ -224,7 +233,7 @@ export function friendlyCoachDraftValidationMessage(issue: string) {
     case "unknown_exercise_id":
       return "AI used an exercise outside the active library, so the prebuilt plan stayed active.";
     case "duration_exceeds_time_cap":
-      return "AI made the session longer than today's time cap, so the prebuilt plan stayed active.";
+      return "AI made the session longer than your preferred-duration range, so the prebuilt plan stayed active.";
     case "invalid_exercise_count":
       return "AI built too many exercises for this plan, so the prebuilt plan stayed active.";
     case "invalid_entry_shape":
@@ -340,7 +349,12 @@ export function sanitizeCoachDraftRequest(request: CoachDraftRequest) {
         sets: entry.sets.slice(0, 6).map((set) => ({
           type: set.type,
           weightKg: set.weightKg,
+          perHandKg: set.perHandKg,
           assistanceKg: set.assistanceKg,
+          suggestedWeightKg: set.suggestedWeightKg,
+          suggestedPerHandKg: set.suggestedPerHandKg,
+          suggestedAssistanceKg: set.suggestedAssistanceKg,
+          suggestedReps: set.suggestedReps,
           reps: set.reps,
           rir: set.rir,
           rpe: set.rpe,
@@ -479,6 +493,10 @@ function entryIsSafe(entry: ExerciseEntry, catalogById: Map<string, CoachExercis
     return false;
   }
 
+  if (typeof entry.recommendedPerHandKg === "number" && (entry.recommendedPerHandKg < 0 || typeof entry.recommendedWeightKg !== "number" || Math.abs(entry.recommendedPerHandKg * 2 - entry.recommendedWeightKg) > 0.1)) {
+    return false;
+  }
+
   if (typeof entry.targetRir === "number" && (entry.targetRir < 0 || entry.targetRir > 5)) {
     return false;
   }
@@ -551,6 +569,10 @@ function getWorkoutDraftReviewIssue(value: unknown, catalogById: Map<string, Coa
       return "invalid_entry_shape";
     }
 
+    if (typeof candidate.recommendedPerHandKg === "number" && (candidate.recommendedPerHandKg < 0 || typeof candidate.recommendedWeightKg !== "number" || Math.abs(candidate.recommendedPerHandKg * 2 - candidate.recommendedWeightKg) > 0.1)) {
+      return "invalid_entry_shape";
+    }
+
     if (typeof candidate.targetRir === "number" && (candidate.targetRir < 0 || candidate.targetRir > 6)) {
       return "invalid_entry_shape";
     }
@@ -578,14 +600,8 @@ function getWorkoutDraftSafetyIssue(
     return "invented_completed_workout";
   }
 
-  if (!Array.isArray(value.exercises) || value.exercises.length === 0 || value.exercises.length > 6) {
+  if (!Array.isArray(value.exercises) || value.exercises.length === 0 || value.exercises.length > 8) {
     return "invalid_exercise_count";
-  }
-
-  const candidateDuration = estimateWorkoutDuration(value as unknown as WorkoutSession);
-  const localDuration = localDraft ? estimateWorkoutDuration(localDraft) : undefined;
-  if (typeof localDuration === "number" && Math.max(candidateDuration, typeof value.durationMin === "number" ? value.durationMin : 0) > localDuration + 5) {
-    return "duration_exceeds_time_cap";
   }
 
   const localTotalSets = localDraft?.exercises.reduce((total, entry) => total + entry.plannedSets, 0) ?? 0;
@@ -597,6 +613,14 @@ function getWorkoutDraftSafetyIssue(
 
   if (localLowDay && aiTotalSets > Math.max(8, localTotalSets + 2)) {
     return "excessive_low_day_volume";
+  }
+
+  const candidateDuration = estimateWorkoutDuration(value as unknown as WorkoutSession);
+  const durationPolicy = localDraft
+    ? buildTrainingDurationPolicy(localDraft.timeBudgetMin, localDraft.estimatedDurationMin ?? estimateWorkoutDuration(localDraft))
+    : undefined;
+  if (durationPolicy && Math.max(candidateDuration, typeof value.durationMin === "number" ? value.durationMin : 0) > durationPolicy.maximumMin) {
+    return "duration_exceeds_time_cap";
   }
 
   const protectedMuscles = new Set(
@@ -705,6 +729,9 @@ function normalizeAiExerciseEntry(entry: ExerciseEntry, catalogById?: Map<string
     skipped: entry.skipped === true ? true : undefined,
     machineTaken: entry.machineTaken === true ? true : undefined,
     recommendedWeightKg: normalizeNullableNumber(entry.recommendedWeightKg),
+    recommendedPerHandKg: normalizeNullableNumber(entry.recommendedPerHandKg),
+    recommendedAssistanceKg: normalizeNullableNumber(entry.recommendedAssistanceKg),
+    loadMode: entry.loadMode ?? undefined,
     weightReason: normalizeNullableText(entry.weightReason),
     targetRir: normalizeNullableNumber(entry.targetRir),
     targetRpe: normalizeNullableNumber(entry.targetRpe),
@@ -969,7 +996,12 @@ export function sanitizeNextSetCoachRequest(request: NextSetCoachRequest) {
     currentSets: request.currentSets.slice(-6).map((set) => ({
       type: set.type,
       weightKg: set.weightKg,
+      perHandKg: set.perHandKg,
       assistanceKg: set.assistanceKg,
+      suggestedWeightKg: set.suggestedWeightKg,
+      suggestedPerHandKg: set.suggestedPerHandKg,
+      suggestedAssistanceKg: set.suggestedAssistanceKg,
+      suggestedReps: set.suggestedReps,
       reps: set.reps,
       rir: set.rir,
       rpe: set.rpe,
@@ -978,7 +1010,12 @@ export function sanitizeNextSetCoachRequest(request: NextSetCoachRequest) {
     previousSets: request.previousSets.slice(-6).map((set) => ({
       type: set.type,
       weightKg: set.weightKg,
+      perHandKg: set.perHandKg,
       assistanceKg: set.assistanceKg,
+      suggestedWeightKg: set.suggestedWeightKg,
+      suggestedPerHandKg: set.suggestedPerHandKg,
+      suggestedAssistanceKg: set.suggestedAssistanceKg,
+      suggestedReps: set.suggestedReps,
       reps: set.reps,
       rir: set.rir,
       rpe: set.rpe,
@@ -1021,7 +1058,11 @@ export function sanitizeCoachChatRequest(request: CoachChatRequest) {
               .map((set) => ({
                 type: set.type,
                 weightKg: set.weightKg,
+                perHandKg: set.perHandKg,
                 assistanceKg: set.assistanceKg,
+                suggestedWeightKg: set.suggestedWeightKg,
+                suggestedPerHandKg: set.suggestedPerHandKg,
+                suggestedReps: set.suggestedReps,
                 reps: set.reps,
                 rir: set.rir,
                 rpe: set.rpe,
@@ -1125,9 +1166,15 @@ export function validateNextSetCoachResponse(value: unknown, deterministic: Next
   const targetRir = normalizeNullableNumber(value.targetRir as number | null | undefined);
   const targetRpe = normalizeNullableNumber(value.targetRpe as number | null | undefined);
   const recommendedWeightKg = normalizeNullableNumber(value.recommendedWeightKg as number | null | undefined);
+  const recommendedPerHandKg = normalizeNullableNumber(value.recommendedPerHandKg as number | null | undefined)
+    ?? (deterministic.recommendedPerHandKg !== undefined && recommendedWeightKg !== undefined ? recommendedWeightKg / 2 : deterministic.recommendedPerHandKg);
   const recommendedAssistanceKg = normalizeNullableNumber(value.recommendedAssistanceKg as number | null | undefined) ?? deterministic.recommendedAssistanceKg;
 
-  if ((recommendedWeightKg !== undefined && recommendedWeightKg < 0) || (recommendedAssistanceKg !== undefined && recommendedAssistanceKg < 0)) {
+  if ((recommendedWeightKg !== undefined && recommendedWeightKg < 0) || (recommendedPerHandKg !== undefined && recommendedPerHandKg < 0) || (recommendedAssistanceKg !== undefined && recommendedAssistanceKg < 0)) {
+    return null;
+  }
+
+  if (recommendedPerHandKg !== undefined && (recommendedWeightKg === undefined || Math.abs(recommendedPerHandKg * 2 - recommendedWeightKg) > 0.1)) {
     return null;
   }
 
@@ -1145,6 +1192,7 @@ export function validateNextSetCoachResponse(value: unknown, deterministic: Next
 
   return {
     recommendedWeightKg,
+    recommendedPerHandKg,
     recommendedAssistanceKg,
     targetReps: Math.round(value.targetReps),
     targetRir,

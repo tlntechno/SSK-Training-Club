@@ -11,8 +11,54 @@ import type {
   RecentMuscleRecoverySummary,
   RecoverySession,
   SetEntry,
+  TrainingBlockId,
   WorkoutSession
 } from "./types";
+
+const majorMuscles = new Set<MuscleGroup>(["chest", "upperBackTraps", "lats", "lowerBack", "glutes", "quads", "hamstrings"]);
+const smallMuscles = new Set<MuscleGroup>(["frontDelts", "sideDelts", "rearDelts", "biceps", "triceps", "calves"]);
+
+const phaseTargets: Record<TrainingBlockId, { major: [number, number]; small: [number, number]; support: [number, number] }> = {
+  cutRecomp: { major: [6, 10], small: [4, 8], support: [3, 6] },
+  strength: { major: [6, 10], small: [4, 8], support: [3, 6] },
+  hypertrophy: { major: [10, 14], small: [8, 12], support: [4, 8] },
+  explosive: { major: [4, 6], small: [3, 5], support: [2, 4] },
+  workCapacity: { major: [5, 8], small: [4, 6], support: [3, 5] },
+  deload: { major: [2, 4], small: [1, 3], support: [1, 3] }
+};
+
+export function getMuscleVolumeTarget(blockId: TrainingBlockId, muscle: MuscleGroup): [number, number] {
+  const tier = majorMuscles.has(muscle) ? "major" : smallMuscles.has(muscle) ? "small" : "support";
+  return phaseTargets[blockId][tier];
+}
+
+export function getSetTargetDeviationPct(set: SetEntry) {
+  if (set.pain || set.type === "warmup" || set.type === "prehab" || set.reps <= 0 || !set.suggestedReps) {
+    return undefined;
+  }
+
+  const repRatio = set.reps / Math.max(1, set.suggestedReps);
+  let loadRatio: number | undefined;
+  if (typeof set.suggestedAssistanceKg === "number" && typeof set.assistanceKg === "number") {
+    loadRatio = 1 + (set.suggestedAssistanceKg - set.assistanceKg) / Math.max(5, set.suggestedAssistanceKg);
+  } else if (typeof set.suggestedWeightKg === "number" && set.suggestedWeightKg > 0 && typeof set.weightKg === "number") {
+    loadRatio = set.weightKg / set.suggestedWeightKg;
+  }
+
+  if (typeof loadRatio !== "number") {
+    return undefined;
+  }
+
+  return Math.round((((loadRatio + repRatio) / 2) - 1) * 1000) / 10;
+}
+
+export function isQualitySet(set: SetEntry) {
+  if (!isHardSet(set) || set.pain) {
+    return false;
+  }
+  const deviation = getSetTargetDeviationPct(set);
+  return typeof deviation !== "number" || deviation >= -10;
+}
 
 export function startOfRollingWeek(now = new Date()) {
   const date = new Date(now);
@@ -122,6 +168,7 @@ export function scoreExerciseEntry(entry: ExerciseEntry, exercise = getExercise(
     scores.set(muscle, {
       muscle,
       hardSets: 0,
+      qualitySets: 0,
       totalStimulus: 0,
       strengthScore: 0,
       hypertrophyScore: 0,
@@ -136,6 +183,7 @@ export function scoreExerciseEntry(entry: ExerciseEntry, exercise = getExercise(
     }
     const setStimulus = getSetStimulus(set, exercise);
     const hardSet = isHardSet(set);
+    const qualitySet = isQualitySet(set);
 
     const addMuscle = (muscle: MuscleGroup, multiplier: number) => {
       const current = scores.get(muscle);
@@ -148,6 +196,7 @@ export function scoreExerciseEntry(entry: ExerciseEntry, exercise = getExercise(
       current.fatigueScore += setStimulus.fatigueScore * multiplier;
       current.totalStimulus += (setStimulus.strengthScore + setStimulus.hypertrophyScore + setStimulus.powerScore + setStimulus.controlScore) * multiplier;
       current.hardSets += hardSet ? multiplier : 0;
+      current.qualitySets = (current.qualitySets ?? 0) + (qualitySet ? multiplier : 0);
     };
 
     for (const muscle of exercise.primaryMuscles) {
@@ -162,14 +211,16 @@ export function scoreExerciseEntry(entry: ExerciseEntry, exercise = getExercise(
   return scores;
 }
 
-export function scoreMuscleStimulus(sessions: WorkoutSession[], exerciseList: Exercise[] = exercises, now = new Date()): MuscleStimulusScore[] {
+export function scoreMuscleStimulus(sessions: WorkoutSession[], exerciseList: Exercise[] = exercises, now = new Date(), activeBlockId?: TrainingBlockId): MuscleStimulusScore[] {
   const index = new Map(exerciseList.map((exercise) => [exercise.id, exercise]));
   const totals = new Map<MuscleGroup, MuscleStimulusScore>();
+  const blockId = activeBlockId ?? sessions.find((session) => session.completed)?.blockId ?? "cutRecomp";
 
   for (const muscle of muscleGroups) {
     totals.set(muscle, {
       muscle,
       hardSets: 0,
+      qualitySets: 0,
       totalStimulus: 0,
       strengthScore: 0,
       hypertrophyScore: 0,
@@ -194,6 +245,7 @@ export function scoreMuscleStimulus(sessions: WorkoutSession[], exerciseList: Ex
         }
 
         total.hardSets += score.hardSets;
+        total.qualitySets = (total.qualitySets ?? 0) + (score.qualitySets ?? 0);
         total.totalStimulus += score.totalStimulus;
         total.strengthScore += score.strengthScore;
         total.hypertrophyScore += score.hypertrophyScore;
@@ -202,15 +254,22 @@ export function scoreMuscleStimulus(sessions: WorkoutSession[], exerciseList: Ex
     }
   }
 
-  return Array.from(totals.values()).map((score) => ({
-    ...score,
-    hardSets: Math.round(score.hardSets * 10) / 10,
-    totalStimulus: Math.round(score.totalStimulus * 10) / 10,
-    strengthScore: Math.round(score.strengthScore * 10) / 10,
-    hypertrophyScore: Math.round(score.hypertrophyScore * 10) / 10,
-    fatigueScore: Math.round(score.fatigueScore * 10) / 10,
-    status: getMuscleStatus(score)
-  }));
+  return Array.from(totals.values()).map((score) => {
+    const [targetMin, targetMax] = getMuscleVolumeTarget(blockId, score.muscle);
+    const enriched = {
+      ...score,
+      hardSets: Math.round(score.hardSets * 10) / 10,
+      qualitySets: Math.round((score.qualitySets ?? 0) * 10) / 10,
+      totalStimulus: Math.round(score.totalStimulus * 10) / 10,
+      strengthScore: Math.round(score.strengthScore * 10) / 10,
+      hypertrophyScore: Math.round(score.hypertrophyScore * 10) / 10,
+      fatigueScore: Math.round(score.fatigueScore * 10) / 10,
+      targetMin,
+      targetMax,
+      blockId
+    };
+    return { ...enriched, status: getMuscleStatus(enriched) };
+  });
 }
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -369,20 +428,23 @@ export function buildRecentMuscleRecovery(
   };
 }
 
-export function getMuscleStatus(score: Pick<MuscleStimulusScore, "hardSets" | "fatigueScore">): MuscleStimulusScore["status"] {
-  if (score.fatigueScore >= 16 || score.hardSets >= 15) {
+export function getMuscleStatus(score: Pick<MuscleStimulusScore, "hardSets" | "fatigueScore"> & Partial<Pick<MuscleStimulusScore, "qualitySets" | "targetMin" | "targetMax">>): MuscleStimulusScore["status"] {
+  const usefulSets = score.qualitySets ?? score.hardSets;
+  const minimum = score.targetMin ?? 3;
+  const maximum = score.targetMax ?? 12;
+  if (score.fatigueScore >= 16 || usefulSets > maximum + 3) {
     return "overdoing";
   }
 
-  if (score.fatigueScore >= 12 || score.hardSets >= 12) {
+  if (score.fatigueScore >= 12 || usefulSets > maximum) {
     return "highFatigue";
   }
 
-  if (score.hardSets >= 6) {
+  if (usefulSets >= minimum) {
     return "productive";
   }
 
-  if (score.hardSets >= 3) {
+  if (usefulSets >= Math.max(1, Math.ceil(minimum / 2))) {
     return "minimum";
   }
 

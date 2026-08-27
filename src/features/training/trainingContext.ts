@@ -1,5 +1,5 @@
 import { exercises } from "./seed";
-import { estimateOneRepMax, isWithinRollingWeek } from "./scoring";
+import { estimateOneRepMax, getSetTargetDeviationPct, isWithinRollingWeek } from "./scoring";
 import type {
   BodyMetric,
   CardioSession,
@@ -233,7 +233,7 @@ function bestSetEstimate(set: SetEntry) {
 
 function buildPerformanceTrends(workouts: WorkoutSession[]): TrainingPerformanceTrend[] {
   const sessions = completedWorkouts(workouts);
-  const byExercise = new Map<string, { sessionDate: string; estimate: number; missed: number; highEffort: number }[]>();
+  const byExercise = new Map<string, { sessionDate: string; estimate: number; missed: number; highEffort: number; targetDeviation?: number }[]>();
 
   for (const session of sessions) {
     for (const entry of session.exercises) {
@@ -242,16 +242,20 @@ function buildPerformanceTrends(workouts: WorkoutSession[]): TrainingPerformance
         continue;
       }
 
-      const workingSets = entry.sets.filter((set) => set.type !== "warmup" && set.type !== "prehab" && set.reps > 0);
+      const workingSets = entry.sets.filter(countsTowardPerformance);
       const estimate = Math.max(...workingSets.map(bestSetEstimate), 0);
-      if (!estimate) {
+      const targetDeviations = workingSets.map(getSetTargetDeviationPct).filter((value): value is number => typeof value === "number");
+      const targetDeviation = targetDeviations.length
+        ? Math.round(targetDeviations.reduce((total, value) => total + value, 0) / targetDeviations.length * 10) / 10
+        : undefined;
+      if (!estimate && typeof targetDeviation !== "number") {
         continue;
       }
 
       const missed = workingSets.filter((set) => set.reps < entry.targetRepRange[0] || (set.rpe ?? 8) >= 10).length;
       const highEffort = workingSets.filter((set) => (set.rpe ?? 0) >= 9.5 || (set.rir ?? 3) <= 0).length;
       const current = byExercise.get(entry.exerciseId) ?? [];
-      current.push({ sessionDate: session.date, estimate, missed, highEffort });
+      current.push({ sessionDate: session.date, estimate, missed, highEffort, targetDeviation });
       byExercise.set(entry.exerciseId, current.slice(0, 3));
     }
   }
@@ -266,12 +270,15 @@ function buildPerformanceTrends(workouts: WorkoutSession[]): TrainingPerformance
     const previous = entries[1];
     const missedTargets = entries.slice(0, 2).reduce((total, entry) => total + entry.missed, 0);
     const highEffortSets = entries.slice(0, 2).reduce((total, entry) => total + entry.highEffort, 0);
+    const localTargetShortfall = typeof latest.targetDeviation === "number" && latest.targetDeviation <= -5;
+    const sustainedTargetShortfall = localTargetShortfall && typeof previous?.targetDeviation === "number" && previous.targetDeviation <= -5;
+    const severeTargetShortfall = typeof latest.targetDeviation === "number" && latest.targetDeviation <= -10;
     const trend: TrainingPerformanceTrend["trend"] =
-      previous && latest.estimate < previous.estimate * 0.98
+      localTargetShortfall || (previous && latest.estimate > 0 && latest.estimate < previous.estimate * 0.95)
         ? "falling"
         : missedTargets >= 2 || highEffortSets >= 3
           ? "falling"
-          : previous && latest.estimate > previous.estimate * 1.015
+          : (typeof latest.targetDeviation === "number" && latest.targetDeviation >= 2) || (previous && latest.estimate > previous.estimate * 1.015)
             ? "progressing"
             : "steady";
 
@@ -282,10 +289,18 @@ function buildPerformanceTrends(workouts: WorkoutSession[]): TrainingPerformance
       previousEstimatedOneRepMax: previous?.estimate,
       missedTargets,
       highEffortSets,
+      latestAverageTargetDeviationPct: latest.targetDeviation,
+      previousAverageTargetDeviationPct: previous?.targetDeviation,
+      sustainedTargetShortfall,
+      severeTargetShortfall,
       affectedMuscles: Array.from(new Set([...exercise.primaryMuscles, ...exercise.secondaryMuscles])),
       affectedMovementPattern: exercise.movementPattern
     }];
   });
+}
+
+export function isGlobalPerformanceConcern(trend: TrainingPerformanceTrend) {
+  return trend.severeTargetShortfall === true || trend.sustainedTargetShortfall === true || trend.missedTargets >= 2 || trend.highEffortSets >= 3;
 }
 
 function buildRecentExposure(workouts: WorkoutSession[], performance: TrainingPerformanceTrend[], now: Date): TrainingRecentExposure {

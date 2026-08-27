@@ -13,7 +13,7 @@ export function buildCoachRecommendations(
   recovery: RecoverySession[],
   exerciseList: Exercise[]
 ): CoachRecommendation[] {
-  const scores = scoreMuscleStimulus(workouts, exerciseList);
+  const scores = scoreMuscleStimulus(workouts, exerciseList, new Date(), activeBlockId);
   const cardioSummary = summarizeWeeklyCardio(cardio);
   const recoverySummary = summarizeRecovery(recovery);
   const recommendedBlock = recommendTrainingBlock(profile, workouts);

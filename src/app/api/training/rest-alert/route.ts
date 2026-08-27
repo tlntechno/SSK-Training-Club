@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { cancelRestAlert, savePushSubscription, saveRestAlert } from "@/features/training/restAlertStore";
+import { cancelRestAlert, savePushSubscription, saveRestAlert, updateRestAlertVisibility } from "@/features/training/restAlertStore";
 import { authNotConfiguredResponse, isTrainingSessionValid, trainingAuthConfigured, unauthorizedTrainingResponse } from "@/features/training/serverAuth";
 
 export const runtime = "nodejs";
@@ -43,6 +43,10 @@ export async function POST(request: NextRequest) {
     await cancelRestAlert(id);
     return NextResponse.json({ ok: true });
   }
+  if (body.action === "visibility" && (body.visibility === "visible" || body.visibility === "hidden")) {
+    await updateRestAlertVisibility(id, body.visibility);
+    return NextResponse.json({ ok: true });
+  }
 
   if (body.action !== "schedule" || typeof body.dueAt !== "string") {
     return NextResponse.json({ ok: false, message: "Invalid rest alert action." }, { status: 400 });
@@ -54,7 +58,8 @@ export async function POST(request: NextRequest) {
     title: typeof body.title === "string" ? body.title.slice(0, 80) : "Rest complete",
     body: typeof body.body === "string" ? body.body.slice(0, 180) : "Start the next set when ready.",
     active: true,
-    visibility: "hidden"
+    visibility: body.visibility === "hidden" ? "hidden" : "visible",
+    lastVisibleAt: body.visibility === "hidden" ? undefined : new Date().toISOString()
   });
 
   let queued = false;

@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, type TouchEvent as ReactTouchEvent } from "react";
-import { Brain, CheckCircle2, CircleHelp, Ellipsis, Eye, EyeOff, Plus, PlayCircle, RotateCcw, ShieldAlert, Shuffle } from "lucide-react";
-import { buildWorkoutWarmupPlan, estimateWorkoutDuration, recommendProgression, suggestRestRecommendation, supportsAssistanceLogging } from "@/features/training/planner";
+import { Brain, CheckCircle2, CircleHelp, Ellipsis, Eye, EyeOff, Plus, PlayCircle, RotateCcw, ShieldAlert, Shuffle, Unlink } from "lucide-react";
+import { buildWorkoutWarmupPlan, estimateWorkoutDuration, recommendProgression, suggestRestRecommendation, supportsAssistanceLogging, supportsPerHandLogging } from "@/features/training/planner";
 import { countsTowardPlannedWork, getPlannedWorkSetCount } from "@/features/training/setSemantics";
 import { exerciseById } from "@/features/training/seed";
 import { muscleLabels } from "@/features/training/types";
@@ -21,7 +21,6 @@ type GuidedWorkoutScreenProps = {
   workout: WorkoutSession;
   activeRestTimer: ActiveRestTimer | null;
   activeRestRemainingSec: number;
-  restAlertsEnabled: boolean;
   restAlertStatus: string;
   nextSetSuggestions: Record<string, NextSetSuggestionState>;
   workoutAiResponse: CoachDraftResponse | null;
@@ -45,7 +44,7 @@ type GuidedWorkoutScreenProps = {
   onSkipRest: () => void;
   onAddRestTime: (seconds: number) => void;
   onCompleteRest: () => void;
-  onEnableRestAlerts: () => void;
+  onSplitSuperset: (entryId: string) => void;
   onOpenReplaceExercise: (entry: ExerciseEntry, sourceExercise: Exercise, initialTab?: ExercisePickerTab) => void;
   onOpenAddExercise: (afterEntryId?: string, sourceExerciseId?: string) => void;
   onRefineWorkoutWithAi: () => void;
@@ -62,7 +61,6 @@ export function GuidedWorkoutScreen({
   workout,
   activeRestTimer,
   activeRestRemainingSec,
-  restAlertsEnabled,
   restAlertStatus,
   nextSetSuggestions,
   workoutAiResponse,
@@ -86,7 +84,7 @@ export function GuidedWorkoutScreen({
   onSkipRest,
   onAddRestTime,
   onCompleteRest,
-  onEnableRestAlerts,
+  onSplitSuperset,
   onOpenReplaceExercise,
   onOpenAddExercise,
   onRefineWorkoutWithAi,
@@ -433,7 +431,13 @@ export function GuidedWorkoutScreen({
     }
 
     const assistanceCapable = supportsAssistanceLogging(exercise);
-    const loadMode = assistanceCapable ? entry.loadMode ?? "load" : "load";
+    const perHandCapable = supportsPerHandLogging(exercise);
+    const requestedLoadMode = entry.loadMode ?? "load";
+    const loadMode = requestedLoadMode === "assistance" && assistanceCapable
+      ? "assistance"
+      : requestedLoadMode === "perHand" && perHandCapable
+        ? "perHand"
+        : "load";
     const setTypeLabel = set.type === "dropset" ? "Dropset" : set.type === "working" ? "Working" : set.type.charAt(0).toUpperCase() + set.type.slice(1);
 
     return (
@@ -454,16 +458,24 @@ export function GuidedWorkoutScreen({
         </div>
         <div className="training-set-composer__inputs">
           <label className="training-set-field training-set-field--load">
-            <small>{loadMode === "assistance" ? "Assistance · kg" : "Load · kg"}</small>
+            <small>{loadMode === "assistance" ? "Assistance · kg" : loadMode === "perHand" ? "Per hand · kg" : "Total load · kg"}</small>
             <input
               inputMode="decimal"
-              aria-label={loadMode === "assistance" ? `Set ${index + 1} assistance in kg` : `Set ${index + 1} load in kg`}
-              value={loadMode === "assistance" ? set.assistanceKg ?? "" : set.weightKg ?? ""}
+              aria-label={loadMode === "assistance" ? `Set ${index + 1} assistance in kg` : loadMode === "perHand" ? `Set ${index + 1} load per hand in kg` : `Set ${index + 1} load in kg`}
+              value={loadMode === "assistance" ? set.assistanceKg ?? "" : loadMode === "perHand" ? set.perHandKg ?? "" : set.weightKg ?? ""}
               onFocus={selectNumericInput}
               onClick={selectNumericInput}
               onChange={(event) => {
                 const value = Number(event.target.value) || undefined;
-                onUpdateSet(entry.id, set.id, loadMode === "assistance" ? { assistanceKg: value, weightKg: undefined } : { weightKg: value, assistanceKg: undefined });
+                onUpdateSet(
+                  entry.id,
+                  set.id,
+                  loadMode === "assistance"
+                    ? { assistanceKg: value, weightKg: undefined, perHandKg: undefined }
+                    : loadMode === "perHand"
+                      ? { perHandKg: value, weightKg: typeof value === "number" ? value * 2 : undefined, assistanceKg: undefined }
+                      : { weightKg: value, perHandKg: undefined, assistanceKg: undefined }
+                );
               }}
             />
           </label>
@@ -476,17 +488,22 @@ export function GuidedWorkoutScreen({
             <input inputMode="numeric" aria-label={`Set ${index + 1} reps in reserve`} value={set.rir ?? ""} onFocus={selectNumericInput} onClick={selectNumericInput} onChange={(event) => onUpdateSet(entry.id, set.id, { rir: Number(event.target.value) })} />
           </label>
         </div>
-        {assistanceCapable ? (
+        {assistanceCapable || perHandCapable ? (
           <div className="training-load-mode" role="group" aria-label={`Set ${index + 1} load mode`}>
             <button type="button" className={loadMode === "load" ? "is-active" : ""} aria-pressed={loadMode === "load"} onClick={() => {
               onSetLoadMode(entry.id, "load");
-              onUpdateSet(entry.id, set.id, { assistanceKg: undefined, weightKg: set.weightKg ?? entry.recommendedWeightKg });
-            }}>Load</button>
-            <button type="button" className={loadMode === "assistance" ? "is-active" : ""} aria-pressed={loadMode === "assistance"} onClick={() => {
+              onUpdateSet(entry.id, set.id, { assistanceKg: undefined, perHandKg: undefined, weightKg: set.weightKg ?? entry.recommendedWeightKg });
+            }}>Total</button>
+            {perHandCapable ? <button type="button" className={loadMode === "perHand" ? "is-active" : ""} aria-pressed={loadMode === "perHand"} onClick={() => {
+              const perHandKg = set.perHandKg ?? entry.recommendedPerHandKg ?? (typeof set.weightKg === "number" ? set.weightKg / 2 : typeof entry.recommendedWeightKg === "number" ? entry.recommendedWeightKg / 2 : undefined);
+              onSetLoadMode(entry.id, "perHand");
+              onUpdateSet(entry.id, set.id, { assistanceKg: undefined, perHandKg, weightKg: typeof perHandKg === "number" ? perHandKg * 2 : undefined });
+            }}>Per hand</button> : null}
+            {assistanceCapable ? <button type="button" className={loadMode === "assistance" ? "is-active" : ""} aria-pressed={loadMode === "assistance"} onClick={() => {
               onSetLoadMode(entry.id, "assistance");
-              onUpdateSet(entry.id, set.id, { weightKg: undefined, assistanceKg: set.assistanceKg ?? entry.recommendedAssistanceKg });
-            }}>Assist</button>
-            <small>Lower assistance means progress.</small>
+              onUpdateSet(entry.id, set.id, { weightKg: undefined, perHandKg: undefined, assistanceKg: set.assistanceKg ?? entry.recommendedAssistanceKg });
+            }}>Assist</button> : null}
+            <small>{loadMode === "assistance" ? "Lower assistance means progress." : loadMode === "perHand" && typeof set.perHandKg === "number" ? `${set.perHandKg * 2} kg combined for progression.` : "Total load is used for progression."}</small>
           </div>
         ) : null}
         <details className="training-set-options">
@@ -571,7 +588,7 @@ export function GuidedWorkoutScreen({
             <span>Session {workout.sameDaySequence ?? 1}</span>
             <span>{workout.sessionSlot ?? "today"}</span>
             <span>{workout.sessionIntent ?? "strength"}</span>
-            <span>{estimateWorkoutDuration(workout)} min</span>
+            <span>{workout.timeBudgetMin ? `Preferred ${workout.timeBudgetMin} · estimated ${estimateWorkoutDuration(workout)} min` : `${estimateWorkoutDuration(workout)} min`}</span>
           </div>
         </div>
         <details className="training-heading-actions training-workout-tools">
@@ -698,8 +715,14 @@ export function GuidedWorkoutScreen({
               {activeGroup.length > 1 ? (
                 <div className="training-superset-flow-card" data-testid="superset-group">
                   <div>
-                    <span className="training-label">Exercise: superset</span>
-                    <strong>{activeGroup.map(getEntryLabel).join(" + ")}</strong>
+                    <div>
+                      <span className="training-label">Exercise: superset</span>
+                      <strong>{activeGroup.map(getEntryLabel).join(" + ")}</strong>
+                    </div>
+                    <button type="button" className="training-ghost-button" onClick={() => onSplitSuperset(activeEntry.id)}>
+                      <Unlink size={17} />
+                      Split exercises
+                    </button>
                   </div>
                   <p>{activeEntry.supersetReason ?? "Alternate the pair. Log each exercise separately and rest between legs as needed."}</p>
                   <div className="training-superset-leg-list" aria-label="Superset exercises">
@@ -791,13 +814,11 @@ export function GuidedWorkoutScreen({
                   <RestTimer
                     timer={activeRestTimer}
                     remainingSec={activeRestRemainingSec}
-                    alertsEnabled={restAlertsEnabled}
                     alertStatus={restAlertStatus}
                     onPause={onPauseRest}
                     onSkip={onSkipRest}
                     onAddThirty={() => onAddRestTime(30)}
                     onDone={onCompleteRest}
-                    onEnableAlerts={onEnableRestAlerts}
                   />
                 ) : null}
                 onStartSet={() => startEditableSet(activeEntry)}

@@ -1,7 +1,8 @@
 import { estimateOneRepMax } from "./scoring";
+import { buildTrainingDurationPolicy } from "./durationPolicy";
 import { countsTowardPerformance, countsTowardPlannedWork } from "./setSemantics";
 import { exercises, getBlock, getExercise } from "./seed";
-import { deriveActiveCycleBlock, recentExposureBlocksExercise } from "./trainingContext";
+import { deriveActiveCycleBlock, isGlobalPerformanceConcern, recentExposureBlocksExercise } from "./trainingContext";
 import { muscleLabels } from "./types";
 import type {
   AdaptivePlanOption,
@@ -19,6 +20,7 @@ import type {
   RecentMuscleRecoverySummary,
   RecoverySession,
   SetEntry,
+  SetType,
   SessionType,
   TrainingBlockId,
   TrainingContext,
@@ -97,7 +99,7 @@ export function recommendTrainingBlock(profile: UserProfile, recentWorkouts: Wor
       trainingContext.pain.globalPain ||
       trainingContext.sameDay.painLogged ||
       trainingContext.cycle.completedWorkouts7d >= 6 ||
-      trainingContext.performance.falling.length >= 2
+      trainingContext.performance.falling.filter(isGlobalPerformanceConcern).length >= 2
     ) {
       return "deload";
     }
@@ -575,11 +577,13 @@ export function buildDeterministicNextSetSuggestion(exercise: Exercise, entry: E
   const defaultRest = entry.supersetRestSeconds ?? rest.seconds;
   const defaultRestReason = entry.restReason ?? rest.reason;
   const assistanceMode = entry.loadMode === "assistance";
+  const perHandMode = entry.loadMode === "perHand";
   const lastAssistance = lastSet?.assistanceKg ?? entry.recommendedAssistanceKg;
 
   if (!lastSet) {
     return {
       recommendedWeightKg: defaultWeight,
+      recommendedPerHandKg: perHandMode ? entry.recommendedPerHandKg ?? (typeof defaultWeight === "number" ? roundLoad(defaultWeight / 2) : undefined) : undefined,
       recommendedAssistanceKg: assistanceMode ? lastAssistance : undefined,
       targetReps: targetHigh,
       targetRir: defaultRir,
@@ -603,6 +607,9 @@ export function buildDeterministicNextSetSuggestion(exercise: Exercise, entry: E
   const cleanTop = lastSet.reps >= targetHigh && reserve >= 2 && (lastSet.rpe ?? 8) < 9;
   const highReserveUsefulSet = lastSet.reps >= targetLow && reserve >= 3 && (lastSet.rpe ?? 8) < 8.5;
   let recommendedWeightKg = lastWeight;
+  let recommendedPerHandKg = perHandMode
+    ? lastSet.perHandKg ?? entry.recommendedPerHandKg ?? (typeof lastWeight === "number" ? roundLoad(lastWeight / 2) : undefined)
+    : undefined;
   let recommendedAssistanceKg = assistanceMode ? lastAssistance : undefined;
   let targetReps = Math.max(targetLow, Math.min(targetHigh, lastSet.reps));
   let targetRir = defaultRir;
@@ -667,8 +674,14 @@ export function buildDeterministicNextSetSuggestion(exercise: Exercise, entry: E
     reason = "Top of the range was clean. Repeat the load and keep quality high.";
   }
 
+  if (perHandMode) {
+    recommendedPerHandKg = typeof recommendedWeightKg === "number" ? roundLoadToStep(recommendedWeightKg / 2, recommendedWeightKg >= 40 ? 1 : 0.5) : recommendedPerHandKg;
+    recommendedWeightKg = typeof recommendedPerHandKg === "number" ? recommendedPerHandKg * 2 : recommendedWeightKg;
+  }
+
   return {
     recommendedWeightKg,
+    recommendedPerHandKg,
     recommendedAssistanceKg,
     targetReps,
     targetRir,
@@ -681,6 +694,57 @@ export function buildDeterministicNextSetSuggestion(exercise: Exercise, entry: E
     confidence,
     shouldApplyAutomatically: false,
     source: "rules"
+  };
+}
+
+export function buildSetTargetSnapshot(entry: ExerciseEntry, type: SetType): Partial<SetEntry> {
+  const warmupIndex = entry.sets.filter((set) => set.type === "warmup").length;
+  const baseWeight = entry.recommendedWeightKg;
+  const basePerHand = entry.recommendedPerHandKg ?? (typeof baseWeight === "number" ? roundLoad(baseWeight / 2) : undefined);
+  const baseReps = entry.targetRepRange[1];
+  const baseRir = entry.targetRir ?? 2;
+  let loadMultiplier = 1;
+  let targetReps = baseReps;
+  let targetRir = baseRir;
+
+  if (type === "warmup") {
+    loadMultiplier = [0.5, 0.7, 0.85][Math.min(warmupIndex, 2)] ?? 0.85;
+    targetReps = [8, 5, 3][Math.min(warmupIndex, 2)] ?? 3;
+    targetRir = 5;
+  } else if (type === "backoff") {
+    loadMultiplier = 0.9;
+    targetReps = Math.max(entry.targetRepRange[0], Math.min(baseReps, entry.targetRepRange[0] + 2));
+    targetRir = Math.max(baseRir, 2);
+  } else if (type === "dropset") {
+    loadMultiplier = 0.7;
+    targetReps = Math.max(baseReps, entry.targetRepRange[0] + 4);
+    targetRir = Math.max(baseRir, 2);
+  } else if (type === "explosive") {
+    loadMultiplier = 0.6;
+    targetReps = Math.min(5, Math.max(2, entry.targetRepRange[0]));
+    targetRir = Math.max(baseRir, 3);
+  } else if (type === "prehab") {
+    loadMultiplier = 0.6;
+    targetReps = Math.max(12, baseReps);
+    targetRir = Math.max(baseRir, 4);
+  }
+
+  const suggestedWeightKg = typeof baseWeight === "number" ? roundLoad(baseWeight * loadMultiplier) : undefined;
+  const suggestedPerHandKg = typeof basePerHand === "number" ? roundLoad(basePerHand * loadMultiplier) : undefined;
+  const normalizedWeightKg = entry.loadMode === "perHand" && typeof suggestedPerHandKg === "number" ? suggestedPerHandKg * 2 : suggestedWeightKg;
+  const suggestedAssistanceKg = entry.loadMode === "assistance" ? entry.recommendedAssistanceKg : undefined;
+  return {
+    weightKg: entry.loadMode === "assistance" ? undefined : normalizedWeightKg,
+    perHandKg: entry.loadMode === "perHand" ? suggestedPerHandKg : undefined,
+    assistanceKg: suggestedAssistanceKg,
+    reps: targetReps,
+    rir: targetRir,
+    suggestedWeightKg: entry.loadMode === "assistance" ? undefined : normalizedWeightKg,
+    suggestedPerHandKg: entry.loadMode === "perHand" ? suggestedPerHandKg : undefined,
+    suggestedAssistanceKg,
+    suggestedReps: targetReps,
+    suggestedRir: targetRir,
+    suggestedSetType: type
   };
 }
 
@@ -911,10 +975,7 @@ function getSameDayTrainingContext(workouts: WorkoutSession[], now = new Date())
 }
 
 function getTimeBudget(input: BuildPersonalizedWorkoutDraftInput) {
-  const requested = input.readiness.timeAvailableMin;
-  const optionDuration = input.option.estimatedDurationMin;
-  const budget = typeof requested === "number" && requested >= 15 ? Math.min(optionDuration, requested) : optionDuration;
-  return clamp(Math.round(budget), 20, 120);
+  return buildTrainingDurationPolicy(input.readiness.timeAvailableMin, input.option.estimatedDurationMin).preferredMin;
 }
 
 function getDraftExerciseLimit(option: AdaptivePlanOption, timeBudgetMin: number) {
@@ -923,7 +984,7 @@ function getDraftExerciseLimit(option: AdaptivePlanOption, timeBudgetMin: number
   }
 
   if (option.id === "easier") {
-    return timeBudgetMin <= 35 ? 3 : 4;
+    return timeBudgetMin <= 35 ? 3 : timeBudgetMin <= 60 ? 4 : 5;
   }
 
   if (timeBudgetMin <= 35) {
@@ -935,10 +996,14 @@ function getDraftExerciseLimit(option: AdaptivePlanOption, timeBudgetMin: number
   }
 
   if (timeBudgetMin <= 75) {
-    return 5;
+    return 6;
   }
 
-  return 5;
+  if (timeBudgetMin <= 100) {
+    return 7;
+  }
+
+  return 8;
 }
 
 function deriveTrainingFocus(exercise: Exercise, blockId: TrainingBlockId, option: AdaptivePlanOption): TrainingFocus {
@@ -1070,7 +1135,7 @@ function getRecentExerciseSummary(exerciseId: string, workouts: WorkoutSession[]
 
   const hadPain = latest.entry.sets.some((set) => set.pain);
   const missedTarget = latest.entry.sets.some((set) => set.type !== "warmup" && set.type !== "prehab" && (set.reps < latest.entry.targetRepRange[0] || (set.rpe ?? 8) >= 10));
-  const trend: ExerciseTrend = hadPain ? "pain" : previousEstimate && latest.estimate < previousEstimate * 0.98 ? "down" : previousEstimate && latest.estimate > previousEstimate * 1.015 ? "progressing" : "steady";
+  const trend: ExerciseTrend = hadPain ? "pain" : previousEstimate && latest.estimate < previousEstimate * 0.95 ? "down" : previousEstimate && latest.estimate > previousEstimate * 1.015 ? "progressing" : "steady";
 
   return {
     lastWeightKg: latest.bestSet.weightKg,
@@ -1089,6 +1154,10 @@ export function supportsAssistanceLogging(exercise?: Exercise) {
   return Boolean(exercise?.movementPattern === "verticalPull" && (name.includes("pull-up") || name.includes("chin-up") || name.includes("assisted")));
 }
 
+export function supportsPerHandLogging(exercise?: Exercise) {
+  return Boolean(exercise?.equipment.some((item) => item.toLowerCase().startsWith("dumbbell")));
+}
+
 export function getRecentAssistancePreference(exerciseId: string, workouts: WorkoutSession[]) {
   const completed = [...workouts].filter((session) => session.completed).sort((a, b) => b.date.localeCompare(a.date));
   for (const session of completed) {
@@ -1096,9 +1165,15 @@ export function getRecentAssistancePreference(exerciseId: string, workouts: Work
     if (!entry) {
       continue;
     }
-    const assistance = [...entry.sets].reverse().find((set) => typeof set.assistanceKg === "number")?.assistanceKg;
-    if (entry.loadMode || typeof assistance === "number") {
-      return { loadMode: entry.loadMode ?? "assistance" as const, assistanceKg: assistance };
+    const recentSet = [...entry.sets].reverse().find((set) => typeof set.assistanceKg === "number" || typeof set.perHandKg === "number" || typeof set.weightKg === "number");
+    const assistance = recentSet?.assistanceKg;
+    const perHandKg = recentSet?.perHandKg;
+    if (entry.loadMode || typeof assistance === "number" || typeof perHandKg === "number") {
+      return {
+        loadMode: entry.loadMode ?? (typeof assistance === "number" ? "assistance" : typeof perHandKg === "number" ? "perHand" : "load") as NonNullable<ExerciseEntry["loadMode"]>,
+        ...(typeof assistance === "number" ? { assistanceKg: assistance } : {}),
+        ...(typeof perHandKg === "number" ? { perHandKg } : {})
+      };
     }
   }
   return undefined;
@@ -1275,12 +1350,12 @@ export function createManualExerciseEntry(exercise: Exercise, blockId: TrainingB
   };
 }
 
-function getPlannedSetCount(exercise: Exercise, option: AdaptivePlanOption, protectedHit: boolean, timeBudgetMin: number, focus: TrainingFocus, trainingContext?: TrainingContext) {
+function getPlannedSetCount(exercise: Exercise, option: AdaptivePlanOption, protectedHit: boolean, timeBudgetMin: number, focus: TrainingFocus, trainingContext?: TrainingContext, anchorLift = false) {
   if (option.id === "recovery") {
     return exercise.category === "cardio" ? 1 : 2;
   }
 
-  const normalMainLift = exercise.mainLift && focus === "strength" && option.id === "planned" && !protectedHit && !trainingContext?.returnRamp.active;
+  const normalMainLift = anchorLift && exercise.mainLift && focus === "strength" && option.id === "planned" && !protectedHit && !trainingContext?.returnRamp.active;
   const base = normalMainLift ? (timeBudgetMin >= 50 ? 4 : 3) : focus === "prehab" ? 2 : exercise.mainLift ? 3 : 2;
   const timeReduction = timeBudgetMin <= 35 && !normalMainLift ? 1 : 0;
   const contextReduction = trainingContext?.returnRamp.active ? 1 : 0;
@@ -1288,7 +1363,7 @@ function getPlannedSetCount(exercise: Exercise, option: AdaptivePlanOption, prot
   const weeklyGapBonus = !exercise.mainLift && option.id === "planned" && !protectedHit && timeBudgetMin >= 60 ? 1 : 0;
   const reduced = base + weeklyGapBonus - Math.max(timeReduction, optionReduction);
   const minimum = normalMainLift ? 3 : 2;
-  return clamp(reduced - contextReduction, minimum, exercise.mainLift ? 4 : 3);
+  return clamp(reduced - contextReduction, minimum, normalMainLift ? 4 : 3);
 }
 
 function getLoadIncrement(exercise: Exercise) {
@@ -1930,17 +2005,20 @@ export function buildPersonalizedWorkoutDraft(input: BuildPersonalizedWorkoutDra
     }
 
     const rest = suggestRestRecommendation(exercise, "working", trainingFocus);
-    const assistancePreference = supportsAssistanceLogging(exercise) ? getRecentAssistancePreference(exercise.id, input.workouts) : undefined;
+    const loadPreference = supportsAssistanceLogging(exercise) || supportsPerHandLogging(exercise) ? getRecentAssistancePreference(exercise.id, input.workouts) : undefined;
 
     return {
       id: draftId(`v3-${exercise.id}`),
       exerciseId: exercise.id,
-      plannedSets: getPlannedSetCount(exercise, input.option, protectedHits.length > 0, timeBudgetMin, trainingFocus, input.trainingContext),
+      plannedSets: getPlannedSetCount(exercise, input.option, protectedHits.length > 0, timeBudgetMin, trainingFocus, input.trainingContext, priority === "anchor"),
       targetRepRange,
       sets: [],
       recommendedWeightKg: load.recommendedWeightKg,
-      recommendedAssistanceKg: assistancePreference?.assistanceKg,
-      loadMode: assistancePreference?.loadMode,
+      recommendedPerHandKg: loadPreference?.loadMode === "perHand"
+        ? loadPreference.perHandKg ?? (typeof load.recommendedWeightKg === "number" ? roundLoad(load.recommendedWeightKg / 2) : undefined)
+        : undefined,
+      recommendedAssistanceKg: loadPreference?.assistanceKg,
+      loadMode: loadPreference?.loadMode,
       weightReason: load.weightReason,
       targetRir: effort.rir,
       targetRpe: effort.rpe,
@@ -1972,7 +2050,9 @@ export function buildPersonalizedWorkoutDraft(input: BuildPersonalizedWorkoutDra
   const timeFitReason = timeOverflow > 0
     ? `About ${estimatedDurationMin} min because the main lift and full-quality rest need ${timeOverflow} min beyond the selected time.`
     : estimatedDurationMin < timeBudgetMin
-      ? `About ${estimatedDurationMin} min after trimming optional work to fit the selected time.`
+      ? timeBudgetMin >= 60
+        ? `About ${estimatedDurationMin} min of the preferred ${timeBudgetMin}; the useful work is covered without filling time for its own sake.`
+        : `About ${estimatedDurationMin} min after trimming optional work to fit the selected time.`
       : `Estimated to match the selected ${timeBudgetMin} min.`;
   const timeNote = timeBudgetMin < input.option.estimatedDurationMin || input.readiness.timeAvailableMin
     ? usedSuperset

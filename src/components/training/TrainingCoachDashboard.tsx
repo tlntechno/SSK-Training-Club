@@ -57,9 +57,9 @@ interface TrainingCoachDashboardProps {
   };
   onSaveReadiness: (checkIn: ReadinessCheckIn) => void;
   onSaveCoachNote: (note: CoachNote) => void;
-  onAcceptOption: (option: AdaptivePlanOption) => void;
-  onAcceptRulesOption: (option: AdaptivePlanOption) => void;
-  onRefineWithAi: () => void;
+  onAcceptOption: (option: AdaptivePlanOption, checkIn?: ReadinessCheckIn) => void;
+  onAcceptRulesOption: (option: AdaptivePlanOption, checkIn?: ReadinessCheckIn) => void;
+  onRefineWithAi: (checkIn?: ReadinessCheckIn) => void;
   onCancelAi: () => void;
   coachChat?: ReactNode;
   quickLog: ReactNode;
@@ -84,7 +84,6 @@ function formatImpact(impact: number) {
   return `${impact > 0 ? "+" : ""}${impact}`;
 }
 
-const largerMuscles = new Set(["chest", "upperBackTraps", "lats", "quads", "hamstrings", "glutes", "lowerBack"]);
 const sorenessGroups: { title: string; muscles: MuscleGroup[] }[] = [
   { title: "Upper", muscles: ["chest", "frontDelts", "sideDelts", "rearDelts", "upperBackTraps", "lats", "biceps", "triceps", "forearmsGrip", "rotatorCuffScapula"] },
   { title: "Lower", muscles: ["quads", "hamstrings", "glutes", "lowerBack", "calves"] },
@@ -110,17 +109,14 @@ function sorenessSummary(checkIn: ReadinessCheckIn) {
   return [...painLabels, ...soreLabels].slice(0, 4).join(" · ");
 }
 
-function coverageTarget(muscle: MuscleStimulusScore["muscle"]) {
-  return largerMuscles.has(muscle) ? 8 : 6;
-}
-
 function formatSetCount(value: number) {
   return Number.isInteger(value) ? String(value) : value.toFixed(1);
 }
 
 function coverageChip(muscle: MuscleStimulusScore["muscle"], muscleScores: MuscleStimulusScore[]) {
   const score = muscleScores.find((item) => item.muscle === muscle);
-  return `${muscleLabels[muscle]} ${formatSetCount(score?.hardSets ?? 0)}/${coverageTarget(muscle)}`;
+  const target = score?.targetMin && score.targetMax ? `${score.targetMin}-${score.targetMax}` : "target";
+  return `${muscleLabels[muscle]} ${formatSetCount(score?.qualitySets ?? score?.hardSets ?? 0)}/${target}`;
 }
 
 function cycleLabel(blockId: TrainingBlockId) {
@@ -311,6 +307,14 @@ export function TrainingCoachDashboard({
     });
   };
 
+  const checkInForAction = () => {
+    const checkIn = { ...draftCheckIn, date: currentDate.toISOString() };
+    if (JSON.stringify({ ...draftCheckIn, date: undefined }) !== JSON.stringify({ ...readinessCheckIn, date: undefined })) {
+      onSaveReadiness(checkIn);
+    }
+    return checkIn;
+  };
+
   const saveNote = () => {
     onSaveCoachNote({
       ...coachNote,
@@ -379,8 +383,8 @@ export function TrainingCoachDashboard({
             </summary>
             <div className="training-checkin-grid training-checkin-grid--session">
               <label className="training-set-field">
-                <small>Time</small>
-                <input type="number" inputMode="numeric" min="15" max="150" aria-label="Time available in minutes" value={draftCheckIn.timeAvailableMin ?? ""} onChange={(event) => setDraftCheckIn((current) => ({ ...current, timeAvailableMin: Number(event.target.value) || undefined }))} placeholder="Minutes" />
+                <small>Preferred workout duration</small>
+                <input type="number" inputMode="numeric" min="15" max="180" aria-label="Preferred workout duration in minutes" value={draftCheckIn.timeAvailableMin ?? ""} onChange={(event) => setDraftCheckIn((current) => ({ ...current, timeAvailableMin: Number(event.target.value) || undefined }))} placeholder="Minutes, e.g. 90" />
               </label>
               <label className="training-set-field">
                 <small>Slot</small>
@@ -443,12 +447,12 @@ export function TrainingCoachDashboard({
           <p>{recommended.summary}</p>
           <div className="training-meta-row">
             <span><Dumbbell size={16} /> {recommended.sessionType}</span>
-            <span><Activity size={16} /> about {recommendationDuration} min</span>
+            <span><Activity size={16} /> Preferred {draftCheckIn.timeAvailableMin ?? recommended.estimatedDurationMin} · estimated {recommendationDuration} min</span>
             <span><HeartPulse size={16} /> {recommended.intensity}</span>
             <span><Flame size={16} /> fatigue {recommended.fatigueCost ?? 3}/5</span>
           </div>
           <div className="training-recommendation-actions">
-            <button type="button" data-testid={`adaptive-option-${recommended.id}`} className="training-primary-button training-primary-button--wide" onClick={() => onAcceptOption(recommended)}>
+            <button type="button" data-testid={`adaptive-option-${recommended.id}`} className="training-primary-button training-primary-button--wide" onClick={() => onAcceptOption(recommended, checkInForAction())}>
               {aiPlanOverrideRequired ? "Use AI plan anyway" : aiPlanReady ? "Start AI plan" : "Start prebuilt plan"}
               <ChevronRight size={18} />
             </button>
@@ -465,7 +469,7 @@ export function TrainingCoachDashboard({
                   <strong>{aiEnabled ? coachEngineModel : "Offline plan"}</strong>
                   <small>Uses your check-in, recent logs, weekly gaps, and current exercise library. You approve before logging.</small>
                 </div>
-                <button type="button" data-testid="generate-ai-plan" className="training-ghost-button" onClick={onRefineWithAi} disabled={!aiEnabled || aiCoachBusy}>
+                <button type="button" data-testid="generate-ai-plan" className="training-ghost-button" onClick={() => onRefineWithAi(checkInForAction())} disabled={!aiEnabled || aiCoachBusy}>
                   <Zap size={17} />
                   {aiCoachBusy ? "Generating..." : aiPlanReady ? "Regenerate AI plan" : "Generate AI plan"}
                 </button>
@@ -485,17 +489,17 @@ export function TrainingCoachDashboard({
                   </summary>
                   <div className="training-start-options__body">
                     {showPrebuiltFallback ? (
-                      <button type="button" data-testid="use-prebuilt-plan" className="training-ghost-button" onClick={() => onAcceptRulesOption(recommended)}>
+                      <button type="button" data-testid="use-prebuilt-plan" className="training-ghost-button" onClick={() => onAcceptRulesOption(recommended, checkInForAction())}>
                         Use prebuilt plan
                       </button>
                     ) : null}
                     {easierOption ? (
-                      <button type="button" className="training-ghost-button" onClick={() => onAcceptOption(easierOption)}>
+                      <button type="button" className="training-ghost-button" onClick={() => onAcceptOption(easierOption, checkInForAction())}>
                         Easier variant
                       </button>
                     ) : null}
                     {recoveryOption ? (
-                      <button type="button" className="training-ghost-button" onClick={() => onAcceptOption(recoveryOption)}>
+                      <button type="button" className="training-ghost-button" onClick={() => onAcceptOption(recoveryOption, checkInForAction())}>
                         Cardio/recovery
                       </button>
                     ) : null}
@@ -572,7 +576,7 @@ export function TrainingCoachDashboard({
                     {secondaryOptions.map((option) => {
                       const Icon = optionIcons[option.id] ?? Dumbbell;
                       return (
-                        <button key={option.id} type="button" data-testid={`adaptive-option-${option.id}`} className={`training-plan-option training-plan-option--compact ${option.recommended ? "is-recommended" : ""}`} onClick={() => onAcceptOption(option)}>
+                        <button key={option.id} type="button" data-testid={`adaptive-option-${option.id}`} className={`training-plan-option training-plan-option--compact ${option.recommended ? "is-recommended" : ""}`} onClick={() => onAcceptOption(option, checkInForAction())}>
                           <Icon size={18} />
                           <span>
                             <strong>{option.title}</strong>
