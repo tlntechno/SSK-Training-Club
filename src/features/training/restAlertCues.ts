@@ -20,7 +20,8 @@ export const restAlertCues: RestAlertCue[] = [
   { id: "voice-10", thresholdSec: 10, phrase: "10 seconds remaining", kind: "milestone" },
   { id: "countdown-3", thresholdSec: 3, phrase: "3", kind: "countdown" },
   { id: "countdown-2", thresholdSec: 2, phrase: "2", kind: "countdown" },
-  { id: "countdown-1", thresholdSec: 1, phrase: "1", kind: "countdown" }
+  { id: "countdown-1", thresholdSec: 1, phrase: "1", kind: "countdown" },
+  { id: "countdown-go", thresholdSec: 0, phrase: "Go", kind: "countdown" }
 ];
 
 export const restAlertSoundCues: RestAlertSoundCue[] = [

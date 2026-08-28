@@ -487,11 +487,12 @@ assert.equal(ninetyMinuteDraft.timeBudgetMin, 90, "The draft preserves the enter
 assert.equal(ninetyMinuteDraft.exercises.filter((entry) => entry.supersetGroupId).length, 0, "Long workouts stay on straight sets instead of being shortened through supersets");
 assert.ok(ninetyMinuteDraft.exercises.length >= normalTimeDraft.exercises.length, "Longer preferences allow at least as much useful work as a normal session");
 
-assert.deepEqual(restAlertCues.map((cue) => cue.thresholdSec), [120, 60, 30, 10, 3, 2, 1], "Rest alerts cover spoken milestones and the final countdown");
+assert.deepEqual(restAlertCues.map((cue) => cue.thresholdSec), [120, 60, 30, 10, 3, 2, 1, 0], "Rest alerts cover spoken milestones and the final countdown");
 assert.equal(getInitialRestAlertCue(60)?.phrase, "1 minute remaining", "A rest beginning exactly on a milestone announces its starting duration");
 assert.equal(getCrossedRestAlertCue(121, 119.8, 180, new Set())?.phrase, "2 minutes remaining", "A normal timer tick announces the crossed two-minute milestone");
 assert.equal(getCrossedRestAlertCue(65, 28, 180, new Set())?.phrase, "30 seconds remaining", "A delayed browser tick announces only the most current milestone");
 assert.equal(getCrossedRestAlertCue(3.2, 2.8, 180, new Set())?.phrase, "3", "The final spoken countdown begins at three seconds");
+assert.equal(getCrossedRestAlertCue(0.2, 0, 180, new Set())?.phrase, "Go", "The spoken countdown finishes with Go at zero");
 assert.equal(getCrossedRestAlertCue(31, 29, 180, new Set(["voice-30"])), undefined, "Pause or resume does not repeat an already played cue");
 assert.deepEqual(restAlertSoundCues.map((cue) => [cue.id, cue.durationSec, cue.timing]), [
   ["uplifter", 9.6, "end-at-zero"],
