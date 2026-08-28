@@ -734,8 +734,19 @@ test.describe("Adaptive AI Training Coach", () => {
   });
 
   test("rest timer is contextual and can be skipped without losing set data", async ({ page }) => {
+    const restAlertRequests: Record<string, unknown>[] = [];
+    await page.route("**/api/training/rest-alert", async (route) => {
+      if (route.request().method() === "GET") {
+        await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, supported: false, publicKey: "" }) });
+        return;
+      }
+      const payload = route.request().postDataJSON() as Record<string, unknown>;
+      restAlertRequests.push(payload);
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, queued: payload.action === "schedule" }) });
+    });
     await importBackup(page, "demo-strength-cut-user");
     await page.evaluate(() => {
+      const voiceLines: string[] = [];
       class MockNotification {
         static permission = "default";
         static requestPermission = async () => {
@@ -743,7 +754,22 @@ test.describe("Adaptive AI Training Coach", () => {
           return "granted";
         };
       }
+      class MockUtterance {
+        text: string;
+        volume = 1;
+        rate = 1;
+        pitch = 1;
+        constructor(text: string) {
+          this.text = text;
+        }
+      }
       Object.defineProperty(window, "Notification", { value: MockNotification, configurable: true });
+      Object.defineProperty(window, "SpeechSynthesisUtterance", { value: MockUtterance, configurable: true });
+      Object.defineProperty(window, "speechSynthesis", {
+        value: { cancel: () => undefined, resume: () => undefined, speak: (utterance: MockUtterance) => voiceLines.push(utterance.text) },
+        configurable: true
+      });
+      Object.defineProperty(window, "__restVoiceLines", { value: voiceLines, configurable: true });
     });
     await page.getByRole("button", { name: "Open settings and profile" }).click();
     await page.getByRole("button", { name: "2 Training" }).click();
@@ -753,8 +779,9 @@ test.describe("Adaptive AI Training Coach", () => {
     await expect(deviceSettings.getByLabel("Keep screen awake")).toBeChecked();
     await expect(deviceSettings.getByLabel("Lock workout to portrait")).toBeChecked();
     await deviceSettings.getByLabel("Alert volume").fill("65");
-    await deviceSettings.getByRole("button", { name: "Test sound" }).click();
-    await expect(deviceSettings).toContainText(/three test pings|audio|notifications/i);
+    await deviceSettings.getByRole("button", { name: "Test alerts" }).click();
+    await expect(deviceSettings).toContainText(/testing voice and countdown|audio|notifications/i);
+    await expect.poll(() => page.evaluate(() => (window as typeof window & { __restVoiceLines?: string[] }).__restVoiceLines ?? [])).toContain("10 seconds remaining");
     await bottomNav(page, "Dashboard").click();
     await completeReadinessCheckIn(page, { sleep: 5, soreness: 1, focus: 5, stress: 1, pain: false });
     await acceptWorkoutDraft(page);
@@ -765,8 +792,19 @@ test.describe("Adaptive AI Training Coach", () => {
     await expect(restTimer).toContainText("Bench press set 1");
     await restTimer.getByRole("button", { name: "Show rest controls" }).click();
     await expect(restTimer).toContainText(/Heavy strength set|longer rest|force output/i);
-    await expect(restTimer).toContainText(/Pings|Rest alerts|locked-screen/i);
+    await expect(restTimer).toContainText(/Voice|Pings|Rest alerts|countdown|locked-screen/i);
     await expect(page.getByTestId("sticky-rest-timer")).toContainText("Bench press set 1");
+
+    await expect.poll(() => restAlertRequests.filter((request) => request.action === "schedule").length).toBe(1);
+    await restTimer.getByRole("button", { name: "Pause" }).click();
+    await restTimer.getByRole("button", { name: "Resume" }).click();
+    await expect.poll(() => restAlertRequests.filter((request) => request.action === "schedule").length).toBe(2);
+    await restTimer.getByRole("button", { name: "Add 30 sec" }).click();
+    await expect.poll(() => restAlertRequests.filter((request) => request.action === "schedule").length).toBe(3);
+    const schedules = restAlertRequests.filter((request) => request.action === "schedule");
+    expect(new Set(schedules.map((request) => request.id)).size).toBe(3);
+    expect(new Set(schedules.map((request) => request.timerKey)).size).toBe(1);
+    expect(Date.parse(String(schedules[2].dueAt))).toBeGreaterThan(Date.parse(String(schedules[1].dueAt)));
 
     await expect(page.getByTestId("sticky-rest-timer")).toBeVisible();
     await page.getByTestId("sticky-rest-timer").getByRole("button", { name: "Skip" }).click();

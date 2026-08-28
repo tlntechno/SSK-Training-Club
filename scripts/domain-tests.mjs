@@ -41,6 +41,7 @@ const tsc = spawnSync(
     join(rootDir, "src", "features", "training", "exerciseLibraryAi.ts"),
     join(rootDir, "src", "features", "training", "seed.ts"),
     join(rootDir, "src", "features", "training", "scoring.ts"),
+    join(rootDir, "src", "features", "training", "restAlertCues.ts"),
     join(rootDir, "src", "features", "training", "trainingContext.ts"),
     join(rootDir, "src", "features", "training", "planner.ts"),
     join(rootDir, "src", "features", "training", "substitutions.ts"),
@@ -66,6 +67,7 @@ const { countsTowardPerformance, countsTowardPlannedWork, getCompletedPlannedWor
 const { buildTrainingContext, deriveActiveCycleBlock, nextTrainingBlock, trainingBlockTargets } = require(join(buildDir, "trainingContext.js"));
 const { buildDeterministicNextSetSuggestion, buildPersonalizedWorkoutDraft, buildSetTargetSnapshot, buildWeeklyPlan, buildWorkoutWarmupPlan, createManualExerciseEntry, estimateWorkoutDuration, generateWarmupSets, getRecentAssistancePreference, recommendProgression, suggestRestRecommendation, suggestRestSeconds, supportsPerHandLogging } = require(join(buildDir, "planner.js"));
 const { buildTrainingDurationPolicy } = require(join(buildDir, "durationPolicy.js"));
+const { getCrossedRestAlertCue, getInitialRestAlertCue, restAlertCues } = require(join(buildDir, "restAlertCues.js"));
 const { suggestSubstitutions } = require(join(buildDir, "substitutions.js"));
 const { buildAdaptiveCoachDecision, normalizeTrainingBackup } = require(join(buildDir, "adaptiveCoach.js"));
 const { createFreshTrainingData } = require(join(buildDir, "storage.js"));
@@ -441,6 +443,13 @@ assert.equal(buildTrainingDurationPolicy(90).preferredMin, 90, "A 90-minute pref
 assert.equal(ninetyMinuteDraft.timeBudgetMin, 90, "The draft preserves the entered 90-minute preference");
 assert.equal(ninetyMinuteDraft.exercises.filter((entry) => entry.supersetGroupId).length, 0, "Long workouts stay on straight sets instead of being shortened through supersets");
 assert.ok(ninetyMinuteDraft.exercises.length >= normalTimeDraft.exercises.length, "Longer preferences allow at least as much useful work as a normal session");
+
+assert.deepEqual(restAlertCues.map((cue) => cue.thresholdSec), [120, 60, 30, 10, 3, 2, 1], "Rest alerts cover spoken milestones and the final countdown");
+assert.equal(getInitialRestAlertCue(60)?.phrase, "1 minute remaining", "A rest beginning exactly on a milestone announces its starting duration");
+assert.equal(getCrossedRestAlertCue(121, 119.8, 180, new Set())?.phrase, "2 minutes remaining", "A normal timer tick announces the crossed two-minute milestone");
+assert.equal(getCrossedRestAlertCue(65, 28, 180, new Set())?.phrase, "30 seconds remaining", "A delayed browser tick announces only the most current milestone");
+assert.equal(getCrossedRestAlertCue(3.2, 2.8, 180, new Set())?.phrase, "3", "The final spoken countdown begins at three seconds");
+assert.equal(getCrossedRestAlertCue(31, 29, 180, new Set(["voice-30"])), undefined, "Pause or resume does not repeat an already played cue");
 
 const mostlyCoveredScores = emptyScores.map((score) => ({
   ...score,
@@ -1786,6 +1795,9 @@ const restAlertFunctionSource = readFileSync(join(rootDir, "netlify", "functions
 const serviceWorkerSource = readFileSync(join(rootDir, "public", "training-sw.js"), "utf8");
 assert.match(restAlertRouteSource, /isTrainingSessionValid/, "Rest-alert subscriptions and timers require training authentication");
 assert.match(restAlertRouteSource, /updateRestAlertVisibility/, "Rest-alert delivery tracks whether the workout is visible at delivery time");
+assert.match(restAlertRouteSource, /getRestAlert/, "Rest-alert scheduling reuses an already queued delivery after reload");
+assert.match(restAlertFunctionSource, /current-\$\{body\.timerKey\}/, "Background delivery rejects superseded rest schedules");
+assert.match(restAlertFunctionSource, /alert\.dueAt !== body\.dueAt/, "Background delivery cannot use an obsolete due time after rest is extended");
 assert.match(restAlertFunctionSource, /alert\.visibility !== "hidden"/, "Background delivery rechecks that the app is hidden");
 assert.match(serviceWorkerSource, /addEventListener\("push"/, "Training service worker handles server push delivery");
 assert.match(serviceWorkerSource, /client\.visibilityState === "visible" && client\.focused/, "Service worker suppresses notifications while the workout is focused");
@@ -1796,6 +1808,8 @@ assert.doesNotMatch(trainingAppSource, /process\.env\.OPENAI_API_KEY|NEXT_PUBLIC
 assert.match(trainingAppSource, /DEVICE_PREFERENCES_STORAGE_KEY/, "Workout alert and screen preferences persist per device");
 assert.match(trainingAppSource, /alertVolume/, "Rest pings use the saved volume control");
 assert.match(trainingAppSource, /context\.state !== "running"/, "Rest audio resumes suspended browser audio contexts");
+assert.match(trainingAppSource, /SpeechSynthesisUtterance/, "Visible rest alerts include spoken milestones");
+assert.match(trainingAppSource, /getCrossedRestAlertCue/, "Every active rest uses the shared threshold-crossing scheduler");
 
 const dashboardSource = readFileSync(join(rootDir, "src", "components", "training", "TrainingCoachDashboard.tsx"), "utf8");
 assert.match(dashboardSource, /data-testid="generate-ai-plan"/, "Coach dashboard exposes an AI plan generation action");

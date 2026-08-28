@@ -8,6 +8,7 @@ import type {
 
 export interface ActiveRestTimer {
   alertId?: string;
+  cueId?: string;
   workoutSessionId: string;
   exerciseEntryId: string;
   exerciseName: string;

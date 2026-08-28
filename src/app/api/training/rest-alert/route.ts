@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { cancelRestAlert, savePushSubscription, saveRestAlert, updateRestAlertVisibility } from "@/features/training/restAlertStore";
+import { cancelRestAlert, getRestAlert, savePushSubscription, saveRestAlert, updateRestAlertVisibility } from "@/features/training/restAlertStore";
 import { authNotConfiguredResponse, isTrainingSessionValid, trainingAuthConfigured, unauthorizedTrainingResponse } from "@/features/training/serverAuth";
 
 export const runtime = "nodejs";
@@ -40,7 +40,7 @@ export async function POST(request: NextRequest) {
   if (!id) return NextResponse.json({ ok: false, message: "Missing rest alert ID." }, { status: 400 });
 
   if (body.action === "cancel") {
-    await cancelRestAlert(id);
+    await cancelRestAlert(id, typeof body.timerKey === "string" ? body.timerKey : undefined);
     return NextResponse.json({ ok: true });
   }
   if (body.action === "visibility" && (body.visibility === "visible" || body.visibility === "hidden")) {
@@ -52,8 +52,16 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ ok: false, message: "Invalid rest alert action." }, { status: 400 });
   }
 
+  const existing = await getRestAlert(id);
+  if (existing?.active && existing.dueAt === body.dueAt) {
+    return NextResponse.json({ ok: true, queued: true, reused: true });
+  }
+
+  const timerKey = typeof body.timerKey === "string" && body.timerKey ? body.timerKey : id;
+
   const alert = await saveRestAlert({
     id,
+    timerKey,
     dueAt: body.dueAt,
     title: typeof body.title === "string" ? body.title.slice(0, 80) : "Rest complete",
     body: typeof body.body === "string" ? body.body.slice(0, 180) : "Start the next set when ready.",
@@ -69,7 +77,7 @@ export async function POST(request: NextRequest) {
       const response = await fetch(`${origin}/.netlify/functions/training-rest-alert-background`, {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-training-rest-secret": process.env.TRAINING_AUTH_SECRET ?? "" },
-        body: JSON.stringify({ id: alert.id, dueAt: alert.dueAt })
+        body: JSON.stringify({ id: alert.id, timerKey: alert.timerKey, dueAt: alert.dueAt })
       });
       queued = response.ok;
     } catch {

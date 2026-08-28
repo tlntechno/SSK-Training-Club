@@ -53,6 +53,7 @@ import { buildDeterministicNextSetSuggestion, buildPersonalizedWorkoutDraft, bui
 import { exerciseById, exercises, getBlock, mergeCustomExercises } from "@/features/training/seed";
 import { buildRecentMuscleRecovery, scoreMuscleStimulus, summarizeRecovery, summarizeWeeklyCardio } from "@/features/training/scoring";
 import { buildTrainingContext } from "@/features/training/trainingContext";
+import { getCrossedRestAlertCue, getInitialRestAlertCue, restAlertCues, type RestAlertCue } from "@/features/training/restAlertCues";
 import {
   createFreshTrainingData,
   deleteTrainingDatabase,
@@ -589,7 +590,7 @@ export function TrainingApp() {
   const [restAlertStatus, setRestAlertStatus] = useState(() => (readStoredDevicePreferences().restAlertsEnabled ? "Rest alerts enabled." : "Rest alerts off."));
   const devicePreferencesRef = useRef(devicePreferences);
   const restAudioContextRef = useRef<AudioContext | null>(null);
-  const restBeepsPlayedRef = useRef<Set<string>>(new Set());
+  const restCuesPlayedRef = useRef<Set<string>>(new Set());
   const previousRestRemainingRef = useRef<number | null>(null);
   const restAlertScheduledIdRef = useRef<string | null>(null);
   const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null);
@@ -650,17 +651,18 @@ export function TrainingApp() {
     }
   };
 
-  const playRestBeep = (remaining: number) => {
-    const context = restAudioContextRef.current;
+  const playRestBeep = async (remaining: number) => {
     const configuredVolume = devicePreferencesRef.current.alertVolume / 100;
-    if (!context || context.state !== "running" || configuredVolume <= 0) {
-      return;
+    if (configuredVolume <= 0 || !await unlockRestAudio()) {
+      return false;
     }
 
+    const context = restAudioContextRef.current;
+    if (!context || context.state !== "running") return false;
     const oscillator = context.createOscillator();
     const gain = context.createGain();
     oscillator.type = "triangle";
-    oscillator.frequency.value = remaining === 1 ? 1180 : remaining === 2 ? 1040 : 900;
+    oscillator.frequency.value = remaining === 1 ? 1180 : remaining === 2 ? 1040 : remaining === 3 ? 900 : 760;
     const volume = Math.min(1, configuredVolume);
     gain.gain.setValueAtTime(0.001, context.currentTime);
     gain.gain.exponentialRampToValueAtTime(volume, context.currentTime + 0.015);
@@ -668,6 +670,33 @@ export function TrainingApp() {
     oscillator.connect(gain).connect(context.destination);
     oscillator.start();
     oscillator.stop(context.currentTime + 0.44);
+    return true;
+  };
+
+  const speakRestPhrase = (phrase: string) => {
+    const configuredVolume = devicePreferencesRef.current.alertVolume / 100;
+    if (configuredVolume <= 0 || typeof window === "undefined" || !("speechSynthesis" in window) || typeof SpeechSynthesisUtterance === "undefined") {
+      return false;
+    }
+
+    try {
+      window.speechSynthesis.cancel();
+      window.speechSynthesis.resume();
+      const utterance = new SpeechSynthesisUtterance(phrase);
+      utterance.volume = Math.min(1, configuredVolume);
+      utterance.rate = phrase.length <= 2 ? 0.92 : 1;
+      utterance.pitch = 1;
+      window.speechSynthesis.speak(utterance);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const playRestAlertCue = async (cue: RestAlertCue) => {
+    if (document.visibilityState !== "visible" || !devicePreferencesRef.current.restAlertsEnabled) return;
+    speakRestPhrase(cue.phrase);
+    await playRestBeep(cue.thresholdSec);
   };
 
   const requestWorkoutWakeLock = async () => {
@@ -728,9 +757,9 @@ export function TrainingApp() {
 
     setRestAlertStatus(
       pushReady
-        ? "Rest alerts on: pings while visible, notification while locked."
+        ? "Rest alerts on: voice and pings while visible, notification while locked."
         : audioReady
-          ? "Pings are ready. Locked-screen push is unavailable on this device."
+          ? "Voice and pings are ready. Locked-screen push is unavailable on this device."
           : "Alerts are saved, but this browser has not unlocked audio or notifications yet."
     );
     if (devicePreferencesRef.current.wakeLockEnabled) void requestWorkoutWakeLock();
@@ -742,18 +771,23 @@ export function TrainingApp() {
       setRestAlertStatus("Sound could not start. Check browser audio and silent-mode settings.");
       return;
     }
-    [3, 2, 1].forEach((remaining, index) => window.setTimeout(() => playRestBeep(remaining), index * 520));
-    setRestAlertStatus(`Playing three test pings at ${devicePreferencesRef.current.alertVolume}% volume.`);
+    const voiceCue = restAlertCues.find((cue) => cue.thresholdSec === 10);
+    if (voiceCue) void playRestAlertCue(voiceCue);
+    restAlertCues.filter((cue) => cue.kind === "countdown").forEach((cue, index) => {
+      window.setTimeout(() => void playRestAlertCue(cue), 900 + index * 720);
+    });
+    setRestAlertStatus(`Testing voice and countdown at ${devicePreferencesRef.current.alertVolume}% volume.`);
   };
 
   const restAlertId = (timer: ActiveRestTimer) => timer.alertId ?? `${timer.workoutSessionId}-${timer.setId}-${timer.startedAt}`;
+  const restCueId = (timer: ActiveRestTimer) => timer.cueId ?? `${timer.workoutSessionId}-${timer.setId}-${timer.startedAt}`;
 
   const scheduleRestNotification = async (timer: ActiveRestTimer) => {
     if (typeof Notification === "undefined" || Notification.permission !== "granted" || timer.status !== "running") return;
     const alertId = restAlertId(timer);
     if (restAlertScheduledIdRef.current === alertId) return;
     restAlertScheduledIdRef.current = alertId;
-    const remainingSec = getRestTimerRemaining(timer, Date.now());
+    const dueAt = new Date(timer.startedAt + timer.durationSec * 1000).toISOString();
     try {
       const response = await fetch("/api/training/rest-alert", {
         method: "POST",
@@ -761,16 +795,18 @@ export function TrainingApp() {
         body: JSON.stringify({
           action: "schedule",
           id: alertId,
-          dueAt: new Date(Date.now() + remainingSec * 1000).toISOString(),
+          timerKey: restCueId(timer),
+          dueAt,
           title: "Rest complete",
           body: `${timer.exerciseName} set ${timer.setNumber}: start the next set when ready.`,
           visibility: document.visibilityState === "hidden" ? "hidden" : "visible"
         })
       });
       const result = await response.json() as { queued?: boolean };
-      if (!response.ok || !result.queued) setRestAlertStatus("Pings and wake lock are on; server push is unavailable here.");
+      if (!response.ok || !result.queued) setRestAlertStatus("Voice, pings, and wake lock are on; server push is unavailable here.");
+      if (document.visibilityState === "hidden") await updateRestAlertVisibility(timer, "hidden");
     } catch {
-      setRestAlertStatus("Pings and wake lock are on; locked-screen push could not be scheduled.");
+      setRestAlertStatus("Voice, pings, and wake lock are on; locked-screen push could not be scheduled.");
     }
   };
 
@@ -780,7 +816,7 @@ export function TrainingApp() {
     await fetch("/api/training/rest-alert", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "cancel", id })
+      body: JSON.stringify({ action: "cancel", id, timerKey: restCueId(timer) })
     }).catch(() => undefined);
   };
 
@@ -981,20 +1017,21 @@ export function TrainingApp() {
       return;
     }
 
+    previousRestRemainingRef.current = getRestTimerRemaining(activeRestTimer, Date.now());
     const interval = window.setInterval(() => {
       const now = Date.now();
       const remainingExact = Math.max(0, (activeRestTimer.startedAt + activeRestTimer.durationSec * 1000 - now) / 1000);
-      const previous = previousRestRemainingRef.current ?? activeRestTimer.durationSec;
+      const previous = previousRestRemainingRef.current ?? remainingExact;
       setRestClockNow(now);
       if (devicePreferencesRef.current.restAlertsEnabled && document.visibilityState === "visible") {
-        for (const threshold of [3, 2, 1]) {
-          if (previous > threshold && remainingExact <= threshold) {
-            const beepKey = `${restAlertId(activeRestTimer)}-${threshold}`;
-            if (!restBeepsPlayedRef.current.has(beepKey)) {
-              restBeepsPlayedRef.current.add(beepKey);
-              playRestBeep(threshold);
-            }
-          }
+        const cuePrefix = `${restCueId(activeRestTimer)}-`;
+        const playedCueIds = new Set(Array.from(restCuesPlayedRef.current)
+          .filter((key) => key.startsWith(cuePrefix))
+          .map((key) => key.slice(cuePrefix.length)));
+        const cue = getCrossedRestAlertCue(previous, remainingExact, activeRestTimer.durationSec, playedCueIds);
+        if (cue) {
+          restCuesPlayedRef.current.add(`${cuePrefix}${cue.id}`);
+          void playRestAlertCue(cue);
         }
       }
       previousRestRemainingRef.current = remainingExact;
@@ -1008,6 +1045,8 @@ export function TrainingApp() {
     }, 200);
 
     return () => window.clearInterval(interval);
+  // Cue playback reads the latest device preferences through refs without restarting the timer loop.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeRestTimer]);
 
   const muscleScores = useMemo(() => (data ? scoreMuscleStimulus(data.workouts, exercises, trainingNow, activeBlockId) : []), [activeBlockId, data, trainingNow]);
@@ -1060,19 +1099,31 @@ export function TrainingApp() {
 
   useEffect(() => {
     if (!activeRestTimer) {
-      restBeepsPlayedRef.current.clear();
+      restCuesPlayedRef.current.clear();
       restAlertScheduledIdRef.current = null;
       previousRestRemainingRef.current = null;
+      if (typeof window !== "undefined" && "speechSynthesis" in window) window.speechSynthesis.cancel();
       return;
     }
 
-    const timerKey = `${activeRestTimer.workoutSessionId}-${activeRestTimer.setId}-${activeRestTimer.startedAt}`;
-    restBeepsPlayedRef.current.forEach((key) => {
-      if (!key.startsWith(timerKey)) {
-        restBeepsPlayedRef.current.delete(key);
+    const cuePrefix = `${restCueId(activeRestTimer)}-`;
+    restCuesPlayedRef.current.forEach((key) => {
+      if (!key.startsWith(cuePrefix)) {
+        restCuesPlayedRef.current.delete(key);
       }
     });
   }, [activeRestTimer]);
+
+  useEffect(() => {
+    if (!restAlertsEnabled || activeTab !== "workout") return;
+    const refreshAudio = () => void unlockRestAudio();
+    window.addEventListener("pointerdown", refreshAudio, { capture: true, passive: true });
+    window.addEventListener("keydown", refreshAudio, { capture: true });
+    return () => {
+      window.removeEventListener("pointerdown", refreshAudio, { capture: true });
+      window.removeEventListener("keydown", refreshAudio, { capture: true });
+    };
+  }, [activeTab, restAlertsEnabled]);
 
   useEffect(() => {
     if (!devicePreferences.wakeLockEnabled || activeTab !== "workout") {
@@ -1158,6 +1209,7 @@ export function TrainingApp() {
   };
 
   const signOut = async () => {
+    if (activeRestTimer) await cancelRestNotification(activeRestTimer);
     await logoutTraining();
     setStoredOfflineMode(false);
     syncReadyRef.current = false;
@@ -1229,6 +1281,7 @@ export function TrainingApp() {
     setAiCoachNotice(null);
     setWorkoutAiResponse(null);
     setWorkoutAiNotice(null);
+    if (activeRestTimer) void cancelRestNotification(activeRestTimer);
     setActiveRestTimer(null);
     setNextSetSuggestions({});
     clearWorkoutFlow();
@@ -1528,10 +1581,20 @@ export function TrainingApp() {
       ...draftWorkout,
       exercises: draftWorkout.exercises.map((item) => (item.id === entry.id ? entry : item))
     };
-    if (restAlertsEnabled) void unlockRestAudio();
+    const startedAt = Date.now();
+    const cueId = newId("rest-cue");
+    if (restAlertsEnabled) {
+      void unlockRestAudio();
+      const initialCue = getInitialRestAlertCue(seconds);
+      if (initialCue) {
+        restCuesPlayedRef.current.add(`${cueId}-${initialCue.id}`);
+        void playRestAlertCue(initialCue);
+      }
+    }
     if (activeRestTimer) void cancelRestNotification(activeRestTimer);
     setActiveRestTimer({
-      alertId: `${draftWorkout.id}-${set.id}-${Date.now()}`,
+      alertId: newId(`rest-delivery-${cueId}`),
+      cueId,
       workoutSessionId: draftWorkout.id,
       exerciseEntryId: entry.id,
       exerciseName: exercise?.name ?? "Exercise",
@@ -1539,7 +1602,7 @@ export function TrainingApp() {
       setNumber,
       durationSec: seconds,
       reason: set.restReason ?? entry.restReason ?? rest.reason,
-      startedAt: Date.now(),
+      startedAt,
       status: "running"
     });
     if (set.type !== "warmup" && canSuggestNextSetForEntry(workoutForSuggestion, entry)) {
@@ -1558,8 +1621,11 @@ export function TrainingApp() {
 
       if (current.status === "paused") {
         const remaining = current.remainingSec ?? current.durationSec;
+        const cueId = restCueId(current);
         return {
           ...current,
+          alertId: newId(`rest-delivery-${cueId}`),
+          cueId,
           startedAt: Date.now() - (current.durationSec - remaining) * 1000,
           pausedAt: undefined,
           remainingSec: undefined,
@@ -1585,6 +1651,7 @@ export function TrainingApp() {
 
       return {
         ...current,
+        alertId: newId(`rest-delivery-${restCueId(current)}`),
         durationSec: current.durationSec + seconds,
         remainingSec: current.status === "paused" ? (current.remainingSec ?? current.durationSec) + seconds : current.remainingSec
       };
@@ -1732,6 +1799,7 @@ export function TrainingApp() {
     const aiDraft = source === "ai-if-ready" && option.id === adaptiveDecision.recommendedOptionId ? aiCoachResponse?.workoutDraft : undefined;
     const aiDraftSourceCopy = aiCoachResponse?.requiresUserOverride ? " from the AI override draft you chose manually" : " from the AI plan";
     setDraftWorkout(aiDraft ? createAcceptedAiWorkout(aiDraft, activeBlockId, draftData, option, adaptiveDecision.id, trainingNow) : createPersonalizedDraftFromData(draftData, activeBlockId, option, trainingNow));
+    if (activeRestTimer) void cancelRestNotification(activeRestTimer);
     setActiveRestTimer(null);
     setWorkoutAiResponse(null);
     setWorkoutAiNotice(null);
@@ -2062,6 +2130,7 @@ export function TrainingApp() {
     }
 
     setDraftWorkout(createAcceptedWorkoutAiEdits(workoutAiResponse.workoutDraft, draftWorkout, activeBlockId, data, trainingNow));
+    if (activeRestTimer) void cancelRestNotification(activeRestTimer);
     setActiveRestTimer(null);
     setNextSetSuggestions({});
     clearWorkoutFlow();
@@ -2094,6 +2163,7 @@ export function TrainingApp() {
     setWorkoutAiNotice(null);
     setLibraryAiResponse(null);
     setLibraryAiNotice(null);
+    if (activeRestTimer) void cancelRestNotification(activeRestTimer);
     setActiveRestTimer(null);
     setNextSetSuggestions({});
     clearWorkoutFlow();
@@ -2132,6 +2202,7 @@ export function TrainingApp() {
         setWorkoutAiNotice(null);
         setLibraryAiResponse(null);
         setLibraryAiNotice(null);
+        if (activeRestTimer) void cancelRestNotification(activeRestTimer);
         setActiveRestTimer(null);
         setNextSetSuggestions({});
         clearWorkoutFlow();
@@ -2162,6 +2233,7 @@ export function TrainingApp() {
       setWorkoutAiNotice(null);
       setLibraryAiResponse(null);
       setLibraryAiNotice(null);
+      if (activeRestTimer) void cancelRestNotification(activeRestTimer);
       setActiveRestTimer(null);
       setNextSetSuggestions({});
       clearWorkoutFlow();
@@ -2957,7 +3029,7 @@ function ProfileScreen({
               </label>
               <div className="training-device-settings__footer">
                 <button type="button" className="training-ghost-button" onClick={onTestRestAlert}>
-                  <BellRing size={17} /> Test sound
+                  <BellRing size={17} /> Test alerts
                 </button>
                 <small>{restAlertStatus}</small>
               </div>
