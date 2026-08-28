@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, type TouchEvent as ReactTouchEvent } from "react";
-import { Brain, CheckCircle2, CircleHelp, Ellipsis, Eye, EyeOff, Plus, PlayCircle, RotateCcw, ShieldAlert, Shuffle, Unlink } from "lucide-react";
+import { AlertTriangle, Brain, CheckCircle2, CircleHelp, Ellipsis, Eye, EyeOff, Plus, PlayCircle, RotateCcw, ShieldAlert, Shuffle, Trash2, Unlink } from "lucide-react";
 import { buildWorkoutWarmupPlan, estimateWorkoutDuration, recommendProgression, suggestRestRecommendation, supportsAssistanceLogging, supportsPerHandLogging } from "@/features/training/planner";
 import { countsTowardPlannedWork, getPlannedWorkSetCount } from "@/features/training/setSemantics";
 import { exerciseById } from "@/features/training/seed";
@@ -35,6 +35,7 @@ type GuidedWorkoutScreenProps = {
   onAddSet: (entryId: string, type?: SetType, initial?: Partial<SetEntry>) => string | undefined;
   onDuplicateSet: (entryId: string) => string | undefined;
   onUpdateSet: (entryId: string, setId: string, patch: Partial<SetEntry>) => void;
+  onDeleteSet: (entryId: string, setId: string) => void;
   onSetLoadMode: (entryId: string, mode: NonNullable<ExerciseEntry["loadMode"]>) => void;
   onStartRest: (entry: ExerciseEntry, set: SetEntry, setNumber: number) => void;
   onSuggestNextSet: (entry: ExerciseEntry) => void;
@@ -75,6 +76,7 @@ export function GuidedWorkoutScreen({
   onAddSet,
   onDuplicateSet,
   onUpdateSet,
+  onDeleteSet,
   onSetLoadMode,
   onStartRest,
   onSuggestNextSet,
@@ -107,6 +109,7 @@ export function GuidedWorkoutScreen({
   const timelineSentinelRef = useRef<HTMLDivElement | null>(null);
   const timelineRef = useRef<HTMLElement | null>(null);
   const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
+  const autoDraftAttemptedRef = useRef<Set<string>>(new Set());
   const visibleEntries = getVisibleEntries(workout);
   const flowUnits = groupWorkoutEntries(visibleEntries);
   const activeUnit = flowUnits.find((unit) => unit.entries.some((entry) => entry.id === flow.activeEntryId)) ?? flowUnits[0];
@@ -122,6 +125,7 @@ export function GuidedWorkoutScreen({
   const allWorkDone = visibleEntries.every((entry) => getEntryLoggedCount(entry) >= entry.plannedSets);
   const firstFlowEntryId = flowUnits[0]?.entries[0]?.id;
   const warmupPlan = useMemo(() => buildWorkoutWarmupPlan(workout), [workout]);
+  const workoutConstraint = workout.notes?.match(/(?:Re-entry rules active|Falling performance trend):[^.]+\./i)?.[0];
 
   useEffect(() => {
     writeWorkoutFlow(flow);
@@ -151,6 +155,30 @@ export function GuidedWorkoutScreen({
     }));
   };
 
+  const addEditableSet = (entry: ExerciseEntry, initial?: Partial<SetEntry>) => {
+    autoDraftAttemptedRef.current.add(entry.id);
+    const exercise = exerciseById.get(entry.exerciseId);
+    const cardioDefaults =
+      exercise?.category === "cardio"
+        ? {
+            durationMin: initial?.durationMin ?? entry.targetRepRange[0],
+            reps: initial?.reps ?? initial?.durationMin ?? entry.targetRepRange[0],
+            effort: initial?.effort ?? Math.round(entry.targetRpe ?? 5),
+            rpe: initial?.rpe ?? Math.round(entry.targetRpe ?? 5),
+            rir: undefined,
+            weightKg: undefined
+          }
+        : {};
+    return onAddSet(entry.id, initial?.type ?? (entry.supersetGroupId ? "superset" : "working"), { ...cardioDefaults, ...initial });
+  };
+
+  const startEditableSet = (entry: ExerciseEntry, initial?: Partial<SetEntry>) => {
+    const setId = addEditableSet(entry, initial);
+    if (setId) {
+      updateFlow({ phase: "exercise", activeEntryId: entry.id, expandedSetId: setId });
+    }
+  };
+
   const startWorkout = () => {
     updateFlow({
       phase: "warmup",
@@ -162,19 +190,23 @@ export function GuidedWorkoutScreen({
   };
 
   const completeWarmup = () => {
+    const firstEntry = workout.exercises.find((entry) => entry.id === firstFlowEntryId);
+    const setId = firstEntry && firstEntry.sets.length === 0 ? addEditableSet(firstEntry) : undefined;
     updateFlow({
       phase: "exercise",
       activeEntryId: firstFlowEntryId,
-      expandedSetId: null,
+      expandedSetId: setId ?? null,
       warmupDone: true
     });
   };
 
   const startEntry = (entryId: string) => {
+    const entry = workout.exercises.find((item) => item.id === entryId);
+    const setId = entry && entry.sets.length === 0 ? addEditableSet(entry) : undefined;
     updateFlow({
       phase: "exercise",
       activeEntryId: entryId,
-      expandedSetId: null
+      expandedSetId: setId ?? null
     });
   };
 
@@ -184,6 +216,21 @@ export function GuidedWorkoutScreen({
       startEntry(entry.id);
     }
   };
+
+  useEffect(() => {
+    if (flow.phase !== "exercise" || flow.expandedSetId || !activeEntry || activeEntry.sets.length > 0 || autoDraftAttemptedRef.current.has(activeEntry.id)) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      const setId = addEditableSet(activeEntry);
+      if (setId) {
+        updateFlow({ activeEntryId: activeEntry.id, expandedSetId: setId });
+      }
+    }, 0);
+    return () => window.clearTimeout(timer);
+  // Only the active exercise transition should trigger an automatic first draft.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeEntry?.id, activeEntry?.sets.length, flow.expandedSetId, flow.phase]);
 
   const handleSwipeStart = (event: ReactTouchEvent<HTMLDivElement>) => {
     const target = event.target as HTMLElement;
@@ -210,25 +257,6 @@ export function GuidedWorkoutScreen({
     const nextUnit = flowUnits[activeUnitIndex + (deltaX < 0 ? 1 : -1)];
     if (nextUnit) {
       startFlowUnit(nextUnit);
-    }
-  };
-
-  const startEditableSet = (entry: ExerciseEntry, initial?: Partial<SetEntry>) => {
-    const exercise = exerciseById.get(entry.exerciseId);
-    const cardioDefaults =
-      exercise?.category === "cardio"
-        ? {
-            durationMin: initial?.durationMin ?? entry.targetRepRange[0],
-            reps: initial?.reps ?? initial?.durationMin ?? entry.targetRepRange[0],
-            effort: initial?.effort ?? Math.round(entry.targetRpe ?? 5),
-            rpe: initial?.rpe ?? Math.round(entry.targetRpe ?? 5),
-            rir: undefined,
-            weightKg: undefined
-          }
-        : {};
-    const setId = onAddSet(entry.id, initial?.type ?? "working", { ...cardioDefaults, ...initial });
-    if (setId) {
-      updateFlow({ phase: "exercise", activeEntryId: entry.id, expandedSetId: setId });
     }
   };
 
@@ -262,6 +290,12 @@ export function GuidedWorkoutScreen({
 
   const editSet = (entryId: string, setId: string) => {
     updateFlow({ phase: "exercise", activeEntryId: entryId, expandedSetId: setId });
+  };
+
+  const deleteSet = (entry: ExerciseEntry, set: SetEntry) => {
+    onDeleteSet(entry.id, set.id);
+    onClearNextSet(entry.id);
+    updateFlow({ phase: "exercise", activeEntryId: entry.id, expandedSetId: null });
   };
 
   const applyNextSet = (entry: ExerciseEntry, suggestion: NextSetCoachResponse) => {
@@ -534,6 +568,10 @@ export function GuidedWorkoutScreen({
               <small>Note</small>
               <input aria-label={`Set ${index + 1} note`} value={set.notes ?? ""} onChange={(event) => onUpdateSet(entry.id, set.id, { notes: event.target.value || undefined })} placeholder="Optional" />
             </label>
+            <button type="button" className="training-danger-button training-delete-set" onClick={() => deleteSet(entry, set)} aria-label={`Delete ${displayLabel.toLowerCase()}`}>
+              <Trash2 size={17} />
+              Delete set
+            </button>
           </div>
         </details>
         <button type="button" className="training-set-rest-button" onClick={() => saveSet(entry, set, index + 1)} aria-label={`Save set ${index + 1}`}>
@@ -579,19 +617,19 @@ export function GuidedWorkoutScreen({
 
   return (
     <section className="training-screen" data-testid="workout-screen">
-      <div className="training-section-heading">
+      <header className="training-workout-heading">
         <div>
           <span className="training-label">Today&apos;s workout</span>
-          <h2>{flow.phase === "idle" ? "Guided workout" : activeExercise?.name ?? "Guided workout"}</h2>
-          {workout.notes ? <p className="training-workout-heading-note">{workout.notes}</p> : null}
-          <div className="training-meta-row">
-            <span>Session {workout.sameDaySequence ?? 1}</span>
-            <span>{workout.sessionSlot ?? "today"}</span>
-            <span>{workout.sessionIntent ?? "strength"}</span>
-            <span>{workout.timeBudgetMin ? `Preferred ${workout.timeBudgetMin} · estimated ${estimateWorkoutDuration(workout)} min` : `${estimateWorkoutDuration(workout)} min`}</span>
-          </div>
+          <h2>{workout.sessionType.replace(/([a-z])([A-Z])/g, "$1 $2")}</h2>
+          <p>{workout.exercises.length} exercise{workout.exercises.length === 1 ? "" : "s"} · estimated {estimateWorkoutDuration(workout)} min</p>
+          {workoutConstraint ? (
+            <p className="training-workout-heading__warning">
+              <AlertTriangle size={15} />
+              {workoutConstraint}
+            </p>
+          ) : null}
         </div>
-        <details className="training-heading-actions training-workout-tools">
+        <details className="training-workout-tools">
           <summary>
             <strong>Tools</strong>
           </summary>
@@ -610,33 +648,7 @@ export function GuidedWorkoutScreen({
             </button>
           </div>
         </details>
-      </div>
-
-      {(workoutAiBusy || workoutAiNotice || workoutAiResponse) ? (
-        <WorkoutAiReviewPanel
-          response={workoutAiResponse}
-          notice={workoutAiNotice}
-          busy={workoutAiBusy}
-          progress={workoutAiProgress}
-          canApply={workoutAiCanApply}
-          onApply={onApplyWorkoutAi}
-          onCancel={onCancelWorkoutAi}
-        />
-      ) : null}
-
-      {flow.phase === "idle" ? (
-        <section className="training-flow-hero">
-          <div>
-            <span className="training-label">Ready</span>
-            <h3>{workout.sessionType} · {estimateWorkoutDuration(workout)} min</h3>
-            <p>{workout.exercises.length} exercises planned. The logger will show one active set at a time and collapse completed sets into compact rows.</p>
-          </div>
-          <button type="button" className="training-primary-button" onClick={startWorkout}>
-            <PlayCircle size={18} />
-            Start workout
-          </button>
-        </section>
-      ) : null}
+      </header>
 
       <div className="training-flow-shell">
         <div ref={timelineSentinelRef} className="training-flow-timeline-sentinel" aria-hidden="true" />
@@ -663,6 +675,32 @@ export function GuidedWorkoutScreen({
         </aside>
 
         <div className="training-flow-main" onTouchStart={handleSwipeStart} onTouchEnd={handleSwipeEnd}>
+          {(workoutAiBusy || workoutAiNotice || workoutAiResponse) ? (
+            <WorkoutAiReviewPanel
+              response={workoutAiResponse}
+              notice={workoutAiNotice}
+              busy={workoutAiBusy}
+              progress={workoutAiProgress}
+              canApply={workoutAiCanApply}
+              onApply={onApplyWorkoutAi}
+              onCancel={onCancelWorkoutAi}
+            />
+          ) : null}
+
+          {flow.phase === "idle" ? (
+            <section className="training-flow-hero">
+              <div>
+                <span className="training-label">Ready</span>
+                <h3>{workout.sessionType} · {estimateWorkoutDuration(workout)} min</h3>
+                <p>{workout.exercises.length} exercises planned.</p>
+              </div>
+              <button type="button" className="training-primary-button" onClick={startWorkout}>
+                <PlayCircle size={18} />
+                Start workout
+              </button>
+            </section>
+          ) : null}
+
           {flow.phase === "warmup" ? (
             <WorkoutWarmupPlanCard
               plan={warmupPlan}
@@ -765,36 +803,6 @@ export function GuidedWorkoutScreen({
                 </div>
               </div>
 
-              <details className="training-exercise-guidance">
-                <summary>
-                  <span>Coach details</span>
-                  <small>
-                    {activeEntry.musclePriority === "gap" ? "coverage gap" : activeEntry.musclePriority === "protected" ? "protected" : activeEntry.musclePriority === "anchor" ? "anchor" : "why included"}
-                    {activeEntry.weightReason || activeEntry.progressionRule ? " · load notes" : ""}
-                  </small>
-                </summary>
-                <div className="training-exercise-guidance__body">
-                  {activeRest && !activeIsCardio ? (
-                    <div>
-                      <span>Rest target</span>
-                      <p>{activeEntry.restReason ?? activeRest.reason}</p>
-                    </div>
-                  ) : null}
-                  <div>
-                    <span>{activeEntry.musclePriority === "gap" ? "Coverage gap" : activeEntry.musclePriority === "protected" ? "Protected" : activeEntry.musclePriority === "anchor" ? "Anchor" : "Why included"}</span>
-                    <p>{activeEntry.whyIncluded}</p>
-                    {activeEntry.whyReduced ? <p className="is-warning">{activeEntry.whyReduced}</p> : null}
-                  </div>
-                  {activeEntry.weightReason || activeEntry.progressionRule ? (
-                    <div>
-                      <span>Load and progression</span>
-                      {activeEntry.weightReason ? <p>{activeEntry.weightReason}</p> : null}
-                      {activeEntry.progressionRule ? <p>{activeEntry.progressionRule}</p> : null}
-                    </div>
-                  ) : null}
-                </div>
-              </details>
-
               <div className="training-set-list">
                 {activeIsCardio ? <p className="training-rir-help">Log one cardio effort when finished.</p> : null}
                 {activeEntry.sets.length === 0 ? <p className="training-empty">{activeIsCardio ? "No cardio logged yet. Add one simple effort log when finished." : "No sets logged yet. Start the first working set from the suggested load, reps, and target RIR."}</p> : null}
@@ -810,6 +818,32 @@ export function GuidedWorkoutScreen({
                 allWorkDone={allWorkDone}
                 nextSetState={nextSetSuggestions[activeEntry.id]}
                 isCardio={activeIsCardio}
+                fallbackProgression={recommendProgression(activeExercise, activeEntry)}
+                supportContent={(
+                  <details className="training-exercise-guidance">
+                    <summary>
+                      <span>Coach details</span>
+                      <small>{activeEntry.musclePriority === "gap" ? "coverage gap" : activeEntry.musclePriority === "protected" ? "protected" : activeEntry.musclePriority === "anchor" ? "anchor" : "why included"}</small>
+                    </summary>
+                    <div className="training-exercise-guidance__body">
+                      {activeRest && !activeIsCardio ? (
+                        <div><span>Rest target</span><p>{activeEntry.restReason ?? activeRest.reason}</p></div>
+                      ) : null}
+                      <div>
+                        <span>{activeEntry.musclePriority === "gap" ? "Coverage gap" : activeEntry.musclePriority === "protected" ? "Protected" : activeEntry.musclePriority === "anchor" ? "Anchor" : "Why included"}</span>
+                        <p>{activeEntry.whyIncluded}</p>
+                        {activeEntry.whyReduced ? <p className="is-warning">{activeEntry.whyReduced}</p> : null}
+                      </div>
+                      {activeEntry.weightReason || activeEntry.progressionRule ? (
+                        <div>
+                          <span>Load and progression</span>
+                          {activeEntry.weightReason ? <p>{activeEntry.weightReason}</p> : null}
+                          {activeEntry.progressionRule ? <p>{activeEntry.progressionRule}</p> : null}
+                        </div>
+                      ) : null}
+                    </div>
+                  </details>
+                )}
                 restTimer={activeRestTimer ? (
                   <RestTimer
                     timer={activeRestTimer}
@@ -847,7 +881,6 @@ export function GuidedWorkoutScreen({
                 </p>
               ) : null}
 
-              {activeEntry.sets.length > 0 ? <p className="training-progression">{recommendProgression(activeExercise, activeEntry)}</p> : null}
             </article>
           ) : null}
 

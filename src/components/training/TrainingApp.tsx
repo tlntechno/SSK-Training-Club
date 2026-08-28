@@ -7,6 +7,7 @@ import {
   BarChart3,
   BellRing,
   CheckCircle2,
+  CircleHelp,
   Cloud,
   Copy,
   Download,
@@ -17,7 +18,7 @@ import {
   Library,
   LogOut,
   Save,
-  Settings2,
+  Snowflake,
   Smartphone,
   Trash2,
   Upload,
@@ -53,7 +54,15 @@ import { buildDeterministicNextSetSuggestion, buildPersonalizedWorkoutDraft, bui
 import { exerciseById, exercises, getBlock, mergeCustomExercises } from "@/features/training/seed";
 import { buildRecentMuscleRecovery, scoreMuscleStimulus, summarizeRecovery, summarizeWeeklyCardio } from "@/features/training/scoring";
 import { buildTrainingContext } from "@/features/training/trainingContext";
-import { getCrossedRestAlertCue, getInitialRestAlertCue, restAlertCues, type RestAlertCue } from "@/features/training/restAlertCues";
+import {
+  getCrossedRestAlertCue,
+  getInitialRestAlertCue,
+  getRestAlertSoundTiming,
+  restAlertCues,
+  restAlertSoundCues,
+  type RestAlertCue,
+  type RestAlertSoundCue
+} from "@/features/training/restAlertCues";
 import {
   createFreshTrainingData,
   deleteTrainingDatabase,
@@ -72,7 +81,7 @@ import {
   saveWorkout
 } from "@/features/training/storage";
 import { buildCustomExerciseId } from "@/features/training/exerciseLibraryAi";
-import { AI_TIMEOUT_DEFAULT_MS, AI_TIMEOUT_MAX_MS, AI_TIMEOUT_MIN_MS, AI_TIMEOUT_TERRA_DEFAULT_MS } from "@/features/training/types";
+import { AI_TIMEOUT_DEFAULT_MS, AI_TIMEOUT_MAX_MS, AI_TIMEOUT_MIN_MS, AI_TIMEOUT_TERRA_DEFAULT_MS, formatCardioType, muscleLabels } from "@/features/training/types";
 import type {
   AdaptivePlanOption,
   BodyMetric,
@@ -80,6 +89,7 @@ import type {
   CardioSession,
   CoachDraftRequest,
   CoachDraftResponse,
+  CoachDecision,
   CoachExerciseCatalogItem,
   CoachChatRequest,
   CoachChatResponse,
@@ -90,6 +100,7 @@ import type {
   ExerciseEntry,
   LibraryExerciseAiRequest,
   LibraryExerciseAiResponse,
+  MuscleGroup,
   NextSetCoachRequest,
   NextSetCoachResponse,
   ReadinessCheckIn,
@@ -100,6 +111,7 @@ import type {
   SessionSlot,
   TrainingBackup,
   TrainingBlockId,
+  TrainingContext,
   UserProfile,
   WorkoutSession
 } from "@/features/training/types";
@@ -590,6 +602,10 @@ export function TrainingApp() {
   const [restAlertStatus, setRestAlertStatus] = useState(() => (readStoredDevicePreferences().restAlertsEnabled ? "Rest alerts enabled." : "Rest alerts off."));
   const devicePreferencesRef = useRef(devicePreferences);
   const restAudioContextRef = useRef<AudioContext | null>(null);
+  const restSoundBuffersRef = useRef<Map<RestAlertSoundCue["id"], AudioBuffer>>(new Map());
+  const restSoundLoadPromiseRef = useRef<Promise<boolean> | null>(null);
+  const restSoundSourcesRef = useRef<Array<{ source: AudioBufferSourceNode; timing: RestAlertSoundCue["timing"] }>>([]);
+  const restSoundScheduleVersionRef = useRef(0);
   const restCuesPlayedRef = useRef<Set<string>>(new Set());
   const previousRestRemainingRef = useRef<number | null>(null);
   const restAlertScheduledIdRef = useRef<string | null>(null);
@@ -645,10 +661,75 @@ export function TrainingApp() {
       if (context.state !== "running") {
         await context.resume();
       }
+      if (context.state === "running") void loadRestSoundBuffers(context);
       return context.state === "running";
     } catch {
       return false;
     }
+  };
+
+  const loadRestSoundBuffers = (context: AudioContext) => {
+    if (restSoundBuffersRef.current.size === restAlertSoundCues.length) return Promise.resolve(true);
+    if (restSoundLoadPromiseRef.current) return restSoundLoadPromiseRef.current;
+
+    const loadPromise = Promise.all(restAlertSoundCues.map(async (cue) => {
+      const response = await fetch(cue.path);
+      if (!response.ok) throw new Error(`Could not load ${cue.id}`);
+      const buffer = await context.decodeAudioData(await response.arrayBuffer());
+      restSoundBuffersRef.current.set(cue.id, buffer);
+    }))
+      .then(() => true)
+      .catch(() => false)
+      .finally(() => {
+        restSoundLoadPromiseRef.current = null;
+      });
+    restSoundLoadPromiseRef.current = loadPromise;
+    return loadPromise;
+  };
+
+  const cancelRestSoundSequence = (preserveCompletion = false) => {
+    restSoundScheduleVersionRef.current += 1;
+    restSoundSourcesRef.current = restSoundSourcesRef.current.filter(({ source, timing }) => {
+      if (preserveCompletion && timing === "start-at-zero") return true;
+      try {
+        source.stop();
+        source.disconnect();
+      } catch {
+        // A source that has already ended needs no further cleanup.
+      }
+      return false;
+    });
+  };
+
+  const scheduleRestSoundSequence = async (remainingSec: number) => {
+    cancelRestSoundSequence();
+    const scheduleVersion = restSoundScheduleVersionRef.current;
+    const configuredVolume = devicePreferencesRef.current.alertVolume / 100;
+    if (configuredVolume <= 0 || document.visibilityState !== "visible" || !await unlockRestAudio()) return false;
+
+    const context = restAudioContextRef.current;
+    if (!context || context.state !== "running" || !await loadRestSoundBuffers(context) || scheduleVersion !== restSoundScheduleVersionRef.current) return false;
+
+    for (const cue of restAlertSoundCues) {
+      const buffer = restSoundBuffersRef.current.get(cue.id);
+      if (!buffer) continue;
+      const timing = getRestAlertSoundTiming({ ...cue, durationSec: buffer.duration }, remainingSec);
+      if (timing.offsetSec >= buffer.duration) continue;
+
+      const source = context.createBufferSource();
+      const gain = context.createGain();
+      source.buffer = buffer;
+      gain.gain.value = Math.min(1, configuredVolume * (cue.volumeScale ?? 1));
+      source.connect(gain).connect(context.destination);
+      const tracked = { source, timing: cue.timing };
+      restSoundSourcesRef.current.push(tracked);
+      source.addEventListener("ended", () => {
+        restSoundSourcesRef.current = restSoundSourcesRef.current.filter((item) => item !== tracked);
+        source.disconnect();
+      }, { once: true });
+      source.start(context.currentTime + timing.delaySec, timing.offsetSec);
+    }
+    return true;
   };
 
   const playRestBeep = async (remaining: number) => {
@@ -773,10 +854,11 @@ export function TrainingApp() {
     }
     const voiceCue = restAlertCues.find((cue) => cue.thresholdSec === 10);
     if (voiceCue) void playRestAlertCue(voiceCue);
-    restAlertCues.filter((cue) => cue.kind === "countdown").forEach((cue, index) => {
-      window.setTimeout(() => void playRestAlertCue(cue), 900 + index * 720);
+    void scheduleRestSoundSequence(10);
+    restAlertCues.filter((cue) => cue.kind === "countdown").forEach((cue) => {
+      window.setTimeout(() => void playRestAlertCue(cue), (10 - cue.thresholdSec) * 1000);
     });
-    setRestAlertStatus(`Testing voice and countdown at ${devicePreferencesRef.current.alertVolume}% volume.`);
+    setRestAlertStatus(`Testing the full 10-second voice and sound sequence at ${devicePreferencesRef.current.alertVolume}% volume.`);
   };
 
   const restAlertId = (timer: ActiveRestTimer) => timer.alertId ?? `${timer.workoutSessionId}-${timer.setId}-${timer.startedAt}`;
@@ -1051,7 +1133,6 @@ export function TrainingApp() {
 
   const muscleScores = useMemo(() => (data ? scoreMuscleStimulus(data.workouts, exercises, trainingNow, activeBlockId) : []), [activeBlockId, data, trainingNow]);
   const weeklyCardio = useMemo(() => (data ? summarizeWeeklyCardio(data.cardio, trainingNow) : null), [data, trainingNow]);
-  const weeklyRecovery = useMemo(() => (data ? summarizeRecovery(data.recovery, trainingNow) : null), [data, trainingNow]);
   const todaysReadiness = useMemo(() => (data ? getTodaysReadiness(data.readiness, trainingNow) : null), [data, trainingNow]);
   const recentMuscleRecovery = useMemo(() => (data && todaysReadiness ? buildRecentMuscleRecovery(data.workouts, todaysReadiness, exercises, trainingNow) : null), [data, todaysReadiness, trainingNow]);
   const trainingContext = useMemo(
@@ -1123,6 +1204,8 @@ export function TrainingApp() {
       window.removeEventListener("pointerdown", refreshAudio, { capture: true });
       window.removeEventListener("keydown", refreshAudio, { capture: true });
     };
+  // Audio setup uses the latest preferences and buffers through refs.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTab, restAlertsEnabled]);
 
   useEffect(() => {
@@ -1144,13 +1227,28 @@ export function TrainingApp() {
   }, [activeRestTimer?.alertId, activeRestTimer?.durationSec, activeRestTimer?.startedAt, activeRestTimer?.status, restAlertsEnabled]);
 
   useEffect(() => {
+    if (!restAlertsEnabled || !activeRestTimer || activeRestTimer.status !== "running") return;
+    void scheduleRestSoundSequence(getRestTimerRemaining(activeRestTimer, Date.now()));
+    return () => {
+      const restFinishedNaturally = getRestTimerRemaining(activeRestTimer, Date.now()) <= 0;
+      cancelRestSoundSequence(restFinishedNaturally);
+    };
+  // Sounds are rebuilt from the absolute finish time after pause, resume, added time, or a volume change.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeRestTimer?.alertId, activeRestTimer?.durationSec, activeRestTimer?.startedAt, activeRestTimer?.status, devicePreferences.alertVolume, restAlertsEnabled]);
+
+  useEffect(() => {
     if (activeTab !== "workout") return;
 
     const handleVisibility = () => {
       if (document.visibilityState === "visible") {
         if (activeRestTimer) void updateRestAlertVisibility(activeRestTimer, "visible");
+        if (restAlertsEnabled && activeRestTimer?.status === "running") {
+          void scheduleRestSoundSequence(getRestTimerRemaining(activeRestTimer, Date.now()));
+        }
         if (devicePreferencesRef.current.wakeLockEnabled) void requestWorkoutWakeLock();
       } else {
+        cancelRestSoundSequence();
         wakeLockRef.current = null;
         if (activeRestTimer?.status === "running") void updateRestAlertVisibility(activeRestTimer, "hidden");
       }
@@ -1179,7 +1277,7 @@ export function TrainingApp() {
     void orientation?.lock?.("portrait-primary").catch(() => undefined);
   }, [activeTab, devicePreferences.portraitLockEnabled]);
 
-  if (!data || !plan || !weeklyCardio || !weeklyRecovery || !todaysReadiness || !todaysCoachNote || !adaptiveDecision) {
+  if (!data || !plan || !weeklyCardio || !todaysReadiness || !todaysCoachNote || !adaptiveDecision) {
     return (
       <main id="main-content" className="training-app training-app--loading">
         <TrainingPwaRegistrar />
@@ -1661,6 +1759,14 @@ export function TrainingApp() {
   const clearActiveRest = () => {
     if (activeRestTimer) void cancelRestNotification(activeRestTimer);
     setActiveRestTimer(null);
+  };
+
+  const deleteSet = (entryId: string, setId: string) => {
+    if (activeRestTimer?.setId === setId) {
+      clearActiveRest();
+    }
+    updateDraftEntry(entryId, (entry) => ({ ...entry, sets: entry.sets.filter((set) => set.id !== setId) }));
+    clearNextSetSuggestion(entryId);
   };
 
   const saveQuickCardio = async (session: CardioSession) => {
@@ -2293,20 +2399,6 @@ export function TrainingApp() {
     <main id="main-content" className="training-app">
       <TrainingPwaRegistrar />
       <div className="training-shell">
-        <header className="training-topbar">
-          <div>
-            <span>Adaptive Coach</span>
-            <h1>{plan.days[0]?.type ?? "Today"}</h1>
-            <small className="training-sync-pill" data-status={syncState.status}>
-              <Cloud size={14} />
-              {authState.status === "authenticated" ? syncState.message : authState.status === "offline" || authState.status === "offlineOnly" ? "Local-only mode" : "Signed out"}
-            </small>
-          </div>
-          <button type="button" className="training-icon-button" onClick={() => setActiveTab("profile")} aria-label="Open settings and profile">
-            <Settings2 size={20} />
-          </button>
-        </header>
-
         {topStatusMessage ? (
           <div className="training-status" role="status">
             <WifiOff size={16} />
@@ -2330,7 +2422,6 @@ export function TrainingApp() {
             data={data}
             currentDate={trainingNow}
             plan={plan}
-            activeBlockId={activeBlockId}
             decision={adaptiveDecision}
             recommendedDraft={effectiveRecommendedDraft}
             providerConfig={data.coachProviderConfig}
@@ -2340,9 +2431,6 @@ export function TrainingApp() {
             aiCoachProgress={aiCoachProgress}
             readinessCheckIn={todaysReadiness}
             coachNote={todaysCoachNote}
-            muscleScores={muscleScores}
-            weeklyCardio={weeklyCardio}
-            weeklyRecovery={weeklyRecovery}
             onSaveReadiness={persistReadiness}
             onSaveCoachNote={persistCoachNote}
             onAcceptOption={(option, checkIn) => acceptAdaptiveOption(option, "ai-if-ready", checkIn)}
@@ -2385,6 +2473,7 @@ export function TrainingApp() {
             onAddSet={addSet}
             onDuplicateSet={duplicateSet}
             onUpdateSet={updateSet}
+            onDeleteSet={deleteSet}
             onSetLoadMode={(entryId, loadMode) => updateDraftEntry(entryId, (entry) => ({ ...entry, loadMode }))}
             onStartRest={startRest}
             onSuggestNextSet={requestNextSetSuggestion}
@@ -2430,7 +2519,7 @@ export function TrainingApp() {
           />
         ) : null}
         {activeTab === "heatmap" ? <HeatmapScreen scores={muscleScores} /> : null}
-        {activeTab === "progress" ? <ProgressScreen data={data} scores={muscleScores} weeklyCardio={weeklyCardio} /> : null}
+        {activeTab === "progress" ? <ProgressScreen data={data} scores={muscleScores} weeklyCardio={weeklyCardio} trainingContext={trainingContext} decision={adaptiveDecision} currentDate={trainingNow} activeBlockId={activeBlockId} /> : null}
         {activeTab === "profile" ? (
           <ProfileScreen
             key={data.profile.updatedAt}
@@ -2533,13 +2622,16 @@ function HeatmapScreen({ scores }: { scores: ReturnType<typeof scoreMuscleStimul
       <section className="training-panel">
         <TrainingHeatmap scores={scores} />
       </section>
-      <TrainingDisclosure
-        eyebrow="Detail"
-        title="Hard-set list"
-        summary={`${scores.filter((score) => score.hardSets > 0).length} muscles logged this week`}
-      >
+      <section className="training-panel training-heatmap-hard-sets" aria-label="Hard-set list">
+        <div className="training-section-heading">
+          <div>
+            <span className="training-label">This week</span>
+            <h2>Hard-set progress</h2>
+            <p>{scores.filter((score) => score.hardSets > 0).length} muscles logged</p>
+          </div>
+        </div>
         <MiniBarChart scores={scores} />
-      </TrainingDisclosure>
+      </section>
     </section>
   );
 }
@@ -2596,27 +2688,59 @@ function estimateReadinessFromCheckIn(checkIn: ReadinessCheckIn) {
   return Math.max(0, Math.min(100, Math.round(70 + positive - negative)));
 }
 
+function cycleLabel(blockId: TrainingBlockId) {
+  if (blockId === "cutRecomp") return "Strength Cut/Recomp";
+  if (blockId === "strength") return "Strength Intensification";
+  if (blockId === "explosive") return "Explosive/Athletic";
+  if (blockId === "workCapacity") return "Work Capacity";
+  return getBlock(blockId).name;
+}
+
+function projectedWeekCopy(dateIso: string, currentDate: Date) {
+  const days = Math.max(0, Math.ceil((new Date(dateIso).getTime() - currentDate.getTime()) / (24 * 60 * 60 * 1000)));
+  return days <= 7 ? "within a week" : `in about ${Math.ceil(days / 7)} weeks`;
+}
+
+function formatSetCount(value: number) {
+  return Number.isInteger(value) ? String(value) : value.toFixed(1);
+}
+
+function coverageChip(muscle: MuscleGroup, scores: ReturnType<typeof scoreMuscleStimulus>) {
+  const score = scores.find((item) => item.muscle === muscle);
+  const target = score?.targetMin && score.targetMax ? `${score.targetMin}-${score.targetMax}` : "target";
+  return `${muscleLabels[muscle]} ${formatSetCount(score?.qualitySets ?? score?.hardSets ?? 0)}/${target}`;
+}
+
 function ProgressScreen({
   data,
   scores,
-  weeklyCardio
+  weeklyCardio,
+  trainingContext,
+  decision,
+  currentDate,
+  activeBlockId
 }: {
   data: TrainingBackup;
   scores: ReturnType<typeof scoreMuscleStimulus>;
   weeklyCardio: ReturnType<typeof summarizeWeeklyCardio>;
+  trainingContext: TrainingContext | null;
+  decision: CoachDecision;
+  currentDate: Date;
+  activeBlockId: TrainingBlockId;
 }) {
   const [view, setView] = useState<ProgressView>("overview");
   const [insightView, setInsightView] = useState<ProgressInsightView>("cardio");
   const checkIns = [...data.readiness].sort((a, b) => b.date.localeCompare(a.date));
   const completedWorkouts = [...data.workouts].filter((workout) => workout.completed).sort((a, b) => b.date.localeCompare(a.date));
   const productiveAreas = scores.filter((score) => score.status === "productive").length;
-  const fatigueFlags = scores.filter((score) => score.status === "highFatigue" || score.status === "overdoing").length;
   const rotatorCuffSets = scores.find((score) => score.muscle === "rotatorCuffScapula")?.hardSets ?? 0;
   const cardioSummary =
     weeklyCardio.totalMinutes > 0
       ? `${weeklyCardio.totalMinutes} min · ${weeklyCardio.easyMinutes} easy · ${weeklyCardio.hardMinutes} hard · ${weeklyCardio.runs} runs · ${weeklyCardio.crosstrainer} cross`
       : "No cardio logged this week";
-  const insightSummary = `${cardioSummary} · ${productiveAreas} productive · ${fatigueFlags} flags`;
+  const cycle = trainingContext?.cycle;
+  const currentCycleLabel = cycleLabel(activeBlockId);
+  const weeklyRecovery = summarizeRecovery(data.recovery, currentDate);
 
   return (
     <section className="training-screen">
@@ -2624,7 +2748,7 @@ function ProgressScreen({
         <div>
           <span className="training-label">Progress</span>
           <h2>Training trends</h2>
-          <p>Strength, body metrics, cardio, and recovery.</p>
+          <p>{completedWorkouts.length} local workout logs · strength, body metrics, cardio, and recovery.</p>
         </div>
       </div>
       <div className="training-progress-menu" aria-label="Progress sections">
@@ -2635,13 +2759,41 @@ function ProgressScreen({
 
       {view === "overview" ? (
         <>
+          {cycle ? <section className="training-panel training-cycle-overview" data-testid="cycle-status">
+            <div className="training-cycle-timeline__heading" data-testid="cycle-fit">
+              <div>
+                <span className="training-label">Current cycle</span>
+                <h2>{currentCycleLabel} · {cycle.completedSessions}/{cycle.targetSessions}</h2>
+                <p>{cycleLabel(cycle.nextBlockId)} projected {projectedWeekCopy(cycle.projectedCompletionDate, currentDate)}.</p>
+              </div>
+              <details className="training-info-popover">
+                <summary aria-label="How cycle dates are calculated" title="How cycle dates are calculated"><CircleHelp size={18} /></summary>
+                <p>Dates use completed sessions from the last 28 days, with weekly availability as fallback. Recovery signals can delay a transition.</p>
+              </details>
+            </div>
+            <div className="training-cycle-timeline__progress" aria-label={`${cycle.completedSessions} of ${cycle.targetSessions} sessions complete`}>
+              <i style={{ width: `${Math.min(100, (cycle.completedSessions / cycle.targetSessions) * 100)}%` }} />
+            </div>
+            <div className="training-cycle-milestones">
+              <article className="is-current"><span>Now</span><strong>{currentCycleLabel}</strong><small>{cycle.sessionsRemaining} sessions left</small></article>
+              {cycle.projectedMilestones.map((milestone, index) => (
+                <article key={`${milestone.blockId}-${milestone.projectedStartDate}`}>
+                  <span>{index === 0 ? projectedWeekCopy(milestone.projectedStartDate, currentDate) : "Then"}</span>
+                  <strong>{cycleLabel(milestone.blockId)}</strong>
+                  <small>{milestone.targetSessions} sessions</small>
+                </article>
+              ))}
+            </div>
+          </section> : null}
           <TrendCards workouts={data.workouts} metrics={data.metrics} />
-          <TrainingDisclosure
-            eyebrow="Weekly"
-            title="Insights"
-            summary={insightSummary}
-            className="training-progress-insights"
-          >
+          <div className="training-progress-recovery" aria-label="Recovery this week">
+            <span><Flame size={15} /> Sauna <strong>{weeklyRecovery.saunaSessions}</strong></span>
+            <span><Snowflake size={15} /> Cold <strong>{weeklyRecovery.coldSessions}</strong></span>
+          </div>
+          <section className="training-panel training-progress-insights">
+            <div className="training-section-heading">
+              <div><span className="training-label">Weekly</span><h2>Insights</h2><p>{cardioSummary}</p></div>
+            </div>
             <div className="training-progress-menu training-progress-insight-menu" aria-label="Weekly insight sections">
               <button type="button" className={insightView === "cardio" ? "is-active" : ""} onClick={() => setInsightView("cardio")}>Cardio</button>
               <button type="button" className={insightView === "muscles" ? "is-active" : ""} onClick={() => setInsightView("muscles")}>Muscles</button>
@@ -2649,7 +2801,23 @@ function ProgressScreen({
             </div>
             <div className="training-progress-insight-panel">
               {insightView === "cardio" ? <CardioBars cardio={data.cardio} summary={weeklyCardio} /> : null}
-              {insightView === "muscles" ? <MiniBarChart scores={scores} /> : null}
+              {insightView === "muscles" ? (
+                <div className="training-progress-muscle-insights">
+                  <div className="training-disclosure-grid training-disclosure-grid--split training-coverage-panels">
+                    <div>
+                      <span className="training-label">Coverage gaps</span>
+                      <h3>{decision.heatmapTargets.length ? "Spend time here" : "No clear gaps"}</h3>
+                      <div className="training-chip-row">{decision.heatmapTargets.map((muscle) => <span key={muscle}>{coverageChip(muscle, scores)}</span>)}</div>
+                    </div>
+                    <div>
+                      <span className="training-label">Protected today</span>
+                      <h3>{decision.fatigueMuscles.length ? "Reduce fatigue here" : "Nothing flagged"}</h3>
+                      <div className="training-chip-row">{decision.fatigueMuscles.length ? decision.fatigueMuscles.map((muscle) => <span key={muscle} data-tone="warning">{coverageChip(muscle, scores)}</span>) : <span>None</span>}</div>
+                    </div>
+                  </div>
+                  <MiniBarChart scores={scores} />
+                </div>
+              ) : null}
               {insightView === "wins" ? (
                 <div className="training-achievements">
                   <Achievement icon={Zap} title="Balanced week" progress={Math.min(100, productiveAreas * 10)} />
@@ -2658,7 +2826,7 @@ function ProgressScreen({
                 </div>
               ) : null}
             </div>
-          </TrainingDisclosure>
+          </section>
         </>
       ) : null}
 
@@ -2919,24 +3087,22 @@ function ProfileScreen({
 
       <div className="training-progress-menu training-profile-steps" aria-label="Profile steps">
         <button type="button" className={step === "profile" ? "is-active" : ""} onClick={() => setStep("profile")}>
-          1 Profile
+          Profile
         </button>
         <button type="button" className={step === "training" ? "is-active" : ""} onClick={() => setStep("training")}>
-          2 Training
+          Training
         </button>
         <button type="button" className={step === "tools" ? "is-active" : ""} onClick={() => setStep("tools")}>
-          3 Tools
+          Tools
         </button>
       </div>
 
       {step === "profile" ? (
         <div className="training-profile-step">
-          <TrainingDisclosure
-            eyebrow="Basics"
-            title="Profile essentials"
-            summary={`${draft.heightCm || "?"} cm · ${draft.weightKg || "?"} kg · ${draft.bodyCompMode}`}
-            className="training-profile-basics"
-          >
+          <section className="training-panel training-profile-basics">
+            <div className="training-section-heading">
+              <div><span className="training-label">Basics</span><h2>Profile essentials</h2><p>{draft.heightCm || "?"} cm · {draft.weightKg || "?"} kg · {draft.bodyCompMode}</p></div>
+            </div>
             <div className="training-form-grid">
               <label>
                 Name optional
@@ -2961,17 +3127,16 @@ function ProfileScreen({
                 Save profile
               </button>
             </div>
-          </TrainingDisclosure>
+          </section>
         </div>
       ) : null}
 
       {step === "training" ? (
         <div className="training-profile-step">
-          <TrainingDisclosure
-            eyebrow="Training setup"
-            title="Goal, schedule, limitations"
-            summary={`${draft.bodyCompMode} · ${draft.weeklyTrainingAvailability} strength days · ${draft.preferredTrainingSplit}`}
-          >
+          <section className="training-panel training-profile-basics">
+            <div className="training-section-heading">
+              <div><span className="training-label">Training setup</span><h2>Goal, schedule, limitations</h2><p>{draft.bodyCompMode} · {draft.weeklyTrainingAvailability} strength days · {draft.preferredTrainingSplit}</p></div>
+            </div>
             <div className="training-form-grid">
               <label>
                 Mode
@@ -3004,7 +3169,7 @@ function ProfileScreen({
                 Save profile
               </button>
             </div>
-          </TrainingDisclosure>
+          </section>
           <TrainingDisclosure
             eyebrow="Workout device"
             title="Alerts and screen"
@@ -3040,12 +3205,10 @@ function ProfileScreen({
 
       {step === "tools" ? (
         <div className="training-profile-step training-profile-step--tools">
-          <TrainingDisclosure
-            eyebrow="Access and sync"
-            title={authState.status === "authenticated" ? "Signed in" : "Local-only"}
-            summary={syncState.message}
-            className="training-sync-panel"
-          >
+          <section className="training-panel training-sync-panel">
+            <div className="training-section-heading">
+              <div><span className="training-label">Access and sync</span><h2>{authState.status === "authenticated" ? "Signed in" : "Local-only"}</h2><p>{syncState.message}</p></div>
+            </div>
             {authState.status === "authenticated" ? (
               <div className="training-card-actions training-card-actions--wide">
                 <button
@@ -3104,7 +3267,7 @@ function ProfileScreen({
                 {authMessage ? <p>{authMessage}</p> : null}
               </div>
             )}
-          </TrainingDisclosure>
+          </section>
 
           <TrainingDisclosure
             eyebrow="Local data"
@@ -3237,6 +3400,7 @@ function QuickLogPanel({
   const [cardioType, setCardioType] = useState<CardioType>("crosstrainer");
   const [cardioIntensity, setCardioIntensity] = useState<CardioIntensity>("easy");
   const [cardioMinutes, setCardioMinutes] = useState(30);
+  const [rowingMeters, setRowingMeters] = useState(2000);
   const [metricWeight, setMetricWeight] = useState(0);
   const [metricWaist, setMetricWaist] = useState(0);
 
@@ -3255,15 +3419,18 @@ function QuickLogPanel({
           <label>
             <span>Type</span>
             <select value={cardioType} onChange={(event) => setCardioType(event.target.value as CardioType)} aria-label="Cardio type">
-              <option value="crosstrainer">Crosstrainer</option>
-              <option value="running">Running</option>
-              <option value="walking">Walking</option>
-              <option value="cycling">Cycling</option>
+              {(["crosstrainer", "running", "walking", "cycling", "rowing", "stairClimber", "skiErg"] as CardioType[]).map((type) => (
+                <option key={type} value={type}>{formatCardioType(type)}</option>
+              ))}
             </select>
           </label>
           <label>
-            <span>Duration</span>
-            <input inputMode="numeric" value={cardioMinutes} onChange={(event) => setCardioMinutes(Number(event.target.value) || 0)} aria-label="Cardio minutes" placeholder="Minutes" />
+            <span>{cardioType === "rowing" ? "Distance" : "Duration"}</span>
+            {cardioType === "rowing" ? (
+              <input inputMode="numeric" value={rowingMeters} onChange={(event) => setRowingMeters(Number(event.target.value) || 0)} aria-label="Rowing distance in meters" placeholder="Meters" />
+            ) : (
+              <input inputMode="numeric" value={cardioMinutes} onChange={(event) => setCardioMinutes(Number(event.target.value) || 0)} aria-label="Cardio minutes" placeholder="Minutes" />
+            )}
           </label>
           <label>
             <span>Intensity</span>
@@ -3280,7 +3447,8 @@ function QuickLogPanel({
                 id: newId("cardio"),
                 date: new Date().toISOString(),
                 type: cardioType,
-                durationMin: cardioMinutes,
+                durationMin: cardioType === "rowing" ? 0 : cardioMinutes,
+                distanceMeters: cardioType === "rowing" ? rowingMeters : undefined,
                 rpe: cardioIntensity === "hard" ? 8 : cardioIntensity === "moderate" ? 6 : 4,
                 intensity: cardioIntensity,
                 intervals: cardioIntensity === "hard",
@@ -3314,7 +3482,6 @@ function QuickLogPanel({
             <Flame size={17} />
             Log 80C / 30 min
           </button>
-          <p>Hydrate after sauna. Reduce heat load if dizzy, headache, or sleep gets worse.</p>
         </article>
 
         <article>

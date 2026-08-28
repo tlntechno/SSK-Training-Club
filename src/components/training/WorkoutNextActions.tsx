@@ -18,6 +18,8 @@ export function WorkoutNextActions({
   nextSetState,
   isCardio,
   restTimer,
+  supportContent,
+  fallbackProgression,
   onStartSet,
   onDuplicate,
   onRestLast,
@@ -38,6 +40,8 @@ export function WorkoutNextActions({
   nextSetState?: NextSetSuggestionState;
   isCardio?: boolean;
   restTimer?: ReactNode;
+  supportContent?: ReactNode;
+  fallbackProgression?: string;
   onStartSet: () => void;
   onDuplicate: () => void;
   onRestLast: () => void;
@@ -112,29 +116,32 @@ export function WorkoutNextActions({
 
       <details className="training-workout-tools">
         <summary><Ellipsis size={18} /> More</summary>
-        <div className="training-card-actions">
-          {!isCardio ? (
-            <>
-              <button type="button" onClick={onDuplicate} disabled={entry.sets.length === 0}>
-                <Copy size={17} />
-                Duplicate last
-              </button>
-              <button type="button" data-testid={`start-rest-${testKey}`} onClick={onRestLast} disabled={!lastSet}>
-                <TimerReset size={17} />
-                Rest last
-              </button>
-            </>
-          ) : null}
-          <button type="button" onClick={onSkip}>
-            <SkipForward size={17} />
-            Skip exercise
-          </button>
-          {canSuggestNextSet ? (
-            <button type="button" data-testid={`suggest-next-set-${testKey}`} onClick={onSuggestNext}>
-              <Zap size={17} />
-              Suggest next set
+        <div className="training-workout-more-body">
+          <div className="training-card-actions">
+            {!isCardio ? (
+              <>
+                <button type="button" onClick={onDuplicate} disabled={entry.sets.length === 0}>
+                  <Copy size={17} />
+                  Duplicate last
+                </button>
+                <button type="button" data-testid={`start-rest-${testKey}`} onClick={onRestLast} disabled={!lastSet}>
+                  <TimerReset size={17} />
+                  Rest last
+                </button>
+              </>
+            ) : null}
+            <button type="button" onClick={onSkip}>
+              <SkipForward size={17} />
+              Skip exercise
             </button>
-          ) : null}
+            {canSuggestNextSet ? (
+              <button type="button" data-testid={`suggest-next-set-${testKey}`} onClick={onSuggestNext}>
+                <Zap size={17} />
+                Suggest next set
+              </button>
+            ) : null}
+          </div>
+          {supportContent}
         </div>
       </details>
 
@@ -150,6 +157,7 @@ export function WorkoutNextActions({
                   : ""}${nextSet?.targetReps ?? entry.targetRepRange[1]} reps · ${nextSet?.targetRir ?? entry.targetRir ?? 2} RIR`}
             </strong>
             {nextSet?.reason ? <p>{nextSet.reason}</p> : null}
+            {nextSet?.source === "rules" && fallbackProgression ? <p>{fallbackProgression}</p> : null}
             {nextSet?.restReason ? <p>{nextSet.restReason}</p> : null}
             {nextSet?.caution ? <p className="is-warning">{nextSet.caution}</p> : null}
           </div>

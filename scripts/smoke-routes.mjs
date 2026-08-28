@@ -93,7 +93,6 @@ const pageChecks = [
   { path: "/ssk/oppettider", includes: "Training Club" },
   { path: "/ssk/kontakt", includes: "Training Club" },
   { path: "/training", includes: "Training Companion" },
-  { path: "/training", includes: "Adaptive Coach" },
   { path: "/training/reset", includes: "Resetting Training Companion data and cache" },
   { path: "/resa", includes: "Skåne runt" },
   { path: "/resa", includes: "26–31 juli 2026" },

@@ -307,14 +307,29 @@ export interface WorkoutSession {
   };
 }
 
-export type CardioType = "running" | "crosstrainer" | "walking" | "cycling";
+export type CardioType = "running" | "crosstrainer" | "walking" | "cycling" | "rowing" | "stairClimber" | "skiErg";
 export type CardioIntensity = "easy" | "moderate" | "hard";
+
+export const cardioTypeLabels: Record<CardioType, string> = {
+  running: "Running",
+  crosstrainer: "Crosstrainer",
+  walking: "Walking",
+  cycling: "Cycling",
+  rowing: "Rowing",
+  stairClimber: "Stair climber",
+  skiErg: "SkiErg"
+};
+
+export function formatCardioType(type: CardioType) {
+  return cardioTypeLabels[type];
+}
 
 export interface CardioSession {
   id: string;
   date: string;
   type: CardioType;
   durationMin: number;
+  distanceMeters?: number;
   distanceKm?: number;
   paceMinPerKm?: number;
   rpe: number;

@@ -62,58 +62,43 @@ export function TrendCards({ workouts, metrics }: { workouts: WorkoutSession[]; 
   const latestVolume = completedWorkouts[0] ? calculateVolumeLoad(completedWorkouts[0]) : 0;
   const weightChange = latestMetric?.weightKg && firstMetric?.weightKg ? Math.round((latestMetric.weightKg - firstMetric.weightKg) * 10) / 10 : 0;
   const waistChange = latestMetric?.waistCm && firstMetric?.waistCm ? Math.round((latestMetric.waistCm - firstMetric.waistCm) * 10) / 10 : 0;
-  const sampleCopy = hasDemoHistory ? "Sample data, not your actual number" : null;
   const benchValue = bestBench ? `${bestBench} kg` : "Log sets";
   const volumeValue = latestVolume ? `${Math.round(latestVolume).toLocaleString()} kg` : "No session";
   const weightValue = `${weightChange <= 0 ? "" : "+"}${weightChange} kg`;
   const waistValue = `${waistChange <= 0 ? "" : "+"}${waistChange} cm`;
-  const markerSummary = hasDemoHistory
-    ? "Sample markers hidden until opened"
-    : `${bestBench ? "Bench estimate ready" : "Bench estimate needs logs"} · ${latestVolume ? "last volume ready" : "finish workout for volume"}`;
-
   return (
-    <details className="training-panel training-progress-snapshot" aria-label="Progress snapshot">
-      <summary className="training-progress-snapshot__heading">
+    <section className="training-panel training-progress-snapshot" aria-label="Progress snapshot">
+      <div className="training-progress-snapshot__heading">
         <div>
           <span className="training-label">Progress snapshot</span>
-          <h2>Strength markers</h2>
-          <small>{markerSummary}</small>
+          <h2>Strength and body markers</h2>
+          {hasDemoHistory ? <small>Sample values until your own logs replace them.</small> : null}
         </div>
-      </summary>
+      </div>
       <div className="training-progress-snapshot__body">
         <div className="training-progress-snapshot__grid">
           <article data-source={hasDemoHistory ? "demo" : "user"}>
             <span>Bench e1RM</span>
             <strong>{benchValue}</strong>
-            <small>{sampleCopy ?? (bestBench ? "Best estimate from completed bench sets" : "Log a bench set to estimate")}</small>
+            {!hasDemoHistory ? <small>{bestBench ? "Best estimate from completed bench sets" : "Log a bench set to estimate"}</small> : null}
           </article>
           <article data-source={hasDemoHistory ? "demo" : "user"}>
             <span>Last volume</span>
             <strong>{volumeValue}</strong>
-            <small>{sampleCopy ?? (latestVolume ? "Most recent completed workout" : "Finish a workout to track")}</small>
+            {!hasDemoHistory ? <small>{latestVolume ? "Most recent completed workout" : "Finish a workout to track"}</small> : null}
+          </article>
+          <article data-source={hasDemoHistory ? "demo" : "user"}>
+            <span>Weight trend</span>
+            <strong>{weightValue}</strong>
+            {!hasDemoHistory ? <small>{metrics.length >= 2 ? "First to latest body metric" : "Add body metrics to track"}</small> : null}
+          </article>
+          <article data-source={hasDemoHistory ? "demo" : "user"}>
+            <span>Waist trend</span>
+            <strong>{waistValue}</strong>
+            {!hasDemoHistory ? <small>{metrics.length >= 2 ? "First to latest waist entry" : "Add waist entries to track"}</small> : null}
           </article>
         </div>
-        <details className="training-progress-snapshot__more">
-          <summary>
-            <div>
-              <span>Body metrics</span>
-              <small>{weightValue} · waist {waistValue}</small>
-            </div>
-          </summary>
-          <div className="training-progress-snapshot__grid training-progress-snapshot__grid--body">
-            <article data-source={hasDemoHistory ? "demo" : "user"}>
-              <span>Weight trend</span>
-              <strong>{weightValue}</strong>
-              <small>{sampleCopy ?? (metrics.length >= 2 ? "First to latest body metric" : "Add body metrics to track")}</small>
-            </article>
-            <article data-source={hasDemoHistory ? "demo" : "user"}>
-              <span>Waist trend</span>
-              <strong>{waistValue}</strong>
-              <small>{sampleCopy ?? (metrics.length >= 2 ? "First to latest waist entry" : "Add waist entries to track")}</small>
-            </article>
-          </div>
-        </details>
       </div>
-    </details>
+    </section>
   );
 }

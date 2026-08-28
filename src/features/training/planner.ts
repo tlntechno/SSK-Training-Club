@@ -1216,7 +1216,7 @@ function getTargetEffort(option: AdaptivePlanOption, readiness: ReadinessCheckIn
   }
 
   if (option.id === "easier" || option.id === "addon" || readiness.pain) {
-    return { rir: 3, rpe: 7, zone: "easy" };
+    return { rir: 4, rpe: 6, zone: "easy" };
   }
 
   if (focus === "explosive") {
@@ -1224,7 +1224,7 @@ function getTargetEffort(option: AdaptivePlanOption, readiness: ReadinessCheckIn
   }
 
   if (focus === "endurance" || focus === "prehab") {
-    return { rir: 3, rpe: 7, zone: "easy" };
+    return { rir: 4, rpe: 6, zone: "easy" };
   }
 
   if (focus === "hypertrophy") {

@@ -213,7 +213,7 @@ export async function importBackup(page: Page, fixture: FixtureName | TrainingFi
 
 export async function loadDemoData(page: Page) {
   await clearTrainingData(page);
-  await page.getByRole("button", { name: "Open settings and profile" }).click();
+  await page.locator('nav[aria-label="Training app sections"]').getByRole("button", { name: "Profile", exact: true }).click();
   page.once("dialog", (dialog) => dialog.accept());
   await openProfileDataTools(page);
   await page.getByTestId("load-demo-data").click();
@@ -232,15 +232,16 @@ export async function openDetails(details: Locator) {
 }
 
 export async function openDashboardSignals(page: Page) {
-  await openDetails(page.locator(".training-disclosure-panel").filter({ hasText: "Week and cycle" }));
+  await page.locator('nav[aria-label="Training app sections"]').getByRole("button", { name: "Progress", exact: true }).click();
+  await expect(page.getByTestId("cycle-status")).toBeVisible();
 }
 
 export async function openPlanDetails(page: Page) {
-  await openDetails(page.locator(".training-inner-disclosure:not(.training-note-disclosure)"));
+  await openDetails(page.locator(".training-inner-disclosure:not(.training-note-disclosure)").filter({ hasText: "More" }).first());
 }
 
 export async function openProfileDataTools(page: Page) {
-  const toolsStep = page.getByRole("button", { name: /3 Tools/i });
+  const toolsStep = page.getByRole("button", { name: "Tools", exact: true });
   if (await toolsStep.isVisible()) {
     await toolsStep.click();
   }
@@ -363,6 +364,14 @@ export async function openExercise(page: Page, exerciseName: string) {
   return card;
 }
 
+export async function openSetComposer(card: Locator, setNumber: number) {
+  const repsInput = card.getByLabel(`Set ${setNumber} reps`, { exact: true });
+  if (!(await repsInput.isVisible().catch(() => false))) {
+    await card.getByRole("button", { name: `Set ${setNumber}` }).click();
+  }
+  await expect(repsInput).toBeVisible();
+}
+
 export async function logExerciseSet(
   page: Page,
   exerciseName: string,
@@ -375,8 +384,10 @@ export async function logExerciseSet(
 
   const card = await openExercise(page, exerciseName);
   await skipActiveRest(page);
-  await card.getByTestId(`add-set-${exerciseId}`).click();
-  const setNumber = (await card.locator(".training-compact-set-row").count()) + (await card.locator(".training-set-row").count());
+  const completedSets = await card.locator(".training-compact-set-row").count();
+  const openSets = await card.locator(".training-set-row").count();
+  const setNumber = completedSets + (openSets || 1);
+  await openSetComposer(card, setNumber);
 
   if (set.type) {
     await openDetails(card.locator(".training-set-options"));
@@ -442,12 +453,14 @@ export async function logCardio(page: Page, data: { minutes: number; intensity?:
     await intensity.selectOption(data.intensity);
   }
   await page.getByRole("button", { name: "Log cardio" }).click();
-  await expect(page.locator(".training-disclosure-panel > summary").filter({ hasText: `${data.minutes} cardio min` })).toBeVisible();
+  const todayLog = page.getByTestId("completed-today");
+  await openDetails(todayLog);
+  await expect(todayLog).toContainText(`${data.minutes} min`);
 }
 
 export async function logSaunaCold(page: Page) {
   await page.getByRole("button", { name: "Log 80C / 30 min" }).click();
-  await expect(page.getByText("Hydrate after sauna")).toBeVisible();
+  await expect(page.getByTestId("completed-today")).toContainText(/session|recovery/i);
 }
 
 export async function expectMuscleHeatmapRegion(page: Page, muscle: string, expectedState: string) {

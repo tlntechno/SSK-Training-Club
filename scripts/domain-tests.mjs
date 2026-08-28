@@ -42,6 +42,7 @@ const tsc = spawnSync(
     join(rootDir, "src", "features", "training", "seed.ts"),
     join(rootDir, "src", "features", "training", "scoring.ts"),
     join(rootDir, "src", "features", "training", "restAlertCues.ts"),
+    join(rootDir, "src", "features", "training", "readinessFreshness.ts"),
     join(rootDir, "src", "features", "training", "trainingContext.ts"),
     join(rootDir, "src", "features", "training", "planner.ts"),
     join(rootDir, "src", "features", "training", "substitutions.ts"),
@@ -62,14 +63,16 @@ const require = createRequire(import.meta.url);
 const { freeExerciseDbExerciseIdByLocalId, getFreeExerciseDbExerciseId, hasTrustedExternalExerciseNameMatch } = require(join(buildDir, "exercisePreview.js"));
 const { exercises, exerciseById, mergeCustomExercises } = require(join(buildDir, "seed.js"));
 const { LIBRARY_EXERCISE_RESPONSE_SCHEMA, buildCustomExerciseId, validateLibraryExerciseAiResponse } = require(join(buildDir, "exerciseLibraryAi.js"));
-const { buildRecentMuscleRecovery, calculateVolumeLoad, getSetTargetDeviationPct, scoreMuscleStimulus } = require(join(buildDir, "scoring.js"));
+const { buildRecentMuscleRecovery, calculateVolumeLoad, getSetTargetDeviationPct, scoreMuscleStimulus, summarizeWeeklyCardio } = require(join(buildDir, "scoring.js"));
 const { countsTowardPerformance, countsTowardPlannedWork, getCompletedPlannedWorkSetCount } = require(join(buildDir, "setSemantics.js"));
 const { buildTrainingContext, deriveActiveCycleBlock, nextTrainingBlock, trainingBlockTargets } = require(join(buildDir, "trainingContext.js"));
 const { buildDeterministicNextSetSuggestion, buildPersonalizedWorkoutDraft, buildSetTargetSnapshot, buildWeeklyPlan, buildWorkoutWarmupPlan, createManualExerciseEntry, estimateWorkoutDuration, generateWarmupSets, getRecentAssistancePreference, recommendProgression, suggestRestRecommendation, suggestRestSeconds, supportsPerHandLogging } = require(join(buildDir, "planner.js"));
 const { buildTrainingDurationPolicy } = require(join(buildDir, "durationPolicy.js"));
-const { getCrossedRestAlertCue, getInitialRestAlertCue, restAlertCues } = require(join(buildDir, "restAlertCues.js"));
+const { getCrossedRestAlertCue, getInitialRestAlertCue, getRestAlertSoundTiming, restAlertCues, restAlertSoundCues } = require(join(buildDir, "restAlertCues.js"));
+const { isReadinessCheckInFresh, localDateKey } = require(join(buildDir, "readinessFreshness.js"));
 const { suggestSubstitutions } = require(join(buildDir, "substitutions.js"));
 const { buildAdaptiveCoachDecision, normalizeTrainingBackup } = require(join(buildDir, "adaptiveCoach.js"));
+const { formatCardioType } = require(join(buildDir, "types.js"));
 const { createFreshTrainingData } = require(join(buildDir, "storage.js"));
 const { buildRulesCoachChatResponse, buildRulesFallbackResponse, COACH_CHAT_RESPONSE_SCHEMA, friendlyCoachDraftValidationMessage, getCoachDraftValidationIssue, getCoachModelForMode, sanitizeCoachChatRequest, sanitizeCoachDraftRequest, sanitizeNextSetCoachRequest, validateCoachAdviceResponse, validateCoachChatResponse, validateCoachDraftResponse, validateNextSetCoachResponse, validateReviewableRejectedCoachDraftResponse, NEXT_SET_RESPONSE_SCHEMA, TRAINING_COACH_RESPONSE_SCHEMA } = require(join(buildDir, "aiCoach.js"));
 
@@ -109,6 +112,46 @@ assert.ok(pullUp, "Pull-up seed exists");
 for (const exerciseId of requestedFavoriteExerciseIds) {
   assert.ok(exerciseById.get(exerciseId), `${exerciseId} is seeded in the exercise library`);
 }
+
+const freshnessCheckIn = {
+  id: "freshness-check-in",
+  date: new Date(2026, 7, 28, 8, 0).toISOString(),
+  sleepQuality: 4,
+  soreness: 2,
+  motivation: 4,
+  stress: 2,
+  pain: false
+};
+const freshnessWorkout = {
+  id: "freshness-workout",
+  date: new Date(2026, 7, 28, 9, 0).toISOString(),
+  sessionType: "full body",
+  blockId: "cutRecomp",
+  exercises: [],
+  completed: true,
+  completedAt: new Date(2026, 7, 28, 10, 0).toISOString(),
+  postSession: { sessionRpe: 7 }
+};
+assert.equal(isReadinessCheckInFresh({ readiness: [freshnessCheckIn], workouts: [], now: new Date(2026, 7, 28, 9, 0) }), true, "A same-day check-in stays fresh before a completed workout");
+assert.equal(isReadinessCheckInFresh({ readiness: [freshnessCheckIn], workouts: [freshnessWorkout], now: new Date(2026, 7, 28, 10, 59) }), true, "A pre-workout check-in stays fresh for 59 minutes after the post-session check");
+assert.equal(isReadinessCheckInFresh({ readiness: [freshnessCheckIn], workouts: [freshnessWorkout], now: new Date(2026, 7, 28, 11, 0) }), false, "A pre-workout check-in is stale at exactly 60 minutes");
+assert.equal(isReadinessCheckInFresh({ readiness: [{ ...freshnessCheckIn, id: "later-check-in", date: new Date(2026, 7, 28, 11, 1).toISOString() }], workouts: [freshnessWorkout], now: new Date(2026, 7, 28, 12, 0) }), true, "A check-in saved after the workout resets freshness");
+assert.equal(isReadinessCheckInFresh({ readiness: [freshnessCheckIn], workouts: [], now: new Date(2026, 7, 29, 0, 1) }), false, "Freshness does not cross local midnight");
+assert.equal(isReadinessCheckInFresh({ readiness: [freshnessCheckIn], workouts: [{ ...freshnessWorkout, postSession: undefined }], now: new Date(2026, 7, 28, 12, 0) }), true, "A workout without a post-session check does not start the freshness countdown");
+assert.equal(localDateKey(new Date(2026, 7, 28, 23, 59)), "2026-08-28", "Readiness freshness uses the local calendar date");
+
+assert.equal(formatCardioType("rowing"), "Rowing", "Rowing has a human-readable cardio label");
+assert.equal(formatCardioType("stairClimber"), "Stair climber", "Stair climber has a human-readable cardio label");
+assert.equal(formatCardioType("skiErg"), "SkiErg", "SkiErg has a human-readable cardio label");
+const expandedCardioSummary = summarizeWeeklyCardio([
+  { id: "row", date: new Date().toISOString(), type: "rowing", durationMin: 20, rpe: 6, intensity: "moderate", intervals: false },
+  { id: "stairs", date: new Date().toISOString(), type: "stairClimber", durationMin: 15, rpe: 8, intensity: "hard", intervals: true },
+  { id: "ski", date: new Date().toISOString(), type: "skiErg", durationMin: 10, rpe: 4, intensity: "easy", intervals: false }
+], new Date());
+assert.equal(expandedCardioSummary.totalMinutes, 45, "New cardio types count toward weekly duration");
+assert.equal(expandedCardioSummary.hardMinutes, 15, "New cardio types count toward weekly intensity totals");
+assert.equal(expandedCardioSummary.runs, 0, "New cardio types do not change run counters");
+assert.equal(expandedCardioSummary.crosstrainer, 0, "New cardio types do not change crosstrainer counters");
 assert.ok(exerciseById.get("high-to-low-cable-fly").equipment.includes("cable"), "High-to-low cable fly is available as cable chest work");
 assert.ok(exerciseById.get("low-to-high-cable-fly").primaryMuscles.includes("chest"), "Low-to-high cable fly targets chest");
 assert.ok(exerciseById.get("straight-arm-pulldown").primaryMuscles.includes("lats"), "Straight-arm pulldown adds efficient cable lat work");
@@ -450,6 +493,16 @@ assert.equal(getCrossedRestAlertCue(121, 119.8, 180, new Set())?.phrase, "2 minu
 assert.equal(getCrossedRestAlertCue(65, 28, 180, new Set())?.phrase, "30 seconds remaining", "A delayed browser tick announces only the most current milestone");
 assert.equal(getCrossedRestAlertCue(3.2, 2.8, 180, new Set())?.phrase, "3", "The final spoken countdown begins at three seconds");
 assert.equal(getCrossedRestAlertCue(31, 29, 180, new Set(["voice-30"])), undefined, "Pause or resume does not repeat an already played cue");
+assert.deepEqual(restAlertSoundCues.map((cue) => [cue.id, cue.durationSec, cue.timing]), [
+  ["uplifter", 9.6, "end-at-zero"],
+  ["riser", 1.714271, "end-at-zero"],
+  ["completion-drum", 2.541458, "start-at-zero"]
+], "Rest sounds preserve their measured durations and zero-point anchors");
+assert.equal(restAlertSoundCues[0].volumeScale, 0.7, "The long uplifter plays at 70% of the configured alert volume");
+assert.deepEqual(getRestAlertSoundTiming(restAlertSoundCues[0], 180), { delaySec: 170.4, offsetSec: 0 }, "The uplifter ends when a normal rest reaches zero");
+assert.deepEqual(getRestAlertSoundTiming(restAlertSoundCues[1], 180), { delaySec: 178.285729, offsetSec: 0 }, "The short riser ends when a normal rest reaches zero");
+assert.deepEqual(getRestAlertSoundTiming(restAlertSoundCues[2], 180), { delaySec: 180, offsetSec: 0 }, "The drum begins when rest reaches zero");
+assert.deepEqual(getRestAlertSoundTiming(restAlertSoundCues[0], 5), { delaySec: 0, offsetSec: 4.6 }, "A short rest starts partway through the uplifter so its ending remains aligned");
 
 const mostlyCoveredScores = emptyScores.map((score) => ({
   ...score,
@@ -525,7 +578,7 @@ const easierDraft = buildPersonalizedWorkoutDraft({
   readinessScore: modifyDecision.readiness,
   readiness: readiness({ sleepQuality: 2, soreness: 4, motivation: 2, stress: 4 })
 });
-assert.ok(easierDraft.exercises.every((entry) => entry.intensityZone === "easy" && entry.targetRir >= 3), "Easier readiness changes intensity targets");
+assert.ok(easierDraft.exercises.every((entry) => entry.intensityZone === "easy" && entry.targetRir === 4 && entry.targetRpe === 6), "Easy work keeps a genuine four-rep reserve at RPE 6");
 assert.ok(easierDraft.exercises.every((entry) => entry.plannedSets <= 3), "Easier readiness trims volume");
 assert.ok(easierDraft.exercises.every((entry) => !entry.plannedSetTypes?.includes("dropset")), "Low-readiness easier drafts do not schedule dropsets");
 
@@ -1810,10 +1863,13 @@ assert.match(trainingAppSource, /alertVolume/, "Rest pings use the saved volume 
 assert.match(trainingAppSource, /context\.state !== "running"/, "Rest audio resumes suspended browser audio contexts");
 assert.match(trainingAppSource, /SpeechSynthesisUtterance/, "Visible rest alerts include spoken milestones");
 assert.match(trainingAppSource, /getCrossedRestAlertCue/, "Every active rest uses the shared threshold-crossing scheduler");
+assert.match(trainingAppSource, /createBufferSource/, "Rest lead-ins and completion sounds use exact Web Audio scheduling");
+assert.match(trainingAppSource, /scheduleRestSoundSequence\(getRestTimerRemaining/, "Every active rest schedules the full sound sequence from its current finish time");
 
 const dashboardSource = readFileSync(join(rootDir, "src", "components", "training", "TrainingCoachDashboard.tsx"), "utf8");
+assert.match(dashboardSource, /<h1>SSK Coach<\/h1>/, "Dashboard uses the provisional SSK Coach title");
 assert.match(dashboardSource, /data-testid="generate-ai-plan"/, "Coach dashboard exposes an AI plan generation action");
-assert.match(dashboardSource, /Uses your check-in, recent logs, weekly gaps, and current exercise library/, "Coach dashboard explains the AI plan inputs");
+assert.doesNotMatch(dashboardSource, /Planner: .*Uses your check-in/, "Coach dashboard keeps planner implementation copy out of the user interface");
 
 const envExampleSource = readFileSync(join(rootDir, ".env.example"), "utf8");
 assert.match(envExampleSource, /OPENAI_API_KEY=/, "Environment example includes the server-only OpenAI key");
