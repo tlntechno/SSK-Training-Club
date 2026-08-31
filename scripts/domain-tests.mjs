@@ -1861,6 +1861,8 @@ assert.match(libraryScreenSource, /Add to library/, "Library AI drafts require e
 assert.doesNotMatch(trainingAppSource, /process\.env\.OPENAI_API_KEY|NEXT_PUBLIC_OPENAI/, "Training app client code never reads the server OpenAI key");
 assert.match(trainingAppSource, /DEVICE_PREFERENCES_STORAGE_KEY/, "Workout alert and screen preferences persist per device");
 assert.match(trainingAppSource, /alertVolume/, "Rest pings use the saved volume control");
+assert.match(trainingAppSource, /restAlertStyle/, "Rest alerts persist a tones, voice, or combined style per device");
+assert.match(trainingAppSource, /Voice may pause music on iOS/, "Alert settings explain the iOS speech and music tradeoff");
 assert.match(trainingAppSource, /context\.state !== "running"/, "Rest audio resumes suspended browser audio contexts");
 assert.match(trainingAppSource, /SpeechSynthesisUtterance/, "Visible rest alerts include spoken milestones");
 assert.match(trainingAppSource, /getCrossedRestAlertCue/, "Every active rest uses the shared threshold-crossing scheduler");

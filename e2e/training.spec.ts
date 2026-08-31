@@ -811,9 +811,16 @@ test.describe("Adaptive AI Training Coach", () => {
     await expect(deviceSettings.getByLabel("Keep screen awake")).toBeChecked();
     await expect(deviceSettings.getByLabel("Lock workout to portrait")).toBeChecked();
     await deviceSettings.getByLabel("Alert volume").fill("65");
+    await deviceSettings.getByRole("button", { name: "Tones", exact: true }).click();
+    await expect(deviceSettings.getByRole("button", { name: "Tones", exact: true })).toHaveAttribute("aria-pressed", "true");
     await deviceSettings.getByRole("button", { name: "Test alerts" }).click();
-    await expect(deviceSettings).toContainText(/testing the full 10-second voice and sound sequence|audio|notifications/i);
+    await expect(deviceSettings).toContainText(/testing tones|audio|notifications/i);
+    await expect.poll(() => page.evaluate(() => (window as typeof window & { __restVoiceLines?: string[] }).__restVoiceLines ?? [])).toHaveLength(0);
+    await deviceSettings.getByRole("button", { name: "Voice", exact: true }).click();
+    await expect(deviceSettings.getByRole("button", { name: "Voice", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await deviceSettings.getByRole("button", { name: "Test alerts" }).click();
     await expect.poll(() => page.evaluate(() => (window as typeof window & { __restVoiceLines?: string[] }).__restVoiceLines ?? [])).toContain("10 seconds remaining");
+    await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("ssk-training-device-preferences") ?? "{}") as { restAlertStyle?: string })).toMatchObject({ restAlertStyle: "voice" });
     await bottomNav(page, "Dashboard").click();
     await completeReadinessCheckIn(page, { sleep: 5, soreness: 1, focus: 5, stress: 1, pain: false });
     await acceptWorkoutDraft(page);

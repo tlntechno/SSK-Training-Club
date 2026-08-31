@@ -183,10 +183,12 @@ const isTrainingDevMode = process.env.NODE_ENV !== "production" || process.env.N
 
 type AiRequestScope = "plan" | "workout" | "chat";
 type AiRequestHandle = { controller: AbortController; endpoint: string; payload: Record<string, unknown>; jobId?: string; cancelled?: boolean };
+type RestAlertStyle = "tones" | "voice" | "both";
 
 type TrainingDevicePreferences = {
   restAlertsEnabled: boolean;
   alertVolume: number;
+  restAlertStyle: RestAlertStyle;
   wakeLockEnabled: boolean;
   portraitLockEnabled: boolean;
 };
@@ -194,6 +196,7 @@ type TrainingDevicePreferences = {
 const defaultDevicePreferences: TrainingDevicePreferences = {
   restAlertsEnabled: false,
   alertVolume: 80,
+  restAlertStyle: "both",
   wakeLockEnabled: true,
   portraitLockEnabled: true
 };
@@ -356,11 +359,15 @@ function readStoredDevicePreferences(): TrainingDevicePreferences {
   }
   try {
     const stored = JSON.parse(localStorage.getItem(DEVICE_PREFERENCES_STORAGE_KEY) ?? "null") as Partial<TrainingDevicePreferences> | null;
+    const restAlertStyle = stored?.restAlertStyle === "tones" || stored?.restAlertStyle === "voice" || stored?.restAlertStyle === "both"
+      ? stored.restAlertStyle
+      : defaultDevicePreferences.restAlertStyle;
     return {
       ...defaultDevicePreferences,
       ...stored,
       restAlertsEnabled: stored?.restAlertsEnabled ?? localStorage.getItem(REST_ALERTS_STORAGE_KEY) === "true",
-      alertVolume: Math.max(0, Math.min(100, stored?.alertVolume ?? defaultDevicePreferences.alertVolume))
+      alertVolume: Math.max(0, Math.min(100, stored?.alertVolume ?? defaultDevicePreferences.alertVolume)),
+      restAlertStyle
     };
   } catch {
     return { ...defaultDevicePreferences, restAlertsEnabled: localStorage.getItem(REST_ALERTS_STORAGE_KEY) === "true" };
@@ -480,15 +487,15 @@ function setStoredOfflineMode(value: boolean) {
 function hasMeaningfulTrainingData(data: TrainingBackup) {
   return Boolean(
     data.workouts.length ||
-      data.cardio.length ||
-      data.recovery.length ||
-      data.metrics.length ||
-      data.readiness.length ||
-      data.coachNotes.length ||
-      data.customExercises.length ||
-      data.profile.heightCm ||
-      data.profile.weightKg ||
-      data.profile.name
+    data.cardio.length ||
+    data.recovery.length ||
+    data.metrics.length ||
+    data.readiness.length ||
+    data.coachNotes.length ||
+    data.customExercises.length ||
+    data.profile.heightCm ||
+    data.profile.weightKg ||
+    data.profile.name
   );
 }
 
@@ -703,6 +710,7 @@ export function TrainingApp() {
 
   const scheduleRestSoundSequence = async (remainingSec: number) => {
     cancelRestSoundSequence();
+    if (devicePreferencesRef.current.restAlertStyle === "voice") return false;
     const scheduleVersion = restSoundScheduleVersionRef.current;
     const configuredVolume = devicePreferencesRef.current.alertVolume / 100;
     if (configuredVolume <= 0 || document.visibilityState !== "visible" || !await unlockRestAudio()) return false;
@@ -733,6 +741,7 @@ export function TrainingApp() {
   };
 
   const playRestBeep = async (remaining: number) => {
+    if (devicePreferencesRef.current.restAlertStyle === "voice") return false;
     const configuredVolume = devicePreferencesRef.current.alertVolume / 100;
     if (configuredVolume <= 0 || !await unlockRestAudio()) {
       return false;
@@ -743,7 +752,8 @@ export function TrainingApp() {
     const oscillator = context.createOscillator();
     const gain = context.createGain();
     oscillator.type = "triangle";
-    oscillator.frequency.value = remaining === 1 ? 1180 : remaining === 2 ? 1040 : remaining === 3 ? 900 : 760;
+    // oscillator.frequency.value = remaining === 1 ? 1180 : remaining === 2 ? 1040 : remaining === 3 ? 900 : 760;
+    oscillator.frequency.value = remaining === 1 ? 900 : remaining === 2 ? 900 : remaining === 3 ? 900 : 760;
     const volume = Math.min(1, configuredVolume);
     gain.gain.setValueAtTime(0.001, context.currentTime);
     gain.gain.exponentialRampToValueAtTime(volume, context.currentTime + 0.015);
@@ -755,6 +765,7 @@ export function TrainingApp() {
   };
 
   const speakRestPhrase = (phrase: string) => {
+    if (devicePreferencesRef.current.restAlertStyle === "tones") return false;
     const configuredVolume = devicePreferencesRef.current.alertVolume / 100;
     if (configuredVolume <= 0 || typeof window === "undefined" || !("speechSynthesis" in window) || typeof SpeechSynthesisUtterance === "undefined") {
       return false;
@@ -809,7 +820,8 @@ export function TrainingApp() {
       if (activeRestTimer) void cancelRestNotification(activeRestTimer);
       return;
     }
-    const audioReady = await unlockRestAudio();
+    const alertStyle = devicePreferencesRef.current.restAlertStyle;
+    const audioReady = alertStyle === "voice" || await unlockRestAudio();
     let pushReady = false;
     if (typeof window !== "undefined" && "Notification" in window && "serviceWorker" in navigator && "PushManager" in window) {
       const permission = Notification.permission === "default" ? await Notification.requestPermission() : Notification.permission;
@@ -838,16 +850,17 @@ export function TrainingApp() {
 
     setRestAlertStatus(
       pushReady
-        ? "Rest alerts on: voice and pings while visible, notification while locked."
+        ? `Rest alerts on: ${alertStyle === "both" ? "voice and tones" : alertStyle} while visible, notification while locked.`
         : audioReady
-          ? "Voice and pings are ready. Locked-screen push is unavailable on this device."
+          ? `${alertStyle === "both" ? "Voice and tones are" : `${alertStyle === "voice" ? "Voice is" : "Tones are"}`} ready. Locked-screen push is unavailable on this device.`
           : "Alerts are saved, but this browser has not unlocked audio or notifications yet."
     );
     if (devicePreferencesRef.current.wakeLockEnabled) void requestWorkoutWakeLock();
   };
 
   const testRestAlert = async () => {
-    const audioReady = await unlockRestAudio();
+    const alertStyle = devicePreferencesRef.current.restAlertStyle;
+    const audioReady = alertStyle === "voice" || await unlockRestAudio();
     if (!audioReady) {
       setRestAlertStatus("Sound could not start. Check browser audio and silent-mode settings.");
       return;
@@ -858,7 +871,7 @@ export function TrainingApp() {
     restAlertCues.filter((cue) => cue.kind === "countdown").forEach((cue) => {
       window.setTimeout(() => void playRestAlertCue(cue), (10 - cue.thresholdSec) * 1000);
     });
-    setRestAlertStatus(`Testing the full 10-second voice and sound sequence at ${devicePreferencesRef.current.alertVolume}% volume.`);
+    setRestAlertStatus(`Testing ${alertStyle === "both" ? "voice and tones" : alertStyle} at ${devicePreferencesRef.current.alertVolume}% volume.`);
   };
 
   const restAlertId = (timer: ActiveRestTimer) => timer.alertId ?? `${timer.workoutSessionId}-${timer.setId}-${timer.startedAt}`;
@@ -1127,8 +1140,8 @@ export function TrainingApp() {
     }, 200);
 
     return () => window.clearInterval(interval);
-  // Cue playback reads the latest device preferences through refs without restarting the timer loop.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // Cue playback reads the latest device preferences through refs without restarting the timer loop.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeRestTimer]);
 
   const muscleScores = useMemo(() => (data ? scoreMuscleStimulus(data.workouts, exercises, trainingNow, activeBlockId) : []), [activeBlockId, data, trainingNow]);
@@ -1139,16 +1152,16 @@ export function TrainingApp() {
     () =>
       data && todaysReadiness
         ? buildTrainingContext({
-            profile: data.profile,
-            activeBlockId,
-            workouts: data.workouts,
-            cardio: data.cardio,
-            recovery: data.recovery,
-            metrics: data.metrics,
-            readiness: todaysReadiness,
-            muscleScores,
-            now: trainingNow
-          })
+          profile: data.profile,
+          activeBlockId,
+          workouts: data.workouts,
+          cardio: data.cardio,
+          recovery: data.recovery,
+          metrics: data.metrics,
+          readiness: todaysReadiness,
+          muscleScores,
+          now: trainingNow
+        })
         : null,
     [activeBlockId, data, muscleScores, todaysReadiness, trainingNow]
   );
@@ -1158,19 +1171,19 @@ export function TrainingApp() {
     () =>
       data && plan && todaysReadiness
         ? buildAdaptiveCoachDecision({
-            profile: data.profile,
-            activeBlockId,
-            plan,
-            workouts: data.workouts,
-            cardio: data.cardio,
-            recovery: data.recovery,
-            metrics: data.metrics,
-            readiness: todaysReadiness,
-            muscleScores,
-            recentMuscleRecovery: recentMuscleRecovery ?? undefined,
-            trainingContext: trainingContext ?? undefined,
-            now: trainingNow
-          })
+          profile: data.profile,
+          activeBlockId,
+          plan,
+          workouts: data.workouts,
+          cardio: data.cardio,
+          recovery: data.recovery,
+          metrics: data.metrics,
+          readiness: todaysReadiness,
+          muscleScores,
+          recentMuscleRecovery: recentMuscleRecovery ?? undefined,
+          trainingContext: trainingContext ?? undefined,
+          now: trainingNow
+        })
         : null,
     [activeBlockId, data, muscleScores, plan, recentMuscleRecovery, todaysReadiness, trainingContext, trainingNow]
   );
@@ -1196,7 +1209,7 @@ export function TrainingApp() {
   }, [activeRestTimer]);
 
   useEffect(() => {
-    if (!restAlertsEnabled || activeTab !== "workout") return;
+    if (!restAlertsEnabled || activeTab !== "workout" || devicePreferences.restAlertStyle === "voice") return;
     const refreshAudio = () => void unlockRestAudio();
     window.addEventListener("pointerdown", refreshAudio, { capture: true, passive: true });
     window.addEventListener("keydown", refreshAudio, { capture: true });
@@ -1204,9 +1217,15 @@ export function TrainingApp() {
       window.removeEventListener("pointerdown", refreshAudio, { capture: true });
       window.removeEventListener("keydown", refreshAudio, { capture: true });
     };
-  // Audio setup uses the latest preferences and buffers through refs.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeTab, restAlertsEnabled]);
+    // Audio setup uses the latest preferences and buffers through refs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab, devicePreferences.restAlertStyle, restAlertsEnabled]);
+
+  useEffect(() => {
+    if (devicePreferences.restAlertStyle === "tones" && typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+  }, [devicePreferences.restAlertStyle]);
 
   useEffect(() => {
     if (!devicePreferences.wakeLockEnabled || activeTab !== "workout") {
@@ -1222,8 +1241,8 @@ export function TrainingApp() {
     restAlertScheduledIdRef.current = null;
     const timeout = window.setTimeout(() => void scheduleRestNotification(activeRestTimer), 0);
     return () => window.clearTimeout(timeout);
-  // Schedule changes whenever the due time changes after pause or added rest.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // Schedule changes whenever the due time changes after pause or added rest.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeRestTimer?.alertId, activeRestTimer?.durationSec, activeRestTimer?.startedAt, activeRestTimer?.status, restAlertsEnabled]);
 
   useEffect(() => {
@@ -1233,9 +1252,9 @@ export function TrainingApp() {
       const restFinishedNaturally = getRestTimerRemaining(activeRestTimer, Date.now()) <= 0;
       cancelRestSoundSequence(restFinishedNaturally);
     };
-  // Sounds are rebuilt from the absolute finish time after pause, resume, added time, or a volume change.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeRestTimer?.alertId, activeRestTimer?.durationSec, activeRestTimer?.startedAt, activeRestTimer?.status, devicePreferences.alertVolume, restAlertsEnabled]);
+    // Sounds are rebuilt from the absolute finish time after pause, resume, added time, or a volume change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeRestTimer?.alertId, activeRestTimer?.durationSec, activeRestTimer?.startedAt, activeRestTimer?.status, devicePreferences.alertVolume, devicePreferences.restAlertStyle, restAlertsEnabled]);
 
   useEffect(() => {
     if (activeTab !== "workout") return;
@@ -1263,8 +1282,8 @@ export function TrainingApp() {
       document.removeEventListener("visibilitychange", handleVisibility);
       window.clearInterval(heartbeat);
     };
-  // These helpers intentionally use the current timer snapshot owned by this effect.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // These helpers intentionally use the current timer snapshot owned by this effect.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeRestTimer, activeTab]);
 
   useEffect(() => {
@@ -1682,7 +1701,7 @@ export function TrainingApp() {
     const startedAt = Date.now();
     const cueId = newId("rest-cue");
     if (restAlertsEnabled) {
-      void unlockRestAudio();
+      if (devicePreferencesRef.current.restAlertStyle !== "voice") void unlockRestAudio();
       const initialCue = getInitialRestAlertCue(seconds);
       if (initialCue) {
         restCuesPlayedRef.current.add(`${cueId}-${initialCue.id}`);
@@ -1847,9 +1866,9 @@ export function TrainingApp() {
     setData((current) =>
       current
         ? {
-            ...current,
-            readiness: [saved, ...current.readiness].sort((a, b) => b.date.localeCompare(a.date))
-          }
+          ...current,
+          readiness: [saved, ...current.readiness].sort((a, b) => b.date.localeCompare(a.date))
+        }
         : current
     );
     setAiCoachResponse(null);
@@ -1870,9 +1889,9 @@ export function TrainingApp() {
     setData((current) =>
       current
         ? {
-            ...current,
-            coachNotes: [saved, ...current.coachNotes.filter((item) => item.id !== saved.id && localDateKey(new Date(item.date)) !== key)]
-          }
+          ...current,
+          coachNotes: [saved, ...current.coachNotes.filter((item) => item.id !== saved.id && localDateKey(new Date(item.date)) !== key)]
+        }
         : current
     );
     setNotice("Coach note saved locally.");
@@ -2391,9 +2410,9 @@ export function TrainingApp() {
       ? syncState.message
       : syncState.status === "offline" && authState.status !== "offline" && authState.status !== "offlineOnly"
         ? syncState.message
-      : notice && shouldShowTopNotice(notice)
-        ? notice
-        : "";
+        : notice && shouldShowTopNotice(notice)
+          ? notice
+          : "";
 
   return (
     <main id="main-content" className="training-app">
@@ -2905,40 +2924,40 @@ function WorkoutHistory({ workouts }: { workouts: WorkoutSession[] }) {
                   {workout.postSession?.energyAfter ? <span>energy after {workout.postSession.energyAfter}/5</span> : null}
                   {workout.postSession?.pain ? <span data-tone="warning">pain flagged</span> : null}
                 </div>
-              <details className="training-history-details">
-                <summary>Show exercise details</summary>
-                <div className="training-history-exercise-list">
-                  {workout.exercises.map((entry) => {
-                    const exercise = exerciseById.get(entry.exerciseId);
-                    const loggedSets = entry.sets.filter((set) => set.reps > 0 || set.durationMin);
-                    return (
-                      <article key={entry.id} className="training-history-exercise">
-                        <div>
-                          <span className="training-label">{exercise?.movementPattern ?? entry.trainingFocus ?? "exercise"}</span>
-                          <h4>{exercise?.name ?? entry.exerciseId}</h4>
-                          <p>{entry.plannedSets} planned · {entry.targetRepRange[0]}-{entry.targetRepRange[1]} reps{entry.trainingFocus ? ` · ${entry.trainingFocus}` : ""}</p>
-                        </div>
-                        {entry.whyIncluded || entry.progressionRule ? (
-                          <p>{[entry.whyIncluded, entry.progressionRule].filter(Boolean).join(" ")}</p>
-                        ) : null}
-                        <div className="training-history-set-list">
-                          {loggedSets.length > 0 ? (
-                            loggedSets.map((set, index) => (
-                              <div key={set.id} className="training-history-set-row">
-                                <span>Set {index + 1}</span>
-                                <strong>{formatHistorySetSummary(set)}</strong>
-                              </div>
-                            ))
-                          ) : (
-                            <p>No logged sets.</p>
-                          )}
-                        </div>
-                      </article>
-                    );
-                  })}
-                </div>
-                {workout.postSession?.note ? <p>{workout.postSession.note}</p> : null}
-              </details>
+                <details className="training-history-details">
+                  <summary>Show exercise details</summary>
+                  <div className="training-history-exercise-list">
+                    {workout.exercises.map((entry) => {
+                      const exercise = exerciseById.get(entry.exerciseId);
+                      const loggedSets = entry.sets.filter((set) => set.reps > 0 || set.durationMin);
+                      return (
+                        <article key={entry.id} className="training-history-exercise">
+                          <div>
+                            <span className="training-label">{exercise?.movementPattern ?? entry.trainingFocus ?? "exercise"}</span>
+                            <h4>{exercise?.name ?? entry.exerciseId}</h4>
+                            <p>{entry.plannedSets} planned · {entry.targetRepRange[0]}-{entry.targetRepRange[1]} reps{entry.trainingFocus ? ` · ${entry.trainingFocus}` : ""}</p>
+                          </div>
+                          {entry.whyIncluded || entry.progressionRule ? (
+                            <p>{[entry.whyIncluded, entry.progressionRule].filter(Boolean).join(" ")}</p>
+                          ) : null}
+                          <div className="training-history-set-list">
+                            {loggedSets.length > 0 ? (
+                              loggedSets.map((set, index) => (
+                                <div key={set.id} className="training-history-set-row">
+                                  <span>Set {index + 1}</span>
+                                  <strong>{formatHistorySetSummary(set)}</strong>
+                                </div>
+                              ))
+                            ) : (
+                              <p>No logged sets.</p>
+                            )}
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </div>
+                  {workout.postSession?.note ? <p>{workout.postSession.note}</p> : null}
+                </details>
               </div>
             </details>
           );
@@ -3173,7 +3192,7 @@ function ProfileScreen({
           <TrainingDisclosure
             eyebrow="Workout device"
             title="Alerts and screen"
-            summary={`${devicePreferences.restAlertsEnabled ? "alerts on" : "alerts off"} · ${devicePreferences.alertVolume}% volume · ${devicePreferences.wakeLockEnabled ? "screen awake" : "normal screen sleep"}`}
+            summary={`${devicePreferences.restAlertsEnabled ? "alerts on" : "alerts off"} · ${devicePreferences.restAlertStyle} · ${devicePreferences.alertVolume}% volume · ${devicePreferences.wakeLockEnabled ? "screen awake" : "normal screen sleep"}`}
           >
             <div className="training-device-settings">
               <label className="training-device-toggle">
@@ -3184,6 +3203,23 @@ function ProfileScreen({
                 <span>Alert volume <strong>{devicePreferences.alertVolume}%</strong></span>
                 <input type="range" min="0" max="100" step="5" value={devicePreferences.alertVolume} onChange={(event) => onUpdateDevicePreferences({ alertVolume: Number(event.target.value) })} />
               </label>
+              <div className="training-device-mode">
+                <span>Alert style</span>
+                <div role="group" aria-label="Alert style">
+                  {(["tones", "voice", "both"] as const).map((style) => (
+                    <button
+                      key={style}
+                      type="button"
+                      className={devicePreferences.restAlertStyle === style ? "is-active" : ""}
+                      aria-pressed={devicePreferences.restAlertStyle === style}
+                      onClick={() => onUpdateDevicePreferences({ restAlertStyle: style })}
+                    >
+                      {style === "tones" ? "Tones" : style === "voice" ? "Voice" : "Both"}
+                    </button>
+                  ))}
+                </div>
+                <small>Voice may pause music on iOS. Tones usually mix with it.</small>
+              </div>
               <label className="training-device-toggle">
                 <span><Smartphone size={18} /> Keep screen awake</span>
                 <input type="checkbox" checked={devicePreferences.wakeLockEnabled} onChange={(event) => onUpdateDevicePreferences({ wakeLockEnabled: event.target.checked })} />
@@ -3765,10 +3801,10 @@ function buildCoachDraftRequest(data: TrainingBackup, readiness: ReadinessCheckI
       activeSession: deterministicDraft.completed
         ? undefined
         : {
-            id: deterministicDraft.id,
-            sessionType: deterministicDraft.sessionType,
-            sameDaySequence: deterministicDraft.sameDaySequence
-          }
+          id: deterministicDraft.id,
+          sessionType: deterministicDraft.sessionType,
+          sameDaySequence: deterministicDraft.sameDaySequence
+        }
     },
     sameDaySessions,
     recentSummary: {
