@@ -1,5 +1,6 @@
 import { getCoachProviderName, getStoredCoachModel } from "./coachModels";
 import { buildTrainingDurationPolicy } from "./durationPolicy";
+import { normalizeGamificationState } from "./gamification";
 import { AI_TIMEOUT_DEFAULT_MS, AI_TIMEOUT_MAX_MS, AI_TIMEOUT_MIN_MS } from "./types";
 import type {
   AdaptivePlanOption,
@@ -24,12 +25,13 @@ import type {
   WorkoutSession
 } from "./types";
 
-type BackupWithV2Defaults = Omit<TrainingBackup, "readiness" | "coachNotes" | "coachProviderConfig" | "customExercises" | "version"> & {
-  version?: 1 | 2;
+type BackupWithV2Defaults = Omit<TrainingBackup, "readiness" | "coachNotes" | "coachProviderConfig" | "customExercises" | "gamification" | "version"> & {
+  version?: 1 | 2 | 3;
   readiness?: ReadinessCheckIn[];
   coachNotes?: CoachNote[];
   coachProviderConfig?: CoachProviderConfig;
   customExercises?: Exercise[];
+  gamification?: Partial<TrainingBackup["gamification"]>;
 };
 
 interface BuildAdaptiveCoachDecisionInput {
@@ -153,11 +155,12 @@ export function normalizeTrainingBackup(backup: BackupWithV2Defaults, now = new 
 
   return {
     ...backup,
-    version: 2,
+    version: 3,
     exportedAt: backup.exportedAt ?? now.toISOString(),
     readiness: backup.readiness ?? [],
     coachNotes: backup.coachNotes ?? [],
     customExercises: backup.customExercises ?? [],
+    gamification: normalizeGamificationState(backup.gamification, now),
     coachProviderConfig: {
       ...createDefaultCoachProviderConfig(now),
       ...providerConfig,

@@ -4844,7 +4844,7 @@ body:has(.training-app) nextjs-portal {
 
 .training-progress-menu {
 	display: grid;
-	grid-template-columns: repeat(3, minmax(0, 1fr));
+	grid-template-columns: repeat(4, minmax(0, 1fr));
 	gap: 8px;
 }
 
@@ -4865,7 +4865,384 @@ body:has(.training-app) nextjs-portal {
 }
 
 .training-progress-insight-menu {
+	grid-template-columns: repeat(2, minmax(0, 1fr));
 	gap: 6px;
+}
+
+.momentum-today,
+.momentum-rewards {
+	display: grid;
+	gap: 12px;
+}
+
+.momentum-today {
+	border-color: rgba(119, 215, 255, 0.34);
+	background: #111b22;
+}
+
+.momentum-today__heading,
+.momentum-hero > div:first-child,
+.momentum-reward-list article,
+.momentum-quest-list button,
+.momentum-history p,
+.momentum-next-quest,
+.momentum-habits button {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+}
+
+.momentum-today__heading p,
+.momentum-hero p {
+	margin: 4px 0 0;
+}
+
+.momentum-level-mark {
+	display: grid;
+	flex: 0 0 62px;
+	height: 62px;
+	place-items: center;
+	border: 1px solid rgba(255, 188, 71, 0.42);
+	border-radius: 50%;
+	background: rgba(255, 188, 71, 0.08);
+	color: var(--training-amber);
+}
+
+.momentum-level-mark svg {
+	grid-area: 1 / 1;
+	transform: translateY(-14px);
+}
+
+.momentum-level-mark strong {
+	font-size: 18px;
+	line-height: 1;
+}
+
+.momentum-level-mark small {
+	font-size: 9px;
+	font-weight: 900;
+}
+
+.momentum-progress {
+	height: 7px;
+	overflow: hidden;
+	border-radius: 4px;
+	background: rgba(255, 255, 255, 0.08);
+}
+
+.momentum-progress i {
+	display: block;
+	height: 100%;
+	border-radius: inherit;
+	background: var(--training-cyan);
+	transition: width 280ms ease;
+}
+
+.momentum-habits {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 7px;
+}
+
+.momentum-habits button {
+	position: relative;
+	flex-direction: column;
+	min-width: 0;
+	min-height: 68px;
+	justify-content: center;
+	gap: 4px;
+	padding: 9px;
+	color: var(--training-muted);
+}
+
+.momentum-habits button span {
+	display: grid;
+	min-width: 0;
+	font-size: 11px;
+	font-weight: 850;
+	line-height: 1.15;
+	text-align: center;
+}
+
+.momentum-habits button small {
+	color: var(--training-faint);
+	font-size: 9px;
+}
+
+.momentum-habits button strong {
+	position: absolute;
+	top: 8px;
+	right: 8px;
+	color: var(--training-cyan);
+	font-size: 10px;
+}
+
+.momentum-habits button.is-complete,
+.momentum-quest-list button.is-complete {
+	border-color: rgba(49, 245, 138, 0.55);
+	background: rgba(49, 245, 138, 0.11);
+	color: var(--training-green-2);
+}
+
+.momentum-next-quest {
+	width: 100%;
+	padding: 10px 12px;
+}
+
+.momentum-next-quest span,
+.momentum-quest-list button span {
+	display: flex;
+	min-width: 0;
+	align-items: center;
+	gap: 8px;
+}
+
+.momentum-next-quest em,
+.momentum-quest-list em {
+	color: var(--training-cyan);
+	font-size: 12px;
+	font-style: normal;
+	font-weight: 900;
+}
+
+.momentum-hero {
+	position: relative;
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	gap: 12px;
+	border: 1px solid rgba(119, 215, 255, 0.42);
+	border-radius: 8px;
+	padding: 18px;
+	background: #10202a;
+}
+
+.momentum-hero > svg {
+	color: var(--training-amber);
+}
+
+.momentum-hero .momentum-progress,
+.momentum-level-list {
+	grid-column: 1 / -1;
+}
+
+.momentum-level-list {
+	display: grid;
+	grid-template-columns: repeat(5, minmax(0, 1fr));
+	gap: 5px;
+}
+
+.momentum-level-list span {
+	display: grid;
+	gap: 2px;
+	color: var(--training-faint);
+	font-size: 9px;
+	font-weight: 850;
+	text-align: center;
+}
+
+.momentum-level-list span.is-earned {
+	color: var(--training-cyan);
+}
+
+.momentum-level-list small {
+	font-size: 8px;
+}
+
+.momentum-reward-list,
+.momentum-quest-list {
+	display: grid;
+	gap: 8px;
+}
+
+.momentum-reward-list article {
+	border-bottom: 1px solid var(--training-border);
+	padding: 10px 0;
+}
+
+.momentum-reward-list article > svg {
+	color: var(--training-amber);
+}
+
+.momentum-reward-list article > div {
+	display: grid;
+	flex: 1;
+	gap: 2px;
+}
+
+.momentum-reward-list small,
+.momentum-quest-list small {
+	color: var(--training-muted);
+	font-size: 10px;
+}
+
+.momentum-reward-list button {
+	min-width: 78px;
+	color: var(--training-amber);
+	font-size: 12px;
+	font-weight: 900;
+}
+
+.momentum-reward-list button:disabled {
+	opacity: 0.42;
+	cursor: default;
+}
+
+.momentum-quest-list button {
+	width: 100%;
+	padding: 10px 12px;
+}
+
+.momentum-quest-list button span {
+	flex: 1;
+	flex-wrap: wrap;
+	justify-content: flex-start;
+}
+
+.momentum-form {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 10px;
+	padding-top: 12px;
+}
+
+.momentum-form label {
+	display: grid;
+	gap: 5px;
+}
+
+.momentum-form label > small {
+	color: var(--training-muted);
+	font-size: 10px;
+	font-weight: 850;
+	text-transform: uppercase;
+}
+
+.momentum-form input,
+.momentum-form select {
+	min-height: 44px;
+	border: 1px solid var(--training-border);
+	border-radius: 8px;
+	padding: 0 10px;
+	background: var(--training-bg);
+	color: var(--training-text);
+}
+
+.momentum-form .momentum-check,
+.momentum-sound-setting {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	color: var(--training-muted);
+	font-size: 12px;
+	font-weight: 750;
+}
+
+.momentum-form .momentum-check input,
+.momentum-sound-setting input {
+	min-height: 0;
+}
+
+.momentum-history p {
+	margin: 0;
+	border-bottom: 1px solid var(--training-border);
+	padding: 9px 0;
+	color: var(--training-muted);
+}
+
+.momentum-history p svg {
+	color: var(--training-green);
+}
+
+.momentum-history p span {
+	flex: 1;
+}
+
+.momentum-history p strong {
+	color: var(--training-cyan);
+}
+
+.momentum-celebration {
+	position: fixed;
+	z-index: 120;
+	left: 50%;
+	top: max(22px, env(safe-area-inset-top));
+	display: grid;
+	width: min(340px, calc(100% - 32px));
+	min-height: 122px;
+	place-items: center;
+	transform: translateX(-50%);
+	border: 1px solid rgba(119, 215, 255, 0.72) !important;
+	padding: 18px;
+	background: #112a35 !important;
+	box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55);
+	animation: momentum-pop 420ms cubic-bezier(0.2, 0.9, 0.25, 1.2);
+}
+
+.momentum-celebration.is-milestone {
+	min-height: 180px;
+	border-color: rgba(255, 188, 71, 0.76) !important;
+	background: #282515 !important;
+}
+
+.momentum-celebration > svg {
+	color: var(--training-amber);
+}
+
+.momentum-celebration > strong {
+	font-size: 24px;
+	line-height: 1.1;
+}
+
+.momentum-celebration > small {
+	color: var(--training-muted);
+	font-size: 13px;
+}
+
+.momentum-burst,
+.momentum-burst i {
+	position: absolute;
+	inset: 50%;
+	pointer-events: none;
+}
+
+.momentum-burst i {
+	width: 5px;
+	height: 12px;
+	background: var(--training-cyan);
+	transform: rotate(calc(var(--particle) * 22.5deg)) translateY(-72px);
+	animation: momentum-particle 700ms ease-out both;
+}
+
+.momentum-burst i:nth-child(3n) {
+	background: var(--training-amber);
+}
+
+.momentum-burst i:nth-child(2n) {
+	background: var(--training-green);
+}
+
+@keyframes momentum-pop {
+	from { opacity: 0; transform: translateX(-50%) scale(0.82); }
+	to { opacity: 1; transform: translateX(-50%) scale(1); }
+}
+
+@keyframes momentum-particle {
+	from { opacity: 1; }
+	to { opacity: 0; transform: rotate(calc(var(--particle) * 22.5deg)) translateY(-108px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.momentum-celebration,
+	.momentum-burst i,
+	.momentum-progress i {
+		animation: none;
+		transition: none;
+	}
+
+	.momentum-burst {
+		display: none;
+	}
 }
 
 .training-progress-insight-menu button {

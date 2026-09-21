@@ -68,6 +68,54 @@ test.describe("Adaptive AI Training Coach", () => {
     await expect(page.getByLabel("Name optional")).toHaveValue("E2E Fresh User");
   });
 
+  test("Momentum habits award once, celebrate, persist, and open the reward vault", async ({ page }) => {
+    await clearTrainingData(page);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const momentum = page.locator(".momentum-today");
+    await expect(momentum).toBeVisible();
+    await momentum.getByRole("button", { name: /No candy/ }).click();
+    await expect(page.locator(".momentum-celebration")).toContainText("+10 points");
+    await expect(page.locator(".momentum-celebration")).toHaveCSS("animation-name", "none");
+    await expect(page.locator(".momentum-burst")).toHaveCSS("display", "none");
+    await page.locator(".momentum-celebration").click();
+    await momentum.getByRole("button", { name: /No porn/ }).click();
+    await expect(momentum).toContainText("25 points");
+    await page.locator(".momentum-celebration").click();
+
+    await page.reload();
+    await expect(page.locator(".momentum-today")).toContainText("25 points");
+    await bottomNav(page, "Progress").click();
+    await page.getByRole("button", { name: "Rewards", exact: true }).click();
+    await expect(page.getByTestId("momentum-rewards")).toContainText("Reward vault");
+    await expect(page.getByTestId("momentum-rewards")).toContainText("Gaming night, guilt-free");
+  });
+
+  test("Momentum reward redemption spends points without lowering lifetime XP", async ({ page }) => {
+    const backup = await readTrainingFixture("fresh-user");
+    const now = new Date().toISOString();
+    backup.gamification = {
+      id: "gamification",
+      activatedAt: now,
+      quests: [],
+      completions: [
+        { id: "reward-seed-1", questId: "seed", localDate: now.slice(0, 10), completedAt: now, pointsAwarded: 80 },
+        { id: "reward-seed-2", questId: "seed", localDate: now.slice(0, 10), completedAt: now, pointsAwarded: 80 }
+      ],
+      rewards: [],
+      redemptions: [],
+      preferences: { celebrationSound: false }
+    };
+    await importBackup(page, backup);
+    await bottomNav(page, "Progress").click();
+    await page.getByRole("button", { name: "Rewards", exact: true }).click();
+    const rewards = page.getByTestId("momentum-rewards");
+    await expect(rewards).toContainText("160 XP · 160 spendable points");
+    page.once("dialog", (dialog) => dialog.accept());
+    await rewards.getByRole("button", { name: "150 pts" }).click();
+    await expect(page.locator(".momentum-celebration")).toContainText("Gaming night, guilt-free");
+    await expect(rewards).toContainText("160 XP · 10 spendable points");
+  });
+
   test("library includes the added cable and core favorites", async ({ page }) => {
     await clearTrainingData(page);
     await bottomNav(page, "Library").click();
@@ -1002,11 +1050,13 @@ test.describe("Adaptive AI Training Coach", () => {
     await generateButton.click();
     await expect(page.getByText("AI plan is ready; review it below, then start.")).toBeVisible();
     await expect(page.getByText(/AI plan · high confidence/)).toBeVisible();
-    await expect(page.locator(".training-recommendation-main").getByRole("heading", { name: "Upper strength" })).toBeVisible();
+    await expect(page.locator(".training-recommendation-main").getByRole("heading", { name: "AI Upper Strength" })).toBeVisible();
     await expect(page.locator(".training-recommendation-main")).toContainText("Use a tighter upper-strength draft");
     await expect(page.getByText(/Incline dumbbell press/).first()).toBeVisible();
     await page.getByRole("button", { name: /Start AI plan/ }).click();
     await expect(page.getByTestId("workout-screen")).toBeVisible();
+    await expect(page.locator(".training-workout-heading").getByRole("heading", { name: "AI Upper Strength" })).toBeVisible();
+    await expect(page.locator(".training-workout-heading")).toContainText("upper strength");
     await expect(page.locator(".training-flow-timeline").getByRole("button", { name: /Incline dumbbell press/i })).toBeVisible();
 
     await page.unroute("**/api/training/coach");

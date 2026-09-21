@@ -192,6 +192,20 @@ export type SetType =
   | "explosive"
   | "prehab";
 
+export type IntensityZone = "heavy" | "moderate" | "easy" | "recovery";
+export type LoadMode = "load" | "assistance" | "perHand";
+
+export interface SetPrescriptionSnapshot {
+  trainingFocus?: TrainingFocus;
+  intensityZone?: IntensityZone;
+  targetRepRange: [number, number];
+  targetRir?: number;
+  targetRpe?: number;
+  loadMode?: LoadMode;
+  sessionType?: SessionType;
+  workoutTitle?: string;
+}
+
 export interface SetEntry {
   id: string;
   type: SetType;
@@ -218,6 +232,7 @@ export interface SetEntry {
   effort?: number;
   watts?: number;
   calories?: number;
+  prescription?: SetPrescriptionSnapshot;
 }
 
 export interface ExerciseEntry {
@@ -235,7 +250,7 @@ export interface ExerciseEntry {
   weightReason?: string;
   targetRir?: number;
   targetRpe?: number;
-  intensityZone?: "heavy" | "moderate" | "easy" | "recovery";
+  intensityZone?: IntensityZone;
   musclePriority?: "anchor" | "gap" | "maintenance" | "protected" | "recovery";
   whyIncluded?: string;
   whyReduced?: string;
@@ -244,7 +259,7 @@ export interface ExerciseEntry {
   trainingFocus?: TrainingFocus;
   plannedSetTypes?: SetType[];
   restReason?: string;
-  loadMode?: "load" | "assistance" | "perHand";
+  loadMode?: LoadMode;
   supersetGroupId?: string;
   supersetRole?: "primary" | "secondary";
   supersetReason?: string;
@@ -282,6 +297,7 @@ export interface WorkoutPlan {
 export interface WorkoutSession {
   id: string;
   date: string;
+  title?: string;
   sessionType: SessionType;
   blockId: TrainingBlockId;
   exercises: ExerciseEntry[];
@@ -719,11 +735,23 @@ export interface NextSetCoachRequest {
   exercise: Pick<Exercise, "id" | "name" | "movementPattern" | "mainLift" | "riskLevel" | "goals">;
   trainingFocus?: TrainingFocus;
   targetRepRange: [number, number];
+  intensityZone?: IntensityZone;
+  loadMode?: LoadMode;
   plannedSets: number;
   currentSets: SetEntry[];
-  previousSets: SetEntry[];
-  readiness: Pick<ReadinessCheckIn, "sleepQuality" | "soreness" | "motivation" | "stress" | "pain" | "energy" | "timeAvailableMin">;
+  previousSets: ExerciseHistorySample[];
+  readiness: Pick<ReadinessCheckIn, "sleepQuality" | "soreness" | "motivation" | "stress" | "pain" | "energy" | "timeAvailableMin" | "muscleSoreness" | "painAreas">;
   deterministic: NextSetCoachResponse;
+}
+
+export interface ExerciseHistorySample {
+  workoutId: string;
+  workoutTitle?: string;
+  sessionType: SessionType;
+  completedAt: string;
+  exerciseId: string;
+  set: SetEntry;
+  prescription: SetPrescriptionSnapshot;
 }
 
 export interface NextSetCoachResponse {
@@ -781,6 +809,61 @@ export interface Achievement {
   progress: number;
 }
 
+export type MomentumQuestCategory = "training" | "cardio" | "recovery" | "habit" | "home" | "focus";
+export type MomentumQuestRepeat = "once" | "daily" | "weekly";
+export type MomentumQuestSize = "tiny" | "standard" | "big" | "challenge";
+
+export interface MomentumQuest {
+  id: string;
+  title: string;
+  category: MomentumQuestCategory;
+  repeat: MomentumQuestRepeat;
+  points: number;
+  enabled: boolean;
+  systemKey?: "checkIn" | "workout" | "workoutLog" | "cardio" | "recovery" | "lowMobile" | "noCandy" | "noPorn";
+  targetMinutes?: number;
+  createdAt: string;
+}
+
+export interface MomentumCompletion {
+  id: string;
+  questId: string;
+  localDate: string;
+  completedAt: string;
+  pointsAwarded: number;
+  sourceEntityId?: string;
+  bonus?: "comeback";
+}
+
+export interface MomentumReward {
+  id: string;
+  title: string;
+  cost: number;
+  repeatable: boolean;
+  enabled: boolean;
+  createdAt: string;
+}
+
+export interface MomentumRedemption {
+  id: string;
+  rewardId: string;
+  rewardTitle: string;
+  cost: number;
+  redeemedAt: string;
+}
+
+export interface GamificationState {
+  id: "gamification";
+  activatedAt: string;
+  quests: MomentumQuest[];
+  completions: MomentumCompletion[];
+  rewards: MomentumReward[];
+  redemptions: MomentumRedemption[];
+  preferences: {
+    celebrationSound: boolean;
+  };
+}
+
 export interface MuscleStimulusScore {
   muscle: MuscleGroup;
   hardSets: number;
@@ -796,7 +879,7 @@ export interface MuscleStimulusScore {
 }
 
 export interface TrainingBackup {
-  version: 1 | 2;
+  version: 1 | 2 | 3;
   exportedAt: string;
   profile: UserProfile;
   workouts: WorkoutSession[];
@@ -807,4 +890,5 @@ export interface TrainingBackup {
   coachNotes: CoachNote[];
   coachProviderConfig: CoachProviderConfig;
   customExercises: Exercise[];
+  gamification: GamificationState;
 }

@@ -1,17 +1,18 @@
 "use client";
 
 import { createDefaultCoachProviderConfig, normalizeTrainingBackup } from "./adaptiveCoach";
+import { createDefaultGamificationState } from "./gamification";
 import { getCoachProviderName, getStoredCoachModel } from "./coachModels";
 import { createDemoData } from "./seed";
 import { AI_TIMEOUT_DEFAULT_MS, AI_TIMEOUT_MAX_MS, AI_TIMEOUT_MIN_MS } from "./types";
-import type { BodyMetric, CardioSession, CoachNote, CoachProviderConfig, Exercise, ReadinessCheckIn, RecoverySession, TrainingBackup, UserProfile, WorkoutSession } from "./types";
+import type { BodyMetric, CardioSession, CoachNote, CoachProviderConfig, Exercise, GamificationState, ReadinessCheckIn, RecoverySession, TrainingBackup, UserProfile, WorkoutSession } from "./types";
 
 const DB_NAME = "ssk-training-companion";
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 const PROFILE_KEY = "local-user";
-const STORE_NAMES = ["profile", "workouts", "cardio", "recovery", "metrics", "readiness", "coachNotes", "coachProvider", "customExercises"] as const;
+const STORE_NAMES = ["profile", "workouts", "cardio", "recovery", "metrics", "readiness", "coachNotes", "coachProvider", "customExercises", "gamification"] as const;
 type StoreName = (typeof STORE_NAMES)[number];
-type StoreRecord = UserProfile | WorkoutSession | CardioSession | RecoverySession | BodyMetric | ReadinessCheckIn | CoachNote | CoachProviderConfig | Exercise;
+type StoreRecord = UserProfile | WorkoutSession | CardioSession | RecoverySession | BodyMetric | ReadinessCheckIn | CoachNote | CoachProviderConfig | Exercise | GamificationState;
 
 function requestToPromise<T>(request: IDBRequest<T>) {
   return new Promise<T>((resolve, reject) => {
@@ -91,7 +92,7 @@ function withStorageProfileId(profile: UserProfile): UserProfile {
 
 export function createFreshTrainingData(now = new Date()): TrainingBackup {
   return {
-    version: 2,
+    version: 3,
     exportedAt: now.toISOString(),
     profile: {
       id: PROFILE_KEY,
@@ -115,7 +116,8 @@ export function createFreshTrainingData(now = new Date()): TrainingBackup {
     readiness: [],
     coachNotes: [],
     coachProviderConfig: createDefaultCoachProviderConfig(now),
-    customExercises: []
+    customExercises: [],
+    gamification: createDefaultGamificationState(now)
   };
 }
 
@@ -132,9 +134,13 @@ export async function ensureTrainingDataReady() {
   const profile = await getProfile(db);
   if (profile) {
     const coachProvider = await requestToPromise<CoachProviderConfig | undefined>(db.transaction("coachProvider", "readonly").objectStore("coachProvider").get("coach-provider"));
+    const gamification = await requestToPromise<GamificationState | undefined>(db.transaction("gamification", "readonly").objectStore("gamification").get("gamification"));
 
     if (!coachProvider) {
       await putMany(db, "coachProvider", [createDefaultCoachProviderConfig()]);
+    }
+    if (!gamification) {
+      await putMany(db, "gamification", [createDefaultGamificationState()]);
     }
 
     db.close();
@@ -144,6 +150,7 @@ export async function ensureTrainingDataReady() {
   const data = createFreshTrainingData();
   await putMany(db, "profile", [data.profile]);
   await putMany(db, "coachProvider", [data.coachProviderConfig]);
+  await putMany(db, "gamification", [data.gamification]);
   db.close();
 }
 
@@ -161,9 +168,10 @@ export async function loadTrainingData(): Promise<TrainingBackup> {
   const coachNotes = await getAll<CoachNote>(await openDatabase(), "coachNotes");
   const coachProvider = await getAll<CoachProviderConfig>(await openDatabase(), "coachProvider");
   const customExercises = await getAll<Exercise>(await openDatabase(), "customExercises");
+  const gamification = await getAll<GamificationState>(await openDatabase(), "gamification");
 
   return normalizeTrainingBackup({
-    version: 2,
+    version: 3,
     exportedAt: new Date().toISOString(),
     profile: profile ?? createFreshTrainingData().profile,
     workouts: workouts.sort((a, b) => b.date.localeCompare(a.date)),
@@ -173,7 +181,8 @@ export async function loadTrainingData(): Promise<TrainingBackup> {
     readiness: readiness.sort((a, b) => b.date.localeCompare(a.date)),
     coachNotes: coachNotes.sort((a, b) => b.date.localeCompare(a.date)),
     coachProviderConfig: coachProvider[0],
-    customExercises: customExercises.sort((a, b) => a.name.localeCompare(b.name))
+    customExercises: customExercises.sort((a, b) => a.name.localeCompare(b.name)),
+    gamification: gamification[0]
   });
 }
 
@@ -248,6 +257,12 @@ export async function saveCustomExercise(exercise: Exercise) {
   db.close();
 }
 
+export async function saveGamification(state: GamificationState) {
+  const db = await openDatabase();
+  await putMany(db, "gamification", [state]);
+  db.close();
+}
+
 export async function importTrainingBackup(backup: Parameters<typeof normalizeTrainingBackup>[0]) {
   const normalized = normalizeTrainingBackup(backup);
   const db = await openDatabase();
@@ -262,6 +277,7 @@ export async function importTrainingBackup(backup: Parameters<typeof normalizeTr
   await putMany(db, "coachNotes", normalized.coachNotes);
   await putMany(db, "coachProvider", [normalized.coachProviderConfig]);
   await putMany(db, "customExercises", normalized.customExercises);
+  await putMany(db, "gamification", [normalized.gamification]);
   db.close();
 }
 
@@ -271,6 +287,7 @@ export async function resetTrainingData() {
   await clearStores(db);
   await putMany(db, "profile", [fresh.profile]);
   await putMany(db, "coachProvider", [fresh.coachProviderConfig]);
+  await putMany(db, "gamification", [fresh.gamification]);
   db.close();
   return fresh;
 }
@@ -288,6 +305,7 @@ export async function loadDemoTrainingData() {
   await putMany(db, "coachNotes", demo.coachNotes);
   await putMany(db, "coachProvider", [demo.coachProviderConfig]);
   await putMany(db, "customExercises", demo.customExercises);
+  await putMany(db, "gamification", [demo.gamification]);
   db.close();
   return { ...demo, profile: withStorageProfileId(demo.profile) };
 }

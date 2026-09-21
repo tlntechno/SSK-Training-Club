@@ -620,8 +620,8 @@ export function GuidedWorkoutScreen({
       <header className="training-workout-heading">
         <div>
           <span className="training-label">Today&apos;s workout</span>
-          <h2>{workout.sessionType.replace(/([a-z])([A-Z])/g, "$1 $2")}</h2>
-          <p>{workout.exercises.length} exercise{workout.exercises.length === 1 ? "" : "s"} · estimated {estimateWorkoutDuration(workout)} min</p>
+          <h2>{workout.title?.trim() || workout.sessionType.replace(/([a-z])([A-Z])/g, "$1 $2")}</h2>
+          <p>{workout.sessionType} · {workout.exercises.length} exercise{workout.exercises.length === 1 ? "" : "s"} · estimated {estimateWorkoutDuration(workout)} min</p>
           {workoutConstraint ? (
             <p className="training-workout-heading__warning">
               <AlertTriangle size={15} />

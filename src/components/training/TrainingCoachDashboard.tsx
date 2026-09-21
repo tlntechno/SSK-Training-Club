@@ -40,6 +40,7 @@ interface TrainingCoachDashboardProps {
   onRefineWithAi: (checkIn?: ReadinessCheckIn) => void;
   onCancelAi: () => void;
   coachChat?: ReactNode;
+  momentumPanel: ReactNode;
   quickLog: ReactNode;
 }
 
@@ -111,6 +112,7 @@ export function TrainingCoachDashboard({
   onRefineWithAi,
   onCancelAi,
   coachChat,
+  momentumPanel,
   quickLog
 }: TrainingCoachDashboardProps) {
   const [draftCheckIn, setDraftCheckIn] = useState(readinessCheckIn);
@@ -169,7 +171,7 @@ export function TrainingCoachDashboard({
     protectedMuscles.length > 0 ? `protect ${protectedMuscles.map((muscle) => muscleLabels[muscle]).join(", ")}` : "no protected muscles"
   ].filter(Boolean);
   const recommendationDuration = recommendedDraft?.estimatedDurationMin ?? recommendedDraft?.durationMin ?? recommended.estimatedDurationMin;
-  const visiblePlanTitle = aiPlanReady && recommendedDraft ? formatSessionTypeTitle(recommendedDraft.sessionType) : decision.primaryTitle;
+  const visiblePlanTitle = recommendedDraft?.title?.trim() || (aiPlanReady && recommendedDraft ? formatSessionTypeTitle(recommendedDraft.sessionType) : decision.primaryTitle);
   const visiblePlanSummary = aiPlanReady
     ? aiCoachResponse?.proposal?.summary ?? recommendedDraft?.notes ?? recommended.summary
     : recommended.summary;
@@ -508,6 +510,8 @@ export function TrainingCoachDashboard({
       </section>
 
       {coachChat}
+
+      {momentumPanel}
 
       <DashboardTodayLog
         key={loggedTodayCount > 0 ? "today-log-active" : "today-log-empty"}

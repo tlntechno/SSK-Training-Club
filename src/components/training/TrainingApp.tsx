@@ -6,7 +6,6 @@ import {
   AlertTriangle,
   BarChart3,
   BellRing,
-  CheckCircle2,
   CircleHelp,
   Cloud,
   Copy,
@@ -23,14 +22,14 @@ import {
   Trash2,
   Upload,
   UserRound,
-  WifiOff,
-  Zap
+  WifiOff
 } from "lucide-react";
 import { CardioBars, MiniBarChart, TrendCards } from "./TrainingCharts";
 import { CoachChatPanel } from "./CoachChatPanel";
 import { ExercisePickerModal } from "./ExercisePickerModal";
 import { GuidedWorkoutScreen } from "./GuidedWorkoutScreen";
 import { LibraryScreen } from "./LibraryScreen";
+import { MomentumCelebration, MomentumRewardsView, MomentumTodayPanel } from "./Momentum";
 import { TrainingCoachDashboard } from "./TrainingCoachDashboard";
 import { TrainingHeatmap } from "./TrainingHeatmap";
 import { TrainingPwaRegistrar } from "./TrainingPwaRegistrar";
@@ -50,9 +49,12 @@ import {
 import { clearStoredWorkoutFlow, clearWorkoutFlow } from "./workoutFlowStorage";
 import { buildAdaptiveCoachDecision, getTodaysCoachNote, getTodaysReadiness, normalizeTrainingBackup } from "@/features/training/adaptiveCoach";
 import { getCoachProviderName, getStoredCoachModel } from "@/features/training/coachModels";
+import { addMomentumQuest, addMomentumReward, completeMomentumQuest, completionIdForQuest, getMomentumTotals, redeemMomentumReward, undoMomentumQuest } from "@/features/training/gamification";
+import { buildSetPrescriptionSnapshot, getExerciseHistorySamples } from "@/features/training/loadPrescription";
 import { buildDeterministicNextSetSuggestion, buildPersonalizedWorkoutDraft, buildSetTargetSnapshot, buildWeeklyPlan, createManualExerciseEntry, estimateWorkoutDuration, getDefaultWorkoutEntries, recommendTrainingBlock, suggestRestRecommendation } from "@/features/training/planner";
 import { exerciseById, exercises, getBlock, mergeCustomExercises } from "@/features/training/seed";
 import { buildRecentMuscleRecovery, scoreMuscleStimulus, summarizeRecovery, summarizeWeeklyCardio } from "@/features/training/scoring";
+import { countsTowardPerformance } from "@/features/training/setSemantics";
 import { buildTrainingContext } from "@/features/training/trainingContext";
 import {
   getCrossedRestAlertCue,
@@ -75,6 +77,7 @@ import {
   saveCoachNote,
   saveCoachProviderConfig,
   saveCustomExercise,
+  saveGamification,
   saveProfile,
   saveReadinessCheckIn,
   saveRecovery,
@@ -101,6 +104,9 @@ import type {
   LibraryExerciseAiRequest,
   LibraryExerciseAiResponse,
   MuscleGroup,
+  MomentumQuestCategory,
+  MomentumQuestRepeat,
+  MomentumQuestSize,
   NextSetCoachRequest,
   NextSetCoachResponse,
   ReadinessCheckIn,
@@ -493,6 +499,8 @@ function hasMeaningfulTrainingData(data: TrainingBackup) {
     data.readiness.length ||
     data.coachNotes.length ||
     data.customExercises.length ||
+    data.gamification.completions.length ||
+    data.gamification.redemptions.length ||
     data.profile.heightCm ||
     data.profile.weightKg ||
     data.profile.name
@@ -500,7 +508,7 @@ function hasMeaningfulTrainingData(data: TrainingBackup) {
 }
 
 function trainingDataRecordCount(data: TrainingBackup) {
-  return data.workouts.length + data.cardio.length + data.recovery.length + data.metrics.length + data.readiness.length + data.coachNotes.length + data.customExercises.length;
+  return data.workouts.length + data.cardio.length + data.recovery.length + data.metrics.length + data.readiness.length + data.coachNotes.length + data.customExercises.length + data.gamification.completions.length + data.gamification.redemptions.length;
 }
 
 function toSyncBackup(data: TrainingBackup): TrainingBackup {
@@ -523,7 +531,8 @@ function syncContentHash(data: TrainingBackup) {
     readiness: data.readiness,
     coachNotes: data.coachNotes,
     coachProviderConfig: data.coachProviderConfig,
-    customExercises: data.customExercises
+    customExercises: data.customExercises,
+    gamification: data.gamification
   });
 }
 
@@ -575,7 +584,14 @@ async function fetchServerTrainingBackup() {
     throw new Error(body.message ?? "Server sync pull failed.");
   }
 
-  return body.record ?? null;
+  if (!body.record) {
+    return null;
+  }
+
+  return {
+    ...body.record,
+    backup: normalizeTrainingBackup(body.record.backup)
+  };
 }
 
 async function pushServerTrainingBackup(data: TrainingBackup) {
@@ -637,7 +653,49 @@ export function TrainingApp() {
   const [libraryAiBusy, setLibraryAiBusy] = useState(false);
   const [libraryAiNotice, setLibraryAiNotice] = useState<string | null>(null);
   const [nextSetSuggestions, setNextSetSuggestions] = useState<Record<string, NextSetSuggestionState>>({});
+  const [momentumCelebration, setMomentumCelebration] = useState<{ points: number; title: string; milestone?: string } | null>(null);
   const trainingNow = useMemo(() => devTrainingNow ?? new Date(), [devTrainingNow]);
+
+  const celebrateMomentum = (before: TrainingBackup["gamification"], after: TrainingBackup["gamification"], points: number, title: string) => {
+    if (points <= 0) return;
+    const previousLevel = getMomentumTotals(before).level.name;
+    const nextTotals = getMomentumTotals(after);
+    const milestone = previousLevel !== nextTotals.level.name ? `${nextTotals.level.name} unlocked` : undefined;
+    setMomentumCelebration({ points, title, milestone });
+    if (typeof navigator !== "undefined" && "vibrate" in navigator) navigator.vibrate(milestone ? [40, 45, 80] : 35);
+    if (after.preferences.celebrationSound && typeof window !== "undefined") {
+      try {
+        const context = new AudioContext();
+        const oscillator = context.createOscillator();
+        const gain = context.createGain();
+        oscillator.frequency.setValueAtTime(milestone ? 660 : 520, context.currentTime);
+        oscillator.frequency.exponentialRampToValueAtTime(milestone ? 1040 : 720, context.currentTime + 0.18);
+        gain.gain.setValueAtTime(0.0001, context.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.12, context.currentTime + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, context.currentTime + 0.24);
+        oscillator.connect(gain).connect(context.destination);
+        oscillator.start();
+        oscillator.stop(context.currentTime + 0.25);
+      } catch {
+        // Visual celebration remains available when audio is blocked.
+      }
+    }
+  };
+
+  const saveMomentumState = async (state: TrainingBackup["gamification"]) => {
+    setData((current) => current ? { ...current, gamification: state } : current);
+    try {
+      await saveGamification(state);
+    } catch {
+      setNotice("Momentum stayed in memory, but IndexedDB save failed.");
+    }
+  };
+
+  useEffect(() => {
+    if (!momentumCelebration) return;
+    const timeout = window.setTimeout(() => setMomentumCelebration(null), momentumCelebration.milestone ? 3600 : 2200);
+    return () => window.clearTimeout(timeout);
+  }, [momentumCelebration]);
 
   const cancelAiRequest = async (scope: AiRequestScope) => {
     const handle = aiRequestHandlesRef.current[scope];
@@ -1372,6 +1430,17 @@ export function TrainingApp() {
     );
   }
 
+  const awardMomentumQuests = (state: TrainingBackup["gamification"], questIds: string[], date: Date, sourceEntityId?: string) => {
+    let next = state;
+    let awarded = 0;
+    for (const questId of questIds) {
+      const result = completeMomentumQuest(next, questId, date, sourceEntityId ? `${questId}:${sourceEntityId}` : undefined);
+      next = result.state;
+      awarded += result.awarded;
+    }
+    return { state: next, awarded };
+  };
+
   const persistWorkout = async (postSession?: WorkoutSession["postSession"], startedAt?: string) => {
     const now = trainingNow;
     const parsedStartedAt = startedAt ? new Date(startedAt) : undefined;
@@ -1392,8 +1461,11 @@ export function TrainingApp() {
       sameDaySequence: draftWorkout.sameDaySequence ?? countSameDaySessions(data, now) + 1,
       postSession
     };
-    const nextData = { ...data, workouts: [workout, ...data.workouts.filter((item) => item.id !== workout.id)] };
+    const fullyLogged = Boolean(postSession) && workout.exercises.filter((entry) => !entry.skipped).every((entry) => entry.sets.some(countsTowardPerformance));
+    const momentum = awardMomentumQuests(data.gamification, ["momentum-workout", ...(fullyLogged ? ["momentum-workout-log"] : [])], now, workout.id);
+    const nextData = { ...data, workouts: [workout, ...data.workouts.filter((item) => item.id !== workout.id)], gamification: momentum.state };
     setData(nextData);
+    celebrateMomentum(data.gamification, momentum.state, momentum.awarded, fullyLogged ? "Workout and honest log complete" : "Workout complete");
     setAiCoachResponse(null);
     setAiCoachNotice(null);
     setWorkoutAiResponse(null);
@@ -1421,6 +1493,7 @@ export function TrainingApp() {
     setDraftWorkout(createPersonalizedDraftFromData(nextData, nextBlockId, undefined, now));
     try {
       await saveWorkout(workout);
+      await saveGamification(momentum.state);
     } catch {
       setNotice("Workout kept in memory, but IndexedDB save failed.");
     }
@@ -1561,7 +1634,7 @@ export function TrainingApp() {
       const plannedWorkCount = entry.sets.filter((set) => set.type !== "warmup").length;
       const plannedType = !initial?.type && type === "working" ? entry.plannedSetTypes?.[plannedWorkCount] : undefined;
       const resolvedType = initial?.type ?? plannedType ?? type;
-      const base = createSet(entry, exercise, resolvedType);
+      const base = createSet(entry, exercise, resolvedType, draftWorkout);
       return { ...entry, sets: [...entry.sets, { ...base, ...initial, id: setId, type: resolvedType, completedAt: undefined }] };
     });
     return setId;
@@ -1573,7 +1646,7 @@ export function TrainingApp() {
       const last = entry.sets.at(-1);
       if (!last) {
         const exercise = exerciseById.get(entry.exerciseId);
-        return exercise ? { ...entry, sets: [...entry.sets, { ...createSet(entry, exercise, "working"), id: setId }] } : entry;
+        return exercise ? { ...entry, sets: [...entry.sets, { ...createSet(entry, exercise, "working", draftWorkout), id: setId }] } : entry;
       }
 
       return { ...entry, sets: [...entry.sets, { ...last, id: setId, completedAt: undefined }] };
@@ -1601,7 +1674,7 @@ export function TrainingApp() {
       return;
     }
 
-    const deterministic = buildDeterministicNextSetSuggestion(exercise, entry);
+    const deterministic = buildDeterministicNextSetSuggestion(exercise, entry, todaysReadiness);
     setNextSetSuggestions((current) => ({
       ...current,
       [entry.id]: { busy: data.coachProviderConfig.mode !== "rulesOnly", response: deterministic, message: data.coachProviderConfig.mode === "rulesOnly" ? "Rules suggestion ready." : "Checking next set..." }
@@ -1797,7 +1870,9 @@ export function TrainingApp() {
       sessionIntent: session.sessionIntent ?? "cardio",
       sameDaySequence: session.sameDaySequence ?? countSameDaySessions(data, sessionDate) + 1
     };
-    setData((current) => (current ? { ...current, cardio: [saved, ...current.cardio] } : current));
+    const momentum = awardMomentumQuests(data.gamification, ["momentum-cardio"], sessionDate, saved.id);
+    setData((current) => (current ? { ...current, cardio: [saved, ...current.cardio], gamification: momentum.state } : current));
+    celebrateMomentum(data.gamification, momentum.state, momentum.awarded, session.type === "walking" && sessionDate.getHours() < 12 ? "Morning walk complete" : "Cardio complete");
     setAiCoachResponse(null);
     setAiCoachNotice(null);
     setWorkoutAiResponse(null);
@@ -1805,6 +1880,7 @@ export function TrainingApp() {
     setNotice("Cardio logged locally.");
     try {
       await saveCardio(saved);
+      await saveGamification(momentum.state);
     } catch {
       setNotice("Cardio kept in memory, but IndexedDB save failed.");
     }
@@ -1819,7 +1895,9 @@ export function TrainingApp() {
       sessionIntent: session.sessionIntent ?? (session.sauna ? "sauna" : session.cold ? "recovery" : "mobility"),
       sameDaySequence: session.sameDaySequence ?? countSameDaySessions(data, sessionDate) + 1
     };
-    setData((current) => (current ? { ...current, recovery: [saved, ...current.recovery] } : current));
+    const momentum = awardMomentumQuests(data.gamification, ["momentum-recovery"], sessionDate, saved.id);
+    setData((current) => (current ? { ...current, recovery: [saved, ...current.recovery], gamification: momentum.state } : current));
+    celebrateMomentum(data.gamification, momentum.state, momentum.awarded, "Recovery logged");
     setAiCoachResponse(null);
     setAiCoachNotice(null);
     setWorkoutAiResponse(null);
@@ -1827,6 +1905,7 @@ export function TrainingApp() {
     setNotice("Recovery logged locally.");
     try {
       await saveRecovery(saved);
+      await saveGamification(momentum.state);
     } catch {
       setNotice("Recovery kept in memory, but IndexedDB save failed.");
     }
@@ -1863,14 +1942,17 @@ export function TrainingApp() {
 
   const persistReadiness = async (checkIn: ReadinessCheckIn) => {
     const saved = { ...checkIn, id: newId("readiness"), date: trainingNow.toISOString(), sessionSlot: checkIn.sessionSlot ?? inferSessionSlot(trainingNow) };
+    const momentum = awardMomentumQuests(data.gamification, ["momentum-check-in"], trainingNow, saved.id);
     setData((current) =>
       current
         ? {
           ...current,
-          readiness: [saved, ...current.readiness].sort((a, b) => b.date.localeCompare(a.date))
+          readiness: [saved, ...current.readiness].sort((a, b) => b.date.localeCompare(a.date)),
+          gamification: momentum.state
         }
         : current
     );
+    celebrateMomentum(data.gamification, momentum.state, momentum.awarded, "Check-in complete");
     setAiCoachResponse(null);
     setAiCoachNotice(null);
     setWorkoutAiResponse(null);
@@ -1878,6 +1960,7 @@ export function TrainingApp() {
     setNotice("Readiness check-in saved locally.");
     try {
       await saveReadinessCheckIn(saved);
+      await saveGamification(momentum.state);
     } catch {
       setNotice("Readiness kept in memory, but IndexedDB save failed.");
     }
@@ -1931,7 +2014,8 @@ export function TrainingApp() {
     setNextSetSuggestions({});
     clearWorkoutFlow();
     setActiveTab("workout");
-    setNotice(`${option.title} loaded as an editable workout${aiDraft ? aiDraftSourceCopy : " from the prebuilt plan"}.`);
+    const loadedTitle = aiDraft?.title?.trim() || option.title;
+    setNotice(`${loadedTitle} loaded as an editable workout${aiDraft ? aiDraftSourceCopy : " from the prebuilt plan"}.`);
   };
 
   const refineRecommendedDraftWithAi = async (readinessOverride?: ReadinessCheckIn) => {
@@ -2372,6 +2456,43 @@ export function TrainingApp() {
     }
   };
 
+  const toggleMomentumQuest = async (questId: string) => {
+    const quest = data.gamification.quests.find((item) => item.id === questId);
+    if (!quest) return;
+    const complete = data.gamification.completions.some((item) => item.id === completionIdForQuest(quest, trainingNow));
+    if (complete) {
+      await saveMomentumState(undoMomentumQuest(data.gamification, questId, trainingNow));
+      return;
+    }
+    const result = completeMomentumQuest(data.gamification, questId, trainingNow);
+    await saveMomentumState(result.state);
+    celebrateMomentum(data.gamification, result.state, result.awarded, quest.title);
+  };
+
+  const createMomentumQuest = async (input: { title: string; category: MomentumQuestCategory; repeat: MomentumQuestRepeat; size: MomentumQuestSize }) => {
+    const next = addMomentumQuest(data.gamification, input, trainingNow);
+    await saveMomentumState(next);
+    setNotice("Quest added to Momentum.");
+  };
+
+  const createMomentumReward = async (input: { title: string; cost: number; repeatable: boolean }) => {
+    const next = addMomentumReward(data.gamification, input, trainingNow);
+    await saveMomentumState(next);
+    setNotice("Reward added to the vault.");
+  };
+
+  const redeemReward = async (rewardId: string) => {
+    const reward = data.gamification.rewards.find((item) => item.id === rewardId);
+    if (!reward || !window.confirm(`Claim ${reward.title} for ${reward.cost} points?`)) return;
+    const result = redeemMomentumReward(data.gamification, rewardId, trainingNow);
+    if (!result.redeemed) {
+      setNotice("Not enough Momentum points for that reward yet.");
+      return;
+    }
+    await saveMomentumState(result.state);
+    setMomentumCelebration({ points: 0, title: "You earned this.", milestone: reward.title });
+  };
+
   const setTrainingTimeForDev = (next: Date | null) => {
     if (!isTrainingDevMode) {
       return;
@@ -2468,6 +2589,7 @@ export function TrainingApp() {
                 onCancel={() => void cancelAiRequest("chat")}
               />
             }
+            momentumPanel={<MomentumTodayPanel state={data.gamification} now={trainingNow} onToggle={(questId) => void toggleMomentumQuest(questId)} />}
             quickLog={<QuickLogPanel onSaveCardio={saveQuickCardio} onSaveRecovery={saveQuickRecovery} onSaveMetric={saveQuickMetric} />}
           />
         ) : null}
@@ -2538,7 +2660,7 @@ export function TrainingApp() {
           />
         ) : null}
         {activeTab === "heatmap" ? <HeatmapScreen scores={muscleScores} /> : null}
-        {activeTab === "progress" ? <ProgressScreen data={data} scores={muscleScores} weeklyCardio={weeklyCardio} trainingContext={trainingContext} decision={adaptiveDecision} currentDate={trainingNow} activeBlockId={activeBlockId} /> : null}
+        {activeTab === "progress" ? <ProgressScreen data={data} scores={muscleScores} weeklyCardio={weeklyCardio} trainingContext={trainingContext} decision={adaptiveDecision} currentDate={trainingNow} activeBlockId={activeBlockId} onToggleMomentumQuest={(questId) => void toggleMomentumQuest(questId)} onAddMomentumQuest={(input) => void createMomentumQuest(input)} onAddMomentumReward={(input) => void createMomentumReward(input)} onRedeemMomentumReward={(rewardId) => void redeemReward(rewardId)} onUpdateMomentum={(state) => void saveMomentumState(state)} /> : null}
         {activeTab === "profile" ? (
           <ProfileScreen
             key={data.profile.updatedAt}
@@ -2584,6 +2706,7 @@ export function TrainingApp() {
           onSelect={handleExercisePickerSelect}
         />
       ) : null}
+      {momentumCelebration ? <MomentumCelebration {...momentumCelebration} onDismiss={() => setMomentumCelebration(null)} /> : null}
     </main>
   );
 }
@@ -2655,8 +2778,8 @@ function HeatmapScreen({ scores }: { scores: ReturnType<typeof scoreMuscleStimul
   );
 }
 
-type ProgressView = "overview" | "checkins" | "workouts";
-type ProgressInsightView = "cardio" | "muscles" | "wins";
+type ProgressView = "overview" | "rewards" | "checkins" | "workouts";
+type ProgressInsightView = "cardio" | "muscles";
 type ProfileStep = "profile" | "training" | "tools";
 
 function formatHistoryDate(value: string) {
@@ -2737,7 +2860,12 @@ function ProgressScreen({
   trainingContext,
   decision,
   currentDate,
-  activeBlockId
+  activeBlockId,
+  onToggleMomentumQuest,
+  onAddMomentumQuest,
+  onAddMomentumReward,
+  onRedeemMomentumReward,
+  onUpdateMomentum
 }: {
   data: TrainingBackup;
   scores: ReturnType<typeof scoreMuscleStimulus>;
@@ -2746,13 +2874,16 @@ function ProgressScreen({
   decision: CoachDecision;
   currentDate: Date;
   activeBlockId: TrainingBlockId;
+  onToggleMomentumQuest: (questId: string) => void;
+  onAddMomentumQuest: (input: { title: string; category: MomentumQuestCategory; repeat: MomentumQuestRepeat; size: MomentumQuestSize }) => void;
+  onAddMomentumReward: (input: { title: string; cost: number; repeatable: boolean }) => void;
+  onRedeemMomentumReward: (rewardId: string) => void;
+  onUpdateMomentum: (state: TrainingBackup["gamification"]) => void;
 }) {
   const [view, setView] = useState<ProgressView>("overview");
   const [insightView, setInsightView] = useState<ProgressInsightView>("cardio");
   const checkIns = [...data.readiness].sort((a, b) => b.date.localeCompare(a.date));
   const completedWorkouts = [...data.workouts].filter((workout) => workout.completed).sort((a, b) => b.date.localeCompare(a.date));
-  const productiveAreas = scores.filter((score) => score.status === "productive").length;
-  const rotatorCuffSets = scores.find((score) => score.muscle === "rotatorCuffScapula")?.hardSets ?? 0;
   const cardioSummary =
     weeklyCardio.totalMinutes > 0
       ? `${weeklyCardio.totalMinutes} min · ${weeklyCardio.easyMinutes} easy · ${weeklyCardio.hardMinutes} hard · ${weeklyCardio.runs} runs · ${weeklyCardio.crosstrainer} cross`
@@ -2772,6 +2903,7 @@ function ProgressScreen({
       </div>
       <div className="training-progress-menu" aria-label="Progress sections">
         <button type="button" className={view === "overview" ? "is-active" : ""} onClick={() => setView("overview")}>Overview</button>
+        <button type="button" className={view === "rewards" ? "is-active" : ""} onClick={() => setView("rewards")}>Rewards</button>
         <button type="button" className={view === "checkins" ? "is-active" : ""} onClick={() => setView("checkins")}>Check-ins</button>
         <button type="button" className={view === "workouts" ? "is-active" : ""} onClick={() => setView("workouts")}>Workouts</button>
       </div>
@@ -2816,7 +2948,6 @@ function ProgressScreen({
             <div className="training-progress-menu training-progress-insight-menu" aria-label="Weekly insight sections">
               <button type="button" className={insightView === "cardio" ? "is-active" : ""} onClick={() => setInsightView("cardio")}>Cardio</button>
               <button type="button" className={insightView === "muscles" ? "is-active" : ""} onClick={() => setInsightView("muscles")}>Muscles</button>
-              <button type="button" className={insightView === "wins" ? "is-active" : ""} onClick={() => setInsightView("wins")}>Wins</button>
             </div>
             <div className="training-progress-insight-panel">
               {insightView === "cardio" ? <CardioBars cardio={data.cardio} summary={weeklyCardio} /> : null}
@@ -2837,17 +2968,12 @@ function ProgressScreen({
                   <MiniBarChart scores={scores} />
                 </div>
               ) : null}
-              {insightView === "wins" ? (
-                <div className="training-achievements">
-                  <Achievement icon={Zap} title="Balanced week" progress={Math.min(100, productiveAreas * 10)} />
-                  <Achievement icon={Flame} title="Sauna recovery streak" progress={data.recovery.length >= 1 ? 66 : 10} />
-                  <Achievement icon={CheckCircle2} title="Did the boring stuff" progress={rotatorCuffSets ? 75 : 25} />
-                </div>
-              ) : null}
             </div>
           </section>
         </>
       ) : null}
+
+      {view === "rewards" ? <MomentumRewardsView state={data.gamification} now={currentDate} onToggle={onToggleMomentumQuest} onAddQuest={onAddMomentumQuest} onAddReward={onAddMomentumReward} onRedeem={onRedeemMomentumReward} onUpdateState={onUpdateMomentum} /> : null}
 
       {view === "checkins" ? <CheckInHistory checkIns={checkIns} workouts={completedWorkouts} /> : null}
       {view === "workouts" ? <WorkoutHistory workouts={completedWorkouts} /> : null}
@@ -3586,23 +3712,11 @@ function TrainingDisclosure({
   );
 }
 
-function Achievement({ icon: Icon, title, progress }: { icon: React.ComponentType<{ size?: number }>; title: string; progress: number }) {
-  return (
-    <article>
-      <Icon size={18} />
-      <div>
-        <strong>{title}</strong>
-        <span><i style={{ width: `${Math.min(100, progress)}%` }} /></span>
-      </div>
-      <em>{Math.round(progress)}%</em>
-    </article>
-  );
-}
-
 function createDraftWorkout(blockId: TrainingBlockId, now = new Date()): WorkoutSession {
   const workout: WorkoutSession = {
     id: newId("workout"),
     date: now.toISOString(),
+    title: "Upper strength",
     sessionType: "upper strength",
     blockId,
     completed: false,
@@ -3919,15 +4033,6 @@ function normalizeCoachProviderConfig(config: CoachProviderConfig): CoachProvide
   };
 }
 
-function getPreviousExerciseSets(data: TrainingBackup, exerciseId: string) {
-  const latestSession = data.workouts
-    .filter((workout) => workout.completed)
-    .sort((a, b) => b.date.localeCompare(a.date))
-    .find((workout) => workout.exercises.some((entry) => entry.exerciseId === exerciseId && entry.sets.length > 0));
-
-  return latestSession?.exercises.find((entry) => entry.exerciseId === exerciseId)?.sets ?? [];
-}
-
 function buildNextSetCoachRequest(
   data: TrainingBackup,
   readiness: ReadinessCheckIn,
@@ -3945,10 +4050,12 @@ function buildNextSetCoachRequest(
       goals: exercise.goals
     },
     trainingFocus: entry.trainingFocus,
+    intensityZone: entry.intensityZone,
+    loadMode: entry.loadMode,
     targetRepRange: entry.targetRepRange,
     plannedSets: entry.plannedSets,
     currentSets: entry.sets,
-    previousSets: getPreviousExerciseSets(data, entry.exerciseId),
+    previousSets: getExerciseHistorySamples(data.workouts, entry.exerciseId, 12),
     readiness: {
       sleepQuality: readiness.sleepQuality,
       soreness: readiness.soreness,
@@ -3956,13 +4063,15 @@ function buildNextSetCoachRequest(
       stress: readiness.stress,
       pain: readiness.pain,
       energy: readiness.energy,
-      timeAvailableMin: readiness.timeAvailableMin
+      timeAvailableMin: readiness.timeAvailableMin,
+      muscleSoreness: readiness.muscleSoreness,
+      painAreas: readiness.painAreas
     },
     deterministic
   };
 }
 
-function createSet(entry: ExerciseEntry, exercise: Exercise, type: SetType): SetEntry {
+function createSet(entry: ExerciseEntry, exercise: Exercise, type: SetType, workout?: WorkoutSession): SetEntry {
   const target = buildSetTargetSnapshot(entry, type);
   const rest = suggestRestRecommendation(exercise, type, entry.trainingFocus, Boolean(entry.supersetGroupId));
   return {
@@ -3974,6 +4083,7 @@ function createSet(entry: ExerciseEntry, exercise: Exercise, type: SetType): Set
     rpe: type === "warmup" || type === "prehab" ? 6 : entry.targetRpe ?? 8,
     restSeconds: entry.supersetRestSeconds ?? rest.seconds,
     restReason: entry.restReason ?? rest.reason,
-    pain: false
+    pain: false,
+    prescription: buildSetPrescriptionSnapshot(entry, workout)
   };
 }

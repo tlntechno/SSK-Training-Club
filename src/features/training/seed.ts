@@ -19,6 +19,7 @@ import type {
   UserProfile,
   WorkoutSession
 } from "./types";
+import { createDefaultGamificationState } from "./gamification";
 import { createDefaultCoachNote, createDefaultCoachProviderConfig, createDefaultReadinessCheckIn } from "./adaptiveCoach";
 
 type ExerciseSeed = {
@@ -1083,7 +1084,7 @@ export function createDemoData(now = new Date()): TrainingBackup {
   const coachNotes: CoachNote[] = [createDefaultCoachNote(now)];
   const coachProviderConfig: CoachProviderConfig = createDefaultCoachProviderConfig(now);
 
-  return { version: 2, exportedAt: now.toISOString(), profile, workouts, cardio, recovery, metrics, readiness, coachNotes, coachProviderConfig, customExercises: [] };
+  return { version: 3, exportedAt: now.toISOString(), profile, workouts, cardio, recovery, metrics, readiness, coachNotes, coachProviderConfig, customExercises: [], gamification: createDefaultGamificationState(now) };
 }
 
 export function getBlock(blockId: TrainingBlockId) {

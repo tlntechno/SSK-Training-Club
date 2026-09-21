@@ -74,6 +74,8 @@ const { suggestSubstitutions } = require(join(buildDir, "substitutions.js"));
 const { buildAdaptiveCoachDecision, normalizeTrainingBackup } = require(join(buildDir, "adaptiveCoach.js"));
 const { formatCardioType } = require(join(buildDir, "types.js"));
 const { createFreshTrainingData } = require(join(buildDir, "storage.js"));
+const { createDefaultGamificationState, completeMomentumQuest, getMomentumTotals, redeemMomentumReward } = require(join(buildDir, "gamification.js"));
+const { getContextualLoadCeiling, getExerciseHistorySamples, selectContextualLoadReference } = require(join(buildDir, "loadPrescription.js"));
 const { buildRulesCoachChatResponse, buildRulesFallbackResponse, COACH_CHAT_RESPONSE_SCHEMA, friendlyCoachDraftValidationMessage, getCoachDraftValidationIssue, getCoachModelForMode, sanitizeCoachChatRequest, sanitizeCoachDraftRequest, sanitizeNextSetCoachRequest, validateCoachAdviceResponse, validateCoachChatResponse, validateCoachDraftResponse, validateNextSetCoachResponse, validateReviewableRejectedCoachDraftResponse, NEXT_SET_RESPONSE_SCHEMA, TRAINING_COACH_RESPONSE_SCHEMA } = require(join(buildDir, "aiCoach.js"));
 
 const bench = exerciseById.get("bench-press");
@@ -591,8 +593,8 @@ const recentBenchDraft = buildPersonalizedWorkoutDraft({
   workouts: [workout]
 });
 const recommendedBench = recentBenchDraft.exercises.find((entry) => entry.exerciseId === "bench-press");
-assert.ok(recommendedBench?.recommendedWeightKg && recommendedBench.recommendedWeightKg > 100, "Recent performance generates the next recommended bench load");
-assert.match(recommendedBench.weightReason, /small jump|target/i, "Recommended load explains the progression rule");
+assert.ok(recommendedBench?.recommendedWeightKg && recommendedBench.recommendedWeightKg <= 100, "The newest useful set prevents progression when the latest reps fell below the earlier top set");
+assert.match(recommendedBench.weightReason, /reduced load estimate|repeat|target/i, "Recommended load explains why the latest context does not justify progression");
 
 const hypertrophyBenchDraft = buildPersonalizedWorkoutDraft({
   ...adaptiveInput,
@@ -604,6 +606,33 @@ const hypertrophyBenchDraft = buildPersonalizedWorkoutDraft({
 const hypertrophyBench = hypertrophyBenchDraft.exercises.find((entry) => entry.exerciseId === "bench-press");
 assert.ok(hypertrophyBench?.recommendedWeightKg && hypertrophyBench.recommendedWeightKg < 100, "Higher-rep hypertrophy bench load is capped below the recent 6-rep strength load");
 assert.match(hypertrophyBench.weightReason, /higher-rep hypertrophy|lower estimate/i, "Hypertrophy load explains why strength weight was reduced");
+
+const contextualDeadliftWorkout = {
+  id: "context-deadlift-strength",
+  title: "Heavy deadlift",
+  date: now.toISOString(),
+  completedAt: now.toISOString(),
+  sessionType: "lower strength",
+  blockId: "strength",
+  completed: true,
+  exercises: [{
+    id: "context-deadlift-entry",
+    exerciseId: "conventional-deadlift",
+    plannedSets: 3,
+    targetRepRange: [3, 6],
+    trainingFocus: "strength",
+    intensityZone: "heavy",
+    targetRir: 1,
+    sets: [{ id: "context-deadlift-set", type: "working", weightKg: 120, reps: 6, rir: 1, rpe: 9, pain: false, completedAt: now.toISOString() }]
+  }]
+};
+const deadliftHistory = getExerciseHistorySamples([contextualDeadliftWorkout], "conventional-deadlift");
+const recoveryReference = selectContextualLoadReference(deadliftHistory, { setType: "working", trainingFocus: "recovery", intensityZone: "recovery", targetRepRange: [10, 12], targetRir: 4 });
+const recoveryCeiling = getContextualLoadCeiling({ exercise: deadlift, reference: recoveryReference, targetRepRange: [10, 12], targetRir: 4, intensityZone: "recovery", readiness: readiness({ muscleSoreness: [] }), trainingFocus: "recovery" });
+assert.ok(recoveryCeiling.maxWeightKg < 120, "A six-rep strength deadlift produces a substantially lower recovery load ceiling");
+assert.equal(recoveryCeiling.targetReps, 10, "Recovery prescriptions begin at the lower end of today's rep range");
+const soreRecoveryCeiling = getContextualLoadCeiling({ exercise: deadlift, reference: recoveryReference, targetRepRange: [10, 12], targetRir: 4, intensityZone: "recovery", readiness: readiness({ muscleSoreness: [{ muscle: "hamstrings", severity: "sore" }] }), trainingFocus: "recovery" });
+assert.ok(soreRecoveryCeiling.maxWeightKg < recoveryCeiling.maxWeightKg, "Primary-muscle soreness further lowers the contextual load ceiling");
 
 const recentLowerWorkout = {
   id: "recent-lower-history",
@@ -1174,9 +1203,10 @@ const v1Backup = {
   metrics: []
 };
 const normalized = normalizeTrainingBackup(v1Backup, now);
-assert.equal(normalized.version, 2, "V1 backups upgrade to V2");
-assert.equal(normalized.readiness.length, 0, "Missing V1 readiness imports as an empty V2 store");
-assert.equal(normalized.coachNotes.length, 0, "Missing V1 coach notes import as an empty V2 store");
+assert.equal(normalized.version, 3, "V1 backups upgrade to V3");
+assert.equal(normalized.readiness.length, 0, "Missing V1 readiness imports as an empty current store");
+assert.equal(normalized.coachNotes.length, 0, "Missing V1 coach notes import as an empty current store");
+assert.equal(normalized.gamification.id, "gamification", "Legacy backups receive a fresh Momentum state");
 assert.equal(normalized.coachProviderConfig.mode, "rulesOnly", "Provider config defaults to rules-only");
 assert.equal(normalized.coachProviderConfig.enabled, false, "Provider interface never enables live calls by default");
 assert.deepEqual(normalized.customExercises, [], "Missing custom exercise store imports as an empty list");
@@ -1201,7 +1231,7 @@ assert.equal(normalizedLegacyAi.coachProviderConfig.model, "gpt-5.6-luna", "Lega
 assert.equal(normalizedLegacyAi.coachProviderConfig.providerName, "AI assist: Luna", "Legacy provider labels migrate with the model");
 
 const fresh = createFreshTrainingData(now);
-assert.equal(fresh.version, 2, "Fresh local data uses V2 backup shape");
+assert.equal(fresh.version, 3, "Fresh local data uses V3 backup shape");
 assert.equal(fresh.profile.name, "", "Fresh local profile does not pre-fill a personal name");
 assert.equal(fresh.profile.heightCm, 0, "Fresh local profile does not pre-fill height");
 assert.equal(fresh.profile.weightKg, 0, "Fresh local profile does not pre-fill body weight");
@@ -1215,8 +1245,23 @@ assert.equal(fresh.customExercises.length, 0, "Fresh local data starts without c
 assert.equal(fresh.coachProviderConfig.mode, "rulesOnly", "Fresh local data keeps the rules-only coach provider");
 assert.equal(fresh.coachProviderConfig.enabled, false, "Fresh local data keeps AI assist off");
 
+let momentumState = createDefaultGamificationState(now);
+const firstMomentumAward = completeMomentumQuest(momentumState, "momentum-workout", new Date("2026-06-16T10:00:00Z"), "workout:one");
+momentumState = firstMomentumAward.state;
+assert.equal(firstMomentumAward.awarded, 40, "The first workout completion awards its fixed daily Momentum points");
+assert.equal(completeMomentumQuest(momentumState, "momentum-workout", new Date("2026-06-16T18:00:00Z"), "workout:two").awarded, 0, "A second workout cannot duplicate the daily award");
+for (const day of [17, 18, 19]) {
+  momentumState = completeMomentumQuest(momentumState, "momentum-workout", new Date(`2026-06-${day}T10:00:00Z`), `workout:${day}`).state;
+}
+const beforeRedemption = getMomentumTotals(momentumState);
+const redemption = redeemMomentumReward(momentumState, "reward-gaming-night", new Date("2026-06-19T12:00:00Z"));
+assert.equal(redemption.redeemed, true, "An affordable real-life reward can be redeemed");
+assert.equal(getMomentumTotals(redemption.state).lifetimeXp, beforeRedemption.lifetimeXp, "Spending points never reduces lifetime XP");
+assert.equal(getMomentumTotals(redemption.state).points, beforeRedemption.points - 150, "Reward redemption only reduces spendable points");
+
 const sanitized = sanitizeCoachDraftRequest({
   profile: { ...profile, name: "Pontus", injuryNotes: "private note" },
+  gamification: momentumState,
   readiness: readiness({}),
   recentWorkouts: [workout],
   recentCardio: [],
@@ -1228,6 +1273,7 @@ const sanitized = sanitizeCoachDraftRequest({
 });
 assert.equal(sanitized.profile.name, undefined, "AI request context omits optional personal name");
 assert.equal(sanitized.profile.injuryNotes, undefined, "AI request context omits raw injury notes");
+assert.equal(JSON.stringify(sanitized).includes("noPorn"), false, "Gamification and private habits never enter AI planner context");
 assert.equal(sanitized.profile.hasInjuryNotes, true, "AI request context keeps only minimal limitation signal");
 assert.ok(Array.isArray(sanitized.availableExerciseCatalog), "AI request context includes the active exercise catalog");
 assert.ok(sanitized.availableExerciseCatalog.every((exercise) => typeof exercise.id === "string" && typeof exercise.name === "string"), "AI exercise catalog stays compact and ID-based");
@@ -1252,7 +1298,7 @@ const validAi = validateCoachDraftResponse(
           plannedSets: 3,
           targetRepRange: [8, 12],
           sets: [],
-          recommendedWeightKg: 72.5,
+          recommendedWeightKg: undefined,
           targetRir: 2,
           targetRpe: 8,
           intensityZone: "moderate",
@@ -1774,12 +1820,13 @@ assert.equal(fallback.source, "rules", "No-key AI path falls back to rules");
 assert.equal(fallback.fallback, true, "Fallback response is explicit");
 
 const storageSource = readFileSync(join(rootDir, "src", "features", "training", "storage.ts"), "utf8");
-assert.match(storageSource, /const DB_VERSION = 3;/, "IndexedDB storage is bumped for custom exercises");
+assert.match(storageSource, /const DB_VERSION = 4;/, "IndexedDB storage is bumped for Momentum");
 assert.match(storageSource, /"readiness"/, "Storage migration includes readiness store");
 assert.match(storageSource, /"coachNotes"/, "Storage migration includes coach notes store");
 assert.match(storageSource, /"coachProvider"/, "Storage migration includes provider settings store");
 assert.match(storageSource, /"customExercises"/, "Storage migration includes custom exercise store");
-assert.match(storageSource, /normalizeTrainingBackup/, "Backup import/export path normalizes V1 and V2 data");
+assert.match(storageSource, /"gamification"/, "Storage migration includes Momentum state");
+assert.match(storageSource, /normalizeTrainingBackup/, "Backup import/export path normalizes legacy data into V3");
 assert.match(storageSource, /createFreshTrainingData/, "Storage exposes a fresh first-run data factory");
 assert.match(storageSource, /resetTrainingData/, "Storage exposes a reset helper");
 assert.match(storageSource, /loadDemoTrainingData/, "Storage keeps demo loading explicit");

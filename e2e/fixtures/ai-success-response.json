@@ -30,6 +30,7 @@
     "workoutDraft": {
       "id": "ai-draft-e2e",
       "date": "2026-06-15T10:00:00.000Z",
+      "title": "AI Upper Strength",
       "sessionType": "upper strength",
       "blockId": "cutRecomp",
       "completed": false,

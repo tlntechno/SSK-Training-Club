@@ -93,10 +93,11 @@ const EXERCISE_ENTRY_SCHEMA = {
 const WORKOUT_DRAFT_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["id", "date", "sessionType", "blockId", "exercises", "completed", "durationMin", "notes"],
+  required: ["id", "date", "title", "sessionType", "blockId", "exercises", "completed", "durationMin", "notes"],
   properties: {
     id: { type: "string" },
     date: { type: "string" },
+    title: { type: "string", minLength: 2, maxLength: 80 },
     sessionType: { type: "string", enum: ["upper strength", "lower strength", "full body", "upper volume", "lower volume", "cardio", "recovery"] },
     blockId: { type: "string", enum: ["strength", "hypertrophy", "explosive", "workCapacity", "cutRecomp", "deload"] },
     exercises: { type: "array", minItems: 1, maxItems: 6, items: EXERCISE_ENTRY_SCHEMA },
@@ -332,6 +333,7 @@ export function sanitizeCoachDraftRequest(request: CoachDraftRequest) {
       : undefined,
     sameDaySessions: request.sameDaySessions?.slice(0, 3).map((session) => ({
       date: session.date,
+      title: session.title,
       sessionType: session.sessionType,
       durationMin: session.durationMin,
       hardSets: session.exercises.reduce((total, entry) => total + entry.sets.filter((set) => set.type !== "warmup" && set.type !== "prehab" && set.reps > 0).length, 0)
@@ -339,6 +341,7 @@ export function sanitizeCoachDraftRequest(request: CoachDraftRequest) {
     recentSummary: request.recentSummary,
     recentWorkouts: request.recentWorkouts.slice(0, 14).map((session) => ({
       date: session.date,
+      title: session.title,
       sessionType: session.sessionType,
       completed: session.completed,
       durationMin: session.durationMin,
@@ -346,6 +349,11 @@ export function sanitizeCoachDraftRequest(request: CoachDraftRequest) {
         exerciseId: entry.exerciseId,
         plannedSets: entry.plannedSets,
         targetRepRange: entry.targetRepRange,
+        trainingFocus: entry.trainingFocus,
+        intensityZone: entry.intensityZone,
+        targetRir: entry.targetRir,
+        targetRpe: entry.targetRpe,
+        loadMode: entry.loadMode,
         sets: entry.sets.slice(0, 6).map((set) => ({
           type: set.type,
           weightKg: set.weightKg,
@@ -358,7 +366,8 @@ export function sanitizeCoachDraftRequest(request: CoachDraftRequest) {
           reps: set.reps,
           rir: set.rir,
           rpe: set.rpe,
-          pain: set.pain
+          pain: set.pain,
+          prescription: set.prescription
         }))
       }))
     })),
@@ -506,7 +515,19 @@ function entryIsSafe(entry: ExerciseEntry, catalogById: Map<string, CoachExercis
   }
 
   if (!localEntry) {
-    return true;
+    return entry.recommendedWeightKg === undefined && entry.recommendedPerHandKg === undefined && entry.recommendedAssistanceKg === undefined;
+  }
+
+  if (typeof entry.recommendedWeightKg === "number" && (typeof localEntry.recommendedWeightKg !== "number" || entry.recommendedWeightKg > localEntry.recommendedWeightKg + 0.5)) {
+    return false;
+  }
+
+  if (typeof entry.recommendedAssistanceKg === "number" && typeof localEntry.recommendedAssistanceKg === "number" && entry.recommendedAssistanceKg < localEntry.recommendedAssistanceKg - 0.5) {
+    return false;
+  }
+
+  if (typeof entry.targetRir === "number" && typeof localEntry.targetRir === "number" && entry.targetRir < localEntry.targetRir) {
+    return false;
   }
 
   if (localEntry.whyReduced && entry.plannedSets > localEntry.plannedSets) {
@@ -533,6 +554,14 @@ function getWorkoutDraftReviewIssue(value: unknown, catalogById: Map<string, Coa
 
   if (value.completed !== false) {
     return "invented_completed_workout";
+  }
+
+  if (typeof value.title !== "string" || value.title.trim().length < 2 || value.title.trim().length > 80) {
+    return "invalid_workout_title";
+  }
+
+  if (typeof value.sessionType !== "string" || !["upperStrength", "lowerStrength", "fullBodyStrength", "hypertrophy", "explosive", "cardio", "recovery"].includes(value.sessionType)) {
+    return "invalid_session_type";
   }
 
   if (!Array.isArray(value.exercises) || value.exercises.length === 0 || value.exercises.length > 10) {
@@ -598,6 +627,10 @@ function getWorkoutDraftSafetyIssue(
 
   if (value.completed !== false) {
     return "invented_completed_workout";
+  }
+
+  if (typeof value.title !== "string" || value.title.trim().length < 2 || value.title.trim().length > 80) {
+    return "invalid_workout_title";
   }
 
   if (!Array.isArray(value.exercises) || value.exercises.length === 0 || value.exercises.length > 8) {
@@ -753,6 +786,7 @@ function normalizeAiExerciseEntry(entry: ExerciseEntry, catalogById?: Map<string
 function normalizeAiWorkoutDraft(draft: WorkoutSession, catalogById?: Map<string, CoachExerciseCatalogItem>): WorkoutSession {
   return {
     ...draft,
+    title: draft.title?.trim().slice(0, 80),
     durationMin: normalizeNullableNumber(draft.durationMin),
     notes: normalizeNullableText(draft.notes),
     exercises: draft.exercises.map((entry) => normalizeAiExerciseEntry(entry, catalogById))
@@ -991,6 +1025,8 @@ export function sanitizeNextSetCoachRequest(request: NextSetCoachRequest) {
   return {
     exercise: request.exercise,
     trainingFocus: request.trainingFocus,
+    intensityZone: request.intensityZone,
+    loadMode: request.loadMode,
     targetRepRange: request.targetRepRange,
     plannedSets: request.plannedSets,
     currentSets: request.currentSets.slice(-6).map((set) => ({
@@ -1007,20 +1043,26 @@ export function sanitizeNextSetCoachRequest(request: NextSetCoachRequest) {
       rpe: set.rpe,
       pain: set.pain
     })),
-    previousSets: request.previousSets.slice(-6).map((set) => ({
-      type: set.type,
-      weightKg: set.weightKg,
-      perHandKg: set.perHandKg,
-      assistanceKg: set.assistanceKg,
-      suggestedWeightKg: set.suggestedWeightKg,
-      suggestedPerHandKg: set.suggestedPerHandKg,
-      suggestedAssistanceKg: set.suggestedAssistanceKg,
-      suggestedReps: set.suggestedReps,
-      reps: set.reps,
-      rir: set.rir,
-      rpe: set.rpe,
-      pain: set.pain
-    })),
+    previousSets: request.previousSets.slice(0, 6).map((history) => {
+      const sample = history as typeof history & { set?: SetEntry };
+      const set = sample.set ?? history as unknown as SetEntry;
+      return {
+        workoutTitle: sample.workoutTitle,
+        sessionType: sample.sessionType,
+        completedAt: sample.completedAt,
+        prescription: sample.prescription,
+        set: {
+          type: set.type,
+          weightKg: set.weightKg,
+          perHandKg: set.perHandKg,
+          assistanceKg: set.assistanceKg,
+          reps: set.reps,
+          rir: set.rir,
+          rpe: set.rpe,
+          pain: set.pain
+        }
+      };
+    }),
     readiness: request.readiness,
     deterministic: request.deterministic
   };
@@ -1034,6 +1076,7 @@ export function sanitizeCoachChatRequest(request: CoachChatRequest) {
     activeWorkout: request.activeWorkout
       ? {
           id: request.activeWorkout.id,
+          title: request.activeWorkout.title,
           sessionType: request.activeWorkout.sessionType,
           blockId: request.activeWorkout.blockId,
           durationMin: request.activeWorkout.durationMin,
@@ -1187,6 +1230,14 @@ export function validateNextSetCoachResponse(value: unknown, deterministic: Next
   }
 
   if (deterministic.caution && targetRir !== undefined && deterministic.targetRir !== undefined && targetRir < deterministic.targetRir) {
+    return null;
+  }
+
+  if (recommendedWeightKg !== undefined && (deterministic.recommendedWeightKg === undefined || recommendedWeightKg > deterministic.recommendedWeightKg + 0.5)) {
+    return null;
+  }
+
+  if (recommendedAssistanceKg !== undefined && deterministic.recommendedAssistanceKg !== undefined && recommendedAssistanceKg < deterministic.recommendedAssistanceKg - 0.5) {
     return null;
   }
 
