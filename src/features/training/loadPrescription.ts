@@ -1,4 +1,3 @@
-import { estimateOneRepMax } from "./scoring";
 import { countsTowardPerformance } from "./setSemantics";
 import type {
   Exercise,
@@ -38,8 +37,19 @@ export interface SorenessLoadAdjustment {
   reason?: string;
 }
 
-function estimatePerformanceMax(set: Pick<SetEntry, "weightKg" | "reps" | "rir">) {
-  return typeof set.weightKg === "number" ? estimateOneRepMax(set.weightKg, set.reps + Math.max(0, set.rir ?? 0)) : undefined;
+function calibratedRepFactor(reps: number, rir: number) {
+  // High-rep/easy sets are weaker evidence: taper Epley beyond 12 effective reps.
+  const effectiveReps = Math.min(30, Math.max(1, reps) + Math.min(5, Math.max(0, rir)));
+  return 1 + (Math.min(12, effectiveReps) + Math.max(0, effectiveReps - 12) * 0.5) / 30;
+}
+
+function estimatePerformanceMax(set: SetEntry, loadMode?: LoadMode) {
+  const weight = set.weightKg;
+  if (loadMode === "assistance" || typeof weight !== "number" || !Number.isFinite(weight) || weight <= 0) return undefined;
+  const rir = typeof set.rir === "number" && Number.isFinite(set.rir)
+    ? set.rir
+    : typeof set.rpe === "number" && Number.isFinite(set.rpe) ? 10 - set.rpe : 0;
+  return weight * calibratedRepFactor(set.reps, rir);
 }
 
 export function buildSetPrescriptionSnapshot(entry: ExerciseEntry, workout?: Pick<WorkoutSession, "sessionType" | "title">): SetPrescriptionSnapshot {
@@ -59,7 +69,7 @@ function sampleTime(sample: ExerciseHistorySample) {
   return new Date(sample.completedAt).getTime() || 0;
 }
 
-function inferredLoadMode(set: SetEntry, entry: ExerciseEntry): LoadMode | undefined {
+function inferredLoadMode(set: SetEntry, entry: Pick<ExerciseEntry, "loadMode">): LoadMode | undefined {
   if (entry.loadMode) return entry.loadMode;
   if (typeof set.assistanceKg === "number") return "assistance";
   if (typeof set.perHandKg === "number") return "perHand";
@@ -77,7 +87,8 @@ export function getExerciseHistorySamples(workouts: WorkoutSession[], exerciseId
     const entry = workout.exercises.find((item) => item.exerciseId === exerciseId && !item.skipped);
     if (!entry) continue;
     for (const set of [...entry.sets].reverse()) {
-      if (!countsTowardPerformance(set) || set.reps <= 0) continue;
+      // Prehab supplies load evidence only; shared hard-set/progression semantics stay unchanged.
+      if ((!countsTowardPerformance(set) && set.type !== "prehab") || !Number.isFinite(set.reps) || set.reps <= 0) continue;
       if (typeof set.weightKg !== "number" && typeof set.assistanceKg !== "number") continue;
       const fallback = buildSetPrescriptionSnapshot(entry, workout);
       samples.push({
@@ -105,14 +116,19 @@ function rangesOverlap(a: [number, number], b: [number, number]) {
 }
 
 function usableSample(sample: ExerciseHistorySample, desired: DesiredLoadContext) {
-  if (sample.set.pain || sample.set.type === "warmup") return false;
-  const mode = sample.prescription.loadMode;
+  if (sample.set.pain || (!countsTowardPerformance(sample.set) && sample.set.type !== "prehab") || !Number.isFinite(sample.set.reps) || sample.set.reps <= 0) return false;
+  const mode = inferredLoadMode(sample.set, sample.prescription);
   if (desired.loadMode && mode && desired.loadMode !== mode) return false;
-  return typeof sample.set.weightKg === "number" || desired.loadMode === "assistance" && typeof sample.set.assistanceKg === "number";
+  if (mode === "assistance") {
+    const assistance = sample.set.assistanceKg;
+    return desired.loadMode === "assistance" && typeof assistance === "number" && Number.isFinite(assistance) && assistance >= 0;
+  }
+  const weight = sample.set.weightKg;
+  return typeof weight === "number" && Number.isFinite(weight) && weight > 0;
 }
 
 export function selectContextualLoadReference(samples: ExerciseHistorySample[], desired: DesiredLoadContext): ContextualLoadReference | undefined {
-  const usable = samples.filter((sample) => usableSample(sample, desired));
+  const usable = samples.filter((sample) => usableSample(sample, desired)).sort((a, b) => sampleTime(b) - sampleTime(a));
   const tiers: Array<{ match: ContextualLoadReference["match"]; test: (sample: ExerciseHistorySample) => boolean }> = [
     {
       match: "exact",
@@ -126,7 +142,8 @@ export function selectContextualLoadReference(samples: ExerciseHistorySample[], 
       match: "repRange",
       test: (sample) => sample.set.type === desired.setType && rangesOverlap(sample.prescription.targetRepRange, desired.targetRepRange)
     },
-    { match: "fallback", test: () => true }
+    { match: "fallback", test: (sample) => countsTowardPerformance(sample.set) },
+    { match: "fallback", test: (sample) => sample.set.type === "prehab" }
   ];
   for (const tier of tiers) {
     const sample = usable.find(tier.test);
@@ -134,7 +151,7 @@ export function selectContextualLoadReference(samples: ExerciseHistorySample[], 
     return {
       sample,
       match: tier.match,
-      estimatedOneRepMax: estimatePerformanceMax(sample.set)
+      estimatedOneRepMax: estimatePerformanceMax(sample.set, inferredLoadMode(sample.set, sample.prescription))
     };
   }
   return undefined;
@@ -209,12 +226,14 @@ export function getContextualLoadCeiling({
   const soreness = getSorenessLoadAdjustment(exercise, readiness, trainingFocus);
   const targetReps = soreness.useLowerRepTarget || intensityZone === "easy" || intensityZone === "recovery" ? targetRepRange[0] : targetRepRange[1];
   const rirFloor = Math.max(targetRir, soreness.rirFloor ?? 0);
-  if (!reference?.estimatedOneRepMax || soreness.blocked) {
+  if (!reference?.estimatedOneRepMax || !Number.isFinite(reference.estimatedOneRepMax) || reference.estimatedOneRepMax <= 0 || inferredLoadMode(reference.sample.set, reference.sample.prescription) === "assistance" || soreness.blocked) {
     return { maxWeightKg: undefined, targetReps, rirFloor, soreness, reliable: false };
   }
-  const effectiveReps = Math.max(1, targetReps + rirFloor);
-  const translated = reference.estimatedOneRepMax / (1 + effectiveReps / 30);
-  const intensityCap = reference.estimatedOneRepMax * intensityCaps[intensityZone];
+  // Active-set callers may still supply an untapered estimate. Never raise that estimate.
+  const calibratedMax = estimatePerformanceMax(reference.sample.set, inferredLoadMode(reference.sample.set, reference.sample.prescription));
+  const estimatedOneRepMax = Math.min(reference.estimatedOneRepMax, calibratedMax ?? reference.estimatedOneRepMax);
+  const translated = estimatedOneRepMax / calibratedRepFactor(targetReps, rirFloor);
+  const intensityCap = estimatedOneRepMax * intensityCaps[intensityZone];
   const maxWeightKg = Math.max(0, Math.min(translated, intensityCap) * soreness.multiplier);
   return { maxWeightKg, targetReps, rirFloor, soreness, reliable: true };
 }

@@ -1,7 +1,7 @@
-import { getCoachProviderName, getStoredCoachModel } from "./coachModels";
+import { getCoachProviderName, getStoredCoachModel, normalizeCoachProviderMode } from "./coachModels";
 import { buildTrainingDurationPolicy } from "./durationPolicy";
 import { normalizeGamificationState } from "./gamification";
-import { AI_TIMEOUT_DEFAULT_MS, AI_TIMEOUT_MAX_MS, AI_TIMEOUT_MIN_MS } from "./types";
+import { AI_TIMEOUT_DEFAULT_MS, AI_TIMEOUT_MAX_MS, AI_TIMEOUT_MIN_MS, buildIllnessPolicy, normalizeIllnessLevel } from "./types";
 import type {
   AdaptivePlanOption,
   BodyMetric,
@@ -106,6 +106,8 @@ export function createDefaultReadinessCheckIn(now = new Date()): ReadinessCheckI
     motivation: 3,
     stress: 3,
     pain: false,
+    illnessLevel: 0,
+    illnessSymptomsSevere: false,
     energy: 3,
     timeAvailableMin: 60,
     sessionSlot: inferSlot(now)
@@ -137,7 +139,8 @@ export function createDefaultCoachProviderConfig(now = new Date()): CoachProvide
 
 export function getTodaysReadiness(readiness: ReadinessCheckIn[], now = new Date()) {
   const key = dateKey(now);
-  return [...readiness].filter((item) => dateKey(item.date) === key).sort((a, b) => b.date.localeCompare(a.date))[0] ?? createDefaultReadinessCheckIn(now);
+  const latest = [...readiness].filter((item) => dateKey(item.date) === key).sort((a, b) => b.date.localeCompare(a.date))[0] ?? createDefaultReadinessCheckIn(now);
+  return { ...latest, illnessLevel: normalizeIllnessLevel(latest.illnessLevel), illnessSymptomsSevere: latest.illnessSymptomsSevere === true };
 }
 
 export function getTodaysCoachNote(notes: CoachNote[], now = new Date()) {
@@ -147,7 +150,7 @@ export function getTodaysCoachNote(notes: CoachNote[], now = new Date()) {
 
 export function normalizeTrainingBackup(backup: BackupWithV2Defaults, now = new Date()): TrainingBackup {
   const providerConfig = backup.coachProviderConfig ?? createDefaultCoachProviderConfig(now);
-  const normalizedProviderMode = providerConfig.mode === "providerInterface" ? "rulesOnly" : providerConfig.mode;
+  const normalizedProviderMode = normalizeCoachProviderMode(providerConfig.mode);
   const providerName = getCoachProviderName(normalizedProviderMode);
   const model = getStoredCoachModel(normalizedProviderMode);
   const requestedDailyLimit = providerConfig.dailyRequestLimit && providerConfig.dailyRequestLimit > 0 ? providerConfig.dailyRequestLimit : 3;
@@ -157,7 +160,7 @@ export function normalizeTrainingBackup(backup: BackupWithV2Defaults, now = new 
     ...backup,
     version: 3,
     exportedAt: backup.exportedAt ?? now.toISOString(),
-    readiness: backup.readiness ?? [],
+    readiness: (backup.readiness ?? []).map((item) => ({ ...item, illnessLevel: normalizeIllnessLevel(item.illnessLevel), illnessSymptomsSevere: item.illnessSymptomsSevere === true })),
     coachNotes: backup.coachNotes ?? [],
     customExercises: backup.customExercises ?? [],
     gamification: normalizeGamificationState(backup.gamification, now),
@@ -405,7 +408,14 @@ function buildReadinessScore(input: BuildAdaptiveCoachDecisionInput, now: Date):
     });
   }
 
-  const value = Math.round(clamp(score, 20, 100));
+  const illness = buildIllnessPolicy(readiness);
+  if (illness.active) {
+    addFactor(factors, {
+      id: "illness", label: "Illness", impact: illness.restOnly ? -80 : -40, tone: "warning",
+      detail: illness.restOnly ? "Illness calls for rest, not training today." : "Illness or recovery limits today to optional gentle mobility, without cardio."
+    });
+  }
+  const value = Math.round(Math.min(clamp(score, 20, 100), illness.active ? illness.restOnly ? 20 : 39 : 100));
   return {
     value,
     ...getReadinessBand(value),
@@ -430,6 +440,21 @@ function fitDuration(templateMin: number, timeAvailableMin?: number) {
 }
 
 function buildPlanOptions(input: BuildAdaptiveCoachDecisionInput, recommendedOptionId: AdaptivePlanOption["id"], sameDayCompletedCount = 0) {
+  const illness = buildIllnessPolicy(input.readiness);
+  if (illness.active) {
+    return [{
+      id: "recovery" as const,
+      title: illness.restOnly ? "Rest today" : "Rest or gentle mobility",
+      summary: illness.restOnly ? "Skip training today. Let your body recover." : "Rest is welcome. If comfortable, do a little gentle mobility at home, without raising your pulse.",
+      intensity: "recovery" as const,
+      sessionType: "recovery" as const,
+      estimatedDurationMin: Math.min(illness.maxDurationMin, input.readiness.timeAvailableMin ?? illness.maxDurationMin),
+      fatigueCost: 1 as const,
+      avoidToday: ["Cardio", "Heavy strength training", "Progression", "Sauna and cold exposure"],
+      actions: illness.restOnly ? ["Skip the gym and rest.", "Reassess how you feel before returning."] : ["Keep optional light movement to at most 20 minutes, RPE 5 or lower and 4+ RIR.", "Stop if symptoms worsen; skip cardio and heavy work."],
+      recommended: true
+    }];
+  }
   const currentDay = input.plan.days[0];
   const plannedTitle = currentDay ? titleCase(currentDay.type) : "Planned session";
   const hasSameDaySession = sameDayCompletedCount > 0;
@@ -556,6 +581,8 @@ export function buildAdaptiveCoachDecision(input: BuildAdaptiveCoachDecisionInpu
     .slice(0, 5)
     .map((score) => score.muscle);
   let recommendedOptionId = getRecommendedOptionId(readiness.value, input.readiness.pain);
+  const illness = buildIllnessPolicy(input.readiness);
+  if (illness.active) recommendedOptionId = "recovery";
   if ((sameDayPain || sameDayHardSets >= 4) && recommendedOptionId !== "recovery") {
     recommendedOptionId = "recovery";
   } else if (context?.returnRamp.active && recommendedOptionId === "planned") {
@@ -663,6 +690,12 @@ export function buildAdaptiveCoachDecision(input: BuildAdaptiveCoachDecisionInpu
 
   recoveryGuidance.push("Hydrate and stop heat/cold exposure if you feel dizzy, faint, or unusually unwell.");
 
+  if (illness.active) {
+    explanation.splice(0, explanation.length, selected.summary, "Illness limits apply regardless of motivation, cycle, or earlier sessions today.");
+    warnings.unshift("No cardio, heavy training, or progression while this illness check-in is active.");
+    recoveryGuidance.splice(0, recoveryGuidance.length, "Prioritize rest and normal hydration. Skip sauna and cold exposure today.", "Do not exercise with fever or worsening symptoms. Seek medical advice for concerning symptoms.");
+  }
+
   return {
     id: `coach-${input.activeBlockId}-${dateKey(now)}`,
     generatedAt: now.toISOString(),
@@ -674,7 +707,7 @@ export function buildAdaptiveCoachDecision(input: BuildAdaptiveCoachDecisionInpu
     explanation,
     warnings,
     recoveryGuidance,
-    heatmapTargets,
+    heatmapTargets: illness.active ? [] : heatmapTargets,
     fatigueMuscles,
     recentMuscleRecovery: input.recentMuscleRecovery,
     trainingContext: context,

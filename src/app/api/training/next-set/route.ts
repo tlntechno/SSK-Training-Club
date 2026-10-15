@@ -119,7 +119,7 @@ export async function POST(request: NextRequest) {
   const apiKey = process.env.OPENAI_API_KEY;
   const fallback = { ...nextSetRequest.deterministic, source: "rules" as const };
 
-  if (!apiKey || body.mode === "rulesOnly") {
+  if (!apiKey || body.mode === "rulesOnly" || body.mode === "providerInterface") {
     logNextSetEvent("info", "rules_fallback", { requestId, hasApiKey: Boolean(apiKey), mode: body.mode });
     return NextResponse.json({ ok: true, configured: Boolean(apiKey), response: fallback });
   }
@@ -154,6 +154,7 @@ export async function POST(request: NextRequest) {
       },
       body: JSON.stringify({
         model: getCoachModelForMode(body.mode),
+        reasoning: { effort: "low" },
         store: false,
         input: [
           {
@@ -212,7 +213,7 @@ export async function POST(request: NextRequest) {
       durationMs: Date.now() - startedAt,
       usedFallback: !validated
     });
-    return NextResponse.json({ ok: true, configured: true, response: validated ?? fallback });
+    return NextResponse.json({ ok: true, configured: true, response: validated ?? fallback, modelUsed: getCoachModelForMode(body.mode) });
   } catch (error) {
     logNextSetEvent("error", "request_failed", {
       requestId,

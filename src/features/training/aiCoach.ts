@@ -1,7 +1,8 @@
 import { exerciseById } from "./seed";
 import { estimateWorkoutDuration } from "./planner";
 import { buildTrainingDurationPolicy } from "./durationPolicy";
-import { recentExposureBlocksExercise } from "./trainingContext";
+import { buildIllnessPolicy, normalizeIllnessLevel, recentExposureBlocksExercise } from "./trainingContext";
+import { normalizeSetFeedback } from "./types";
 import type { CoachChatRequest, CoachChatResponse, CoachDraftRequest, CoachDraftResponse, CoachExerciseCatalogItem, CoachProposal, ExerciseEntry, NextSetCoachRequest, NextSetCoachResponse, RecentMuscleRecoverySummary, SetEntry, TrainingContext, WorkoutSession } from "./types";
 
 export { getCoachModelForMode } from "./coachModels";
@@ -10,10 +11,28 @@ const nullableString = { anyOf: [{ type: "string" }, { type: "null" }] } as cons
 const nullableNumber = { anyOf: [{ type: "number" }, { type: "null" }] } as const;
 const nullableBoolean = { anyOf: [{ type: "boolean" }, { type: "null" }] } as const;
 
+const SET_FEEDBACK_SCHEMA = {
+  anyOf: [{ type: "object", additionalProperties: false,
+    required: ["difficulty", "repQuality", "capacity", "preferredFocus"],
+    properties: {
+      difficulty: { type: "integer", enum: [1, 2, 3, 4, 5] },
+      repQuality: { anyOf: [{ type: "string", enum: ["smooth", "mixed", "grindy"] }, { type: "null" }] },
+      capacity: { anyOf: [{ type: "string", enum: ["more", "same", "less"] }, { type: "null" }] },
+      preferredFocus: { anyOf: [{ type: "string", enum: ["strength", "hypertrophy", "explosive", "endurance", "prehab", "recovery"] }, { type: "null" }] }
+    }
+  }, { type: "null" }]
+} as const;
+
+const feedbackGuidance = [
+  "Set feedback describes perceived fatigue, rep quality, capacity, and a preference; it does not replace logged reps, RIR, pain, or illness limits.",
+  "Difficulty 1-2 permits at most conservative progression when logged RIR agrees; difficulty 4 means hold/reduce, and 5 means reduce and leave more reserve.",
+  "Keep reps inside today's target range. Preferred focus is context for a later explicit choice, never permission to switch to harder work in this session."
+];
+
 const SET_ENTRY_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["id", "type", "weightKg", "reps", "rir", "rpe", "restSeconds", "tempo", "pain", "notes", "pairedWithExerciseId"],
+  required: ["id", "type", "weightKg", "reps", "rir", "rpe", "restSeconds", "tempo", "pain", "notes", "pairedWithExerciseId", "feedback"],
   properties: {
     id: { type: "string" },
     type: { type: "string", enum: ["warmup", "working", "backoff", "dropset", "superset", "amrap", "explosive", "prehab"] },
@@ -25,7 +44,8 @@ const SET_ENTRY_SCHEMA = {
     tempo: nullableString,
     pain: { type: "boolean" },
     notes: nullableString,
-    pairedWithExerciseId: nullableString
+    pairedWithExerciseId: nullableString,
+    feedback: SET_FEEDBACK_SCHEMA
   }
 } as const;
 
@@ -219,6 +239,9 @@ export const COACH_CHAT_RESPONSE_SCHEMA = {
 
 export function friendlyCoachDraftValidationMessage(issue: string) {
   switch (issue) {
+    case "illness_requires_rest":
+    case "illness_training_limit":
+      return "Your illness check-in calls for rest or gentle mobility only. This AI workout cannot be used today.";
     case "excessive_low_day_volume":
       return "AI suggested too much work for a low day, so the prebuilt plan stayed active.";
     case "low_day_too_aggressive":
@@ -285,6 +308,7 @@ export function buildRulesFallbackResponse(request: Partial<CoachDraftRequest>, 
 
 export function sanitizeCoachDraftRequest(request: CoachDraftRequest) {
   return {
+    feedbackGuidance,
     profile: {
       heightCm: request.profile.heightCm,
       weightKg: request.profile.weightKg,
@@ -303,12 +327,15 @@ export function sanitizeCoachDraftRequest(request: CoachDraftRequest) {
       motivation: request.readiness.motivation,
       stress: request.readiness.stress,
       pain: request.readiness.pain,
+      illnessLevel: normalizeIllnessLevel(request.readiness.illnessLevel),
+      illnessSymptomsSevere: request.readiness.illnessSymptomsSevere === true,
       energy: request.readiness.energy,
       timeAvailableMin: request.readiness.timeAvailableMin,
       sessionSlot: request.readiness.sessionSlot,
       note: request.readiness.note?.slice(0, 500),
       muscleSoreness: request.readiness.muscleSoreness
     },
+    illness: buildIllnessPolicy(request.readiness),
     todayState: request.todayState
       ? {
           date: request.todayState.date,
@@ -367,6 +394,7 @@ export function sanitizeCoachDraftRequest(request: CoachDraftRequest) {
           rir: set.rir,
           rpe: set.rpe,
           pain: set.pain,
+          feedback: normalizeSetFeedback(set.feedback),
           prescription: set.prescription
         }))
       }))
@@ -547,7 +575,7 @@ function entryIsSafe(entry: ExerciseEntry, catalogById: Map<string, CoachExercis
   return true;
 }
 
-function getWorkoutDraftReviewIssue(value: unknown, catalogById: Map<string, CoachExerciseCatalogItem>): string | null {
+function getWorkoutDraftReviewIssue(value: unknown, catalogById: Map<string, CoachExerciseCatalogItem>, allowRestOnly = false): string | null {
   if (!isRecord(value)) {
     return "draft_not_object";
   }
@@ -560,15 +588,16 @@ function getWorkoutDraftReviewIssue(value: unknown, catalogById: Map<string, Coa
     return "invalid_workout_title";
   }
 
-  if (typeof value.sessionType !== "string" || !["upperStrength", "lowerStrength", "fullBodyStrength", "hypertrophy", "explosive", "cardio", "recovery"].includes(value.sessionType)) {
+  if (typeof value.sessionType !== "string" || !["upper strength", "lower strength", "full body", "upper volume", "lower volume", "cardio", "recovery"].includes(value.sessionType)) {
     return "invalid_session_type";
   }
 
-  if (!Array.isArray(value.exercises) || value.exercises.length === 0 || value.exercises.length > 10) {
+  if (!Array.isArray(value.exercises) || (!allowRestOnly && value.exercises.length === 0) || value.exercises.length > 10) {
     return "invalid_exercise_count";
   }
 
-  if (typeof value.durationMin === "number" && (value.durationMin < 0 || value.durationMin > 240)) {
+  if (value.completedAt || value.postSession) return "invented_completed_workout";
+  if (typeof value.durationMin === "number" && (!Number.isFinite(value.durationMin) || value.durationMin < 0 || value.durationMin > 240)) {
     return "duration_exceeds_time_cap";
   }
 
@@ -582,18 +611,22 @@ function getWorkoutDraftReviewIssue(value: unknown, catalogById: Map<string, Coa
     }
 
     const candidate = entry as unknown as ExerciseEntry;
-    if (exerciseHasInventedLog(candidate)) {
+    if (candidate.sets.length > 0) {
       return "invented_completed_workout";
     }
 
-    if (candidate.plannedSets < 1 || candidate.plannedSets > 8) {
+    if (!Number.isInteger(candidate.plannedSets) || candidate.plannedSets < 1 || candidate.plannedSets > 8) {
       return "invalid_entry_shape";
     }
 
-    if (candidate.targetRepRange[0] < 1 || candidate.targetRepRange[1] < candidate.targetRepRange[0] || candidate.targetRepRange[1] > 60) {
+    if (candidate.targetRepRange.length !== 2 || !candidate.targetRepRange.every((rep) => Number.isInteger(rep)) || candidate.targetRepRange[0] < 1 || candidate.targetRepRange[1] < candidate.targetRepRange[0] || candidate.targetRepRange[1] > 60) {
       return "invalid_entry_shape";
     }
 
+    for (const field of ["recommendedWeightKg", "recommendedPerHandKg", "recommendedAssistanceKg", "targetRir", "targetRpe"] as const) {
+      const number = entry[field];
+      if (number !== undefined && number !== null && (typeof number !== "number" || !Number.isFinite(number) || number < 0)) return "invalid_entry_shape";
+    }
     if (typeof candidate.recommendedWeightKg === "number" && candidate.recommendedWeightKg < 0) {
       return "invalid_entry_shape";
     }
@@ -625,6 +658,23 @@ function getWorkoutDraftSafetyIssue(
     return "draft_not_object";
   }
 
+  const snapshotIllness = buildIllnessPolicy({ illnessLevel: localDraft?.illnessLevel, illnessSymptomsSevere: localDraft?.illnessSymptomsSevere });
+  const contextIllness = buildIllnessPolicy({ illnessLevel: trainingContext?.illness?.level, illnessSymptomsSevere: trainingContext?.illness?.severeSymptoms });
+  const illness = snapshotIllness.restOnly ? snapshotIllness : contextIllness.active ? contextIllness : snapshotIllness;
+  const reviewIssue = getWorkoutDraftReviewIssue(value, catalogById, illness.active);
+  if (reviewIssue) return reviewIssue;
+  if (illness.active && Array.isArray(value.exercises)) {
+    if (value.sessionType !== "recovery") return "illness_training_limit";
+    if (illness.restOnly && value.exercises.length > 0) return "illness_requires_rest";
+    if (value.exercises.length > 3 || [value.durationMin, value.estimatedDurationMin].some((duration) => typeof duration === "number" && (!Number.isFinite(duration) || duration > illness.maxDurationMin))) return "illness_training_limit";
+    let illnessSets = 0;
+    for (const entry of value.exercises) {
+      if (!isRecord(entry) || !["mobility", "face-pull", "band-external-rotation"].includes(String(entry.exerciseId)) || typeof entry.plannedSets !== "number" || entry.plannedSets > 2 || entry.intensityZone !== "recovery" || typeof entry.targetRpe !== "number" || entry.targetRpe > illness.maxRpe || typeof entry.targetRir !== "number" || entry.targetRir < illness.minRir || [entry.recommendedWeightKg, entry.recommendedPerHandKg, entry.recommendedAssistanceKg].some((load) => typeof load === "number" && load > 0) || (Array.isArray(entry.plannedSetTypes) && entry.plannedSetTypes.some((type) => type !== "prehab" && type !== "working"))) return "illness_training_limit";
+      illnessSets += entry.plannedSets;
+    }
+    if (illnessSets > 4) return "illness_training_limit";
+  }
+
   if (value.completed !== false) {
     return "invented_completed_workout";
   }
@@ -633,29 +683,17 @@ function getWorkoutDraftSafetyIssue(
     return "invalid_workout_title";
   }
 
-  if (!Array.isArray(value.exercises) || value.exercises.length === 0 || value.exercises.length > 8) {
+  if (!Array.isArray(value.exercises) || (!illness.active && value.exercises.length === 0) || value.exercises.length > 8) {
     return "invalid_exercise_count";
   }
 
   const localTotalSets = localDraft?.exercises.reduce((total, entry) => total + entry.plannedSets, 0) ?? 0;
   const aiTotalSets = value.exercises.reduce((total, entry) => total + (isRecord(entry) && typeof entry.plannedSets === "number" ? entry.plannedSets : 0), 0);
   const localLowDay = localDraft?.sessionType === "recovery" || localDraft?.exercises.every((entry) => entry.intensityZone === "easy" || entry.intensityZone === "recovery") === true;
-  if (localTotalSets > 0 && aiTotalSets > Math.max(18, localTotalSets + 4)) {
-    return "excessive_volume";
-  }
-
-  if (localLowDay && aiTotalSets > Math.max(8, localTotalSets + 2)) {
-    return "excessive_low_day_volume";
-  }
-
   const candidateDuration = estimateWorkoutDuration(value as unknown as WorkoutSession);
   const durationPolicy = localDraft
     ? buildTrainingDurationPolicy(localDraft.timeBudgetMin, localDraft.estimatedDurationMin ?? estimateWorkoutDuration(localDraft))
     : undefined;
-  if (durationPolicy && Math.max(candidateDuration, typeof value.durationMin === "number" ? value.durationMin : 0) > durationPolicy.maximumMin) {
-    return "duration_exceeds_time_cap";
-  }
-
   const protectedMuscles = new Set(
     localDraft?.exercises
       .filter((entry) => entry.whyReduced || entry.musclePriority === "protected")
@@ -681,6 +719,7 @@ function getWorkoutDraftSafetyIssue(
 
     const candidate = entry as unknown as ExerciseEntry;
     const localEntry = localEntries.get(entry.exerciseId);
+    if (trainingContext?.pain.globalPain && exercise.category !== "recovery") return "protected_muscle_loaded";
     if (recentExposureBlocksExercise(trainingContext, exercise)) {
       return "recent_exercise_repeated";
     }
@@ -698,7 +737,7 @@ function getWorkoutDraftSafetyIssue(
       }
 
       if (localEntry && candidate.plannedSets > localEntry.plannedSets) {
-        return "excessive_volume";
+        return "return_ramp_volume_limit";
       }
     }
 
@@ -723,6 +762,10 @@ function getWorkoutDraftSafetyIssue(
     }
   }
 
+  // Safety issues take precedence so a volume/time warning cannot hide a hard constraint.
+  if (localTotalSets > 0 && aiTotalSets > Math.max(18, localTotalSets + 4)) return "excessive_volume";
+  if (localLowDay && aiTotalSets > Math.max(8, localTotalSets + 2)) return "excessive_low_day_volume";
+  if (durationPolicy && Math.max(candidateDuration, typeof value.durationMin === "number" ? value.durationMin : 0) > durationPolicy.maximumMin) return "duration_exceeds_time_cap";
   return null;
 }
 
@@ -914,6 +957,8 @@ export function validateCoachDraftResponse(value: unknown, deterministicDraft?: 
   }
 
   const workoutDraft = normalizeAiWorkoutDraft(value.workoutDraft, catalogById);
+  workoutDraft.illnessLevel = normalizeIllnessLevel(deterministicDraft?.illnessLevel ?? trainingContext?.illness?.level);
+  workoutDraft.illnessSymptomsSevere = deterministicDraft?.illnessSymptomsSevere === true || trainingContext?.illness?.severeSymptoms === true;
 
   return {
     workoutDraft,
@@ -929,6 +974,7 @@ export function validateCoachDraftResponse(value: unknown, deterministicDraft?: 
 }
 
 export function validateReviewableRejectedCoachDraftResponse(value: unknown, rejectedDraftIssue: string, availableExerciseCatalog?: CoachExerciseCatalogItem[]): CoachDraftResponse | null {
+  if (!["excessive_volume", "excessive_low_day_volume", "duration_exceeds_time_cap"].includes(rejectedDraftIssue)) return null;
   if (!isRecord(value)) {
     return null;
   }
@@ -1023,6 +1069,7 @@ export function validateCoachAdviceResponse(value: unknown, availableExerciseCat
 
 export function sanitizeNextSetCoachRequest(request: NextSetCoachRequest) {
   return {
+    feedbackGuidance,
     exercise: request.exercise,
     trainingFocus: request.trainingFocus,
     intensityZone: request.intensityZone,
@@ -1041,7 +1088,8 @@ export function sanitizeNextSetCoachRequest(request: NextSetCoachRequest) {
       reps: set.reps,
       rir: set.rir,
       rpe: set.rpe,
-      pain: set.pain
+      pain: set.pain,
+      feedback: normalizeSetFeedback(set.feedback)
     })),
     previousSets: request.previousSets.slice(0, 6).map((history) => {
       const sample = history as typeof history & { set?: SetEntry };
@@ -1059,11 +1107,13 @@ export function sanitizeNextSetCoachRequest(request: NextSetCoachRequest) {
           reps: set.reps,
           rir: set.rir,
           rpe: set.rpe,
-          pain: set.pain
+          pain: set.pain,
+          feedback: normalizeSetFeedback(set.feedback)
         }
       };
     }),
-    readiness: request.readiness,
+    readiness: { ...request.readiness, illnessLevel: normalizeIllnessLevel(request.readiness?.illnessLevel) },
+    illness: buildIllnessPolicy(request.readiness ?? {}),
     deterministic: request.deterministic
   };
 }
@@ -1109,7 +1159,8 @@ export function sanitizeCoachChatRequest(request: CoachChatRequest) {
                 reps: set.reps,
                 rir: set.rir,
                 rpe: set.rpe,
-                pain: set.pain
+                pain: set.pain,
+                feedback: normalizeSetFeedback(set.feedback)
               }))
           }))
         }
@@ -1194,6 +1245,7 @@ export function validateCoachChatResponse(value: unknown): CoachChatResponse | n
 }
 
 export function validateNextSetCoachResponse(value: unknown, deterministic: NextSetCoachResponse): NextSetCoachResponse | null {
+  if (deterministic.stopTraining) return null;
   if (!isRecord(value)) {
     return null;
   }
@@ -1205,10 +1257,11 @@ export function validateNextSetCoachResponse(value: unknown, deterministic: Next
   if (typeof value.targetReps !== "number" || value.targetReps < 1 || value.targetReps > 60 || typeof value.restSeconds !== "number" || value.restSeconds < 15 || value.restSeconds > 360 || typeof value.reason !== "string") {
     return null;
   }
+  if (deterministic.targetRepRange && (value.targetReps < deterministic.targetRepRange[0] || value.targetReps > deterministic.targetRepRange[1])) return null;
 
-  const targetRir = normalizeNullableNumber(value.targetRir as number | null | undefined);
-  const targetRpe = normalizeNullableNumber(value.targetRpe as number | null | undefined);
-  const recommendedWeightKg = normalizeNullableNumber(value.recommendedWeightKg as number | null | undefined);
+  const targetRir = normalizeNullableNumber(value.targetRir as number | null | undefined) ?? deterministic.targetRir;
+  const targetRpe = normalizeNullableNumber(value.targetRpe as number | null | undefined) ?? deterministic.targetRpe;
+  const recommendedWeightKg = normalizeNullableNumber(value.recommendedWeightKg as number | null | undefined) ?? deterministic.recommendedWeightKg;
   const recommendedPerHandKg = normalizeNullableNumber(value.recommendedPerHandKg as number | null | undefined)
     ?? (deterministic.recommendedPerHandKg !== undefined && recommendedWeightKg !== undefined ? recommendedWeightKg / 2 : deterministic.recommendedPerHandKg);
   const recommendedAssistanceKg = normalizeNullableNumber(value.recommendedAssistanceKg as number | null | undefined) ?? deterministic.recommendedAssistanceKg;
@@ -1232,6 +1285,8 @@ export function validateNextSetCoachResponse(value: unknown, deterministic: Next
   if (deterministic.caution && targetRir !== undefined && deterministic.targetRir !== undefined && targetRir < deterministic.targetRir) {
     return null;
   }
+  if (deterministic.caution && targetRpe !== undefined && deterministic.targetRpe !== undefined && targetRpe > deterministic.targetRpe) return null;
+  if (["dropset", "amrap", "explosive", "superset"].includes(String(value.setType)) && value.setType !== deterministic.setType) return null;
 
   if (recommendedWeightKg !== undefined && (deterministic.recommendedWeightKg === undefined || recommendedWeightKg > deterministic.recommendedWeightKg + 0.5)) {
     return null;
@@ -1246,13 +1301,14 @@ export function validateNextSetCoachResponse(value: unknown, deterministic: Next
     recommendedPerHandKg,
     recommendedAssistanceKg,
     targetReps: Math.round(value.targetReps),
+    targetRepRange: deterministic.targetRepRange,
     targetRir,
     targetRpe,
     setType: value.setType as NextSetCoachResponse["setType"],
     restSeconds: Math.round(value.restSeconds),
     restReason: typeof value.restReason === "string" ? value.restReason.slice(0, 180) : deterministic.restReason,
     reason: value.reason.slice(0, 220),
-    caution: normalizeNullableText(value.caution as string | null | undefined),
+    caution: normalizeNullableText(value.caution as string | null | undefined) ?? deterministic.caution,
     confidence: value.confidence as NextSetCoachResponse["confidence"],
     shouldApplyAutomatically: false,
     source: "ai"

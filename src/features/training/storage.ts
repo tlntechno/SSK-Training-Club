@@ -2,7 +2,7 @@
 
 import { createDefaultCoachProviderConfig, normalizeTrainingBackup } from "./adaptiveCoach";
 import { createDefaultGamificationState } from "./gamification";
-import { getCoachProviderName, getStoredCoachModel } from "./coachModels";
+import { getCoachProviderName, getStoredCoachModel, normalizeCoachProviderMode } from "./coachModels";
 import { createDemoData } from "./seed";
 import { AI_TIMEOUT_DEFAULT_MS, AI_TIMEOUT_MAX_MS, AI_TIMEOUT_MIN_MS } from "./types";
 import type { BodyMetric, CardioSession, CoachNote, CoachProviderConfig, Exercise, GamificationState, ReadinessCheckIn, RecoverySession, TrainingBackup, UserProfile, WorkoutSession } from "./types";
@@ -229,7 +229,7 @@ export async function saveCoachNote(note: CoachNote) {
 }
 
 export async function saveCoachProviderConfig(config: CoachProviderConfig) {
-  const mode = config.mode === "providerInterface" ? "rulesOnly" : config.mode;
+  const mode = normalizeCoachProviderMode(config.mode);
   const providerName = getCoachProviderName(mode);
   const model = getStoredCoachModel(mode);
   const requestedDailyLimit = config.dailyRequestLimit && config.dailyRequestLimit > 0 ? config.dailyRequestLimit : 3;

@@ -150,7 +150,7 @@ export function WorkoutNextActions({
           <div>
             <span className="training-label">Next set suggestion</span>
             <strong>
-              {nextSetState.busy ? "Checking..." : `${typeof nextSet?.recommendedAssistanceKg === "number"
+              {nextSet?.stopTraining ? "Rest today" : nextSetState.busy ? "Checking..." : `${typeof nextSet?.recommendedAssistanceKg === "number"
                 ? `${nextSet.recommendedAssistanceKg} kg assist · `
                 : nextSet?.recommendedWeightKg
                   ? `${nextSet.recommendedWeightKg} kg · `
@@ -161,7 +161,7 @@ export function WorkoutNextActions({
             {nextSet?.restReason ? <p>{nextSet.restReason}</p> : null}
             {nextSet?.caution ? <p className="is-warning">{nextSet.caution}</p> : null}
           </div>
-          {nextSet ? (
+          {nextSet && !nextSet.stopTraining ? (
             <button type="button" onClick={() => onApplyNext(nextSet)}>
               Apply
             </button>

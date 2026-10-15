@@ -16,6 +16,80 @@ import { WorkoutWarmupPlanCard } from "./WorkoutWarmupPlanCard";
 import type { ActiveRestTimer, AiProgressState, CoachChatMessage, ExercisePickerTab, ExercisePreviewState, NextSetSuggestionState, WorkoutFlowState } from "./trainingUiTypes";
 import { clearWorkoutFlow, defaultWorkoutFlow, readWorkoutFlow, writeWorkoutFlow } from "./workoutFlowStorage";
 import { formatCardioSummary, formatSetSummary, formatTrainingFocus, getEntryLabel, getEntryLoggedCount, getNextSupersetLeg, getNextWorkoutGroup, getPreferredGroupEntry, getSupersetEntries, getVisibleEntries, getWorkoutGroupProgress, groupWorkoutEntries, newId, selectNumericInput, setIsLogged, type WorkoutEntryGroup } from "./workoutUiUtils";
+import "./setFeedback.css";
+
+type SetFeedback = NonNullable<SetEntry["feedback"]>;
+
+const difficultyOptions = [
+  { value: 1, label: "Easy" },
+  { value: 2, label: "Moderate" },
+  { value: 3, label: "Hard" },
+  { value: 4, label: "Very hard" },
+  { value: 5, label: "Extremely hard" }
+] as const;
+
+function FeedbackChoices<T extends string>({ label, context, value, options, onChange }: {
+  label: string;
+  context: string;
+  value: T | undefined;
+  options: readonly { value: T; label: string }[];
+  onChange: (value: T | undefined) => void;
+}) {
+  return (
+    <div className="training-set-feedback__choice">
+      <span>{label}</span>
+      <div className="training-set-feedback__segments" role="group" aria-label={`${context} ${label.toLowerCase()}`}>
+        {options.map((option) => (
+          <button key={option.value} type="button" aria-label={`${context} ${label.toLowerCase()}: ${option.label}`} aria-pressed={value === option.value} onClick={() => onChange(value === option.value ? undefined : option.value)}>
+            {option.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function SetFeedbackFields({ feedback, context, onChange }: {
+  feedback: SetFeedback | undefined;
+  context: string;
+  onChange: (feedback: SetFeedback | undefined) => void;
+}) {
+  return (
+    <div className="training-set-feedback" role="group" aria-label={`${context} feedback`}>
+      <div className="training-set-feedback__heading">
+        <span>How hard was it? <small>Optional</small></span>
+        {feedback ? <button type="button" className="training-set-feedback__clear" title="Clear feedback" aria-label={`${context} clear feedback`} onClick={() => onChange(undefined)}><RotateCcw size={15} /></button> : null}
+      </div>
+      <div className="training-set-feedback__segments training-set-feedback__rating" role="group" aria-label={`${context} difficulty`}>
+        {difficultyOptions.map(({ value, label }) => (
+          <button key={value} type="button" aria-label={`${context} difficulty ${value}: ${label}`} aria-pressed={feedback?.difficulty === value} onClick={() => onChange(feedback?.difficulty === value ? undefined : { ...feedback, difficulty: value })}>
+            <strong>{value}</strong><small>{label}</small>
+          </button>
+        ))}
+      </div>
+      {feedback ? (
+        <details className="training-set-feedback__details">
+          <summary aria-label={`${context} more feedback`}><Ellipsis size={16} aria-hidden="true" /> More feedback</summary>
+          <div className="training-set-feedback__extras">
+            <FeedbackChoices label="Rep quality" context={context} value={feedback.repQuality} options={[{ value: "smooth", label: "Smooth" }, { value: "mixed", label: "Mixed" }, { value: "grindy", label: "Grindy" }]} onChange={(repQuality) => onChange({ ...feedback, repQuality })} />
+            <FeedbackChoices label="Capacity" context={context} value={feedback.capacity} options={[{ value: "more", label: "More" }, { value: "same", label: "Same" }, { value: "less", label: "Less" }]} onChange={(capacity) => onChange({ ...feedback, capacity })} />
+            <label className="training-set-feedback__choice">
+              <span>Preferred focus</span>
+              <select aria-label={`${context} preferred focus`} value={feedback.preferredFocus ?? ""} onChange={(event) => onChange({ ...feedback, preferredFocus: (event.target.value || undefined) as SetFeedback["preferredFocus"] })}>
+                <option value="">No preference</option>
+                <option value="strength">Strength</option>
+                <option value="hypertrophy">Hypertrophy</option>
+                <option value="prehab">Prehab</option>
+                <option value="recovery">Recovery</option>
+                {feedback.preferredFocus === "explosive" || feedback.preferredFocus === "endurance" ? <option value={feedback.preferredFocus}>{feedback.preferredFocus === "explosive" ? "Explosive" : "Endurance"}</option> : null}
+              </select>
+            </label>
+          </div>
+        </details>
+      ) : null}
+    </div>
+  );
+}
 
 type GuidedWorkoutScreenProps = {
   workout: WorkoutSession;
@@ -401,8 +475,8 @@ export function GuidedWorkoutScreen({
       return (
         <div className="training-compact-set-row" key={set.id} data-testid={`compact-set-${index + 1}`}>
           <span>{isCardio ? "Cardio" : displayLabel}</span>
-          <strong>{isCardio ? formatCardioSummary(set) : formatSetSummary(set)}</strong>
-          <button type="button" onClick={() => editSet(entry.id, set.id)}>
+          <strong>{isCardio ? formatCardioSummary(set) : formatSetSummary(set)}{set.feedback ? ` · ${set.feedback.difficulty}/5 ${difficultyOptions.find((option) => option.value === set.feedback?.difficulty)?.label ?? ""}` : ""}</strong>
+          <button type="button" aria-label={`Edit ${isCardio ? `cardio log ${index + 1}` : displayLabel.toLowerCase()} for ${getEntryLabel(entry)}`} onClick={() => editSet(entry.id, set.id)}>
             Edit
           </button>
         </div>
@@ -540,6 +614,7 @@ export function GuidedWorkoutScreen({
             <small>{loadMode === "assistance" ? "Lower assistance means progress." : loadMode === "perHand" && typeof set.perHandKg === "number" ? `${set.perHandKg * 2} kg combined for progression.` : "Total load is used for progression."}</small>
           </div>
         ) : null}
+        <SetFeedbackFields feedback={set.feedback} context={`${getEntryLabel(entry)} ${displayLabel.toLowerCase()}`} onChange={(feedback) => onUpdateSet(entry.id, set.id, { feedback })} />
         <details className="training-set-options">
           <summary><Ellipsis size={18} /> Set options</summary>
           <div className="training-set-options__body">

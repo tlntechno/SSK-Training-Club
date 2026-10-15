@@ -1,0 +1,84 @@
+#!/usr/bin/env node
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = fileURLToPath(new URL("..", import.meta.url));
+const build = mkdtempSync(join(tmpdir(), "ssk-feedback-tests-"));
+try {
+  const compiled = spawnSync(process.execPath, [
+    join(root, "node_modules/typescript/bin/tsc"), "--ignoreConfig", "--target", "ES2022", "--module", "commonjs",
+    "--moduleResolution", "node", "--ignoreDeprecations", "6.0", "--strict", "--skipLibCheck", "--outDir", build,
+    join(root, "src/features/training/planner.ts"), join(root, "src/features/training/aiCoach.ts")
+  ], { cwd: root, encoding: "utf8" });
+  assert.equal(compiled.status, 0, compiled.stdout + compiled.stderr);
+  const require = createRequire(import.meta.url);
+  const { buildDeterministicNextSetSuggestion } = require(join(build, "planner.js"));
+  const { sanitizeNextSetCoachRequest, sanitizeCoachDraftRequest, validateNextSetCoachResponse } = require(join(build, "aiCoach.js"));
+  const { normalizeSetFeedback } = require(join(build, "types.js"));
+  const { exercises, demoProfile: profile } = require(join(build, "seed.js"));
+  const exercise = exercises.find((item) => item.id === "bench-press");
+  assert.ok(exercise);
+  const readiness = { id: "today", date: "2026-10-15T10:00:00Z", pain: false, sleepQuality: 5, energy: 5, soreness: 1, motivation: 5, stress: 1 };
+  const set = { id: "set", type: "working", reps: 6, weightKg: 100, rir: 4, rpe: 6, pain: false };
+  const entry = { id: "entry", exerciseId: exercise.id, targetRepRange: [4, 6], plannedSets: 3, trainingFocus: "strength", intensityZone: "heavy", targetRir: 2, targetRpe: 8, recommendedWeightKg: 100, sets: [set] };
+  const suggest = (feedback, changes = {}, state = readiness, prescription = entry) => buildDeterministicNextSetSuggestion(exercise, { ...prescription, sets: [{ ...set, ...changes, feedback }] }, state);
+
+  const easy = suggest({ difficulty: 1, repQuality: "smooth", capacity: "more" });
+  assert.ok(easy.recommendedWeightKg <= 102.5, "Easy feedback only permits a small step, not the normal large high-reserve jump");
+  for (const changes of [{ rir: undefined }, { rir: 0, rpe: 10 }, { pain: true }]) {
+    assert.ok((suggest({ difficulty: 1 }, changes).recommendedWeightKg ?? 0) <= 100, "Easy feedback cannot override missing reserve, fatigue or pain");
+  }
+  for (const feedback of [{ difficulty: 4 }, { difficulty: 3, capacity: "less" }, { difficulty: 2, repQuality: "grindy" }]) {
+    const next = suggest(feedback);
+    assert.ok(next.recommendedWeightKg <= 100);
+    assert.ok(next.targetRir >= 3);
+    assert.ok(next.targetReps >= 4 && next.targetReps <= 6);
+  }
+  const hard = suggest({ difficulty: 5, preferredFocus: "explosive" });
+  assert.ok(hard.recommendedWeightKg <= 90);
+  assert.ok(hard.targetRir >= 4);
+  assert.ok(hard.targetRpe <= 6);
+  assert.equal(hard.setType, "working");
+  assert.match(hard.caution, /planned focus/);
+  assert.equal(suggest({ difficulty: 1 }, {}, { ...readiness, energy: 1 }).recommendedWeightKg <= 100, true);
+  assert.ok(suggest({ difficulty: 2, capacity: "same" }).recommendedWeightKg <= 100);
+  const perHand = suggest({ difficulty: 5 }, { perHandKg: 50 }, readiness, { ...entry, loadMode: "perHand", recommendedPerHandKg: 50 });
+  assert.equal(perHand.recommendedPerHandKg * 2, perHand.recommendedWeightKg);
+  const assisted = suggest({ difficulty: 5 }, { assistanceKg: 30 }, readiness, { ...entry, loadMode: "assistance", recommendedAssistanceKg: 30 });
+  assert.ok(assisted.recommendedAssistanceKg >= 35, "Hard feedback increases assistance, never decreases it");
+  assert.equal(assisted.recommendedWeightKg, undefined);
+
+  const stopped = suggest({ difficulty: 1 }, {}, { ...readiness, illnessLevel: 2 });
+  assert.equal(stopped.stopTraining, true);
+  assert.equal(stopped.targetReps, 0);
+  assert.equal(validateNextSetCoachResponse(easy, stopped), null);
+  assert.equal(validateNextSetCoachResponse({ ...hard, targetReps: 20 }, hard), null);
+  assert.equal(validateNextSetCoachResponse({ ...hard, targetRpe: 9 }, hard), null);
+  assert.equal(validateNextSetCoachResponse({ ...hard, targetRir: 1 }, hard), null);
+  assert.equal(validateNextSetCoachResponse({ ...hard, setType: "explosive" }, hard), null);
+  assert.equal(validateNextSetCoachResponse({ ...hard, targetRir: null }, hard).targetRir, hard.targetRir);
+
+  const feedback = { difficulty: 4, repQuality: "mixed", capacity: "less", preferredFocus: "recovery" };
+  const logged = { ...set, feedback };
+  const nextRequest = { exercise, targetRepRange: [4, 6], plannedSets: 3, currentSets: [logged], previousSets: [{ set: logged }], readiness, deterministic: hard };
+  const sanitized = sanitizeNextSetCoachRequest(nextRequest);
+  assert.deepEqual(sanitized.currentSets[0].feedback, feedback);
+  assert.deepEqual(sanitized.previousSets[0].set.feedback, feedback);
+  assert.match(sanitized.feedbackGuidance.join(" "), /does not replace/);
+  const draftRequest = { profile, readiness, recentWorkouts: [{ date: readiness.date, exercises: [{ ...entry, sets: [logged] }] }], recentCardio: [], recentRecovery: [], recentMetrics: [], availableExerciseCatalog: exercises };
+  assert.deepEqual(sanitizeCoachDraftRequest(draftRequest).recentWorkouts[0].exercises[0].sets[0].feedback, feedback);
+  assert.equal(normalizeSetFeedback({ difficulty: 6 }), undefined);
+  assert.equal(normalizeSetFeedback({ difficulty: "1" }), undefined);
+  assert.equal(normalizeSetFeedback({ difficulty: 2, preferredFocus: "unsafe", repQuality: "invalid" }).preferredFocus, undefined);
+  assert.equal(entry.trainingFocus, "strength", "Feedback never mutates the current focus");
+  const prehab = { ...entry, trainingFocus: "prehab", intensityZone: "easy", targetRepRange: [15, 20], targetRir: 4, sets: [{ ...set, type: "prehab", reps: 18, feedback: { difficulty: 3 } }] };
+  assert.equal(buildDeterministicNextSetSuggestion(exercise, prehab, readiness).setType, "prehab", "Rating prehab never turns the next set into performance work");
+  console.log("Set feedback tests passed: fatigue, RIR-confirmed progression, load modes, AI context and hard safety limits.");
+} finally {
+  rmSync(build, { recursive: true, force: true });
+}

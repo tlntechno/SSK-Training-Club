@@ -26,6 +26,7 @@ import {
 } from "lucide-react";
 import { CardioBars, MiniBarChart, TrendCards } from "./TrainingCharts";
 import { CoachChatPanel } from "./CoachChatPanel";
+import { AiCostSettings } from "./AiCostSettings";
 import { ExercisePickerModal } from "./ExercisePickerModal";
 import { GuidedWorkoutScreen } from "./GuidedWorkoutScreen";
 import { LibraryScreen } from "./LibraryScreen";
@@ -48,7 +49,7 @@ import {
 } from "./workoutUiUtils";
 import { clearStoredWorkoutFlow, clearWorkoutFlow } from "./workoutFlowStorage";
 import { buildAdaptiveCoachDecision, getTodaysCoachNote, getTodaysReadiness, normalizeTrainingBackup } from "@/features/training/adaptiveCoach";
-import { getCoachProviderName, getStoredCoachModel } from "@/features/training/coachModels";
+import { COACH_MODELS, getCoachProviderName, getStoredCoachModel, isBackgroundCoachMode } from "@/features/training/coachModels";
 import { addMomentumQuest, addMomentumReward, completeMomentumQuest, completionIdForQuest, getMomentumTotals, redeemMomentumReward, undoMomentumQuest } from "@/features/training/gamification";
 import { buildSetPrescriptionSnapshot, getExerciseHistorySamples } from "@/features/training/loadPrescription";
 import { buildDeterministicNextSetSuggestion, buildPersonalizedWorkoutDraft, buildSetTargetSnapshot, buildWeeklyPlan, createManualExerciseEntry, estimateWorkoutDuration, getDefaultWorkoutEntries, recommendTrainingBlock, suggestRestRecommendation } from "@/features/training/planner";
@@ -209,7 +210,7 @@ const defaultDevicePreferences: TrainingDevicePreferences = {
 
 function effectiveAiTimeoutMs(config: CoachProviderConfig) {
   const configured = config.timeoutMs && config.timeoutMs >= AI_TIMEOUT_MIN_MS ? config.timeoutMs : AI_TIMEOUT_DEFAULT_MS;
-  const requested = config.mode === "aiAssistQuality" ? Math.max(AI_TIMEOUT_TERRA_DEFAULT_MS, configured) : configured;
+  const requested = isBackgroundCoachMode(config.mode) ? Math.max(AI_TIMEOUT_TERRA_DEFAULT_MS, configured) : configured;
   return Math.max(AI_TIMEOUT_MIN_MS, Math.min(AI_TIMEOUT_MAX_MS, requested));
 }
 
@@ -536,6 +537,10 @@ function syncContentHash(data: TrainingBackup) {
   });
 }
 
+function readinessPlanKey(checkIn: ReadinessCheckIn) {
+  return JSON.stringify(Object.fromEntries(Object.entries(checkIn).filter(([key]) => key !== "id" && key !== "date").sort(([a], [b]) => a.localeCompare(b))));
+}
+
 function shouldShowTopNotice(message: string) {
   return /offline|failed|unavailable|IndexedDB|kept in memory|not configured|sign in to sync|reset failed/i.test(message);
 }
@@ -649,6 +654,7 @@ export function TrainingApp() {
   const [coachChatNotice, setCoachChatNotice] = useState<string | null>(null);
   const [coachChatProgress, setCoachChatProgress] = useState<AiProgressState | null>(null);
   const aiRequestHandlesRef = useRef<Partial<Record<AiRequestScope, AiRequestHandle>>>({});
+  const aiPlanReadinessKeyRef = useRef<string | null>(null);
   const [libraryAiResponse, setLibraryAiResponse] = useState<LibraryExerciseAiResponse | null>(null);
   const [libraryAiBusy, setLibraryAiBusy] = useState(false);
   const [libraryAiNotice, setLibraryAiNotice] = useState<string | null>(null);
@@ -1649,7 +1655,7 @@ export function TrainingApp() {
         return exercise ? { ...entry, sets: [...entry.sets, { ...createSet(entry, exercise, "working", draftWorkout), id: setId }] } : entry;
       }
 
-      return { ...entry, sets: [...entry.sets, { ...last, id: setId, completedAt: undefined }] };
+      return { ...entry, sets: [...entry.sets, { ...last, id: setId, completedAt: undefined, feedback: undefined }] };
     });
     return setId;
   };
@@ -1738,6 +1744,10 @@ export function TrainingApp() {
   };
 
   const applyNextSetSuggestion = (entryId: string, suggestion: NextSetCoachResponse) => {
+    if (suggestion.stopTraining) {
+      setNotice(suggestion.reason);
+      return undefined;
+    }
     const setId = addSet(entryId, suggestion.setType, {
       weightKg: suggestion.recommendedWeightKg,
       perHandKg: suggestion.recommendedPerHandKg,
@@ -2005,6 +2015,11 @@ export function TrainingApp() {
       ? { ...data, readiness: [{ ...readinessOverride, date: trainingNow.toISOString() }, ...data.readiness] }
       : data;
     const aiDraft = source === "ai-if-ready" && option.id === adaptiveDecision.recommendedOptionId ? aiCoachResponse?.workoutDraft : undefined;
+    if (aiDraft && aiPlanReadinessKeyRef.current !== readinessPlanKey(readinessOverride ?? todaysReadiness)) {
+      setAiCoachResponse(null);
+      setAiCoachNotice("Your check-in changed. Generate a fresh AI plan or choose the updated prebuilt workout.");
+      return;
+    }
     const aiDraftSourceCopy = aiCoachResponse?.requiresUserOverride ? " from the AI override draft you chose manually" : " from the AI plan";
     setDraftWorkout(aiDraft ? createAcceptedAiWorkout(aiDraft, activeBlockId, draftData, option, adaptiveDecision.id, trainingNow) : createPersonalizedDraftFromData(draftData, activeBlockId, option, trainingNow));
     if (activeRestTimer) void cancelRestNotification(activeRestTimer);
@@ -2042,6 +2057,7 @@ export function TrainingApp() {
     }
 
     const requestPayload = buildCoachDraftRequest(requestData, requestReadiness, adaptiveDecision, deterministicDraft, trainingNow);
+    aiPlanReadinessKeyRef.current = readinessPlanKey(requestReadiness);
     const controller = new AbortController();
     const timeoutMs = effectiveAiTimeoutMs(data.coachProviderConfig);
     const payload = { mode: data.coachProviderConfig.mode, timeoutMs, request: requestPayload };
@@ -2049,6 +2065,7 @@ export function TrainingApp() {
     aiRequestHandlesRef.current.plan = handle;
 
     setAiCoachBusy(true);
+    setAiCoachResponse(null);
     setAiCoachNotice(null);
     setAiCoachProgress({ stage: "queued", elapsedSec: 0 });
     setNotice("AI is building a tailored workout from your check-in and recent training...");
@@ -2564,6 +2581,7 @@ export function TrainingApp() {
             plan={plan}
             decision={adaptiveDecision}
             recommendedDraft={effectiveRecommendedDraft}
+            prebuiltDraft={recommendedDraftPreview}
             providerConfig={data.coachProviderConfig}
             aiCoachResponse={aiCoachResponse}
             aiCoachBusy={aiCoachBusy}
@@ -3484,15 +3502,16 @@ function ProfileScreen({
           </TrainingDisclosure>
 
           <TrainingDisclosure
-            eyebrow="Coach provider"
-            title="Rules first, AI optional"
-            summary={providerDraft.mode === "rulesOnly" ? "Local rules only" : "Server-key AI assist"}
+            eyebrow="AI coach"
+            title="Model and limits"
+            summary={getCoachProviderName(providerDraft.mode)}
             className="training-provider-panel"
           >
             <div className="training-form-grid">
               <label>
-                Mode
+                AI model
                 <select
+                  aria-label="AI model"
                   value={providerDraft.mode}
                   onChange={(event) => {
                     const mode = event.target.value as CoachProviderConfig["mode"];
@@ -3502,28 +3521,28 @@ function ProfileScreen({
                       dailyRequestLimit: mode === "rulesOnly" ? 0 : providerDraft.dailyRequestLimit && providerDraft.dailyRequestLimit > 0 ? providerDraft.dailyRequestLimit : 3,
                       timeoutMs: mode === "rulesOnly"
                         ? 0
-                        : mode === "aiAssistQuality"
+                        : isBackgroundCoachMode(mode)
                           ? Math.max(providerDraft.timeoutMs ?? 0, AI_TIMEOUT_TERRA_DEFAULT_MS)
                           : providerDraft.timeoutMs && providerDraft.timeoutMs >= AI_TIMEOUT_MIN_MS ? providerDraft.timeoutMs : AI_TIMEOUT_DEFAULT_MS
                     });
                   }}
                 >
                   <option value="rulesOnly">Rules only</option>
-                  <option value="aiAssistCheap">Luna · lowest cost</option>
-                  <option value="aiAssistQuality">Terra · better coach</option>
+                  {COACH_MODELS.map((model) => <option key={model.id} value={model.mode}>{model.label}</option>)}
                 </select>
+                <small>{COACH_MODELS.find((model) => model.mode === providerDraft.mode)?.description}</small>
               </label>
               <label>
-                Daily AI draft limit
+                Daily AI request limit
                 <input inputMode="numeric" value={providerDraft.dailyRequestLimit ?? 3} onChange={(event) => setProviderDraft({ ...providerDraft, dailyRequestLimit: Number(event.target.value) || 3 })} />
               </label>
               <label>
-                Timeout ms
-                <input type="number" inputMode="numeric" min={AI_TIMEOUT_MIN_MS} max={AI_TIMEOUT_MAX_MS} step={5000} value={providerDraft.timeoutMs ?? AI_TIMEOUT_DEFAULT_MS} onChange={(event) => setProviderDraft({ ...providerDraft, timeoutMs: Number(event.target.value) || AI_TIMEOUT_DEFAULT_MS })} />
+                AI time limit (seconds)
+                <input type="number" inputMode="numeric" min={AI_TIMEOUT_MIN_MS / 1000} max={AI_TIMEOUT_MAX_MS / 1000} step={5} value={(providerDraft.timeoutMs ?? AI_TIMEOUT_DEFAULT_MS) / 1000} onChange={(event) => setProviderDraft({ ...providerDraft, timeoutMs: Number(event.target.value) * 1000 || AI_TIMEOUT_DEFAULT_MS })} />
               </label>
               <div className="training-provider-panel__status">
-                <strong>{providerDraft.mode === "rulesOnly" ? "Local rules only" : "Server-key AI assist"}</strong>
-                <p>No API key is stored in the browser. AI assist only runs through the training coach server route; otherwise the local workout plan stays active.</p>
+                <strong>{getCoachProviderName(providerDraft.mode)}</strong>
+                <p>The selected model handles workouts, next-set suggestions, chat, and exercise drafts. If it is unavailable, the app falls back to Luna or local planning.</p>
               </div>
             </div>
             <div className="training-card-actions training-card-actions--wide">
@@ -3533,6 +3552,8 @@ function ProfileScreen({
               </button>
             </div>
           </TrainingDisclosure>
+
+          <AiCostSettings mode={providerDraft.mode} />
 
           <TrainingDisclosure
             eyebrow="Safety"
@@ -3894,7 +3915,9 @@ function buildCoachDraftRequest(data: TrainingBackup, readiness: ReadinessCheckI
       "Preserve strength and muscle during the cut.",
       "Avoid excessive fatigue.",
       "Most cardio should be easy or moderate.",
-      "Pain means adjust or stop, not push through."
+      "Pain means adjust or stop, not push through.",
+      "Use logged set difficulty, rep quality, capacity, and preferred focus to personalize the next session; never turn an easy rating into an unsafe load jump.",
+      "Vary suitable accessory exercises and session structure around the user's goals and recent exposure, while preserving useful main-lift practice. New exercises start by target reserve, without invented loads."
     ],
     currentCycle: {
       id: block.id,
@@ -4065,7 +4088,9 @@ function buildNextSetCoachRequest(
       energy: readiness.energy,
       timeAvailableMin: readiness.timeAvailableMin,
       muscleSoreness: readiness.muscleSoreness,
-      painAreas: readiness.painAreas
+      painAreas: readiness.painAreas,
+      illnessLevel: readiness.illnessLevel,
+      illnessSymptomsSevere: readiness.illnessSymptomsSevere
     },
     deterministic
   };

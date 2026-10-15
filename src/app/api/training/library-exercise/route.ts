@@ -125,12 +125,12 @@ export async function POST(request: NextRequest) {
   const timeoutMs = resolveTimeoutMs(body.timeoutMs);
   const apiKey = process.env.OPENAI_API_KEY;
 
-  if (!apiKey || body.mode === "rulesOnly") {
+  if (!apiKey || body.mode === "rulesOnly" || body.mode === "providerInterface") {
     logLibraryExerciseEvent("info", "not_configured", { requestId, hasApiKey: Boolean(apiKey), mode: body.mode });
     return NextResponse.json({
       ok: false,
       configured: Boolean(apiKey),
-      message: body.mode === "rulesOnly" ? "Switch the coach provider in Profile to enable AI exercise creation." : "AI exercise creation needs the server OpenAI key."
+      message: body.mode === "rulesOnly" || body.mode === "providerInterface" ? "Switch the coach provider in Profile to enable AI exercise creation." : "AI exercise creation needs the server OpenAI key."
     });
   }
 
@@ -164,6 +164,7 @@ export async function POST(request: NextRequest) {
       },
       body: JSON.stringify({
         model: getCoachModelForMode(body.mode),
+        reasoning: { effort: "low" },
         store: false,
         input: [
           {
@@ -230,7 +231,7 @@ export async function POST(request: NextRequest) {
       durationMs: Date.now() - startedAt,
       exerciseId: validated.exercise.id
     });
-    return NextResponse.json({ ok: true, configured: true, response: validated });
+    return NextResponse.json({ ok: true, configured: true, response: validated, modelUsed: getCoachModelForMode(body.mode) });
   } catch (error) {
     logLibraryExerciseEvent("error", "request_failed", {
       requestId,

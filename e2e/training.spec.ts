@@ -68,6 +68,42 @@ test.describe("Adaptive AI Training Coach", () => {
     await expect(page.getByLabel("Name optional")).toHaveValue("E2E Fresh User");
   });
 
+  test("current AI models show live cost estimates and preserve Sol selection", async ({ page }, testInfo) => {
+    let requestedMode: string | undefined;
+    const completed = await readAiFixture("ai-success-response");
+    await page.route("**/api/training/coach", async (route) => {
+      requestedMode = (route.request().postDataJSON() as { mode: string }).mode;
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(completed) });
+    });
+    await importBackup(page, "demo-strength-cut-user");
+    await bottomNav(page, "Profile").click();
+    await page.getByRole("button", { name: "Tools", exact: true }).click();
+    await openDetails(page.locator(".training-provider-panel"));
+    const model = page.getByLabel("AI model", { exact: true });
+    await expect(model.locator("option")).toHaveCount(4);
+    await expect(model).toContainText("GPT-6 Luna");
+    await expect(model).toContainText("GPT-6.1 Sol");
+    await expect(model).toContainText("GPT-6 Astra");
+    await model.selectOption("aiAssistSol");
+    const costs = page.getByTestId("ai-cost-estimates");
+    await expect(costs).toContainText("GPT-6.1 Sol");
+    const session = costs.getByLabel("Estimated sample session cost");
+    const previousTotal = await session.innerText();
+    await costs.getByLabel("Generated workout count", { exact: true }).fill("2");
+    await expect(session).not.toHaveText(previousTotal);
+    await page.getByRole("button", { name: "Save coach engine", exact: true }).click();
+    await costs.screenshot({ path: testInfo.outputPath("ai-model-cost-settings.png") });
+    await page.reload();
+    await bottomNav(page, "Profile").click();
+    await page.getByRole("button", { name: "Tools", exact: true }).click();
+    await openDetails(page.locator(".training-provider-panel"));
+    await expect(model).toHaveValue("aiAssistSol");
+    await bottomNav(page, "Dashboard").click();
+    await page.getByTestId("generate-ai-plan").click();
+    await expect(page.getByRole("tab", { name: "AI workout", exact: true })).toBeVisible();
+    expect(requestedMode).toBe("aiAssistSol");
+  });
+
   test("Momentum habits award once, celebrate, persist, and open the reward vault", async ({ page }) => {
     await clearTrainingData(page);
     await page.emulateMedia({ reducedMotion: "reduce" });
@@ -328,7 +364,8 @@ test.describe("Adaptive AI Training Coach", () => {
     await completeReadinessCheckIn(page, { sleep: 5, soreness: 1, focus: 5, stress: 1, pain: false, time: 90 });
 
     const recommendation = page.locator(".training-recommendation-main");
-    await expect(recommendation).toContainText("Preferred 90");
+    await expect(page.locator(".training-checkin-panel > summary")).toContainText("90 min");
+    await expect(recommendation.locator(".training-workout-choice").first()).toContainText(/\d+ min/);
     await acceptWorkoutDraft(page);
     await expect(page.locator(".training-workout-heading")).not.toContainText(/preferred/i);
     await expect(page.locator(".training-workout-heading")).toContainText(/estimated \d+ min/i);
@@ -441,9 +478,9 @@ test.describe("Adaptive AI Training Coach", () => {
       await bottomNav(page, "Dashboard").click();
       await completeReadinessCheckIn(page, { sleep: 5, soreness: 1, focus: 5, stress: 1, pain: false, note: "Good sleep, ready to push." });
       await expect(page.getByText("Ready to train")).toBeVisible();
-      await expect(page.locator(".training-recommendation-main")).toContainText("Recommended now");
+      await expect(page.locator(".training-recommendation-main")).toContainText(/Your AI coach|Recommended now/);
       await openPlanDetails(page);
-      await expect(page.getByRole("button", { name: "Start prebuilt plan" })).toBeVisible();
+      await expect(page.getByTestId("choose-workout")).toBeVisible();
     });
 
     let initialDraftText = "";
@@ -517,8 +554,8 @@ test.describe("Adaptive AI Training Coach", () => {
 
     const recommendation = page.locator(".training-recommendation-panel");
     await expect(recommendation).toBeVisible();
-    await expect(recommendation).toContainText("Recommended now");
-    await expect(recommendation.getByRole("button", { name: "Start prebuilt plan" })).toBeVisible();
+    await expect(recommendation).toContainText("Your AI coach");
+    await expect(recommendation.getByTestId("choose-workout")).toBeVisible();
     await openDashboardSignals(page);
     await page.getByRole("button", { name: "Muscles", exact: true }).click();
     const coverage = page.locator(".training-coverage-panels");
@@ -558,13 +595,13 @@ test.describe("Adaptive AI Training Coach", () => {
 
     await expect(page.getByText("Start check-in")).toBeVisible();
     await expect(page.getByTestId("generate-ai-plan")).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Start prebuilt plan" })).toHaveCount(0);
+    await expect(page.getByTestId("choose-workout")).toHaveCount(0);
     await openDetails(page.locator(".training-checkin-panel"));
     await expect(page.getByRole("button", { name: "Use neutral readiness" })).toBeVisible();
     await page.getByRole("button", { name: "Use neutral readiness" }).click();
     await expect(page.locator(".training-checkin-panel--primary")).toContainText("60 min");
     await expect(page.locator(".training-checkin-panel")).toHaveJSProperty("open", false);
-    await expect(page.getByRole("button", { name: "Start prebuilt plan" })).toBeVisible();
+    await expect(page.getByTestId("choose-workout")).toBeVisible();
   });
 
   test("workout flow has guided warmup, labelled set fields, compact rows, and previews", async ({ page }) => {
@@ -805,7 +842,7 @@ test.describe("Adaptive AI Training Coach", () => {
     await expect(page.locator(".training-recommendation-main")).toContainText("Low-interference strength");
     await openPlanDetails(page);
     await openDetails(page.locator(".training-start-options"));
-    await expect(page.locator(".training-recommendation-main h2")).toHaveText(/Recovery \/ mobility/i);
+    await expect(page.locator(".training-workout-choice").first().getByRole("heading")).toHaveText(/Recovery \/ mobility/i);
     await expect(page.getByRole("button", { name: /Conditioning \/ carry finisher/i })).toBeVisible();
     await expect(page.getByTestId("completed-today")).toContainText("session done today");
     await expect(page.getByText("session done today", { exact: false })).toHaveCount(1);
@@ -1039,7 +1076,7 @@ test.describe("Adaptive AI Training Coach", () => {
     await importBackup(page, "demo-strength-cut-user");
 
     const generateButton = page.getByTestId("generate-ai-plan");
-    const startButton = page.getByRole("button", { name: "Start prebuilt plan" });
+    const startButton = page.getByTestId("choose-workout");
     await expect(generateButton).toBeVisible();
     await expect(startButton).toBeVisible();
     const generateBox = await generateButton.boundingBox();
@@ -1050,10 +1087,10 @@ test.describe("Adaptive AI Training Coach", () => {
     await generateButton.click();
     await expect(page.getByText("AI plan is ready; review it below, then start.")).toBeVisible();
     await expect(page.getByText(/AI plan · high confidence/)).toBeVisible();
-    await expect(page.locator(".training-recommendation-main").getByRole("heading", { name: "AI Upper Strength" })).toBeVisible();
+    await expect(page.locator(".training-workout-choice--ai").getByRole("heading", { name: "AI Upper Strength" })).toBeVisible();
     await expect(page.locator(".training-recommendation-main")).toContainText("Use a tighter upper-strength draft");
     await expect(page.getByText(/Incline dumbbell press/).first()).toBeVisible();
-    await page.getByRole("button", { name: /Start AI plan/ }).click();
+    await page.getByTestId("choose-workout").click();
     await expect(page.getByTestId("workout-screen")).toBeVisible();
     await expect(page.locator(".training-workout-heading").getByRole("heading", { name: "AI Upper Strength" })).toBeVisible();
     await expect(page.locator(".training-workout-heading")).toContainText("upper strength");
@@ -1067,7 +1104,113 @@ test.describe("Adaptive AI Training Coach", () => {
     await openPlanDetails(page);
     await page.getByTestId("generate-ai-plan").click();
     await expect(page.getByTestId("adaptive-coach").getByText(/E2E forced AI failure.*prebuilt plan stayed active/i).first()).toBeVisible();
-    await expect(page.getByRole("button", { name: "Start prebuilt plan" })).toBeVisible();
+    await expect(page.getByTestId("choose-workout")).toBeVisible();
+  });
+
+  test("AI studio shows preparation, supports workout browsing, and honors reduced motion", async ({ page }, testInfo) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const completed = await readAiFixture("ai-success-response");
+    let finishGeneration: (() => void) | undefined;
+    const generationGate = new Promise<void>((resolve) => { finishGeneration = resolve; });
+    await page.route("**/api/training/coach", async (route) => {
+      await generationGate;
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(completed) });
+    });
+    await importBackup(page, "demo-strength-cut-user");
+    await page.getByTestId("generate-ai-plan").click();
+    const preparation = page.getByRole("dialog", { name: "Building your AI workout" });
+    await expect(preparation).toBeVisible();
+    await expect(preparation).toContainText("Building around you.");
+    await expect(preparation.locator(".training-ai-preparation__mark")).toHaveCSS("animation-name", "none");
+    await page.screenshot({ path: testInfo.outputPath("ai-preparation.png") });
+    finishGeneration?.();
+    await expect(preparation).toBeHidden();
+    const aiTab = page.getByRole("tab", { name: "AI workout", exact: true });
+    await expect(aiTab).toHaveAttribute("aria-selected", "true");
+    await expect(page.locator(".training-workout-choice--ai")).toHaveCSS("animation-name", "none");
+    await page.locator(".training-workout-choice--ai").scrollIntoViewIfNeeded();
+    await page.screenshot({ path: testInfo.outputPath("ai-workout-card.png") });
+    await page.getByRole("button", { name: "Next workout", exact: true }).click();
+    await expect(page.getByRole("tab", { name: "Prebuilt workout", exact: true })).toHaveAttribute("aria-selected", "true");
+    await aiTab.click();
+    await expect(aiTab).toHaveAttribute("aria-selected", "true");
+    await page.getByTestId("choose-workout").click();
+    await expect(page.getByTestId("workout-screen")).toBeVisible();
+    await expect(page.locator(".training-workout-heading")).toContainText("AI Upper Strength");
+  });
+
+  test("set feedback stays compact, reaches the next-set coach, and survives reload", async ({ page }, testInfo) => {
+    let captured: Record<string, unknown> | undefined;
+    await page.route("**/api/training/next-set", async (route) => {
+      const body = route.request().postDataJSON() as Record<string, unknown>;
+      captured = body.request as Record<string, unknown>;
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, configured: true, response: { ...(captured.deterministic as Record<string, unknown>), source: "ai" } }) });
+    });
+    await importBackup(page, "demo-strength-cut-user");
+    await acceptWorkoutDraft(page);
+    const card = page.locator(".training-exercise-card--active");
+    await openSetComposer(card, 1);
+    const feedback = card.locator(".training-set-feedback");
+    await expect(feedback.getByRole("button", { pressed: true })).toHaveCount(0);
+    await feedback.getByRole("button", { name: /difficulty 5: Extremely hard/ }).click();
+    await expect(feedback.locator("details")).toHaveJSProperty("open", false);
+    await feedback.locator("summary").click();
+    await feedback.getByRole("button", { name: /rep quality: Grindy/ }).click();
+    await feedback.getByRole("button", { name: /capacity: Less/ }).click();
+    await feedback.getByLabel(/preferred focus/).selectOption("prehab");
+    await page.screenshot({ path: testInfo.outputPath("set-feedback.png") });
+    await card.getByLabel("Set 1 load in kg", { exact: true }).fill("40");
+    await card.getByLabel("Set 1 reps", { exact: true }).fill("6");
+    await card.getByRole("button", { name: "Save set 1", exact: true }).click();
+    await expect.poll(() => captured?.currentSets).toBeTruthy();
+    const sets = captured?.currentSets as Array<Record<string, unknown>>;
+    expect(sets[0].feedback).toEqual({ difficulty: 5, repQuality: "grindy", capacity: "less", preferredFocus: "prehab" });
+    const deterministic = captured?.deterministic as Record<string, unknown>;
+    expect(deterministic.recommendedWeightKg).toBeLessThanOrEqual(40);
+    expect(deterministic.targetRir).toBeGreaterThanOrEqual(4);
+    await page.reload();
+    await expect(card.getByTestId("compact-set-1")).toContainText("5/5 Extremely hard");
+    await card.getByTestId("compact-set-1").getByRole("button", { name: /Edit/ }).click();
+    await expect(feedback.getByRole("button", { name: /difficulty 5: Extremely hard/ })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  test("sickness check-in persists and reaches AI with calm non-cardio fallback", async ({ page }) => {
+    let payload: Record<string, unknown> | undefined;
+    await page.route("**/api/training/coach", async (route) => {
+      payload = route.request().postDataJSON() as Record<string, unknown>;
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, configured: true, response: { source: "rules", fallback: true, message: "AI unavailable; using the prebuilt plan." } }) });
+    });
+    await importBackup(page, "demo-strength-cut-user");
+    await completeReadinessCheckIn(page, { illness: 4 });
+    await expect(page.locator(".training-checkin-panel > summary")).toContainText("Recovering from illness");
+    await page.getByTestId("generate-ai-plan").click();
+    await expect(page.locator(".training-studio-notice")).toHaveText("AI unavailable; using the prebuilt plan.");
+    const request = payload?.request as Record<string, unknown>;
+    expect((request.readiness as Record<string, unknown>).illnessLevel).toBe(4);
+    const draft = request.deterministicDraft as Record<string, unknown>;
+    expect(draft.sessionType).toBe("recovery");
+    await page.reload();
+    await expect(page.locator(".training-checkin-panel > summary")).toContainText("Recovering from illness");
+    await expect(page.locator('.training-workout-choice[data-source="rules"]').first()).toContainText("recovery");
+  });
+
+  test("changing illness before choosing invalidates an older AI strength draft", async ({ page }) => {
+    await mockAiCoachSuccess(page);
+    await importBackup(page, "demo-strength-cut-user");
+    await page.getByTestId("generate-ai-plan").click();
+    await expect(page.getByRole("tab", { name: "AI workout", exact: true })).toBeVisible();
+    await openDetails(page.locator(".training-checkin-panel"));
+    await openDetails(page.locator(".training-checkin-step").filter({ hasText: "Body signals" }));
+    const illness = page.getByTestId("readiness-illness");
+    await illness.focus();
+    await page.keyboard.press("Home");
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("ArrowRight");
+    await page.getByTestId("choose-workout").click();
+    await expect(page.getByTestId("workout-screen")).toHaveCount(0);
+    await expect(page.locator(".training-studio-notice")).toContainText("Your check-in changed");
+    await expect(page.getByRole("tab", { name: "AI workout", exact: true })).toHaveCount(0);
+    await expect(page.locator(".training-workout-choice").first()).toContainText("Rest today");
   });
 
   test("Terra background plan reports progress, polls, and validates before ready", async ({ page }) => {
@@ -1311,6 +1454,6 @@ test.describe("Adaptive AI Training Coach", () => {
     await openPlanDetails(page);
     await page.getByTestId("generate-ai-plan").click();
     await expect(page.getByTestId("adaptive-coach").getByText("AI unavailable; using the prebuilt plan.").first()).toBeVisible();
-    await expect(page.getByRole("button", { name: "Start prebuilt plan" })).toBeVisible();
+    await expect(page.getByTestId("choose-workout")).toBeVisible();
   });
 });

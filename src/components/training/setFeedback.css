@@ -1,0 +1,126 @@
+.training-set-feedback {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+  grid-column: 1 / -1;
+}
+
+.training-set-feedback__heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 32px;
+  font-size: 13px;
+}
+
+.training-set-feedback small {
+  color: var(--training-muted);
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.training-set-feedback__heading small {
+  margin-left: 6px;
+}
+
+.training-set-feedback__segments {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  overflow: hidden;
+  border: 1px solid var(--training-border);
+  border-radius: 6px;
+}
+
+.training-set-feedback__rating {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
+.training-set-feedback__segments button {
+  display: grid;
+  align-content: center;
+  gap: 3px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 6px 3px;
+  border: 0;
+  border-right: 1px solid var(--training-border);
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  text-align: center;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.training-set-feedback__rating button {
+  min-height: 68px;
+  grid-template-rows: 18px 28px;
+}
+
+.training-set-feedback__segments button:last-child {
+  border-right: 0;
+}
+
+.training-set-feedback__segments button[aria-pressed="true"] {
+  background: #d9f576;
+  color: #17201a;
+}
+
+.training-set-feedback__segments button[aria-pressed="true"] small {
+  color: #17201a;
+}
+
+.training-set-feedback button:focus-visible,
+.training-set-feedback select:focus-visible,
+.training-set-feedback summary:focus-visible {
+  outline: 2px solid #d9f576;
+  outline-offset: -3px;
+}
+
+.training-set-feedback__clear {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 32px;
+  border: 0;
+  background: transparent;
+  color: var(--training-muted);
+  cursor: pointer;
+}
+
+.training-set-feedback__details summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  color: var(--training-muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.training-set-feedback__extras,
+.training-set-feedback__choice {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.training-set-feedback__extras {
+  gap: 12px;
+  padding-bottom: 6px;
+}
+
+.training-set-feedback__choice select {
+  min-width: 0;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px;
+  border: 1px solid var(--training-border);
+  border-radius: 6px;
+  background: #18221f;
+  color: inherit;
+  font: inherit;
+}

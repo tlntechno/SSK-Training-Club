@@ -48,6 +48,7 @@ const tsc = spawnSync(
     join(rootDir, "src", "features", "training", "substitutions.ts"),
     join(rootDir, "src", "features", "training", "adaptiveCoach.ts"),
     join(rootDir, "src", "features", "training", "aiCoach.ts"),
+    join(rootDir, "src", "features", "training", "aiCosts.ts"),
     join(rootDir, "src", "features", "training", "storage.ts")
   ],
   { cwd: rootDir, encoding: "utf8" }
@@ -74,6 +75,7 @@ const { suggestSubstitutions } = require(join(buildDir, "substitutions.js"));
 const { buildAdaptiveCoachDecision, normalizeTrainingBackup } = require(join(buildDir, "adaptiveCoach.js"));
 const { formatCardioType } = require(join(buildDir, "types.js"));
 const { createFreshTrainingData } = require(join(buildDir, "storage.js"));
+const { estimateAiCost, estimateAiSessionCost, formatAiCostRange } = require(join(buildDir, "aiCosts.js"));
 const { createDefaultGamificationState, completeMomentumQuest, getMomentumTotals, redeemMomentumReward } = require(join(buildDir, "gamification.js"));
 const { getContextualLoadCeiling, getExerciseHistorySamples, selectContextualLoadReference } = require(join(buildDir, "loadPrescription.js"));
 const { buildRulesCoachChatResponse, buildRulesFallbackResponse, COACH_CHAT_RESPONSE_SCHEMA, friendlyCoachDraftValidationMessage, getCoachDraftValidationIssue, getCoachModelForMode, sanitizeCoachChatRequest, sanitizeCoachDraftRequest, sanitizeNextSetCoachRequest, validateCoachAdviceResponse, validateCoachChatResponse, validateCoachDraftResponse, validateNextSetCoachResponse, validateReviewableRejectedCoachDraftResponse, NEXT_SET_RESPONSE_SCHEMA, TRAINING_COACH_RESPONSE_SCHEMA } = require(join(buildDir, "aiCoach.js"));
@@ -605,7 +607,7 @@ const hypertrophyBenchDraft = buildPersonalizedWorkoutDraft({
 });
 const hypertrophyBench = hypertrophyBenchDraft.exercises.find((entry) => entry.exerciseId === "bench-press");
 assert.ok(hypertrophyBench?.recommendedWeightKg && hypertrophyBench.recommendedWeightKg < 100, "Higher-rep hypertrophy bench load is capped below the recent 6-rep strength load");
-assert.match(hypertrophyBench.weightReason, /higher-rep hypertrophy|lower estimate/i, "Hypertrophy load explains why strength weight was reduced");
+assert.match(hypertrophyBench.weightReason, /higher-rep hypertrophy|lower estimate|translated.*rep range/i, "Hypertrophy load explains why strength weight was reduced");
 
 const contextualDeadliftWorkout = {
   id: "context-deadlift-strength",
@@ -1227,8 +1229,8 @@ const normalizedLegacyAi = normalizeTrainingBackup({
     updatedAt: now.toISOString()
   }
 }, now);
-assert.equal(normalizedLegacyAi.coachProviderConfig.model, "gpt-5.6-luna", "Legacy value settings migrate to Luna without a storage migration");
-assert.equal(normalizedLegacyAi.coachProviderConfig.providerName, "AI assist: Luna", "Legacy provider labels migrate with the model");
+assert.equal(normalizedLegacyAi.coachProviderConfig.model, "gpt-6-luna", "Legacy value settings migrate to the current Luna without a storage migration");
+assert.equal(normalizedLegacyAi.coachProviderConfig.providerName, "AI assist: GPT-6 Luna", "Legacy provider labels migrate with the model");
 
 const fresh = createFreshTrainingData(now);
 assert.equal(fresh.version, 3, "Fresh local data uses V3 backup shape");
@@ -1446,18 +1448,22 @@ const excessiveLowDayAiPayload = {
       id: `ai-low-day-${index}`,
       plannedSets: 3,
       sets: [],
-      targetRir: 4,
-      targetRpe: 6,
+      targetRir: Math.max(4, entry.targetRir ?? 4),
+      targetRpe: Math.min(6, entry.targetRpe ?? 6),
       intensityZone: "recovery"
     }))
   }
 };
+const recoveryVolumeReviewDraft = {
+  ...recoveryDraft,
+  exercises: recoveryDraft.exercises.map((entry) => ({ ...entry, whyReduced: undefined }))
+};
 assert.equal(
-  getCoachDraftValidationIssue(excessiveLowDayAiPayload, recoveryDraft, aiCatalog),
+  getCoachDraftValidationIssue(excessiveLowDayAiPayload, recoveryVolumeReviewDraft, aiCatalog),
   "excessive_low_day_volume",
   "AI validation exposes low-day excessive volume internally"
 );
-assert.equal(validateCoachDraftResponse(excessiveLowDayAiPayload, recoveryDraft, aiCatalog), null, "Unsafe low-day draft is not accepted as an editable workout");
+assert.equal(validateCoachDraftResponse(excessiveLowDayAiPayload, recoveryVolumeReviewDraft, aiCatalog), null, "Unsafe low-day draft is not accepted as an editable workout");
 const reviewableLowDayOverride = validateReviewableRejectedCoachDraftResponse(excessiveLowDayAiPayload, "excessive_low_day_volume", aiCatalog);
 assert.equal(reviewableLowDayOverride?.requiresUserOverride, true, "Rejected but structurally safe AI drafts can be exposed as manual overrides");
 assert.equal(reviewableLowDayOverride?.workoutDraft?.exercises[0]?.plannedSets, 3, "Manual override preserves the AI draft for explicit user selection");
@@ -1836,8 +1842,18 @@ assert.doesNotMatch(storageSource, /apiKey|OPENAI_API_KEY/, "Storage never persi
 const aiCoachSource = readFileSync(join(rootDir, "src", "features", "training", "aiCoach.ts"), "utf8");
 assert.match(aiCoachSource, /validateCoachDraftResponse/, "AI validation helper exists");
 assert.match(aiCoachSource, /sanitizeCoachDraftRequest/, "AI request sanitizer exists");
-assert.equal(getCoachModelForMode("aiAssistCheap"), "gpt-5.6-luna", "Value AI assist uses GPT-5.6 Luna");
-assert.equal(getCoachModelForMode("aiAssistQuality"), "gpt-5.6-terra", "Quality AI assist uses GPT-5.6 Terra");
+assert.equal(getCoachModelForMode("aiAssistCheap"), "gpt-6-luna", "Value AI assist uses GPT-6 Luna");
+assert.equal(getCoachModelForMode("aiAssistQuality"), "gpt-6-astra", "Quality AI assist uses GPT-6 Astra");
+assert.equal(getCoachModelForMode("aiAssistSol"), "gpt-6.1-sol", "Balanced AI assist uses GPT-6.1 Sol");
+const solWorkoutEstimate = estimateAiCost("aiAssistSol", "workout");
+assert.ok(Math.abs(solWorkoutEstimate.low - 0.039) < 0.000001, "Sol workout cost uses verified input and output prices");
+assert.ok(Math.abs(solWorkoutEstimate.high - 0.13) < 0.000001, "Sol high estimate includes the workout output budget");
+assert.ok(estimateAiCost("aiAssistCheap", "workout").high < solWorkoutEstimate.low, "Model comparison distinguishes Luna's lower cost");
+assert.deepEqual(estimateAiCost("rulesOnly", "nextSet"), { low: 0, high: 0 }, "Local suggestions have no API cost");
+assert.deepEqual(estimateAiSessionCost("aiAssistSol", { workout: 2, nextSet: 0, chat: 0, exercise: 0 }), { low: solWorkoutEstimate.low * 2, high: solWorkoutEstimate.high * 2 }, "Session costs scale with request counts");
+assert.deepEqual(estimateAiSessionCost("aiAssistSol", { workout: -2, nextSet: NaN, chat: 0, exercise: 0 }), { low: 0, high: 0 }, "Invalid counts cannot produce negative or NaN costs");
+assert.equal(formatAiCostRange(estimateAiCost("rulesOnly", "workout")), "$0");
+assert.notEqual(formatAiCostRange(estimateAiCost("aiAssistCheap", "nextSet")), "$0", "Small paid requests remain visible instead of rounding to free");
 assert.deepEqual([...TRAINING_COACH_RESPONSE_SCHEMA.required].sort(), Object.keys(TRAINING_COACH_RESPONSE_SCHEMA.properties).sort(), "Strict AI response schema requires every top-level field");
 assert.deepEqual([...NEXT_SET_RESPONSE_SCHEMA.required].sort(), Object.keys(NEXT_SET_RESPONSE_SCHEMA.properties).sort(), "Strict next-set schema requires every top-level field");
 assert.deepEqual([...COACH_CHAT_RESPONSE_SCHEMA.required].sort(), Object.keys(COACH_CHAT_RESPONSE_SCHEMA.properties).sort(), "Strict coach chat schema requires every top-level field");
@@ -1918,7 +1934,8 @@ assert.match(trainingAppSource, /scheduleRestSoundSequence\(getRestTimerRemainin
 
 const dashboardSource = readFileSync(join(rootDir, "src", "components", "training", "TrainingCoachDashboard.tsx"), "utf8");
 assert.match(dashboardSource, /<h1>SSK Coach<\/h1>/, "Dashboard uses the provisional SSK Coach title");
-assert.match(dashboardSource, /data-testid="generate-ai-plan"/, "Coach dashboard exposes an AI plan generation action");
+const studioSource = readFileSync(join(rootDir, "src", "components", "training", "AiWorkoutStudio.tsx"), "utf8");
+assert.match(studioSource, /data-testid="generate-ai-plan"/, "Workout studio exposes an AI plan generation action");
 assert.doesNotMatch(dashboardSource, /Planner: .*Uses your check-in/, "Coach dashboard keeps planner implementation copy out of the user interface");
 
 const envExampleSource = readFileSync(join(rootDir, ".env.example"), "utf8");

@@ -1,5 +1,7 @@
 import { exercises } from "./seed";
 import { estimateOneRepMax, getSetTargetDeviationPct, isWithinRollingWeek } from "./scoring";
+import { buildIllnessPolicy } from "./types";
+export { buildIllnessPolicy, normalizeIllnessLevel } from "./types";
 import type {
   BodyMetric,
   CardioSession,
@@ -452,6 +454,7 @@ export function buildTrainingContext(input: BuildTrainingContextInput): Training
 
   return {
     generatedAt: now.toISOString(),
+    illness: buildIllnessPolicy(input.readiness),
     daysSinceLastCompletedWorkout,
     returnRamp,
     sameDay,

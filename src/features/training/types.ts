@@ -92,6 +92,43 @@ export type ExerciseDifficulty = "easy" | "medium" | "hard" | "technical";
 export type RiskLevel = "low" | "medium" | "high";
 export type TrainingFocus = "strength" | "hypertrophy" | "explosive" | "endurance" | "prehab" | "recovery";
 export type MuscleSorenessSeverity = "mild" | "sore" | "verySore";
+// These are ordered check-in stages, not a monotonically increasing severity score.
+export type IllnessLevel = 0 | 1 | 2 | 3 | 4;
+
+export interface TrainingIllnessPolicy {
+  level: IllnessLevel;
+  stage: "well" | "comingDown" | "ill" | "veryIll" | "recovering";
+  active: boolean;
+  restOnly: boolean;
+  avoidCardio: boolean;
+  severeSymptoms: boolean;
+  maxDurationMin: number;
+  maxRpe: number;
+  minRir: number;
+}
+
+export function normalizeIllnessLevel(value: unknown): IllnessLevel {
+  if (value === undefined || value === null) return 0;
+  return value === 0 || value === 1 || value === 2 || value === 3 || value === 4 ? value : 3;
+}
+
+export function buildIllnessPolicy(readiness: Pick<ReadinessCheckIn, "illnessLevel" | "illnessSymptomsSevere">): TrainingIllnessPolicy {
+  const level = normalizeIllnessLevel(readiness.illnessLevel);
+  const severeSymptoms = readiness.illnessSymptomsSevere === true;
+  const active = level !== 0 || severeSymptoms;
+  const restOnly = level === 2 || level === 3 || severeSymptoms;
+  return {
+    level,
+    stage: (["well", "comingDown", "ill", "veryIll", "recovering"] as const)[level],
+    active,
+    restOnly,
+    avoidCardio: active,
+    severeSymptoms,
+    maxDurationMin: restOnly ? 0 : active ? 20 : 240,
+    maxRpe: restOnly ? 0 : active ? 5 : 10,
+    minRir: active ? 4 : 0
+  };
+}
 
 export interface MuscleSorenessEntry {
   muscle: MuscleGroup;
@@ -233,6 +270,27 @@ export interface SetEntry {
   watts?: number;
   calories?: number;
   prescription?: SetPrescriptionSnapshot;
+  feedback?: SetFeedback;
+}
+
+export interface SetFeedback {
+  difficulty: 1 | 2 | 3 | 4 | 5;
+  repQuality?: "smooth" | "mixed" | "grindy";
+  capacity?: "more" | "same" | "less";
+  preferredFocus?: TrainingFocus;
+}
+
+export function normalizeSetFeedback(value: unknown): SetFeedback | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const feedback = value as Record<string, unknown>;
+  const difficulty = feedback.difficulty;
+  if (difficulty !== 1 && difficulty !== 2 && difficulty !== 3 && difficulty !== 4 && difficulty !== 5) return undefined;
+  return {
+    difficulty,
+    repQuality: feedback.repQuality === "smooth" || feedback.repQuality === "mixed" || feedback.repQuality === "grindy" ? feedback.repQuality : undefined,
+    capacity: feedback.capacity === "more" || feedback.capacity === "same" || feedback.capacity === "less" ? feedback.capacity : undefined,
+    preferredFocus: ["strength", "hypertrophy", "explosive", "endurance", "prehab", "recovery"].includes(String(feedback.preferredFocus)) ? feedback.preferredFocus as TrainingFocus : undefined
+  };
 }
 
 export interface ExerciseEntry {
@@ -302,6 +360,8 @@ export interface WorkoutSession {
   blockId: TrainingBlockId;
   exercises: ExerciseEntry[];
   completed: boolean;
+  illnessLevel?: IllnessLevel;
+  illnessSymptomsSevere?: boolean;
   durationMin?: number;
   timeBudgetMin?: number;
   estimatedDurationMin?: number;
@@ -409,6 +469,8 @@ export interface ReadinessCheckIn {
   motivation: 1 | 2 | 3 | 4 | 5;
   stress: 1 | 2 | 3 | 4 | 5;
   pain: boolean;
+  illnessLevel?: IllnessLevel;
+  illnessSymptomsSevere?: boolean;
   energy?: 1 | 2 | 3 | 4 | 5;
   timeAvailableMin?: number;
   sessionSlot?: SessionSlot;
@@ -546,6 +608,7 @@ export interface TrainingCycleMilestone {
 
 export interface TrainingContext {
   generatedAt: string;
+  illness?: TrainingIllnessPolicy;
   daysSinceLastCompletedWorkout?: number;
   returnRamp: TrainingReturnRamp;
   sameDay: TrainingSameDayContext;
@@ -584,7 +647,7 @@ export interface CoachNote {
   updatedAt: string;
 }
 
-export type CoachProviderMode = "rulesOnly" | "aiAssistCheap" | "aiAssistQuality" | "providerInterface";
+export type CoachProviderMode = "rulesOnly" | "aiAssistCheap" | "aiAssistQuality" | "aiAssistSol" | "providerInterface";
 
 export interface CoachProviderConfig {
   id: "coach-provider";
@@ -740,7 +803,7 @@ export interface NextSetCoachRequest {
   plannedSets: number;
   currentSets: SetEntry[];
   previousSets: ExerciseHistorySample[];
-  readiness: Pick<ReadinessCheckIn, "sleepQuality" | "soreness" | "motivation" | "stress" | "pain" | "energy" | "timeAvailableMin" | "muscleSoreness" | "painAreas">;
+  readiness: Pick<ReadinessCheckIn, "sleepQuality" | "soreness" | "motivation" | "stress" | "pain" | "energy" | "timeAvailableMin" | "muscleSoreness" | "painAreas" | "illnessLevel" | "illnessSymptomsSevere">;
   deterministic: NextSetCoachResponse;
 }
 
@@ -755,6 +818,8 @@ export interface ExerciseHistorySample {
 }
 
 export interface NextSetCoachResponse {
+  stopTraining?: boolean;
+  targetRepRange?: [number, number];
   recommendedWeightKg?: number;
   recommendedPerHandKg?: number;
   recommendedAssistanceKg?: number;

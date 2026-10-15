@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { COACH_MODEL_LUNA, isBackgroundCoachMode } from "@/features/training/coachModels";
 import { buildRulesCoachChatResponse, COACH_CHAT_RESPONSE_SCHEMA, getCoachModelForMode, sanitizeCoachChatRequest, validateCoachChatResponse } from "@/features/training/aiCoach";
 import { authNotConfiguredResponse, isTrainingSessionValid, trainingAuthConfigured, unauthorizedTrainingResponse } from "@/features/training/serverAuth";
 import { AI_TIMEOUT_DEFAULT_MS, AI_TIMEOUT_MAX_MS, AI_TIMEOUT_MIN_MS, type CoachChatRequest, type CoachProviderMode } from "@/features/training/types";
@@ -96,6 +97,7 @@ function errorDetails(error: unknown) {
 function buildOpenAiChatBody(chatRequest: CoachChatRequest, mode: CoachProviderMode | undefined, background: boolean) {
   return {
     model: getCoachModelForMode(mode),
+    reasoning: { effort: "low" },
     store: false,
     background,
     input: [
@@ -150,7 +152,7 @@ export async function POST(request: NextRequest) {
   const timeoutMs = resolveTimeoutMs(body.timeoutMs);
   const apiKey = process.env.OPENAI_API_KEY;
 
-  if (!apiKey || body.mode === "rulesOnly") {
+  if (!apiKey || body.mode === "rulesOnly" || body.mode === "providerInterface") {
     logCoachChatEvent("info", "rules_fallback", { requestId, hasApiKey: Boolean(apiKey), mode: body.mode });
     return NextResponse.json({ ok: true, configured: Boolean(apiKey), response: fallback });
   }
@@ -184,7 +186,8 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ ok: true, configured: true, requestId, job: { id: body.cancelJobId, status: "cancelled" } });
     }
 
-    const useBackground = body.mode === "aiAssistQuality";
+    const useBackground = isBackgroundCoachMode(body.mode);
+    let usedLunaFallback = false;
     let response = await fetch(body.jobId ? `https://api.openai.com/v1/responses/${encodeURIComponent(body.jobId)}` : "https://api.openai.com/v1/responses", {
       method: body.jobId ? "GET" : "POST",
       headers: {
@@ -203,7 +206,8 @@ export async function POST(request: NextRequest) {
         durationMs: Date.now() - startedAt,
         bodyPreview: errorText.slice(0, 500)
       });
-      if (!body.jobId && body.mode === "aiAssistQuality" && (response.status === 403 || response.status === 404)) {
+      if (!body.jobId && isBackgroundCoachMode(body.mode) && (response.status === 403 || response.status === 404)) {
+        usedLunaFallback = true;
         response = await fetch("https://api.openai.com/v1/responses", {
           method: "POST",
           headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
@@ -218,12 +222,13 @@ export async function POST(request: NextRequest) {
     }
 
     const payload = await response.json();
-    const providerRecord = typeof payload === "object" && payload !== null ? payload as { id?: unknown; status?: unknown } : {};
+    const providerRecord = typeof payload === "object" && payload !== null ? payload as { id?: unknown; status?: unknown; model?: unknown } : {};
+    const modelUsed = typeof providerRecord.model === "string" ? providerRecord.model : usedLunaFallback ? COACH_MODEL_LUNA : getCoachModelForMode(body.mode);
     if (useBackground && typeof providerRecord.id === "string" && (providerRecord.status === "queued" || providerRecord.status === "in_progress")) {
-      return NextResponse.json({ ok: true, configured: true, requestId, job: { id: providerRecord.id, status: providerRecord.status } }, { status: 202 });
+      return NextResponse.json({ ok: true, configured: true, requestId, modelUsed, job: { id: providerRecord.id, status: providerRecord.status } }, { status: 202 });
     }
     if (providerRecord.status === "failed" || providerRecord.status === "cancelled" || providerRecord.status === "incomplete") {
-      return NextResponse.json({ ok: true, configured: true, response: fallback, requestId, error: { code: "provider_error", message: `Terra job ended with status ${String(providerRecord.status)}.`, requestId } });
+      return NextResponse.json({ ok: true, configured: true, response: fallback, requestId, error: { code: "provider_error", message: `AI job ended with status ${String(providerRecord.status)}.`, requestId } });
     }
     const outputText = extractOutputText(payload);
     let parsed: unknown;
@@ -246,7 +251,7 @@ export async function POST(request: NextRequest) {
       durationMs: Date.now() - startedAt,
       usedFallback: !validated
     });
-    return NextResponse.json({ ok: true, configured: true, response: validated ?? fallback, requestId, error: validated ? undefined : { code: "validation_rejected", message: "AI answer failed local validation.", requestId } });
+    return NextResponse.json({ ok: true, configured: true, response: validated ?? fallback, requestId, modelUsed, error: validated ? undefined : { code: "validation_rejected", message: "AI answer failed local validation.", requestId } });
   } catch (error) {
     const code = error instanceof Error && error.name === "AbortError" ? "timeout" : "request_failed";
     const message = code === "timeout" ? `Coach AI timed out after ${timeoutMs} ms.` : "Coach AI request failed.";

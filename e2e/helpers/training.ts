@@ -254,7 +254,8 @@ async function setRange(page: Page, testId: string, value: number) {
   const input = page.getByTestId(testId);
   await input.focus();
   await page.keyboard.press("Home");
-  for (let step = 1; step < value; step += 1) {
+  const minimum = Number(await input.getAttribute("min") ?? 1);
+  for (let step = minimum; step < value; step += 1) {
     await page.keyboard.press("ArrowRight");
   }
   await expect(input).toHaveValue(String(value));
@@ -266,12 +267,12 @@ async function openCheckInStep(page: Page, title: string) {
 
 export async function completeReadinessCheckIn(
   page: Page,
-  values: Partial<{ sleep: number; soreness: number; focus: number; stress: number; pain: boolean; painAreas: string[]; time: number; note: string }>
+  values: Partial<{ sleep: number; soreness: number; focus: number; stress: number; illness: number; pain: boolean; painAreas: string[]; time: number; note: string }>
 ) {
   const checkInPanel = page.locator(".training-checkin-panel");
   await openDetails(checkInPanel);
 
-  if (values.sleep !== undefined || values.soreness !== undefined || values.focus !== undefined || values.stress !== undefined) {
+  if (values.sleep !== undefined || values.soreness !== undefined || values.focus !== undefined || values.stress !== undefined || values.illness !== undefined) {
     await openCheckInStep(page, "Body signals");
   }
   if (values.sleep !== undefined) {
@@ -285,6 +286,9 @@ export async function completeReadinessCheckIn(
   }
   if (values.stress !== undefined) {
     await setRange(page, "readiness-stress", values.stress);
+  }
+  if (values.illness !== undefined) {
+    await setRange(page, "readiness-illness", values.illness);
   }
   if (values.pain !== undefined || values.time !== undefined || values.note !== undefined) {
     await openCheckInStep(page, "Session setup");
@@ -329,7 +333,7 @@ export async function generateWorkoutDraft(page: Page) {
 }
 
 export async function acceptWorkoutDraft(page: Page) {
-  await page.getByRole("button", { name: /Start (prebuilt|AI) plan/ }).click();
+  await page.getByTestId("choose-workout").click();
   await expect(page.getByTestId("workout-screen")).toBeVisible();
   const workoutScreen = page.getByTestId("workout-screen");
   await workoutScreen.getByRole("button", { name: "Start workout" }).click();
