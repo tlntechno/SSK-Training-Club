@@ -105,9 +105,9 @@ export function formatSetSummary(set: SetEntry) {
 }
 
 export function formatCardioSummary(set: SetEntry) {
-  const duration = set.durationMin ?? set.reps;
+  const duration = set.durationMin ?? (set.distanceMeters ? 0 : set.reps);
   const effort = set.effort ?? set.rpe ?? 5;
-  const details = [`${duration} min`, `effort ${effort}/10`];
+  const details = [set.distanceMeters ? `${set.distanceMeters} m` : undefined, duration ? `${duration} min` : undefined, `effort ${effort}/10`].filter(Boolean);
   if (set.watts) {
     details.push(`${set.watts} W`);
   }

@@ -3,11 +3,14 @@ import { Brain, Plus, Save } from "lucide-react";
 import { exerciseById, exercises } from "@/features/training/seed";
 import { suggestSubstitutions } from "@/features/training/substitutions";
 import { muscleLabels } from "@/features/training/types";
-import type { CoachProviderConfig, Exercise, LibraryExerciseAiResponse } from "@/features/training/types";
+import type { CoachProviderConfig, Exercise, ExercisePreference, LibraryExerciseAiResponse } from "@/features/training/types";
+import { ExercisePreferenceControl } from "./ExercisePreferenceControl";
 import { FormattedAiText } from "./FormattedAiText";
 
 export function LibraryScreen({
   customExerciseCount,
+  exercisePreferences = {},
+  onExercisePreference,
   providerConfig,
   aiResponse,
   aiBusy,
@@ -16,6 +19,8 @@ export function LibraryScreen({
   onSaveExercise
 }: {
   customExerciseCount: number;
+  exercisePreferences?: Record<string, ExercisePreference>;
+  onExercisePreference: (id: string, value: ExercisePreference) => void;
   providerConfig: CoachProviderConfig;
   aiResponse: LibraryExerciseAiResponse | null;
   aiBusy: boolean;
@@ -24,10 +29,16 @@ export function LibraryScreen({
   onSaveExercise: (exercise: Exercise) => Promise<string>;
 }) {
   const [query, setQuery] = useState("");
+  const [category, setCategory] = useState("");
+  const [muscle, setMuscle] = useState("");
+  const [equipment, setEquipment] = useState("");
+  const [preference, setPreference] = useState("");
   const [aiPrompt, setAiPrompt] = useState("");
   const [selectedId, setSelectedId] = useState("leg-press");
   const selected = exerciseById.get(selectedId) ?? exercises[0];
-  const filtered = exercises.filter((exercise) => `${exercise.name} ${exercise.category} ${exercise.equipment.join(" ")}`.toLowerCase().includes(query.toLowerCase()));
+  const visible = exercises.filter((exercise) => !exercise.legacyOnly);
+  const filtered = visible.filter((exercise) => `${exercise.name} ${exercise.category} ${[...exercise.primaryMuscles, ...exercise.secondaryMuscles].map((item) => muscleLabels[item]).join(" ")} ${exercise.equipment.join(" ")}`.toLowerCase().includes(query.toLowerCase()) && (!category || exercise.category === category) && (!muscle || [...exercise.primaryMuscles, ...exercise.secondaryMuscles].includes(muscle as keyof typeof muscleLabels)) && (!equipment || exercise.equipment.includes(equipment)) && (!preference || (exercisePreferences[exercise.id] ?? "neutral") === preference));
+  const filtering = Boolean(query.trim() || category || muscle || equipment || preference);
   const substitutions = suggestSubstitutions(selected, exercises, { preferSameEquipment: true });
   const draftExercise = aiResponse?.exercise;
   const resultSummary = query.trim()
@@ -136,7 +147,13 @@ export function LibraryScreen({
         aria-label="Search exercise library"
       />
       <div className="training-library-layout">
-        <details className="training-library-browser" open={query.trim().length > 0 ? true : undefined}>
+        <div className="training-library-filters">
+          <label>Category<select aria-label="Filter exercise category" value={category} onChange={(event) => setCategory(event.target.value)}><option value="">All categories</option>{[...new Set(visible.map((item) => item.category))].sort().map((item) => <option key={item}>{item}</option>)}</select></label>
+          <label>Muscle<select aria-label="Filter exercise muscle" value={muscle} onChange={(event) => setMuscle(event.target.value)}><option value="">All muscles</option>{Object.entries(muscleLabels).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
+          <label>Equipment<select aria-label="Filter exercise equipment" value={equipment} onChange={(event) => setEquipment(event.target.value)}><option value="">All equipment</option>{[...new Set(visible.flatMap((item) => item.equipment))].sort().map((item) => <option key={item}>{item}</option>)}</select></label>
+          <label>Preference<select aria-label="Filter exercise preference" value={preference} onChange={(event) => setPreference(event.target.value)}><option value="">All preferences</option>{["avoid", "neutral", "like", "love"].map((item) => <option key={item} value={item}>{item}</option>)}</select></label>
+        </div>
+        <details className="training-library-browser" open={filtering ? true : undefined}>
           <summary>
             <div>
               <span className="training-label">Exercise picker</span>
@@ -148,7 +165,7 @@ export function LibraryScreen({
               filtered.map((exercise) => (
                 <button key={exercise.id} type="button" className={exercise.id === selected.id ? "is-active" : ""} onClick={() => setSelectedId(exercise.id)}>
                   <strong>{exercise.name}</strong>
-                  <span>{exercise.category} · {exercise.suggestedRepRange[0]}-{exercise.suggestedRepRange[1]} reps{exercise.id.startsWith("custom-") ? " · custom" : ""}</span>
+                  <span>{exercise.category} · {exercise.suggestedRepRange[0]}-{exercise.suggestedRepRange[1]} {exercise.doseUnit ?? "reps"}{exercise.id.startsWith("custom-") ? " · custom" : ""}</span>
                 </button>
               ))
             ) : (
@@ -156,7 +173,7 @@ export function LibraryScreen({
             )}
           </div>
         </details>
-        <details className="training-panel training-library-detail" open={query.trim().length > 0 ? true : undefined}>
+        <details className="training-panel training-library-detail" open={filtering ? true : undefined}>
           <summary>
             <div>
               <span className="training-label">Selected exercise</span>
@@ -165,7 +182,16 @@ export function LibraryScreen({
             </div>
           </summary>
           <div className="training-library-detail__body">
-            <p>{selected.techniqueCues.join(" · ")}</p>
+            <ExercisePreferenceControl exerciseId={selected.id} value={exercisePreferences[selected.id]} onChange={onExercisePreference} />
+            {selected.guidance ? <div className="training-exercise-guide">
+              <section><h4>Setup</h4><p>{selected.guidance.setup}</p></section>
+              <section><h4>How to do it</h4><ol>{selected.guidance.execution.map((cue) => <li key={cue}>{cue}</li>)}</ol></section>
+              <section><h4>Breathing</h4><p>{selected.guidance.breathing}</p></section>
+              <section><h4>Common mistakes</h4><ul>{selected.guidance.mistakes.map((cue) => <li key={cue}>{cue}</li>)}</ul></section>
+              <section><h4>Tips</h4><ul>{selected.guidance.tips.map((cue) => <li key={cue}>{cue}</li>)}</ul></section>
+              <section><h4>Cautions</h4><ul>{(selected.warnings.length ? selected.warnings : ["Stop or adjust if this movement causes pain."]).map((cue) => <li key={cue}>{cue}</li>)}</ul></section>
+              {selected.guidance.sourceUrl ? <a href={selected.guidance.sourceUrl} target="_blank" rel="noreferrer">Technique reference</a> : null}
+            </div> : <p>{selected.techniqueCues.join(" · ")}</p>}
             <div className="training-chip-row">
               {selected.primaryMuscles.map((muscle) => <span key={muscle}>{muscleLabels[muscle]}</span>)}
             </div>

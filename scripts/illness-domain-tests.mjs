@@ -64,7 +64,7 @@ try {
     assert.equal(draft.durationMin, restOnly ? 0 : estimateWorkoutDuration(draft));
     assert.ok(draft.durationMin <= 20);
     if (!restOnly) {
-      assert.equal(draft.exercises[0].exerciseId, "mobility");
+      assert.equal(draft.exercises[0].exerciseId, "ankle-rocks");
       assert.equal(draft.exercises[0].targetRpe, 5);
     }
     // Even choosing a normal strength option must not bypass illness limits.
@@ -92,7 +92,7 @@ try {
     assert.equal(getCoachDraftValidationIssue(response(draft), draft), "valid");
   }
 
-  const validDraft = { id: "review", date: now.toISOString(), title: "Manual review", sessionType: "upper strength", blockId: "cutRecomp", completed: false, exercises: [{ id: "entry", exerciseId: "mobility", plannedSets: 1, targetRepRange: [5, 10], sets: [] }] };
+  const validDraft = { id: "review", date: now.toISOString(), title: "Manual review", sessionType: "upper strength", blockId: "cutRecomp", completed: false, exercises: [{ id: "entry", exerciseId: "ankle-rocks", plannedSets: 1, targetRepRange: [5, 10], sets: [] }] };
   for (const sessionType of ["upper strength", "lower strength", "full body", "upper volume", "lower volume", "cardio", "recovery"]) {
     assert.ok(validateReviewableRejectedCoachDraftResponse(response({ ...validDraft, sessionType }), "excessive_volume"), sessionType);
   }

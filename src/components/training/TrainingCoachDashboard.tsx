@@ -5,6 +5,7 @@ import { Activity, AlertTriangle, CheckCircle2, ChevronRight, Dumbbell, Flame, S
 import { AiWorkoutStudio } from "./AiWorkoutStudio";
 import { exerciseById } from "@/features/training/seed";
 import { formatCardioType, muscleLabels } from "@/features/training/types";
+import { formatCardioMeasurements } from "@/features/training/cardio";
 import { isReadinessCheckInFresh, localDateKey } from "@/features/training/readinessFreshness";
 import type {
   AdaptivePlanOption,
@@ -541,7 +542,7 @@ function DashboardTodayLog({
       <div className="training-disclosure-panel__body">
         <div className="training-chip-row">
           {sameDayWorkouts.map((session) => <span key={session.id}>{session.sessionSlot ?? "today"} · {session.sessionType} · {session.durationMin ?? "?"} min</span>)}
-          {sameDayCardio.map((session) => <span key={session.id}>{session.sessionSlot ?? "today"} · {formatCardioType(session.type)} · {session.type === "rowing" && session.distanceMeters ? `${session.distanceMeters} m` : `${session.durationMin} min`}</span>)}
+          {sameDayCardio.map((session) => <span key={session.id}>{session.sessionSlot ?? "today"} · {formatCardioType(session.type)} · {formatCardioMeasurements(session)}</span>)}
           {sameDayRecovery.map((session) => <span key={session.id}>{session.sessionSlot ?? "today"} · recovery</span>)}
         </div>
         {addonOption || recoveryOption ? (

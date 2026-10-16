@@ -26,6 +26,7 @@ const exerciseCategories = [
   "grip/forearms",
   "rotator cuff / scapular control",
   "cardio",
+  "mobility",
   "recovery"
 ] as const satisfies readonly ExerciseCategory[];
 

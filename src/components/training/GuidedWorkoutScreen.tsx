@@ -17,6 +17,10 @@ import type { ActiveRestTimer, AiProgressState, CoachChatMessage, ExercisePicker
 import { clearWorkoutFlow, defaultWorkoutFlow, readWorkoutFlow, writeWorkoutFlow } from "./workoutFlowStorage";
 import { formatCardioSummary, formatSetSummary, formatTrainingFocus, getEntryLabel, getEntryLoggedCount, getNextSupersetLeg, getNextWorkoutGroup, getPreferredGroupEntry, getSupersetEntries, getVisibleEntries, getWorkoutGroupProgress, groupWorkoutEntries, newId, selectNumericInput, type WorkoutEntryGroup } from "./workoutUiUtils";
 import "./setFeedback.css";
+import { CardioFields, CardioLogForm } from "./CardioFields";
+import { ExercisePreferenceControl } from "./ExercisePreferenceControl";
+import { formatCardioTarget, formatExerciseDose, inferCardioType } from "@/features/training/cardio";
+import type { CardioSession, ExercisePreference } from "@/features/training/types";
 
 type SetFeedback = NonNullable<SetEntry["feedback"]>;
 
@@ -93,6 +97,9 @@ function SetFeedbackFields({ feedback, context, onChange }: {
 
 type GuidedWorkoutScreenProps = {
   workout: WorkoutSession;
+  exercisePreferences?: Record<string, ExercisePreference>;
+  onExercisePreference: (id: string, value: ExercisePreference) => void;
+  onLogCardio: (session: CardioSession) => void;
   activeRestTimer: ActiveRestTimer | null;
   activeRestRemainingSec: number;
   restAlertStatus: string;
@@ -134,6 +141,9 @@ type GuidedWorkoutScreenProps = {
 
 export function GuidedWorkoutScreen({
   workout,
+  exercisePreferences,
+  onExercisePreference,
+  onLogCardio,
   activeRestTimer,
   activeRestRemainingSec,
   restAlertStatus,
@@ -236,8 +246,10 @@ export function GuidedWorkoutScreen({
     const cardioDefaults =
       exercise?.category === "cardio"
         ? {
-            durationMin: initial?.durationMin ?? entry.targetRepRange[0],
-            reps: initial?.reps ?? initial?.durationMin ?? entry.targetRepRange[0],
+            durationMin: initial?.durationMin,
+            reps: initial?.reps ?? initial?.durationMin ?? 0,
+            cardioType: inferCardioType(exercise),
+            intensity: entry.cardioTarget?.intensity ?? "easy" as const,
             effort: initial?.effort ?? Math.round(entry.targetRpe ?? 5),
             rpe: initial?.rpe ?? Math.round(entry.targetRpe ?? 5),
             rir: undefined,
@@ -480,56 +492,12 @@ export function GuidedWorkoutScreen({
     }
 
     if (isCardio) {
-      const duration = set.durationMin ?? set.reps;
       const effort = set.effort ?? set.rpe ?? Math.round(entry.targetRpe ?? 5);
-
       return (
         <div className="training-set-row training-cardio-log-row" key={set.id}>
-          <div className="training-set-number" aria-label={`Cardio log ${index + 1}`}>
-            <small>Log</small>
-            <strong>{index + 1}</strong>
-          </div>
-          <label className="training-set-field training-set-field--duration">
-            <small>Minutes</small>
-            <input
-              inputMode="numeric"
-              aria-label={`Cardio log ${index + 1} minutes`}
-              value={duration}
-              onFocus={selectNumericInput}
-              onClick={selectNumericInput}
-              onChange={(event) => {
-                const nextDuration = Number(event.target.value) || 0;
-                onUpdateSet(entry.id, set.id, { durationMin: nextDuration, reps: nextDuration });
-              }}
-            />
-          </label>
-          <label className="training-set-field training-cardio-effort">
-            <small>Effort</small>
-            <span>{effort}/10</span>
-            <input
-              type="range"
-              min="1"
-              max="10"
-              aria-label={`Cardio log ${index + 1} effort`}
-              value={effort}
-              onChange={(event) => {
-                const nextEffort = Math.max(1, Math.min(10, Number(event.target.value) || effort));
-                onUpdateSet(entry.id, set.id, { effort: nextEffort, rpe: nextEffort });
-              }}
-            />
-          </label>
-          <label className="training-set-field training-set-field--watts">
-            <small>Watts</small>
-            <input inputMode="numeric" aria-label={`Cardio log ${index + 1} watts`} value={set.watts ?? ""} onFocus={selectNumericInput} onClick={selectNumericInput} onChange={(event) => onUpdateSet(entry.id, set.id, { watts: Number(event.target.value) || undefined })} />
-          </label>
-          <label className="training-set-field training-set-field--calories">
-            <small>Calories</small>
-            <input inputMode="numeric" aria-label={`Cardio log ${index + 1} calories`} value={set.calories ?? ""} onFocus={selectNumericInput} onClick={selectNumericInput} onChange={(event) => onUpdateSet(entry.id, set.id, { calories: Number(event.target.value) || undefined })} />
-          </label>
-          <button type="button" className="training-set-rest-button" onClick={() => saveSet(entry, set, index + 1)} aria-label={`Save cardio log ${index + 1}`}>
-            <CheckCircle2 size={16} />
-            Save cardio
-          </button>
+          <strong>Cardio log {index + 1}</strong>
+          <CardioFields fixedType context={`Cardio log ${index + 1}`} value={{ ...set, type: set.cardioType ?? inferCardioType(exercise) ?? "crosstrainer", durationMin: set.durationMin ?? (set.completedAt && !set.distanceMeters ? set.reps : undefined), rpe: effort, intensity: set.intensity ?? (effort >= 8 ? "hard" : effort >= 6 ? "moderate" : "easy"), intervals: set.intervals ?? false }} onChange={(patch) => { const { type, ...fields } = patch; onUpdateSet(entry.id, set.id, { ...fields, ...(type ? { cardioType: type } : {}), ...(fields.rpe !== undefined ? { effort: fields.rpe } : {}), ...(Object.hasOwn(fields, "durationMin") ? { reps: fields.durationMin ?? 0 } : {}) }); }} />
+          <button type="button" className="training-set-rest-button" disabled={!((set.durationMin ?? 0) > 0 || (set.distanceMeters ?? 0) > 0)} onClick={() => saveSet(entry, set, index + 1)} aria-label={`Save cardio log ${index + 1}`}><CheckCircle2 size={16} /> Save cardio</button>
         </div>
       );
     }
@@ -553,7 +521,7 @@ export function GuidedWorkoutScreen({
           </div>
           <div>
             <strong>{setTypeLabel}</strong>
-            <small>{entry.targetRepRange[0]}-{entry.targetRepRange[1]} reps · target {entry.targetRir ?? 2} RIR</small>
+            <small>{formatExerciseDose(entry, exercise)} · target {entry.targetRir ?? 2} RIR</small>
           </div>
           <details className="training-info-popover">
             <summary aria-label="What RIR and RPE mean" title="What RIR and RPE mean"><CircleHelp size={18} /></summary>
@@ -584,8 +552,8 @@ export function GuidedWorkoutScreen({
             />
           </label>
           <label className="training-set-field training-set-field--reps">
-            <small>Reps</small>
-            <input inputMode="numeric" aria-label={`Set ${index + 1} reps`} value={set.reps} onFocus={selectNumericInput} onClick={selectNumericInput} onChange={(event) => onUpdateSet(entry.id, set.id, { reps: Number(event.target.value) || 0 })} />
+            <small>{exercise?.doseUnit === "seconds" ? "Seconds" : exercise?.doseUnit === "meters" ? "Meters" : "Reps"}</small>
+            <input inputMode="numeric" aria-label={`Set ${index + 1} ${exercise?.doseUnit ?? "reps"}`} value={set.reps} onFocus={selectNumericInput} onClick={selectNumericInput} onChange={(event) => onUpdateSet(entry.id, set.id, { reps: Number(event.target.value) || 0 })} />
           </label>
           <label className="training-set-field training-set-field--rir">
             <small>RIR</small>
@@ -705,6 +673,7 @@ export function GuidedWorkoutScreen({
             <strong>Tools</strong>
           </summary>
           <div className="training-workout-tools__body">
+            <details className="training-workout-cardio"><summary>Log cardio</summary><CardioLogForm context="Workout cardio" onSave={onLogCardio} /></details>
             <button type="button" className="training-ghost-button" data-testid="add-exercise" onClick={() => onOpenAddExercise(activeEntry?.id, activeExercise?.id)}>
               <Plus size={17} />
               Add exercise
@@ -799,12 +768,13 @@ export function GuidedWorkoutScreen({
                 <div>
                   <span>{activeGroup.length > 1 ? "exercise: superset" : activeExercise.category}</span>
                   <h3>{activeExercise.name}</h3>
+                  <details className="training-exercise-liking"><summary>Exercise preference</summary><ExercisePreferenceControl exerciseId={activeExercise.id} value={exercisePreferences?.[activeExercise.id]} onChange={onExercisePreference} /></details>
                   <p>
                     {activeGroup.length > 1
                       ? `Part of ${activeGroup.map(getEntryLabel).join(" + ")} · current leg ${activeEntry.plannedSets} sets · ${activeEntry.targetRepRange[0]}-${activeEntry.targetRepRange[1]} reps`
                       : activeIsCardio
-                      ? `${activeEntry.plannedSets} cardio log · ${activeEntry.targetRepRange[0]}-${activeEntry.targetRepRange[1]} min · effort ${Math.round(activeEntry.targetRpe ?? 5)}/10`
-                      : `${activeEntry.plannedSets} sets · ${activeEntry.targetRepRange[0]}-${activeEntry.targetRepRange[1]} reps · rest ${activeRest?.seconds ?? 90} sec`}
+                      ? `${activeEntry.plannedSets} cardio log · ${formatCardioTarget(activeEntry)} · effort ${Math.round(activeEntry.targetRpe ?? 5)}/10`
+                      : `${activeEntry.plannedSets} sets · ${formatExerciseDose(activeEntry, activeExercise)} · rest ${activeRest?.seconds ?? 90} sec`}
                   </p>
                   <div className="training-focus-row">
                     <span>{formatTrainingFocus(activeEntry.trainingFocus)}</span>
@@ -863,7 +833,7 @@ export function GuidedWorkoutScreen({
                   <span>Suggested today</span>
                   <strong>
                     {activeIsCardio
-                      ? `${activeEntry.targetRepRange[0]}-${activeEntry.targetRepRange[1]} min · effort ${Math.round(activeEntry.targetRpe ?? 5)}/10`
+                      ? `${formatCardioTarget(activeEntry)} · effort ${Math.round(activeEntry.targetRpe ?? 5)}/10`
                       : `${activeEntry.loadMode === "assistance" && typeof activeEntry.recommendedAssistanceKg === "number"
                         ? `${activeEntry.recommendedAssistanceKg} kg assist`
                         : activeEntry.recommendedWeightKg

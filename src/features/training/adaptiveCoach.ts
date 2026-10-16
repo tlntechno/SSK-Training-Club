@@ -2,6 +2,7 @@ import { getCoachProviderName, getStoredCoachModel, normalizeCoachProviderMode }
 import { buildTrainingDurationPolicy } from "./durationPolicy";
 import { normalizeGamificationState } from "./gamification";
 import { AI_TIMEOUT_DEFAULT_MS, AI_TIMEOUT_MAX_MS, AI_TIMEOUT_MIN_MS, buildIllnessPolicy, normalizeIllnessLevel } from "./types";
+import { normalizeExercisePreferences } from "./exercisePreferences";
 import type {
   AdaptivePlanOption,
   BodyMetric,
@@ -158,6 +159,7 @@ export function normalizeTrainingBackup(backup: BackupWithV2Defaults, now = new 
 
   return {
     ...backup,
+    profile: backup.profile ? normalizeExercisePreferences(backup.profile) : backup.profile,
     version: 3,
     exportedAt: backup.exportedAt ?? now.toISOString(),
     readiness: (backup.readiness ?? []).map((item) => ({ ...item, illnessLevel: normalizeIllnessLevel(item.illnessLevel), illnessSymptomsSevere: item.illnessSymptomsSevere === true })),

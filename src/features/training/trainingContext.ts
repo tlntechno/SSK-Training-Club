@@ -181,7 +181,7 @@ function buildSameDayContext(workouts: WorkoutSession[], cardio: CardioSession[]
   }
 
   return {
-    completedSessions: sameDayWorkouts.length + sameDayCardio.length + sameDayRecovery.length,
+    completedSessions: sameDayWorkouts.length + sameDayCardio.filter((session) => !session.sourceWorkoutId).length + sameDayRecovery.length,
     hardSets: loggedHardSets(sameDayWorkouts),
     painLogged: sameDayWorkouts.some((session) => session.postSession?.pain || session.exercises.some((entry) => entry.sets.some((set) => set.pain))),
     trainedMuscles: Array.from(trainedMuscles),

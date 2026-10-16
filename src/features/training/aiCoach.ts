@@ -1,4 +1,6 @@
 import { exerciseById } from "./seed";
+import { cardioTargetMinutes, inferCardioType, validCardioTarget } from "./cardio";
+import { normalizeExercisePreferences } from "./exercisePreferences";
 import { estimateWorkoutDuration } from "./planner";
 import { buildTrainingDurationPolicy } from "./durationPolicy";
 import { buildIllnessPolicy, normalizeIllnessLevel, recentExposureBlocksExercise } from "./trainingContext";
@@ -55,6 +57,7 @@ const EXERCISE_ENTRY_SCHEMA = {
   required: [
     "id",
     "exerciseId",
+    "cardioTarget",
     "plannedSets",
     "targetRepRange",
     "sets",
@@ -84,6 +87,7 @@ const EXERCISE_ENTRY_SCHEMA = {
   properties: {
     id: { type: "string" },
     exerciseId: { type: "string" },
+    cardioTarget: { anyOf: [{ type: "object", additionalProperties: false, required: ["durationMin", "distanceMeters", "watts", "intensity", "estimatedDurationMin"], properties: { durationMin: nullableNumber, distanceMeters: nullableNumber, watts: nullableNumber, estimatedDurationMin: nullableNumber, intensity: { anyOf: [{ type: "string", enum: ["easy", "moderate", "hard"] }, { type: "null" }] } } }, { type: "null" }] },
     plannedSets: { type: "integer", minimum: 1, maximum: 5 },
     targetRepRange: { type: "array", minItems: 2, maxItems: 2, items: { type: "integer", minimum: 1, maximum: 60 } },
     sets: { type: "array", maxItems: 0, items: SET_ENTRY_SCHEMA },
@@ -104,7 +108,7 @@ const EXERCISE_ENTRY_SCHEMA = {
     progressionRule: nullableString,
     alternativeExerciseIds: { anyOf: [{ type: "array", maxItems: 4, items: { type: "string" } }, { type: "null" }] },
     trainingFocus: { anyOf: [{ type: "string", enum: ["strength", "hypertrophy", "explosive", "endurance", "prehab", "recovery"] }, { type: "null" }] },
-    restSeconds: { anyOf: [{ type: "number", minimum: 15, maximum: 360 }, { type: "null" }] },
+    restSeconds: { anyOf: [{ type: "number", minimum: 0, maximum: 360 }, { type: "null" }] },
     supersetGroupId: nullableString,
     supersetRole: { anyOf: [{ type: "string", enum: ["primary", "secondary"] }, { type: "null" }] },
     supersetReason: nullableString,
@@ -320,6 +324,8 @@ export function sanitizeCoachDraftRequest(request: CoachDraftRequest) {
       weeklyTrainingAvailability: request.profile.weeklyTrainingAvailability,
       preferredTrainingSplit: request.profile.preferredTrainingSplit,
       cardioPreferences: request.profile.cardioPreferences,
+      exercisePreferences: normalizeExercisePreferences(request.profile).exercisePreferences,
+      exerciseVarietyPct: normalizeExercisePreferences(request.profile).exerciseVarietyPct,
       recoveryPreferences: request.profile.recoveryPreferences,
       hasInjuryNotes: Boolean(request.profile.injuryNotes.trim())
     },
@@ -394,6 +400,11 @@ export function sanitizeCoachDraftRequest(request: CoachDraftRequest) {
           suggestedAssistanceKg: set.suggestedAssistanceKg,
           suggestedReps: set.suggestedReps,
           reps: set.reps,
+          durationMin: set.durationMin,
+          distanceMeters: set.distanceMeters,
+          watts: set.watts,
+          cardioType: set.cardioType,
+          intensity: set.intensity,
           rir: set.rir,
           rpe: set.rpe,
           pain: set.pain,
@@ -406,6 +417,9 @@ export function sanitizeCoachDraftRequest(request: CoachDraftRequest) {
       date: session.date,
       type: session.type,
       durationMin: session.durationMin,
+      distanceMeters: session.distanceMeters ?? (session.distanceKm ? session.distanceKm * 1000 : undefined),
+      watts: session.watts,
+      calories: session.calories,
       rpe: session.rpe,
       intensity: session.intensity,
       intervals: session.intervals
@@ -425,7 +439,7 @@ export function sanitizeCoachDraftRequest(request: CoachDraftRequest) {
       sleepHours: metric.sleepHours,
       recoveryRating: metric.recoveryRating
     })),
-    availableExerciseCatalog: request.availableExerciseCatalog.slice(0, 120).map((exercise) => ({
+    availableExerciseCatalog: request.availableExerciseCatalog.filter((exercise) => exercise.id !== "mobility" && request.profile.exercisePreferences?.[exercise.id] !== "avoid").slice(0, 200).map((exercise) => ({
       id: exercise.id,
       name: exercise.name,
       category: exercise.category,
@@ -439,7 +453,10 @@ export function sanitizeCoachDraftRequest(request: CoachDraftRequest) {
       suggestedRepRange: exercise.suggestedRepRange,
       suggestedRestSeconds: exercise.suggestedRestSeconds,
       suitableForDropsets: exercise.suitableForDropsets,
-      suitableForSupersets: exercise.suitableForSupersets
+      suitableForSupersets: exercise.suitableForSupersets,
+      cardioType: exercise.cardioType,
+      doseUnit: exercise.doseUnit,
+      gentleWhenIll: exercise.gentleWhenIll
     })),
     localDecision: request.localDecision,
     deterministicDraft: request.deterministicDraft,
@@ -458,6 +475,7 @@ function isStringArray(value: unknown, maxItems = 8) {
 function defaultCatalogById() {
   const catalog = new Map<string, CoachExerciseCatalogItem>();
   exerciseById.forEach((exercise) => {
+    if (exercise.legacyOnly) return;
     catalog.set(exercise.id, {
       id: exercise.id,
       name: exercise.name,
@@ -472,7 +490,10 @@ function defaultCatalogById() {
       suggestedRepRange: exercise.suggestedRepRange,
       suggestedRestSeconds: exercise.suggestedRestSeconds,
       suitableForDropsets: exercise.suitableForDropsets,
-      suitableForSupersets: exercise.suitableForSupersets
+      suitableForSupersets: exercise.suitableForSupersets,
+      cardioType: exercise.cardioType,
+      doseUnit: exercise.doseUnit,
+      gentleWhenIll: exercise.gentleWhenIll
     });
   });
   return catalog;
@@ -615,6 +636,7 @@ function getWorkoutDraftReviewIssue(value: unknown, catalogById: Map<string, Coa
     }
 
     const candidate = entry as unknown as ExerciseEntry;
+    if (!validCardioTarget(entry.cardioTarget) || (entry.cardioTarget != null && catalogById.get(candidate.exerciseId)?.category !== "cardio")) return "invalid_cardio_target";
     if (candidate.sets.length > 0) {
       return "invented_completed_workout";
     }
@@ -646,7 +668,8 @@ function getWorkoutDraftReviewIssue(value: unknown, catalogById: Map<string, Coa
     if (typeof candidate.targetRpe === "number" && (candidate.targetRpe < 1 || candidate.targetRpe > 10)) {
       return "invalid_entry_shape";
     }
-    if ([candidate.restSeconds, candidate.supersetRestSeconds].some((rest) => typeof rest === "number" && (rest > 360 || (rest < 15 && catalogById.get(candidate.exerciseId)?.category !== "cardio")))) return "invalid_entry_shape";
+    const unhurriedMovement = ["cardio", "mobility", "recovery"].includes(catalogById.get(candidate.exerciseId)?.category ?? "");
+    if ([candidate.restSeconds, candidate.supersetRestSeconds].some((rest) => typeof rest === "number" && (rest > 360 || (rest < 15 && !unhurriedMovement)))) return "invalid_entry_shape";
   }
 
   return null;
@@ -672,7 +695,7 @@ export function buildCoachPlanningLimits(localDraft?: WorkoutSession, availableE
     maximumDurationMin: localDraft ? buildTrainingDurationPolicy(localDraft.timeBudgetMin, estimateWorkoutDuration(localDraft, timingExerciseCatalog(catalogById))).maximumMin : 240,
     protectedMuscles,
     excludedExerciseIds: Array.from(catalogById.values()).filter((exercise) => recentExposureBlocksExercise(trainingContext, exercise) || (trainingContext?.pain.globalPain && exercise.category !== "recovery") || (trainingContext?.pain.avoidPatterns.includes(exercise.movementPattern) && !exercise.goals.includes("prehab") && !exercise.goals.includes("recovery")) || (lowDay && (exercise.mainLift || exercise.riskLevel === "high"))).map((exercise) => exercise.id),
-    illness: { ...illness, allowedExerciseIds: ["mobility", "face-pull", "band-external-rotation"], maxExercises: illness.restOnly ? 0 : 3, maxTotalSets: 4, maxSetsPerExercise: 2 },
+    illness: { ...illness, allowedExerciseIds: Array.from(catalogById.values()).filter((exercise) => exercise.gentleWhenIll || ["face-pull", "band-external-rotation"].includes(exercise.id)).map((exercise) => exercise.id), maxExercises: illness.restOnly ? 0 : 3, maxTotalSets: 4, maxSetsPerExercise: 2 },
     lowDayEffort: lowDay ? { maximumRpe: 7.5, minimumRir: 3, noHeavyIntensity: true } : undefined,
     protectedMuscleEffort: { maximumRpe: 7, maximumSets: 2, noHeavyIntensity: true },
     returnRamp: trainingContext?.returnRamp,
@@ -680,6 +703,9 @@ export function buildCoachPlanningLimits(localDraft?: WorkoutSession, availableE
     exerciseCeilings: localDraft?.exercises.map((entry) => ({ exerciseId: entry.exerciseId, maximumLoadKg: entry.recommendedWeightKg ?? null, minimumAssistanceKg: entry.recommendedAssistanceKg ?? null, minimumRir: entry.targetRir ?? null, maximumSets: entry.whyReduced || trainingContext?.returnRamp.active ? entry.plannedSets : 5, maximumRpe: entry.intensityZone === "easy" || entry.intensityZone === "recovery" ? (entry.targetRpe ?? 7) + 0.5 : 10 })) ?? [],
     instructions: [
       "Choose only catalog exercises not in excludedExerciseIds. Keep completed false and every sets array empty.",
+      "Honor exercisePreferences: avoid is excluded, love outranks like within suitable patterns. Use exerciseVarietyPct as an approximate accessory exploration share; keep main lifts stable. Never override safety to satisfy preference.",
+      "For cardio use cardioTarget with durationMin or distanceMeters, optional watts and intensity. For a distance target include estimatedDurationMin for scheduling; do not log it as actual time. Never express meters as repetitions. Mobility is a category: choose a named catalog movement, never generic mobility.",
+      "Cardio, mobility and recovery may use zero rest. Strength exercises need at least 15 seconds when specifying rest; null uses the local default. Respect each exercise doseUnit for holds, carries and stretches.",
       "Null load fields mean choose by target RIR. If an exercise has no matching exerciseCeilings item, all three load fields must be null; history alone does not authorize a load.",
       "Stay at or below maximumLoadKg and at or above minimumAssistanceKg/minimumRir. Null ceilings mean omit that load. Per-hand load must be half total load.",
       "Low days exclude main lifts, high-risk exercises, and heavy intensity. Respect protectedMuscleEffort when any primary muscle is protected.",
@@ -714,7 +740,7 @@ function getWorkoutDraftSafetyIssue(
     if (value.exercises.length > 3 || [value.durationMin, value.estimatedDurationMin].some((duration) => typeof duration === "number" && (!Number.isFinite(duration) || duration > illness.maxDurationMin))) return "illness_training_limit";
     let illnessSets = 0;
     for (const entry of value.exercises) {
-      if (!isRecord(entry) || !["mobility", "face-pull", "band-external-rotation"].includes(String(entry.exerciseId)) || typeof entry.plannedSets !== "number" || entry.plannedSets > 2 || entry.intensityZone !== "recovery" || typeof entry.targetRpe !== "number" || entry.targetRpe > illness.maxRpe || typeof entry.targetRir !== "number" || entry.targetRir < illness.minRir || [entry.recommendedWeightKg, entry.recommendedPerHandKg, entry.recommendedAssistanceKg].some((load) => typeof load === "number" && load > 0) || (Array.isArray(entry.plannedSetTypes) && entry.plannedSetTypes.some((type) => type !== "prehab" && type !== "working"))) return "illness_training_limit";
+      if (!isRecord(entry) || !limits.illness.allowedExerciseIds.includes(String(entry.exerciseId)) || typeof entry.plannedSets !== "number" || entry.plannedSets > 2 || entry.intensityZone !== "recovery" || typeof entry.targetRpe !== "number" || entry.targetRpe > illness.maxRpe || typeof entry.targetRir !== "number" || entry.targetRir < illness.minRir || [entry.recommendedWeightKg, entry.recommendedPerHandKg, entry.recommendedAssistanceKg].some((load) => typeof load === "number" && load > 0) || (Array.isArray(entry.plannedSetTypes) && entry.plannedSetTypes.some((type) => type !== "prehab" && type !== "working"))) return "illness_training_limit";
       illnessSets += entry.plannedSets;
     }
     if (illnessSets > 4) return "illness_training_limit";
@@ -750,6 +776,9 @@ function getWorkoutDraftSafetyIssue(
 
     const candidate = entry as unknown as ExerciseEntry;
     const localEntry = localEntries.get(entry.exerciseId);
+    const mode = inferCardioType(exercise);
+    if (mode && trainingContext?.pain.avoidCardioTypes.includes(mode)) return "protected_muscle_loaded";
+    if (exercise.category === "cardio" && candidate.cardioTarget?.intensity === "hard" && (localLowDay || trainingContext?.cardio.hardCardioCovered || trainingContext?.returnRamp.active)) return "low_day_too_aggressive";
     if (trainingContext?.pain.globalPain && exercise.category !== "recovery") return "protected_muscle_loaded";
     if (recentExposureBlocksExercise(trainingContext, exercise)) {
       return "recent_exercise_repeated";
@@ -849,6 +878,7 @@ function normalizeAiExerciseEntry(entry: ExerciseEntry, catalogById?: Map<string
     alternativeExerciseIds: alternativeExerciseIds?.length ? alternativeExerciseIds : undefined,
     trainingFocus: entry.trainingFocus ?? undefined,
     restSeconds: normalizeNullableNumber(entry.restSeconds),
+    cardioTarget: entry.cardioTarget ? { durationMin: normalizeNullableNumber(entry.cardioTarget.durationMin), distanceMeters: normalizeNullableNumber(entry.cardioTarget.distanceMeters), watts: normalizeNullableNumber(entry.cardioTarget.watts), intensity: entry.cardioTarget.intensity ?? undefined, estimatedDurationMin: cardioTargetMinutes(entry.cardioTarget, inferCardioType(catalogById?.get(entry.exerciseId) ?? exerciseById.get(entry.exerciseId))) } : undefined,
     supersetGroupId: normalizeNullableText(entry.supersetGroupId),
     supersetRole: entry.supersetRole ?? undefined,
     supersetReason: normalizeNullableText(entry.supersetReason),

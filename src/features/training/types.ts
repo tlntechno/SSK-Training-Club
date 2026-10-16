@@ -49,7 +49,7 @@ export type TrainingGoal = "strength" | "health" | "fatLoss" | "hypertrophy" | "
 export type BodyCompMode = "cut" | "maintenance" | "bulk";
 export type TrainingBlockId = "strength" | "hypertrophy" | "explosive" | "workCapacity" | "cutRecomp" | "deload";
 export type TrainingSplit = "3-day full body" | "4-day upper/lower" | "custom";
-export type CardioPreference = "running" | "crosstrainer" | "walking" | "cycling";
+export type CardioPreference = CardioType;
 export type RecoveryPreference = "sauna" | "cold shower" | "contrast" | "rest days";
 export type SessionSlot = "morning" | "midday" | "afternoon" | "evening";
 export type SessionIntent = "strength" | "cardio" | "recovery" | "sauna" | "mixed" | "technique" | "mobility";
@@ -68,6 +68,7 @@ export type ExerciseCategory =
   | "grip/forearms"
   | "rotator cuff / scapular control"
   | "cardio"
+  | "mobility"
   | "recovery";
 
 export type MovementPattern =
@@ -166,6 +167,27 @@ export interface UserProfile {
   recoveryPreferences: RecoveryPreference[];
   injuryNotes: string;
   updatedAt: string;
+  exercisePreferences?: Record<string, ExercisePreference>;
+  exerciseVarietyPct?: number;
+}
+
+export type ExercisePreference = "avoid" | "neutral" | "like" | "love";
+
+export interface ExerciseGuidance {
+  setup: string;
+  execution: string[];
+  breathing: string;
+  mistakes: string[];
+  tips: string[];
+  sourceUrl?: string;
+}
+
+export interface CardioTarget {
+  durationMin?: number;
+  distanceMeters?: number;
+  watts?: number;
+  intensity?: CardioIntensity;
+  estimatedDurationMin?: number;
 }
 
 export interface TrainingBlock {
@@ -200,6 +222,11 @@ export interface Exercise {
   techniqueCues: string[];
   warnings: string[];
   riskLevel: RiskLevel;
+  cardioType?: CardioType;
+  doseUnit?: "reps" | "seconds" | "minutes" | "meters";
+  guidance?: ExerciseGuidance;
+  legacyOnly?: boolean;
+  gentleWhenIll?: boolean;
 }
 
 export interface CoachExerciseCatalogItem {
@@ -217,6 +244,9 @@ export interface CoachExerciseCatalogItem {
   suggestedRestSeconds: [number, number];
   suitableForDropsets: boolean;
   suitableForSupersets: boolean;
+  cardioType?: CardioType;
+  doseUnit?: Exercise["doseUnit"];
+  gentleWhenIll?: boolean;
 }
 
 export type SetType =
@@ -269,6 +299,10 @@ export interface SetEntry {
   effort?: number;
   watts?: number;
   calories?: number;
+  distanceMeters?: number;
+  cardioType?: CardioType;
+  intensity?: CardioIntensity;
+  intervals?: boolean;
   prescription?: SetPrescriptionSnapshot;
   feedback?: SetFeedback;
 }
@@ -296,6 +330,7 @@ export function normalizeSetFeedback(value: unknown): SetFeedback | undefined {
 export interface ExerciseEntry {
   id: string;
   exerciseId: string;
+  cardioTarget?: CardioTarget;
   plannedSets: number;
   targetRepRange: [number, number];
   sets: SetEntry[];
@@ -405,9 +440,12 @@ export interface CardioSession {
   id: string;
   date: string;
   type: CardioType;
+  sourceWorkoutId?: string;
   durationMin: number;
   distanceMeters?: number;
   distanceKm?: number;
+  watts?: number;
+  calories?: number;
   paceMinPerKm?: number;
   rpe: number;
   intensity: CardioIntensity;

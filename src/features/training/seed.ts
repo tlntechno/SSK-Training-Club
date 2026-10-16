@@ -1,3 +1,4 @@
+import { enrichExercise, expandedExercises } from "./libraryContent";
 import type {
   BodyMetric,
   CardioSession,
@@ -961,6 +962,11 @@ export const exercises: Exercise[] = [
   exercise({ name: "Mobility", category: "recovery", primary: [], pattern: "recovery", equipment: ["mat"], goals: ["recovery", "prehab"], reps: [5, 15], rest: [0, 0], risk: "low" })
 ];
 
+exercises.forEach((item, index) => { exercises[index] = enrichExercise(item); });
+const legacyMobility = exercises.find((item) => item.id === "mobility");
+if (legacyMobility) { legacyMobility.name = "Mobility - unspecified"; legacyMobility.legacyOnly = true; }
+exercises.push(...expandedExercises.filter((item) => !exercises.some((existing) => existing.id === item.id)));
+
 const seededExercises = [...exercises];
 const seededExerciseIds = new Set(seededExercises.map((item) => item.id));
 
@@ -977,7 +983,7 @@ export function mergeCustomExercises(customExercises: Exercise[] = []) {
     }
 
     const id = item.id.startsWith("custom-") ? item.id : `custom-${slug(item.name)}`;
-    uniqueCustomExercises.set(id, { ...item, id });
+    uniqueCustomExercises.set(id, enrichExercise({ ...item, id }));
   }
 
   exercises.splice(

@@ -512,7 +512,7 @@ const fiftyMinuteDraft = buildPersonalizedWorkoutDraft({
   readiness: readiness({ sleepQuality: 5, soreness: 1, motivation: 5, stress: 1, timeAvailableMin: 50 }),
   readinessScore: fiftyMinuteDecision.readiness
 });
-assert.ok(Math.abs(fiftyMinuteDraft.durationMin - 50) <= 5, "50-minute draft stays close to the selected time");
+assert.ok(fiftyMinuteDraft.durationMin > 0 && fiftyMinuteDraft.durationMin <= 55, "50-minute draft fits the time without padding a shorter prescription");
 assert.equal(fiftyMinuteDraft.estimatedDurationMin, estimateWorkoutDuration(fiftyMinuteDraft), "Draft duration uses the shared deterministic estimator");
 assert.equal(fiftyMinuteDraft.timeBudgetMin, 50, "Draft retains the selected time separately from its honest estimate");
 assert.ok(fiftyMinuteDraft.exercises.length <= 5, "50-minute draft fits optional work before changing the session goal");
@@ -1324,7 +1324,7 @@ assert.equal(getMomentumTotals(redemption.state).lifetimeXp, beforeRedemption.li
 assert.equal(getMomentumTotals(redemption.state).points, beforeRedemption.points - 150, "Reward redemption only reduces spendable points");
 
 const sanitized = sanitizeCoachDraftRequest({
-  profile: { ...profile, name: "Pontus", injuryNotes: "private note" },
+  profile: { ...profile, name: "Pontus", injuryNotes: "private note", exercisePreferences: { "face-pull": "love", "bench-press": "avoid" }, exerciseVarietyPct: 30 },
   gamification: momentumState,
   readiness: readiness({}),
   recentWorkouts: [workout],
@@ -1339,6 +1339,9 @@ assert.equal(sanitized.profile.name, undefined, "AI request context omits option
 assert.equal(sanitized.profile.injuryNotes, undefined, "AI request context omits raw injury notes");
 assert.equal(JSON.stringify(sanitized).includes("noPorn"), false, "Gamification and private habits never enter AI planner context");
 assert.equal(sanitized.profile.hasInjuryNotes, true, "AI request context keeps only minimal limitation signal");
+assert.equal(sanitized.profile.exercisePreferences["face-pull"], "love");
+assert.equal(sanitized.profile.exerciseVarietyPct, 30);
+assert.ok(!sanitized.availableExerciseCatalog.some((exercise) => exercise.id === "bench-press" || exercise.id === "mobility"));
 assert.ok(Array.isArray(sanitized.availableExerciseCatalog), "AI request context includes the active exercise catalog");
 assert.ok(sanitized.availableExerciseCatalog.every((exercise) => typeof exercise.id === "string" && typeof exercise.name === "string"), "AI exercise catalog stays compact and ID-based");
 
@@ -2052,4 +2055,58 @@ const resetSource = readFileSync(join(rootDir, "src", "app", "training", "reset"
 assert.match(resetSource, /indexedDB\.deleteDatabase\("ssk-training-companion"\)/, "Reset route clears the training IndexedDB database");
 assert.match(resetSource, /training-companion-/, "Reset route still clears training caches");
 
-console.log("Training domain tests passed: scoring, substitutions, rest, planner, progression and adaptive coach.");
+const { collectCardioSessions, cardioTargetMinutes, formatExerciseDose, validCardioTarget } = require(join(buildDir, "cardio.js"));
+const { normalizeExercisePreferences, exercisePreferenceScore, isExplorationSlot } = require(join(buildDir, "exercisePreferences.js"));
+const selectableLibrary = exercises.filter((exercise) => !exercise.legacyOnly && !exercise.id.startsWith("custom-"));
+assert.ok(selectableLibrary.length >= 120 && selectableLibrary.length <= 160, `Curated library size: ${selectableLibrary.length}`);
+assert.equal(new Set(exercises.map((exercise) => exercise.id)).size, exercises.length);
+for (const exercise of selectableLibrary) {
+  assert.ok(exercise.guidance?.setup && exercise.guidance.execution.length >= 2 && exercise.guidance.breathing && exercise.guidance.mistakes.length && exercise.guidance.tips.length, `${exercise.id} has practical guidance`);
+  assert.ok(exercise.doseUnit, `${exercise.id} has an explicit unit`);
+}
+assert.equal(exerciseById.get("mobility").legacyOnly, true);
+assert.equal(exerciseById.get("ankle-rocks").category, "mobility");
+assert.equal(exerciseById.get("rowing").cardioType, "rowing");
+assert.equal(exerciseById.get("skierg").cardioType, "skiErg");
+const rowingEntry = { id: "rowing-entry", exerciseId: "rowing", plannedSets: 1, targetRepRange: [10, 15], sets: [], cardioTarget: { distanceMeters: 2000, watts: 130, intensity: "easy" } };
+assert.equal(cardioTargetMinutes(rowingEntry.cardioTarget, "rowing"), 14);
+assert.match(formatExerciseDose(rowingEntry, exerciseById.get("rowing")), /2000 m.*~14 min.*130 W/);
+assert.equal(validCardioTarget({ distanceMeters: -1 }), false);
+assert.equal(validCardioTarget({ distanceMeters: 2000, watts: NaN }), false);
+assert.equal(validCardioTarget({ distanceMeters: 2000 }), true);
+const rowWorkout = { ...freshDraft, id: "row-workout", sessionType: "cardio", completed: true, exercises: [{ ...rowingEntry, sets: [{ id: "row-bout", type: "working", reps: 0, distanceMeters: 2000, watts: 130, effort: 4, pain: false, completedAt: now.toISOString() }] }] };
+const rowRecords = collectCardioSessions([], [rowWorkout, rowWorkout], exercises);
+assert.equal(rowRecords.length, 1, "Workout cardio is deduplicated by stable set identity");
+assert.equal(rowRecords[0].durationMin, 0, "Distance estimates never become actual minutes");
+assert.equal(rowRecords[0].watts, 130);
+assert.equal(summarizeWeeklyCardio(rowRecords, now).totalMinutes, 0);
+rowWorkout.exercises[0].sets[0].durationMin = 12;
+const measuredRow = collectCardioSessions([], [rowWorkout], exercises);
+assert.equal(summarizeWeeklyCardio(measuredRow, now).easyMinutes, 12);
+assert.equal(collectCardioSessions([], [{ ...rowWorkout, completed: false, exercises: [{ ...rowWorkout.exercises[0], sets: [{ ...rowWorkout.exercises[0].sets[0], completedAt: undefined }] }] }], exercises).length, 0, "Unfinished cardio drafts do not count");
+assert.equal(collectCardioSessions([], [{ ...rowWorkout, exercises: [{ ...rowWorkout.exercises[0], sets: [{ ...rowWorkout.exercises[0].sets[0], completedAt: undefined }] }] }], exercises).length, 1, "Completed legacy workout cardio remains readable without set timestamps");
+assert.equal(collectCardioSessions([], [{ ...rowWorkout, exercises: [{ ...rowWorkout.exercises[0], skipped: true }] }], exercises).length, 0);
+const profileDefaults = normalizeExercisePreferences(adaptiveInput.profile);
+assert.equal(profileDefaults.exerciseVarietyPct, 20);
+assert.deepEqual(profileDefaults.exercisePreferences, {});
+assert.equal(normalizeExercisePreferences({ ...adaptiveInput.profile, exerciseVarietyPct: 99 }).exerciseVarietyPct, 40);
+assert.equal(normalizeExercisePreferences({ ...adaptiveInput.profile, exercisePreferences: { x: "invalid", y: "love" } }).exercisePreferences.x, undefined);
+assert.ok(exercisePreferenceScore({ ...profileDefaults, exercisePreferences: { "face-pull": "love" } }, "face-pull") > exercisePreferenceScore(profileDefaults, "face-pull"));
+assert.equal(isExplorationSlot({ ...profileDefaults, exerciseVarietyPct: 0 }, "today", 2), false);
+assert.equal(isExplorationSlot(profileDefaults, "today", 2), isExplorationSlot(profileDefaults, "today", 2));
+const avoidedIds = Object.fromEntries(freshDraft.exercises.map((entry) => [entry.exerciseId, "avoid"]));
+const preferredInput = { ...adaptiveInput, blockId: "cutRecomp", option: plannedOption, profile: { ...adaptiveInput.profile, exercisePreferences: avoidedIds, exerciseVarietyPct: 0 } };
+const alternativePreferencesDraft = buildPersonalizedWorkoutDraft(preferredInput);
+assert.ok(alternativePreferencesDraft.exercises.every((entry) => !avoidedIds[entry.exerciseId]), "Avoid applies to new deterministic selection");
+const upgradedPreferences = normalizeTrainingBackup({ ...createFreshTrainingData(now), version: 1, profile: preferredInput.profile }, now);
+assert.deepEqual(upgradedPreferences.profile.exercisePreferences, avoidedIds, "Preferences survive legacy backup normalization");
+const rowAiPayload = { ...nullableLoadPayload, workoutDraft: { ...freshDraft, title: "Easy row", sessionType: "cardio", exercises: [{ ...nullableLoadDraft.exercises[0], ...rowingEntry, targetRir: 4, targetRpe: 4, intensityZone: "easy" }] } };
+const acceptedRowAi = validateCoachDraftResponse(rowAiPayload, freshDraft, exercises);
+assert.ok(acceptedRowAi, "AI can prescribe rowing distance and watts");
+assert.equal(acceptedRowAi.workoutDraft.exercises[0].cardioTarget.distanceMeters, 2000);
+assert.equal(acceptedRowAi.workoutDraft.exercises[0].cardioTarget.estimatedDurationMin, 14);
+assert.equal(acceptedRowAi.workoutDraft.durationMin, estimateWorkoutDuration(acceptedRowAi.workoutDraft));
+const gentleAiPayload = { ...rowAiPayload, workoutDraft: { ...rowAiPayload.workoutDraft, sessionType: "recovery", exercises: [{ ...rowAiPayload.workoutDraft.exercises[0], exerciseId: "ankle-rocks", cardioTarget: null, restSeconds: 0 }] } };
+assert.ok(validateCoachDraftResponse(gentleAiPayload, freshDraft, exercises), "Named mobility may have zero rest without a false rejection");
+assert.equal(validateCoachDraftResponse({ ...rowAiPayload, workoutDraft: { ...rowAiPayload.workoutDraft, exercises: [{ ...rowAiPayload.workoutDraft.exercises[0], cardioTarget: { distanceMeters: -100 } }] } }, freshDraft, exercises), null);
+console.log("Training domain tests passed: scoring, substitutions, rest, planner, progression, cardio, library and preferences.");

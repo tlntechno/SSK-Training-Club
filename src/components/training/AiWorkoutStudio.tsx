@@ -5,6 +5,7 @@ import Image from "next/image";
 import { ArrowLeft, ArrowRight, Check, ChevronRight, Clock3, Dumbbell, Layers3, LoaderCircle, ShieldAlert, ShieldCheck, Sparkles, X } from "lucide-react";
 import { exerciseById } from "@/features/training/seed";
 import { estimateWorkoutDuration } from "@/features/training/planner";
+import { formatExerciseDose } from "@/features/training/cardio";
 import type { AdaptivePlanOption, CoachDraftResponse, WorkoutSession } from "@/features/training/types";
 import type { AiProgressState } from "./trainingUiTypes";
 
@@ -92,7 +93,7 @@ export function AiWorkoutStudio({ response, busy, progress, notice, enabled, rec
             <div className="training-workout-choice__meta"><span>{choice.preview?.sessionType ?? choice.workout?.sessionType ?? choice.option.sessionType}</span>{!choice.preview ? <span><Clock3 size={14} />{choice.workout ? estimateWorkoutDuration(choice.workout) : choice.option.estimatedDurationMin} min</span> : null}<span><Dumbbell size={14} />{choice.preview ? `${choice.preview.exercises.length} exercises` : choice.workout ? `${choice.workout.exercises.length} exercises` : choice.option.intensity}</span></div>
             {choice.source === "ai" && response?.rejectedDraftIssue ? <div className="training-card-review" role="note"><ShieldAlert size={17} /><span><strong>{response.previewOnly ? "Review only" : "Your choice, with a tradeoff"}</strong>{response.message}</span></div> : null}
             {choice.preview ? <div className="training-session-preview"><strong>Rejected AI draft preview</strong><ol>{choice.preview.exercises.map((entry, entryIndex) => <li key={entryIndex}><span>{entry.name}</span><small>{entry.prescription}</small></li>)}</ol></div> : null}
-            {choice.workout ? <div className="training-session-preview"><strong>{choice.source === "ai" ? response?.rejectedDraftIssue ? "Rejected AI draft preview" : "AI plan preview" : "Prebuilt plan preview"}</strong><ol>{choice.workout.exercises.map((entry, entryIndex) => <li key={`${entry.id}-${entryIndex}`}><span><em>{String(entryIndex + 1).padStart(2, "0")}</em>{exerciseById.get(entry.exerciseId)?.name ?? "Exercise"}</span><small>{entry.plannedSets} x {entry.targetRepRange[0]}-{entry.targetRepRange[1]}</small></li>)}</ol></div> : choice.preview ? null : <ul className="training-workout-choice__actions">{choice.option.actions.slice(0, 3).map((action) => <li key={action}><Check size={15} />{action}</li>)}</ul>}
+            {choice.workout ? <div className="training-session-preview"><strong>{choice.source === "ai" ? response?.rejectedDraftIssue ? "Rejected AI draft preview" : "AI plan preview" : "Prebuilt plan preview"}</strong><ol>{choice.workout.exercises.map((entry, entryIndex) => <li key={`${entry.id}-${entryIndex}`}><span><em>{String(entryIndex + 1).padStart(2, "0")}</em>{exerciseById.get(entry.exerciseId)?.name ?? "Exercise"}</span><small>{entry.plannedSets} x {formatExerciseDose(entry, exerciseById.get(entry.exerciseId))}</small></li>)}</ol></div> : choice.preview ? null : <ul className="training-workout-choice__actions">{choice.option.actions.slice(0, 3).map((action) => <li key={action}><Check size={15} />{action}</li>)}</ul>}
           </>}
         </article>)}
       </div>

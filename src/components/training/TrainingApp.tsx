@@ -29,6 +29,8 @@ import { CoachChatPanel } from "./CoachChatPanel";
 import { AiCostSettings } from "./AiCostSettings";
 import { ExercisePickerModal } from "./ExercisePickerModal";
 import { GuidedWorkoutScreen } from "./GuidedWorkoutScreen";
+import { CardioLogForm } from "./CardioFields";
+import { collectCardioSessions, inferCardioType } from "@/features/training/cardio";
 import { LibraryScreen } from "./LibraryScreen";
 import { MomentumCelebration, MomentumRewardsView, MomentumTodayPanel } from "./Momentum";
 import { TrainingCoachDashboard } from "./TrainingCoachDashboard";
@@ -86,10 +88,10 @@ import {
 } from "@/features/training/storage";
 import { buildCustomExerciseId } from "@/features/training/exerciseLibraryAi";
 import { AI_TIMEOUT_DEFAULT_MS, AI_TIMEOUT_MAX_MS, AI_TIMEOUT_MIN_MS, AI_TIMEOUT_TERRA_DEFAULT_MS, formatCardioType, muscleLabels } from "@/features/training/types";
+import { formatCardioSummary } from "./workoutUiUtils";
 import type {
   AdaptivePlanOption,
   BodyMetric,
-  CardioIntensity,
   CardioSession,
   CoachDraftRequest,
   CoachDraftResponse,
@@ -99,7 +101,6 @@ import type {
   CoachChatResponse,
   CoachNote,
   CoachProviderConfig,
-  CardioType,
   Exercise,
   ExerciseEntry,
   LibraryExerciseAiRequest,
@@ -1209,7 +1210,8 @@ export function TrainingApp() {
   }, [activeRestTimer]);
 
   const muscleScores = useMemo(() => (data ? scoreMuscleStimulus(data.workouts, exercises, trainingNow, activeBlockId) : []), [activeBlockId, data, trainingNow]);
-  const weeklyCardio = useMemo(() => (data ? summarizeWeeklyCardio(data.cardio, trainingNow) : null), [data, trainingNow]);
+  const allCardio = useMemo(() => data ? collectCardioSessions(data.cardio, data.workouts, exercises) : [], [data]);
+  const weeklyCardio = useMemo(() => (data ? summarizeWeeklyCardio(allCardio, trainingNow) : null), [data, allCardio, trainingNow]);
   const todaysReadiness = useMemo(() => (data ? getTodaysReadiness(data.readiness, trainingNow) : null), [data, trainingNow]);
   const recentMuscleRecovery = useMemo(() => (data && todaysReadiness ? buildRecentMuscleRecovery(data.workouts, todaysReadiness, exercises, trainingNow) : null), [data, todaysReadiness, trainingNow]);
   const trainingContext = useMemo(
@@ -1219,7 +1221,7 @@ export function TrainingApp() {
           profile: data.profile,
           activeBlockId,
           workouts: data.workouts,
-          cardio: data.cardio,
+          cardio: collectCardioSessions(data.cardio, data.workouts, exercises),
           recovery: data.recovery,
           metrics: data.metrics,
           readiness: todaysReadiness,
@@ -1239,7 +1241,7 @@ export function TrainingApp() {
           activeBlockId,
           plan,
           workouts: data.workouts,
-          cardio: data.cardio,
+          cardio: collectCardioSessions(data.cardio, data.workouts, exercises),
           recovery: data.recovery,
           metrics: data.metrics,
           readiness: todaysReadiness,
@@ -1488,7 +1490,7 @@ export function TrainingApp() {
       profile: nextData.profile,
       activeBlockId,
       workouts: nextData.workouts,
-      cardio: nextData.cardio,
+      cardio: collectCardioSessions(nextData.cardio, nextData.workouts, exercises),
       recovery: nextData.recovery,
       metrics: nextData.metrics,
       readiness: todaysReadiness,
@@ -2639,6 +2641,9 @@ export function TrainingApp() {
           <GuidedWorkoutScreen
             key={draftWorkout.id}
             workout={draftWorkout}
+            exercisePreferences={data.profile.exercisePreferences}
+            onExercisePreference={(id, value) => void persistProfile({ ...data.profile, updatedAt: new Date().toISOString(), exercisePreferences: { ...data.profile.exercisePreferences, [id]: value } })}
+            onLogCardio={saveQuickCardio}
             activeRestTimer={activeRestTimer}
             activeRestRemainingSec={activeRestRemainingSec}
             restAlertStatus={restAlertStatus}
@@ -2692,6 +2697,8 @@ export function TrainingApp() {
         {activeTab === "library" ? (
           <LibraryScreen
             customExerciseCount={data.customExercises.length}
+            exercisePreferences={data.profile.exercisePreferences}
+            onExercisePreference={(id, value) => void persistProfile({ ...data.profile, updatedAt: new Date().toISOString(), exercisePreferences: { ...data.profile.exercisePreferences, [id]: value } })}
             providerConfig={data.coachProviderConfig}
             aiResponse={libraryAiResponse}
             aiBusy={libraryAiBusy}
@@ -2833,7 +2840,7 @@ function formatHistoryDate(value: string) {
 }
 
 function countLoggedSets(workout: WorkoutSession) {
-  return workout.exercises.reduce((total, entry) => total + entry.sets.filter((set) => set.reps > 0).length, 0);
+  return workout.exercises.reduce((total, entry) => total + entry.sets.filter((set) => set.reps > 0 || set.durationMin || set.distanceMeters).length, 0);
 }
 
 function formatHistorySetSummary(set: SetEntry) {
@@ -2928,7 +2935,7 @@ function ProgressScreen({
   const cardioSummary =
     weeklyCardio.totalMinutes > 0
       ? `${weeklyCardio.totalMinutes} min · ${weeklyCardio.easyMinutes} easy · ${weeklyCardio.hardMinutes} hard · ${weeklyCardio.runs} runs · ${weeklyCardio.crosstrainer} cross`
-      : "No cardio logged this week";
+      : weeklyCardio.sessions > 0 ? `${weeklyCardio.sessions} cardio logs · time not recorded` : "No cardio logged this week";
   const cycle = trainingContext?.cycle;
   const currentCycleLabel = cycleLabel(activeBlockId);
   const weeklyRecovery = summarizeRecovery(data.recovery, currentDate);
@@ -2991,7 +2998,7 @@ function ProgressScreen({
               <button type="button" className={insightView === "muscles" ? "is-active" : ""} onClick={() => setInsightView("muscles")}>Muscles</button>
             </div>
             <div className="training-progress-insight-panel">
-              {insightView === "cardio" ? <CardioBars cardio={data.cardio} summary={weeklyCardio} /> : null}
+              {insightView === "cardio" ? <><CardioBars cardio={collectCardioSessions(data.cardio, data.workouts, exercises)} summary={weeklyCardio} /><div className="training-history-list" aria-label="Cardio history">{collectCardioSessions(data.cardio, data.workouts, exercises).slice(0, 20).map((session) => <article key={session.id} className="training-history-item"><strong>{formatCardioType(session.type)}</strong><p>{session.distanceMeters ? `${session.distanceMeters} m · ` : ""}{session.durationMin > 0 ? `${session.durationMin} min · ` : ""}{session.watts ? `${session.watts} W · ` : ""}{session.intensity} · {formatHistoryDate(session.date)}</p>{session.notes ? <small>{session.notes}</small> : null}</article>)}</div></> : null}
               {insightView === "muscles" ? (
                 <div className="training-progress-muscle-insights">
                   <div className="training-disclosure-grid training-disclosure-grid--split training-coverage-panels">
@@ -3096,7 +3103,7 @@ function WorkoutHistory({ workouts }: { workouts: WorkoutSession[] }) {
                   <div className="training-history-exercise-list">
                     {workout.exercises.map((entry) => {
                       const exercise = exerciseById.get(entry.exerciseId);
-                      const loggedSets = entry.sets.filter((set) => set.reps > 0 || set.durationMin);
+                      const loggedSets = entry.sets.filter((set) => set.reps > 0 || set.durationMin || set.distanceMeters);
                       return (
                         <article key={entry.id} className="training-history-exercise">
                           <div>
@@ -3112,7 +3119,7 @@ function WorkoutHistory({ workouts }: { workouts: WorkoutSession[] }) {
                               loggedSets.map((set, index) => (
                                 <div key={set.id} className="training-history-set-row">
                                   <span>Set {index + 1}</span>
-                                  <strong>{formatHistorySetSummary(set)}</strong>
+                                  <strong>{exercise?.category === "cardio" ? formatCardioSummary(set) : formatHistorySetSummary(set)}</strong>
                                 </div>
                               ))
                             ) : (
@@ -3347,6 +3354,9 @@ function ProfileScreen({
               <label className="training-form-grid__wide">
                 Injury/limitation notes
                 <textarea value={draft.injuryNotes} onChange={(event) => setDraft({ ...draft, injuryNotes: event.target.value })} />
+              </label>
+              <label className="training-form-grid__wide">Favorites to Explore · {draft.exerciseVarietyPct ?? 20}% variety
+                <input type="range" min="0" max="40" step="10" aria-label="Exercise variety" value={draft.exerciseVarietyPct ?? 20} onChange={(event) => setDraft({ ...draft, exerciseVarietyPct: Number(event.target.value) })} />
               </label>
             </div>
             <div className="training-card-actions training-card-actions--wide">
@@ -3603,10 +3613,6 @@ function QuickLogPanel({
   onSaveRecovery: (session: RecoverySession) => void;
   onSaveMetric: (metric: BodyMetric) => void;
 }) {
-  const [cardioType, setCardioType] = useState<CardioType>("crosstrainer");
-  const [cardioIntensity, setCardioIntensity] = useState<CardioIntensity>("easy");
-  const [cardioMinutes, setCardioMinutes] = useState(30);
-  const [rowingMeters, setRowingMeters] = useState(2000);
   const [metricWeight, setMetricWeight] = useState(0);
   const [metricWaist, setMetricWaist] = useState(0);
 
@@ -3622,49 +3628,7 @@ function QuickLogPanel({
       <div className="training-disclosure-panel__body training-quick-log__grid">
         <article>
           <h3>Cardio</h3>
-          <label>
-            <span>Type</span>
-            <select value={cardioType} onChange={(event) => setCardioType(event.target.value as CardioType)} aria-label="Cardio type">
-              {(["crosstrainer", "running", "walking", "cycling", "rowing", "stairClimber", "skiErg"] as CardioType[]).map((type) => (
-                <option key={type} value={type}>{formatCardioType(type)}</option>
-              ))}
-            </select>
-          </label>
-          <label>
-            <span>{cardioType === "rowing" ? "Distance" : "Duration"}</span>
-            {cardioType === "rowing" ? (
-              <input inputMode="numeric" value={rowingMeters} onChange={(event) => setRowingMeters(Number(event.target.value) || 0)} aria-label="Rowing distance in meters" placeholder="Meters" />
-            ) : (
-              <input inputMode="numeric" value={cardioMinutes} onChange={(event) => setCardioMinutes(Number(event.target.value) || 0)} aria-label="Cardio minutes" placeholder="Minutes" />
-            )}
-          </label>
-          <label>
-            <span>Intensity</span>
-            <select value={cardioIntensity} onChange={(event) => setCardioIntensity(event.target.value as CardioIntensity)} aria-label="Cardio intensity">
-              <option value="easy">Easy</option>
-              <option value="moderate">Moderate</option>
-              <option value="hard">Hard</option>
-            </select>
-          </label>
-          <button
-            type="button"
-            onClick={() =>
-              onSaveCardio({
-                id: newId("cardio"),
-                date: new Date().toISOString(),
-                type: cardioType,
-                durationMin: cardioType === "rowing" ? 0 : cardioMinutes,
-                distanceMeters: cardioType === "rowing" ? rowingMeters : undefined,
-                rpe: cardioIntensity === "hard" ? 8 : cardioIntensity === "moderate" ? 6 : 4,
-                intensity: cardioIntensity,
-                intervals: cardioIntensity === "hard",
-                notes: cardioType === "crosstrainer" ? "Post-gym easy/moderate default" : undefined
-              })
-            }
-          >
-            <Activity size={17} />
-            Log cardio
-          </button>
+          <CardioLogForm onSave={onSaveCardio} />
         </article>
 
         <article>
@@ -3791,7 +3755,7 @@ function createPersonalizedDraftFromData(data: TrainingBackup, blockId: Training
     profile: data.profile,
     activeBlockId: blockId,
     workouts: data.workouts,
-    cardio: data.cardio,
+    cardio: collectCardioSessions(data.cardio, data.workouts, exercises),
     recovery: data.recovery,
     metrics: data.metrics,
     readiness,
@@ -3804,7 +3768,7 @@ function createPersonalizedDraftFromData(data: TrainingBackup, blockId: Training
     activeBlockId: blockId,
     plan,
     workouts: data.workouts,
-    cardio: data.cardio,
+    cardio: collectCardioSessions(data.cardio, data.workouts, exercises),
     recovery: data.recovery,
     metrics: data.metrics,
     readiness,
@@ -3822,7 +3786,7 @@ function createPersonalizedDraftFromData(data: TrainingBackup, blockId: Training
     readiness,
     readinessScore: decision.readiness,
     workouts: data.workouts,
-    cardio: data.cardio,
+    cardio: collectCardioSessions(data.cardio, data.workouts, exercises),
     recovery: data.recovery,
     metrics: data.metrics,
     muscleScores,
@@ -3834,8 +3798,8 @@ function createPersonalizedDraftFromData(data: TrainingBackup, blockId: Training
   return enrichWorkoutForToday(draft, data, selectedOption, decision.id, now);
 }
 
-function buildCoachExerciseCatalog(activeExercises: Exercise[]): CoachExerciseCatalogItem[] {
-  return activeExercises.map((exercise) => ({
+function buildCoachExerciseCatalog(activeExercises: Exercise[], profile?: UserProfile): CoachExerciseCatalogItem[] {
+  return activeExercises.filter((exercise) => !exercise.legacyOnly && profile?.exercisePreferences?.[exercise.id] !== "avoid").map((exercise) => ({
     id: exercise.id,
     name: exercise.name,
     category: exercise.category,
@@ -3849,7 +3813,10 @@ function buildCoachExerciseCatalog(activeExercises: Exercise[]): CoachExerciseCa
     suggestedRepRange: exercise.suggestedRepRange,
     suggestedRestSeconds: exercise.suggestedRestSeconds,
     suitableForDropsets: exercise.suitableForDropsets,
-    suitableForSupersets: exercise.suitableForSupersets
+    suitableForSupersets: exercise.suitableForSupersets,
+    cardioType: inferCardioType(exercise),
+    doseUnit: exercise.doseUnit,
+    gentleWhenIll: exercise.gentleWhenIll
   }));
 }
 
@@ -3881,7 +3848,7 @@ function buildLibraryExerciseAiRequest(data: TrainingBackup, prompt: string): Li
     },
     existingExerciseIds: exercises.map((exercise) => exercise.id),
     existingExerciseNames: exercises.map((exercise) => exercise.name),
-    availableExerciseCatalog: buildCoachExerciseCatalog(exercises)
+    availableExerciseCatalog: buildCoachExerciseCatalog(exercises, data.profile)
   };
 }
 
@@ -3890,7 +3857,7 @@ function buildCoachDraftRequest(data: TrainingBackup, readiness: ReadinessCheckI
   const sameDaySessions = data.workouts.filter((workout) => workout.completed && localDateKey(new Date(workout.date)) === todayKey);
   const block = getBlock(deterministicDraft.blockId);
   const recentWorkouts = data.workouts.slice(0, 14);
-  const recentCardio = data.cardio.slice(0, 14);
+  const recentCardio = collectCardioSessions(data.cardio, data.workouts, exercises).slice(0, 14);
   const recentRecovery = data.recovery.slice(0, 10);
   const scoredMuscles = scoreMuscleStimulus(data.workouts, exercises, now, deterministicDraft.blockId);
   const hardSetsByMuscle = Object.fromEntries(scoredMuscles.map((score) => [score.muscle, score.hardSets]));
@@ -3901,7 +3868,7 @@ function buildCoachDraftRequest(data: TrainingBackup, readiness: ReadinessCheckI
     profile: data.profile,
     activeBlockId: deterministicDraft.blockId,
     workouts: data.workouts,
-    cardio: data.cardio,
+    cardio: collectCardioSessions(data.cardio, data.workouts, exercises),
     recovery: data.recovery,
     metrics: data.metrics,
     readiness,
@@ -3987,7 +3954,7 @@ function buildCoachDraftRequest(data: TrainingBackup, readiness: ReadinessCheckI
     recentCardio,
     recentRecovery,
     recentMetrics: data.metrics.slice(-8),
-    availableExerciseCatalog: buildCoachExerciseCatalog(exercises),
+    availableExerciseCatalog: buildCoachExerciseCatalog(exercises, data.profile),
     localDecision,
     deterministicDraft,
     userRequest:
@@ -4132,6 +4099,7 @@ function createSet(entry: ExerciseEntry, exercise: Exercise, type: SetType, work
     restSeconds: rest.seconds,
     restReason: entry.restReason ?? rest.reason,
     pain: false,
-    prescription: buildSetPrescriptionSnapshot(entry, workout)
+    prescription: buildSetPrescriptionSnapshot(entry, workout),
+    ...(exercise.category === "cardio" ? { cardioType: inferCardioType(exercise), reps: 0, durationMin: undefined, distanceMeters: undefined, watts: undefined, intensity: entry.cardioTarget?.intensity ?? "easy", effort: entry.targetRpe ?? 4 } : {})
   };
 }

@@ -1,4 +1,6 @@
 import { estimateOneRepMax } from "./scoring";
+import { cardioTargetMinutes, inferCardioType } from "./cardio";
+import { exercisePreferenceScore, isExplorationSlot } from "./exercisePreferences";
 import { buildTrainingDurationPolicy } from "./durationPolicy";
 import { getContextualLoadCeiling, getExerciseHistorySamples, getSorenessLoadAdjustment, selectContextualLoadReference, type ContextualLoadReference, type DesiredLoadContext } from "./loadPrescription";
 import { countsTowardPerformance, countsTowardPlannedWork } from "./setSemantics";
@@ -504,7 +506,7 @@ function workoutTimingSequence(workout: TimedWorkout, exerciseCatalog: Exercise[
       for (const set of item.sets.filter((set) => set.type === "warmup" && (set.reps > 0 || (set.durationMin ?? 0) > 0))) {
         sequence.push({ entry: item, exercise, set, type: "warmup", round: -1, group });
       }
-      const rows = item.sets.filter((set) => countsTowardPlannedWork(set) && (set.reps > 0 || (set.durationMin ?? 0) > 0));
+      const rows = item.sets.filter((set) => countsTowardPlannedWork(set) && (set.reps > 0 || (set.durationMin ?? 0) > 0 || (set.distanceMeters ?? 0) > 0));
       return { entry: item, exercise, rows, count: Math.max(item.plannedSets, rows.length) };
     });
     const rounds = Math.max(...work.map((item) => item.count), 0);
@@ -526,7 +528,8 @@ export function getEntryRestRecommendation(entry: ExerciseEntry, exercise: Exerc
 function timingSetWorkSeconds(item: WorkoutTimingSet) {
   if ((item.set?.durationMin ?? 0) > 0) return item.set!.durationMin! * 60;
   const reps = item.set?.reps && item.set.reps > 0 ? item.set.reps : Math.ceil((item.entry.targetRepRange[0] + item.entry.targetRepRange[1]) / 2);
-  if (item.exercise.category === "cardio") return reps * 60;
+  if (item.exercise.category === "cardio") return (cardioTargetMinutes(item.set?.distanceMeters ? { distanceMeters: item.set.distanceMeters } : item.entry.cardioTarget, inferCardioType(item.exercise)) ?? reps) * 60;
+  if (item.exercise.doseUnit === "seconds" || item.exercise.doseUnit === "meters") return 10 + reps;
   const tempoParts = item.set?.tempo?.trim().split(/[-:]/);
   const tempo = tempoParts && tempoParts.length >= 3 && tempoParts.length <= 4 && tempoParts.every((part) => /^(\d+|x)$/i.test(part))
     ? tempoParts.reduce((sum, part) => sum + (part.toLowerCase() === "x" ? 1 : Number(part)), 0) : undefined;
@@ -666,7 +669,7 @@ export function buildDeterministicNextSetSuggestion(exercise: Exercise, entry: E
   if (illness.active) {
     const stopTraining = illness.restOnly || readiness?.pain === true || entry.sets.some((set) => set.pain) ||
       Boolean(readiness?.painAreas?.some((muscle) => [...exercise.primaryMuscles, ...exercise.secondaryMuscles].includes(muscle))) ||
-      !["mobility", "face-pull", "band-external-rotation"].includes(exercise.id);
+      !(exercise.gentleWhenIll || ["face-pull", "band-external-rotation"].includes(exercise.id));
     return {
       stopTraining,
       targetRepRange: entry.targetRepRange,
@@ -1263,6 +1266,8 @@ function contextAllowsExercise(trainingContext: TrainingContext | undefined, exe
   if (!trainingContext) {
     return true;
   }
+  const mode = inferCardioType(exercise);
+  if (mode && trainingContext.pain.avoidCardioTypes.includes(mode)) return false;
 
   if (trainingContext.pain.avoidPatterns.includes(exercise.movementPattern)) {
     return exercise.goals.includes("prehab") || exercise.goals.includes("recovery");
@@ -1518,6 +1523,7 @@ export function createManualExerciseEntry(exercise: Exercise, blockId: TrainingB
     id: draftId(`${idPrefix}-${exercise.id}`),
     exerciseId: exercise.id,
     plannedSets: getManualSetCount(exercise, trainingFocus),
+    cardioTarget: exercise.category === "cardio" ? { durationMin: Math.ceil((targetRepRange[0] + targetRepRange[1]) / 2), intensity: effort.rpe >= 8 ? "hard" : effort.rpe >= 6 ? "moderate" : "easy" } : undefined,
     targetRepRange,
     sets: [],
     targetRir: effort.rir,
@@ -1806,7 +1812,7 @@ function rankExercise(exercise: Exercise, input: BuildPersonalizedWorkoutDraftIn
     }
   }
 
-  return score;
+  return score + exercisePreferenceScore(input.profile, exercise.id);
 }
 
 function pickPersonalizedExercises(input: BuildPersonalizedWorkoutDraftInput) {
@@ -1820,7 +1826,7 @@ function pickPersonalizedExercises(input: BuildPersonalizedWorkoutDraftInput) {
   const selected: Exercise[] = [];
   const usedPatterns = new Map<string, number>();
   const candidates = exercises
-    .filter((exercise) => exercise.category !== "cardio" && exercise.category !== "recovery")
+    .filter((exercise) => !exercise.legacyOnly && exercise.category !== "cardio" && exercise.category !== "recovery" && exercise.category !== "mobility" && input.profile.exercisePreferences?.[exercise.id] !== "avoid")
     .filter((exercise) => optionAllowsExercise(input.option, exercise, input.option.id === "easier" || input.readiness.pain))
     .filter((exercise) => contextAllowsExercise(input.trainingContext, exercise))
     .map((exercise) => ({ exercise, score: rankExercise(exercise, input, gapSet, protectedSet) }))
@@ -1902,9 +1908,17 @@ function pickPersonalizedExercises(input: BuildPersonalizedWorkoutDraftInput) {
   }
 
   while (selected.length < maxExercises) {
-    const next = candidates
+    const ranked = candidates
       .filter((candidate) => canAdd(candidate.exercise))
-      .sort((a, b) => dynamicFillScore(b.exercise, b.score) - dynamicFillScore(a.exercise, a.score))[0];
+      .sort((a, b) => dynamicFillScore(b.exercise, b.score) - dynamicFillScore(a.exercise, a.score));
+    let next = ranked[0];
+    const seed = `${(input.now ?? new Date()).toLocaleDateString("en-CA")}:${input.option.id}`;
+    if (next && !next.exercise.mainLift && isExplorationSlot(input.profile, seed, selected.length)) {
+      const best = next;
+      const alternatives = ranked.filter((candidate) => !candidate.exercise.mainLift && candidate.exercise.movementPattern === best.exercise.movementPattern && candidate.exercise.primaryMuscles.some((muscle) => best.exercise.primaryMuscles.includes(muscle)) && (!input.profile.exercisePreferences?.[candidate.exercise.id] || input.profile.exercisePreferences[candidate.exercise.id] === "neutral") && dynamicFillScore(candidate.exercise, candidate.score) >= dynamicFillScore(best.exercise, best.score) - 8);
+      alternatives.sort((a, b) => input.workouts.filter((workout) => workout.exercises.some((entry) => entry.exerciseId === a.exercise.id)).length - input.workouts.filter((workout) => workout.exercises.some((entry) => entry.exerciseId === b.exercise.id)).length);
+      next = alternatives[0] ?? best;
+    }
 
     if (!next) {
       break;
@@ -2112,13 +2126,14 @@ function buildRecoveryDraft(input: BuildPersonalizedWorkoutDraftInput): WorkoutS
   const recentProtectedSet = getRecentProtectedSet(input.recentMuscleRecovery, input.trainingContext);
   const preferredIds =
     sameDayContext.completedCount > 0
-      ? ["crosstrainer-easy", "mobility", "farmer-s-walk", "pallof-press", "dead-hang", "cable-crunch", "face-pull", "band-external-rotation"]
-      : ["crosstrainer-easy", "mobility", "face-pull", "band-external-rotation"];
+      ? ["crosstrainer-easy", "ankle-rocks", "thoracic-open-book", "farmer-s-walk", "pallof-press", "dead-hang", "cable-crunch", "face-pull", "band-external-rotation"]
+      : ["crosstrainer-easy", "ankle-rocks", "thoracic-open-book", "face-pull", "band-external-rotation"];
   const recoveryIds = [
     ...preferredIds.filter((exerciseId) => !sameDayContext.exerciseIds.has(exerciseId)),
     ...preferredIds.filter((exerciseId) => sameDayContext.exerciseIds.has(exerciseId))
   ].filter((exerciseId) => {
     const exercise = getExercise(exerciseId);
+    if (input.profile.exercisePreferences?.[exerciseId] === "avoid") return false;
     return !exercise || exercise.goals.includes("recovery") || exercise.primaryMuscles.every((muscle) => !recentProtectedSet.has(muscle));
   }).slice(0, 4);
   const effort = applyContextEffort(getTargetEffort(input.option, input.readiness, "recovery"), input.trainingContext);
@@ -2134,6 +2149,7 @@ function buildRecoveryDraft(input: BuildPersonalizedWorkoutDraftInput): WorkoutS
         id: draftId(`recovery-${exerciseId}`),
         exerciseId,
         plannedSets: index === 0 ? 1 : 2,
+        cardioTarget: exercise.category === "cardio" ? { durationMin: exercise.suggestedRepRange[0], intensity: "easy" } : undefined,
         targetRepRange: exercise.suggestedRepRange,
         sets: [],
         targetRir: effort.rir,
@@ -2183,7 +2199,7 @@ export function buildPersonalizedWorkoutDraft(input: BuildPersonalizedWorkoutDra
       durationMin: duration,
       estimatedDurationMin: duration,
       notes: "Illness check-in: no cardio, heavy work, progression, sauna, or cold exposure. Rest if symptoms worsen.",
-      exercises: restOnly || duration === 0 ? [] : ["mobility", "face-pull", "band-external-rotation"].map((exerciseId) => ({
+      exercises: restOnly || duration === 0 ? [] : ["ankle-rocks", "thoracic-open-book", "cat-cow"].filter((id) => input.profile.exercisePreferences?.[id] !== "avoid").map((exerciseId) => ({
         id: draftId(`illness-${exerciseId}`), exerciseId, plannedSets: 1,
         targetRepRange: [1, 5], sets: [], targetRir: illness.minRir, targetRpe: illness.maxRpe,
         intensityZone: "recovery", trainingFocus: "recovery", musclePriority: "recovery",

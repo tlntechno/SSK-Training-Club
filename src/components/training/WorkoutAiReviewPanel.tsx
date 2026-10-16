@@ -1,5 +1,6 @@
 import { CheckCircle2 } from "lucide-react";
 import { exerciseById } from "@/features/training/seed";
+import { formatExerciseDose } from "@/features/training/cardio";
 import type { CoachDraftResponse } from "@/features/training/types";
 import type { AiProgressState } from "./trainingUiTypes";
 import { FormattedAiText } from "./FormattedAiText";
@@ -29,7 +30,7 @@ export function WorkoutAiReviewPanel({
   const draftExercises = draft?.exercises
     .map((entry) => {
       const exercise = exerciseById.get(entry.exerciseId);
-      return exercise ? `${exercise.name} · ${entry.plannedSets} x ${entry.targetRepRange[0]}-${entry.targetRepRange[1]}` : "";
+      return exercise ? `${exercise.name} · ${entry.plannedSets} x ${formatExerciseDose(entry, exercise)}` : "";
     })
     .filter(Boolean)
     .slice(0, 10) ?? response?.rejectedWorkoutPreview?.exercises.map((entry) => `${entry.name} · ${entry.prescription}`);

@@ -30,6 +30,73 @@ function bottomNav(page: import("@playwright/test").Page, name: string) {
 }
 
 test.describe("Adaptive AI Training Coach", () => {
+  test("dark AI cards and exercise preferences persist with library guidance", async ({ page }, testInfo) => {
+    await importBackup(page, "demo-strength-cut-user");
+    await completeReadinessCheckIn(page, { sleep: 5, soreness: 1, focus: 5, stress: 1, pain: false, time: 60 });
+    const ai = page.locator('.training-workout-choice[data-choice-id="ai"]');
+    const background = await ai.evaluate((element) => getComputedStyle(element).backgroundColor);
+    expect(background).toBe("rgb(16, 29, 38)");
+    const celebration = page.getByRole("button", { name: "Dismiss celebration" });
+    if (await celebration.isVisible()) await celebration.click();
+    await ai.screenshot({ path: testInfo.outputPath("dark-ai-card.png") });
+    await bottomNav(page, "Library").click();
+    await page.getByLabel("Filter exercise category").selectOption("mobility");
+    await expect(page.locator(".training-library-list")).toContainText("Ankle rocks");
+    await expect(page.locator(".training-library-list")).not.toContainText("Mobility - unspecified");
+    await page.locator(".training-library-list").getByRole("button", { name: /Ankle rocks/ }).click();
+    const detail = page.locator(".training-library-detail");
+    await expect(detail.getByRole("heading", { name: "How to do it" })).toBeVisible();
+    await expect(detail).toContainText("front knee over the toes");
+    await detail.getByRole("button", { name: "Love", exact: true }).click();
+    await expect(detail.getByRole("button", { name: "Love", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await page.reload();
+    await bottomNav(page, "Library").click();
+    await page.getByLabel("Search exercise library").fill("Ankle rocks");
+    await page.locator(".training-library-list").getByRole("button", { name: /Ankle rocks/ }).click();
+    await expect(page.locator(".training-library-detail").getByRole("button", { name: "Love", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await bottomNav(page, "Profile").click();
+    await page.locator(".training-profile-steps").getByRole("button", { name: "Training", exact: true }).click();
+    await expect(page.getByLabel("Exercise variety")).toHaveValue("20");
+    await page.getByLabel("Exercise variety").fill("40");
+    await page.getByRole("button", { name: "Save profile", exact: true }).click();
+    await page.reload();
+    await bottomNav(page, "Profile").click();
+    await page.locator(".training-profile-steps").getByRole("button", { name: "Training", exact: true }).click();
+    await expect(page.getByLabel("Exercise variety")).toHaveValue("40");
+  });
+
+  test("workout rowing retains meters and watts without inventing minutes", async ({ page }, testInfo) => {
+    await importBackup(page, "demo-strength-cut-user");
+    await page.evaluate(() => {
+      localStorage.setItem("ssk-training-active-workout", JSON.stringify({ id: "row-test", date: new Date().toISOString(), title: "Row and reset", blockId: "cutRecomp", sessionType: "cardio", completed: false, exercises: [{ id: "row-entry", exerciseId: "rowing", plannedSets: 1, targetRepRange: [10, 15], targetRpe: 4, cardioTarget: { distanceMeters: 2000, watts: 130, intensity: "easy" }, sets: [] }] }));
+      localStorage.setItem("ssk-training-active-tab", "workout");
+    });
+    await page.reload();
+    await expect(page.locator(".training-workout-heading")).toContainText("Row and reset");
+    await page.getByRole("button", { name: "Start workout", exact: true }).click();
+    await page.getByRole("button", { name: "I'm done with warmup" }).click();
+    const card = page.getByTestId("exercise-card-rowing");
+    await expect(card).toContainText("2000 m");
+    await expect(card.getByLabel("Cardio log 1 minutes")).toHaveValue("");
+    await card.getByLabel("Cardio log 1 distance in meters").fill("2100");
+    await card.getByLabel("Cardio log 1 watts").fill("140");
+    await card.locator(".training-cardio-log-row").screenshot({ path: testInfo.outputPath("rowing-workout.png") });
+    await card.getByRole("button", { name: "Save cardio log 1" }).click();
+    await expect(card.getByTestId("compact-set-1")).toContainText("2100 m");
+    await expect(card.getByTestId("compact-set-1")).toContainText("140 W");
+    await expect(card.getByTestId("compact-set-1")).not.toContainText("min");
+    await openDetails(page.locator("header.training-workout-heading > .training-workout-tools"));
+    await openDetails(page.locator(".training-workout-cardio"));
+    await page.getByLabel("Workout cardio type").selectOption("skiErg");
+    await page.getByLabel("Workout cardio distance in meters").fill("1000");
+    await page.getByLabel("Workout cardio watts").fill("100");
+    await page.locator(".training-workout-cardio").getByRole("button", { name: "Log cardio", exact: true }).click();
+    await expect(page.locator(".training-workout-heading")).toContainText("Row and reset");
+    await bottomNav(page, "Progress").click();
+    await expect(page.getByLabel("Cardio history")).toContainText("SkiErg");
+    await expect(page.getByLabel("Cardio history")).toContainText("100 W");
+  });
+
   test("dev simulator can move the training date and slot", async ({ page }) => {
     await clearTrainingData(page);
 
@@ -1064,6 +1131,8 @@ test.describe("Adaptive AI Training Coach", () => {
     await cardio.getByRole("button", { name: "Log cardio" }).click();
     for (const type of ["stairClimber", "skiErg"]) {
       await cardio.getByLabel("Cardio type").selectOption(type);
+      if (type === "skiErg") await cardio.getByLabel("SkiErg distance in meters").fill("1000");
+      else await cardio.getByLabel("Cardio minutes").fill("15");
       await cardio.getByRole("button", { name: "Log cardio" }).click();
     }
 
@@ -1088,6 +1157,7 @@ test.describe("Adaptive AI Training Coach", () => {
     await expect(cardioCard.getByRole("button", { name: "Suggest next set" })).toHaveCount(0);
 
     await expect(cardioCard.getByLabel("Cardio log 1 minutes")).toBeVisible();
+    await cardioCard.locator(".training-cardio-details > summary").click();
     await expect(cardioCard.getByLabel("Cardio log 1 effort")).toHaveAttribute("type", "range");
     await expect(cardioCard.getByLabel("Set 1 load in kg")).toHaveCount(0);
     await cardioCard.getByLabel("Cardio log 1 minutes").fill("28");

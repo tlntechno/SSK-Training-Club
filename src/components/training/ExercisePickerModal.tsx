@@ -33,13 +33,14 @@ export function ExercisePickerModal({
   }, [onClose]);
 
   const similarOptions = sourceExercise
-    ? suggestSubstitutions(sourceExercise, exercises, similarContext).map((suggestion) => ({
+    ? suggestSubstitutions(sourceExercise, exercises.filter((exercise) => !exercise.legacyOnly), similarContext).map((suggestion) => ({
         exercise: suggestion.exercise,
         reason: `${suggestion.reason} Use ${suggestion.adjustedRepRange[0]}-${suggestion.adjustedRepRange[1]} reps.`
       }))
     : [];
   const normalizedQuery = query.trim().toLowerCase();
   const allOptions = exercises
+    .filter((exercise) => !exercise.legacyOnly)
     .filter((exercise) => {
       if (!normalizedQuery) {
         return true;
