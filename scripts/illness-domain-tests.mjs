@@ -21,7 +21,7 @@ try {
   const { demoProfile: profile, createDemoData, exercises } = require(join(build, "seed.js"));
   const { buildIllnessPolicy, normalizeIllnessLevel, buildTrainingContext } = require(join(build, "trainingContext.js"));
   const { buildAdaptiveCoachDecision, createDefaultReadinessCheckIn, normalizeTrainingBackup, getTodaysReadiness } = require(join(build, "adaptiveCoach.js"));
-  const { buildWeeklyPlan, buildPersonalizedWorkoutDraft } = require(join(build, "planner.js"));
+  const { buildWeeklyPlan, buildPersonalizedWorkoutDraft, estimateWorkoutDuration } = require(join(build, "planner.js"));
   const { sanitizeCoachDraftRequest, getCoachDraftValidationIssue, validateCoachDraftResponse, validateReviewableRejectedCoachDraftResponse } = require(join(build, "aiCoach.js"));
   const now = new Date("2026-10-15T10:00:00Z");
   const baseReadiness = { ...createDefaultReadinessCheckIn(now), sleepQuality: 5, motivation: 5, soreness: 1, stress: 1, energy: 5 };
@@ -61,7 +61,8 @@ try {
     assert.ok(decision.readiness.value < 40);
     const restOnly = illnessLevel === 2 || illnessLevel === 3;
     assert.equal(draft.exercises.length, restOnly ? 0 : 3);
-    assert.equal(draft.durationMin, restOnly ? 0 : 20);
+    assert.equal(draft.durationMin, restOnly ? 0 : estimateWorkoutDuration(draft));
+    assert.ok(draft.durationMin <= 20);
     if (!restOnly) {
       assert.equal(draft.exercises[0].exerciseId, "mobility");
       assert.equal(draft.exercises[0].targetRpe, 5);

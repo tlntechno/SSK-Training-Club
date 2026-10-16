@@ -316,6 +316,7 @@ export interface ExerciseEntry {
   alternativeExerciseIds?: string[];
   trainingFocus?: TrainingFocus;
   plannedSetTypes?: SetType[];
+  restSeconds?: number;
   restReason?: string;
   loadMode?: LoadMode;
   supersetGroupId?: string;
@@ -751,6 +752,12 @@ export interface CoachDraftResponse {
   message?: string;
   rejectedDraftIssue?: string;
   requiresUserOverride?: boolean;
+  previewOnly?: boolean;
+  rejectedWorkoutPreview?: {
+    title: string;
+    sessionType: string;
+    exercises: { name: string; prescription: string }[];
+  };
 }
 
 export interface CoachChatRequest {

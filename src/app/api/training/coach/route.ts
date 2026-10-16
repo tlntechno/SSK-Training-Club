@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { COACH_MODEL_LUNA, isBackgroundCoachMode } from "@/features/training/coachModels";
-import { buildRulesFallbackResponse, friendlyCoachDraftValidationMessage, getCoachDraftValidationIssue, getCoachModelForMode, sanitizeCoachDraftRequest, TRAINING_COACH_RESPONSE_SCHEMA, validateCoachAdviceResponse, validateCoachDraftResponse, validateReviewableRejectedCoachDraftResponse } from "@/features/training/aiCoach";
+import { buildRulesFallbackResponse, friendlyCoachDraftValidationMessage, getCoachDraftValidationIssue, getCoachModelForMode, presentRejectedCoachDraftResponse, sanitizeCoachDraftRequest, TRAINING_COACH_RESPONSE_SCHEMA, validateCoachAdviceResponse, validateCoachDraftResponse } from "@/features/training/aiCoach";
 import { authNotConfiguredResponse, isTrainingSessionValid, trainingAuthConfigured, unauthorizedTrainingResponse } from "@/features/training/serverAuth";
 import { AI_TIMEOUT_DEFAULT_MS, AI_TIMEOUT_MAX_MS, AI_TIMEOUT_MIN_MS, type CoachDraftRequest, type CoachProviderMode } from "@/features/training/types";
 
@@ -155,6 +155,7 @@ function buildOpenAiRequestBody(coachRequest: CoachDraftRequest, mode: CoachProv
         content:
           "You are an AI-first personal training planner for one known user. Build a complete review-only workoutDraft for today using only exercise IDs from availableExerciseCatalog. You may change exercises, order, muscles emphasized, sets, reps, intensity, rest targets, and moderate supersets when that improves the plan. Rotate suitable accessories and use different sessions to support profile goals, preserving main-lift practice instead of shuffling randomly. Use actual logged set feedback (difficulty, rep quality, remaining capacity, preferred focus) and contextual reps/RIR to personalize; never reuse a high-rep or prehab load unchanged for a different prescription. New exercises without reliable history omit load and use target RIR. Local deterministic rules are safety guardrails: respect pain, fatigue, same-day training, recentMuscleRecovery, muscle-specific soreness, structured illness stage and severe symptoms, check-in notes, protected muscles, recent exercise exposures, time cap, recovery days, and exercise risk. An active illness policy excludes cardio and heavy work; rest-only means no exercises. Never repeat a recently excluded exercise or yesterday's main lift. Never invent completed sets or saved logs; every exercise sets array should be empty. Do not diagnose injuries or recommend max attempts when readiness is low. shouldApplyAutomatically must always be false. If you cannot safely improve the draft, return the safest valid workoutDraft close to the deterministic draft and explain why."
       },
+      { role: "system", content: "The request's planningLimits are the exact contract used by local validation, not optional hints. Use its numeric ceilings, excluded exercise IDs, illness policy and exerciseCeilings before drafting. Null load fields are allowed and required for exercises without a local load ceiling. Prefer a complete conservative workout within these limits over guidance-only responses. A rest-only policy requires zero exercises. Do not invent completed sets. You can change the prebuilt exercise selection and session identity within these safety limits." },
       { role: "user", content: JSON.stringify(sanitizeCoachDraftRequest(coachRequest)) }
     ],
     text: {
@@ -324,9 +325,7 @@ export async function POST(request: NextRequest) {
     const validated = validateCoachDraftResponse(parsed, deterministicDraft, coachRequest.availableExerciseCatalog, recentMuscleRecovery, trainingContext);
 
     if (!validated) {
-      const reviewableRejectedDraft = validationIssue === "recent_exercise_repeated"
-        ? null
-        : validateReviewableRejectedCoachDraftResponse(parsed, validationIssue, coachRequest.availableExerciseCatalog);
+      const reviewableRejectedDraft = presentRejectedCoachDraftResponse(parsed, deterministicDraft, coachRequest.availableExerciseCatalog, recentMuscleRecovery, trainingContext);
       if (reviewableRejectedDraft) {
         logCoachEvent("warn", "validation_reviewable_rejected_draft", {
           requestId,
@@ -339,6 +338,7 @@ export async function POST(request: NextRequest) {
           ok: true,
           configured: true,
           response: reviewableRejectedDraft,
+          modelUsed,
           requestId,
           error: { code: "validation_rejected", message: friendlyCoachDraftValidationMessage(validationIssue), requestId }
         });

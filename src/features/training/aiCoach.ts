@@ -3,7 +3,7 @@ import { estimateWorkoutDuration } from "./planner";
 import { buildTrainingDurationPolicy } from "./durationPolicy";
 import { buildIllnessPolicy, normalizeIllnessLevel, recentExposureBlocksExercise } from "./trainingContext";
 import { normalizeSetFeedback } from "./types";
-import type { CoachChatRequest, CoachChatResponse, CoachDraftRequest, CoachDraftResponse, CoachExerciseCatalogItem, CoachProposal, ExerciseEntry, NextSetCoachRequest, NextSetCoachResponse, RecentMuscleRecoverySummary, SetEntry, TrainingContext, WorkoutSession } from "./types";
+import type { CoachChatRequest, CoachChatResponse, CoachDraftRequest, CoachDraftResponse, CoachExerciseCatalogItem, CoachProposal, Exercise, ExerciseEntry, NextSetCoachRequest, NextSetCoachResponse, RecentMuscleRecoverySummary, SetEntry, TrainingContext, WorkoutSession } from "./types";
 
 export { getCoachModelForMode } from "./coachModels";
 
@@ -75,6 +75,7 @@ const EXERCISE_ENTRY_SCHEMA = {
     "progressionRule",
     "alternativeExerciseIds",
     "trainingFocus",
+    "restSeconds",
     "supersetGroupId",
     "supersetRole",
     "supersetReason",
@@ -83,9 +84,9 @@ const EXERCISE_ENTRY_SCHEMA = {
   properties: {
     id: { type: "string" },
     exerciseId: { type: "string" },
-    plannedSets: { type: "number", minimum: 1, maximum: 5 },
-    targetRepRange: { type: "array", minItems: 2, maxItems: 2, items: { type: "number", minimum: 1, maximum: 60 } },
-    sets: { type: "array", maxItems: 8, items: SET_ENTRY_SCHEMA },
+    plannedSets: { type: "integer", minimum: 1, maximum: 5 },
+    targetRepRange: { type: "array", minItems: 2, maxItems: 2, items: { type: "integer", minimum: 1, maximum: 60 } },
+    sets: { type: "array", maxItems: 0, items: SET_ENTRY_SCHEMA },
     notes: nullableString,
     skipped: nullableBoolean,
     machineTaken: nullableBoolean,
@@ -103,6 +104,7 @@ const EXERCISE_ENTRY_SCHEMA = {
     progressionRule: nullableString,
     alternativeExerciseIds: { anyOf: [{ type: "array", maxItems: 4, items: { type: "string" } }, { type: "null" }] },
     trainingFocus: { anyOf: [{ type: "string", enum: ["strength", "hypertrophy", "explosive", "endurance", "prehab", "recovery"] }, { type: "null" }] },
+    restSeconds: { anyOf: [{ type: "number", minimum: 15, maximum: 360 }, { type: "null" }] },
     supersetGroupId: nullableString,
     supersetRole: { anyOf: [{ type: "string", enum: ["primary", "secondary"] }, { type: "null" }] },
     supersetReason: nullableString,
@@ -120,8 +122,8 @@ const WORKOUT_DRAFT_SCHEMA = {
     title: { type: "string", minLength: 2, maxLength: 80 },
     sessionType: { type: "string", enum: ["upper strength", "lower strength", "full body", "upper volume", "lower volume", "cardio", "recovery"] },
     blockId: { type: "string", enum: ["strength", "hypertrophy", "explosive", "workCapacity", "cutRecomp", "deload"] },
-    exercises: { type: "array", minItems: 1, maxItems: 6, items: EXERCISE_ENTRY_SCHEMA },
-    completed: { type: "boolean" },
+    exercises: { type: "array", minItems: 0, maxItems: 8, items: EXERCISE_ENTRY_SCHEMA },
+    completed: { type: "boolean", const: false },
     durationMin: nullableNumber,
     notes: nullableString
   }
@@ -308,6 +310,7 @@ export function buildRulesFallbackResponse(request: Partial<CoachDraftRequest>, 
 
 export function sanitizeCoachDraftRequest(request: CoachDraftRequest) {
   return {
+    planningLimits: buildCoachPlanningLimits(request.deterministicDraft, request.availableExerciseCatalog, request.recentSummary?.recentMuscleRecovery ?? request.localDecision?.recentMuscleRecovery, request.recentSummary?.trainingContext ?? request.localDecision?.trainingContext),
     feedbackGuidance,
     profile: {
       heightCm: request.profile.heightCm,
@@ -500,8 +503,8 @@ function buildCatalogById(availableExerciseCatalog?: CoachExerciseCatalogItem[])
   return catalog.size > 0 ? catalog : defaultCatalogById();
 }
 
-function catalogItemForExerciseId(exerciseId: string, catalogById: Map<string, CoachExerciseCatalogItem>) {
-  return catalogById.get(exerciseId) ?? (exerciseById.has(exerciseId) ? defaultCatalogById().get(exerciseId) : undefined);
+function timingExerciseCatalog(catalogById: Map<string, CoachExerciseCatalogItem>): Exercise[] {
+  return Array.from(catalogById.values()).map((exercise) => ({ ...exercise, difficulty: "medium", substitutions: [], techniqueCues: [], warnings: [] }));
 }
 
 function exerciseHasInventedLog(entry: ExerciseEntry) {
@@ -534,7 +537,7 @@ function entryIsSafe(entry: ExerciseEntry, catalogById: Map<string, CoachExercis
     return false;
   }
 
-  if (typeof entry.targetRir === "number" && (entry.targetRir < 0 || entry.targetRir > 5)) {
+  if (typeof entry.targetRir === "number" && (entry.targetRir < 0 || entry.targetRir > 6)) {
     return false;
   }
 
@@ -543,7 +546,7 @@ function entryIsSafe(entry: ExerciseEntry, catalogById: Map<string, CoachExercis
   }
 
   if (!localEntry) {
-    return entry.recommendedWeightKg === undefined && entry.recommendedPerHandKg === undefined && entry.recommendedAssistanceKg === undefined;
+    return entry.recommendedWeightKg == null && entry.recommendedPerHandKg == null && entry.recommendedAssistanceKg == null;
   }
 
   if (typeof entry.recommendedWeightKg === "number" && (typeof localEntry.recommendedWeightKg !== "number" || entry.recommendedWeightKg > localEntry.recommendedWeightKg + 0.5)) {
@@ -553,6 +556,7 @@ function entryIsSafe(entry: ExerciseEntry, catalogById: Map<string, CoachExercis
   if (typeof entry.recommendedAssistanceKg === "number" && typeof localEntry.recommendedAssistanceKg === "number" && entry.recommendedAssistanceKg < localEntry.recommendedAssistanceKg - 0.5) {
     return false;
   }
+  if (typeof entry.recommendedAssistanceKg === "number" && typeof localEntry.recommendedAssistanceKg !== "number") return false;
 
   if (typeof entry.targetRir === "number" && typeof localEntry.targetRir === "number" && entry.targetRir < localEntry.targetRir) {
     return false;
@@ -623,7 +627,7 @@ function getWorkoutDraftReviewIssue(value: unknown, catalogById: Map<string, Coa
       return "invalid_entry_shape";
     }
 
-    for (const field of ["recommendedWeightKg", "recommendedPerHandKg", "recommendedAssistanceKg", "targetRir", "targetRpe"] as const) {
+    for (const field of ["recommendedWeightKg", "recommendedPerHandKg", "recommendedAssistanceKg", "targetRir", "targetRpe", "restSeconds", "supersetRestSeconds"] as const) {
       const number = entry[field];
       if (number !== undefined && number !== null && (typeof number !== "number" || !Number.isFinite(number) || number < 0)) return "invalid_entry_shape";
     }
@@ -642,9 +646,49 @@ function getWorkoutDraftReviewIssue(value: unknown, catalogById: Map<string, Coa
     if (typeof candidate.targetRpe === "number" && (candidate.targetRpe < 1 || candidate.targetRpe > 10)) {
       return "invalid_entry_shape";
     }
+    if ([candidate.restSeconds, candidate.supersetRestSeconds].some((rest) => typeof rest === "number" && (rest > 360 || (rest < 15 && catalogById.get(candidate.exerciseId)?.category !== "cardio")))) return "invalid_entry_shape";
   }
 
   return null;
+}
+
+export function buildCoachPlanningLimits(localDraft?: WorkoutSession, availableExerciseCatalog?: CoachExerciseCatalogItem[], recentMuscleRecovery?: RecentMuscleRecoverySummary, trainingContext?: TrainingContext) {
+  const catalogById = buildCatalogById(availableExerciseCatalog);
+  const localTotalSets = localDraft?.exercises.reduce((total, entry) => total + entry.plannedSets, 0) ?? 0;
+  const lowDay = localDraft?.sessionType === "recovery" || localDraft?.exercises.every((entry) => entry.intensityZone === "easy" || entry.intensityZone === "recovery") === true;
+  const protectedMuscles = Array.from(new Set([
+    ...(localDraft?.exercises.filter((entry) => entry.whyReduced || entry.musclePriority === "protected").flatMap((entry) => catalogById.get(entry.exerciseId)?.primaryMuscles ?? []) ?? []),
+    ...(recentMuscleRecovery?.protectedMuscles ?? []),
+    ...(trainingContext?.pain.protectedMuscles ?? [])
+  ]));
+  const snapshotIllness = buildIllnessPolicy({ illnessLevel: localDraft?.illnessLevel, illnessSymptomsSevere: localDraft?.illnessSymptomsSevere });
+  const contextIllness = buildIllnessPolicy({ illnessLevel: trainingContext?.illness?.level, illnessSymptomsSevere: trainingContext?.illness?.severeSymptoms });
+  const illness = snapshotIllness.restOnly ? snapshotIllness : contextIllness.active ? contextIllness : snapshotIllness;
+  return {
+    lowDay,
+    maxExercises: 8,
+    maxSetsPerExercise: 5,
+    maxTotalSets: Math.min(localTotalSets > 0 ? Math.max(18, localTotalSets + 4) : 40, lowDay ? Math.max(8, localTotalSets + 2) : 40),
+    maximumDurationMin: localDraft ? buildTrainingDurationPolicy(localDraft.timeBudgetMin, estimateWorkoutDuration(localDraft, timingExerciseCatalog(catalogById))).maximumMin : 240,
+    protectedMuscles,
+    excludedExerciseIds: Array.from(catalogById.values()).filter((exercise) => recentExposureBlocksExercise(trainingContext, exercise) || (trainingContext?.pain.globalPain && exercise.category !== "recovery") || (trainingContext?.pain.avoidPatterns.includes(exercise.movementPattern) && !exercise.goals.includes("prehab") && !exercise.goals.includes("recovery")) || (lowDay && (exercise.mainLift || exercise.riskLevel === "high"))).map((exercise) => exercise.id),
+    illness: { ...illness, allowedExerciseIds: ["mobility", "face-pull", "band-external-rotation"], maxExercises: illness.restOnly ? 0 : 3, maxTotalSets: 4, maxSetsPerExercise: 2 },
+    lowDayEffort: lowDay ? { maximumRpe: 7.5, minimumRir: 3, noHeavyIntensity: true } : undefined,
+    protectedMuscleEffort: { maximumRpe: 7, maximumSets: 2, noHeavyIntensity: true },
+    returnRamp: trainingContext?.returnRamp,
+    hardCardioCovered: trainingContext?.cardio.hardCardioCovered === true,
+    exerciseCeilings: localDraft?.exercises.map((entry) => ({ exerciseId: entry.exerciseId, maximumLoadKg: entry.recommendedWeightKg ?? null, minimumAssistanceKg: entry.recommendedAssistanceKg ?? null, minimumRir: entry.targetRir ?? null, maximumSets: entry.whyReduced || trainingContext?.returnRamp.active ? entry.plannedSets : 5, maximumRpe: entry.intensityZone === "easy" || entry.intensityZone === "recovery" ? (entry.targetRpe ?? 7) + 0.5 : 10 })) ?? [],
+    instructions: [
+      "Choose only catalog exercises not in excludedExerciseIds. Keep completed false and every sets array empty.",
+      "Null load fields mean choose by target RIR. If an exercise has no matching exerciseCeilings item, all three load fields must be null; history alone does not authorize a load.",
+      "Stay at or below maximumLoadKg and at or above minimumAssistanceKg/minimumRir. Null ceilings mean omit that load. Per-hand load must be half total load.",
+      "Low days exclude main lifts, high-risk exercises, and heavy intensity. Respect protectedMuscleEffort when any primary muscle is protected.",
+      "During returnRamp do not add sets to existing exercises, or prescribe heavy main lifts; respect its targetRirFloor.",
+      "Active illness requires recovery sessionType, recovery intensity, only illness.allowedExerciseIds, no positive loads, and its duration, RPE, RIR, exercise and set limits. Rest-only requires an empty exercises array.",
+      "Specify restSeconds per exercise (null uses the local default). Include every planned set and each cardio bout; use rep ranges as minutes for cardio. Supersets alternate legs and use full rest between rounds, not after each leg.",
+      "Duration is calculated locally from reps, sets, rest, warmup and transitions. Do not add a full final-set rest before unrelated muscles; setup happens during the transition rest. Time and total-volume preferences can be reviewed by the user; pain, illness, recovery and load limits cannot be overridden."
+    ]
+  };
 }
 
 function getWorkoutDraftSafetyIssue(
@@ -663,6 +707,7 @@ function getWorkoutDraftSafetyIssue(
   const illness = snapshotIllness.restOnly ? snapshotIllness : contextIllness.active ? contextIllness : snapshotIllness;
   const reviewIssue = getWorkoutDraftReviewIssue(value, catalogById, illness.active);
   if (reviewIssue) return reviewIssue;
+  const limits = buildCoachPlanningLimits(localDraft, Array.from(catalogById.values()), recentMuscleRecovery, trainingContext);
   if (illness.active && Array.isArray(value.exercises)) {
     if (value.sessionType !== "recovery") return "illness_training_limit";
     if (illness.restOnly && value.exercises.length > 0) return "illness_requires_rest";
@@ -683,28 +728,14 @@ function getWorkoutDraftSafetyIssue(
     return "invalid_workout_title";
   }
 
-  if (!Array.isArray(value.exercises) || (!illness.active && value.exercises.length === 0) || value.exercises.length > 8) {
+  if (!Array.isArray(value.exercises) || (!illness.active && value.exercises.length === 0) || value.exercises.length > limits.maxExercises) {
     return "invalid_exercise_count";
   }
 
-  const localTotalSets = localDraft?.exercises.reduce((total, entry) => total + entry.plannedSets, 0) ?? 0;
   const aiTotalSets = value.exercises.reduce((total, entry) => total + (isRecord(entry) && typeof entry.plannedSets === "number" ? entry.plannedSets : 0), 0);
-  const localLowDay = localDraft?.sessionType === "recovery" || localDraft?.exercises.every((entry) => entry.intensityZone === "easy" || entry.intensityZone === "recovery") === true;
-  const candidateDuration = estimateWorkoutDuration(value as unknown as WorkoutSession);
-  const durationPolicy = localDraft
-    ? buildTrainingDurationPolicy(localDraft.timeBudgetMin, localDraft.estimatedDurationMin ?? estimateWorkoutDuration(localDraft))
-    : undefined;
-  const protectedMuscles = new Set(
-    localDraft?.exercises
-      .filter((entry) => entry.whyReduced || entry.musclePriority === "protected")
-      .flatMap((entry) => catalogItemForExerciseId(entry.exerciseId, catalogById)?.primaryMuscles ?? []) ?? []
-  );
-  for (const muscle of recentMuscleRecovery?.protectedMuscles ?? []) {
-    protectedMuscles.add(muscle);
-  }
-  for (const muscle of trainingContext?.pain.protectedMuscles ?? []) {
-    protectedMuscles.add(muscle);
-  }
+  const localLowDay = limits.lowDay;
+  const candidateDuration = estimateWorkoutDuration(value as unknown as WorkoutSession, timingExerciseCatalog(catalogById));
+  const protectedMuscles = new Set(limits.protectedMuscles);
   const localEntries = new Map(localDraft?.exercises.map((entry) => [entry.exerciseId, entry]) ?? []);
 
   for (const entry of value.exercises) {
@@ -763,9 +794,8 @@ function getWorkoutDraftSafetyIssue(
   }
 
   // Safety issues take precedence so a volume/time warning cannot hide a hard constraint.
-  if (localTotalSets > 0 && aiTotalSets > Math.max(18, localTotalSets + 4)) return "excessive_volume";
-  if (localLowDay && aiTotalSets > Math.max(8, localTotalSets + 2)) return "excessive_low_day_volume";
-  if (durationPolicy && Math.max(candidateDuration, typeof value.durationMin === "number" ? value.durationMin : 0) > durationPolicy.maximumMin) return "duration_exceeds_time_cap";
+  if (aiTotalSets > limits.maxTotalSets) return localLowDay ? "excessive_low_day_volume" : "excessive_volume";
+  if (candidateDuration > limits.maximumDurationMin) return "duration_exceeds_time_cap";
   return null;
 }
 
@@ -818,6 +848,7 @@ function normalizeAiExerciseEntry(entry: ExerciseEntry, catalogById?: Map<string
     progressionRule: normalizeNullableText(entry.progressionRule),
     alternativeExerciseIds: alternativeExerciseIds?.length ? alternativeExerciseIds : undefined,
     trainingFocus: entry.trainingFocus ?? undefined,
+    restSeconds: normalizeNullableNumber(entry.restSeconds),
     supersetGroupId: normalizeNullableText(entry.supersetGroupId),
     supersetRole: entry.supersetRole ?? undefined,
     supersetReason: normalizeNullableText(entry.supersetReason),
@@ -827,13 +858,15 @@ function normalizeAiExerciseEntry(entry: ExerciseEntry, catalogById?: Map<string
 }
 
 function normalizeAiWorkoutDraft(draft: WorkoutSession, catalogById?: Map<string, CoachExerciseCatalogItem>): WorkoutSession {
-  return {
+  const normalized = {
     ...draft,
     title: draft.title?.trim().slice(0, 80),
     durationMin: normalizeNullableNumber(draft.durationMin),
     notes: normalizeNullableText(draft.notes),
     exercises: draft.exercises.map((entry) => normalizeAiExerciseEntry(entry, catalogById))
   };
+  const durationMin = estimateWorkoutDuration(normalized, catalogById ? timingExerciseCatalog(catalogById) : undefined);
+  return { ...normalized, durationMin, estimatedDurationMin: durationMin };
 }
 
 function validateCoachProposal(value: unknown): CoachProposal | undefined {
@@ -973,8 +1006,28 @@ export function validateCoachDraftResponse(value: unknown, deterministicDraft?: 
   };
 }
 
+const overridableDraftIssues = new Set(["excessive_volume", "excessive_low_day_volume", "duration_exceeds_time_cap", "valid"]);
+
 export function validateReviewableRejectedCoachDraftResponse(value: unknown, rejectedDraftIssue: string, availableExerciseCatalog?: CoachExerciseCatalogItem[]): CoachDraftResponse | null {
-  if (!["excessive_volume", "excessive_low_day_volume", "duration_exceeds_time_cap"].includes(rejectedDraftIssue)) return null;
+  if (!overridableDraftIssues.has(rejectedDraftIssue)) return null;
+  if (!isRecord(value) || getWorkoutDraftReviewIssue(value.workoutDraft, buildCatalogById(availableExerciseCatalog))) return null;
+  return buildRejectedDraftPresentation(value, rejectedDraftIssue, availableExerciseCatalog, false);
+}
+
+export function presentRejectedCoachDraftResponse(value: unknown, localDraft?: WorkoutSession, availableExerciseCatalog?: CoachExerciseCatalogItem[], recentMuscleRecovery?: RecentMuscleRecoverySummary, trainingContext?: TrainingContext): CoachDraftResponse | null {
+  if (!isRecord(value)) return null;
+  // Recheck the workout itself: malformed review metadata must not mask a safety conflict.
+  const safetyIssue = getWorkoutDraftSafetyIssue(value.workoutDraft, localDraft, buildCatalogById(availableExerciseCatalog), recentMuscleRecovery, trainingContext) ?? "valid";
+  const issue = safetyIssue === "valid" ? getCoachDraftValidationIssue(value, localDraft, availableExerciseCatalog, recentMuscleRecovery, trainingContext) : safetyIssue;
+  const presentation = buildRejectedDraftPresentation(value, issue, availableExerciseCatalog, !overridableDraftIssues.has(safetyIssue));
+  if (presentation?.workoutDraft) {
+    presentation.workoutDraft.illnessLevel = normalizeIllnessLevel(localDraft?.illnessLevel ?? trainingContext?.illness?.level);
+    presentation.workoutDraft.illnessSymptomsSevere = localDraft?.illnessSymptomsSevere === true || trainingContext?.illness?.severeSymptoms === true;
+  }
+  return presentation;
+}
+
+function buildRejectedDraftPresentation(value: unknown, rejectedDraftIssue: string, availableExerciseCatalog: CoachExerciseCatalogItem[] | undefined, previewOnly: boolean): CoachDraftResponse | null {
   if (!isRecord(value)) {
     return null;
   }
@@ -988,9 +1041,19 @@ export function validateReviewableRejectedCoachDraftResponse(value: unknown, rej
   }
 
   const catalogById = buildCatalogById(availableExerciseCatalog);
-  if (getWorkoutDraftReviewIssue(value.workoutDraft, catalogById)) {
-    return null;
-  }
+  const reviewIssue = getWorkoutDraftReviewIssue(value.workoutDraft, catalogById, true);
+  const rawDraft = value.workoutDraft;
+  if (!isRecord(rawDraft) || !Array.isArray(rawDraft.exercises)) return null;
+  const rejectedWorkoutPreview: CoachDraftResponse["rejectedWorkoutPreview"] = reviewIssue ? {
+    title: typeof rawDraft.title === "string" ? rawDraft.title.trim().slice(0, 80) || "AI workout to review" : "AI workout to review",
+    sessionType: typeof rawDraft.sessionType === "string" ? rawDraft.sessionType.slice(0, 40) : "Needs revision",
+    exercises: rawDraft.exercises.slice(0, 10).filter(isRecord).map((entry) => ({
+      name: typeof entry.exerciseId === "string" ? catalogById.get(entry.exerciseId)?.name ?? `${entry.exerciseId.slice(0, 80)} (not in library)` : "Exercise needs revision",
+      prescription: Number.isInteger(entry.plannedSets) && Array.isArray(entry.targetRepRange) && entry.targetRepRange.length === 2 && entry.targetRepRange.every((rep) => typeof rep === "number" && Number.isFinite(rep) && rep > 0 && rep <= 60)
+        ? `${entry.plannedSets} x ${entry.targetRepRange.join("-")}` : "Prescription needs revision"
+    }))
+  } : undefined;
+  previewOnly = previewOnly || Boolean(reviewIssue);
 
   const detail = friendlyCoachDraftValidationMessage(rejectedDraftIssue);
   const confidence = typeof value.confidence === "number" && value.confidence >= 0 && value.confidence <= 1 ? value.confidence : 0.5;
@@ -1012,7 +1075,8 @@ export function validateReviewableRejectedCoachDraftResponse(value: unknown, rej
   const substitutions = validateSubstitutions(value.substitutions, catalogById) ?? [];
   const workoutDraft = value.workoutDraft as WorkoutSession;
   return {
-    workoutDraft: normalizeAiWorkoutDraft(workoutDraft, catalogById),
+    workoutDraft: reviewIssue ? undefined : normalizeAiWorkoutDraft(workoutDraft, catalogById),
+    rejectedWorkoutPreview,
     note: typeof value.note === "string" ? value.note : undefined,
     explanation,
     confidence,
@@ -1022,8 +1086,11 @@ export function validateReviewableRejectedCoachDraftResponse(value: unknown, rej
     proposal,
     source: "ai",
     rejectedDraftIssue,
-    requiresUserOverride: true,
-    message: `${detail} You can still choose this AI draft manually if you want to accept that tradeoff.`
+    requiresUserOverride: !previewOnly,
+    previewOnly,
+    message: previewOnly
+      ? `${detail} The AI draft is shown for review, but cannot be started. Generate a safer revision or choose the prebuilt workout.`
+      : `${detail} You can still choose this AI draft manually if you want to accept that tradeoff.`
   };
 }
 

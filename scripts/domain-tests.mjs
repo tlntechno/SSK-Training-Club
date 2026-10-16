@@ -407,6 +407,68 @@ const noWarmupDuration = estimateWorkoutDuration({
   exercises: [plannedEntry("bench-press", 3)]
 });
 assert.ok(warmupDuration >= noWarmupDuration, "Warmup rows add time without replacing planned working sets");
+const { buildWorkoutTiming, getWorkoutRestAfterSet, getEntryRestRecommendation } = require(join(buildDir, "planner.js"));
+const timingEntry = { ...plannedEntry("biceps-curl", 3), targetRepRange: [10, 10], restSeconds: 90, targetRir: 3, targetRpe: 7 };
+const timingWorkout = (entries) => ({ sessionType: "full body", exercises: entries });
+const exactTiming = buildWorkoutTiming(timingWorkout([timingEntry]));
+assert.equal(exactTiming.workSeconds, 120, "Three ten-rep accessory sets each take 10 seconds setup plus 30 seconds work");
+assert.equal(exactTiming.restSeconds, 180, "Three sets have two rests, never a rest after the final set");
+assert.equal(exactTiming.transitionSeconds, 0);
+assert.equal(exactTiming.totalSeconds, exactTiming.warmupSeconds + 300);
+assert.equal(exactTiming.durationMin, Math.ceil(exactTiming.totalSeconds / 60), "Minute display rounds up rather than understating time in five-minute buckets");
+assert.equal(buildWorkoutTiming(timingWorkout([{ ...timingEntry, restSeconds: 180 }])).restSeconds, 360);
+assert.equal(buildWorkoutTiming(timingWorkout([{ ...timingEntry, targetRepRange: [20, 20] }])).workSeconds, 210, "Higher reps take more time");
+const slowSet = { id: "slow", type: "working", reps: 10, tempo: "3-1-1-0", restSeconds: 150, pain: false };
+const slowTiming = buildWorkoutTiming(timingWorkout([{ ...timingEntry, sets: [slowSet] }]));
+assert.equal(slowTiming.workSeconds, 140, "Explicit tempo changes the actual set, without slowing all future sets");
+assert.equal(slowTiming.restSeconds, 240, "Per-set rest overrides the entry's default");
+const lastSet = { id: "last", type: "working", reps: 10, rir: 3, rpe: 7, restSeconds: 180, pain: false, completedAt: now.toISOString() };
+const finishedEntry = { ...timingEntry, plannedSets: 1, sets: [lastSet] };
+const unrelatedEntry = { ...plannedEntry("leg-extension", 1), targetRir: 3, targetRpe: 7 };
+assert.ok(exerciseById.has(unrelatedEntry.exerciseId));
+const shortTransition = getWorkoutRestAfterSet(timingWorkout([finishedEntry, unrelatedEntry]), finishedEntry, lastSet);
+assert.equal(shortTransition.kind, "transition");
+assert.ok(shortTransition.seconds < 180 && shortTransition.seconds >= 45, "Non-interfering work uses a shorter transition with time to set up");
+assert.match(shortTransition.reason, /Non-competing/);
+const overlappingEntry = { ...plannedEntry("hammer-curl", 1) };
+assert.ok(exerciseById.has(overlappingEntry.exerciseId));
+assert.equal(getWorkoutRestAfterSet(timingWorkout([finishedEntry, overlappingEntry]), finishedEntry, lastSet).seconds, 180, "Shared primary muscles retain recovery");
+assert.equal(getWorkoutRestAfterSet(timingWorkout([finishedEntry, plannedEntry("cable-row", 1)]), finishedEntry, lastSet).seconds, 180, "Primary-to-secondary muscle overlap also retains recovery");
+const hardLastSet = { ...lastSet, rpe: 9 };
+const hardFinished = { ...finishedEntry, sets: [hardLastSet] };
+assert.equal(getWorkoutRestAfterSet(timingWorkout([hardFinished, unrelatedEntry]), hardFinished, hardLastSet).seconds, 180, "A demanding last set does not get rushed just because the next muscle differs");
+const systemicSet = { ...lastSet, rpe: 8 };
+const systemicEntry = { ...finishedEntry, exerciseId: "trap-bar-deadlift", intensityZone: "heavy", targetRpe: 8, sets: [systemicSet] };
+assert.equal(getWorkoutRestAfterSet(timingWorkout([systemicEntry, plannedEntry("bench-press", 1)]), systemicEntry, systemicSet).seconds, 120, "Heavy whole-body fatigue retains a longer transition even with unrelated target muscles");
+assert.equal(getWorkoutRestAfterSet(timingWorkout([finishedEntry]), finishedEntry, lastSet).seconds, 0, "No timer is needed after finishing the workout");
+const unfinishedEntry = { ...timingEntry, sets: [lastSet] };
+assert.equal(getWorkoutRestAfterSet(timingWorkout([unfinishedEntry, unrelatedEntry]), unfinishedEntry, lastSet).seconds, 180, "Work remaining on the same exercise keeps the full per-set rest");
+const pairA = { ...timingEntry, plannedSets: 2, supersetGroupId: "timing-pair", supersetRestSeconds: 90, restSeconds: undefined };
+const pairB = { ...unrelatedEntry, plannedSets: 3, targetRepRange: [10, 10], supersetGroupId: "timing-pair", supersetRestSeconds: 90 };
+const timingCatalog = [
+  { ...exerciseById.get(pairA.exerciseId), equipment: ["station-a"] },
+  { ...exerciseById.get(pairB.exerciseId), equipment: ["station-b"] }
+];
+const unequalPair = buildWorkoutTiming(timingWorkout([pairA, pairB]), timingCatalog);
+assert.equal(unequalPair.workSeconds, 200, "Unequal supersets count two plus three sets, not six sets");
+assert.equal(unequalPair.restSeconds, 180, "Superset rounds and the unpaired final repeat each get recovery");
+assert.equal(unequalPair.transitionSeconds, 60, "Two short station changes are counted separately from round rest");
+const firstPairSet = { ...lastSet, restSeconds: 90 };
+const savedPairA = { ...pairA, sets: [firstPairSet] };
+assert.equal(getWorkoutRestAfterSet(timingWorkout([savedPairA, pairB]), savedPairA, firstPairSet, timingCatalog).seconds, 30, "First superset leg gets a short non-competing changeover");
+const savedPairB = { ...pairB, sets: [{ ...firstPairSet, id: "pair-b" }] };
+assert.equal(getWorkoutRestAfterSet(timingWorkout([savedPairA, savedPairB]), savedPairB, savedPairB.sets[0], timingCatalog).seconds, 90, "End of the round keeps the pair's full rest");
+const longPairA = { ...savedPairA, sets: [{ ...firstPairSet, restSeconds: 150 }] };
+assert.equal(getWorkoutRestAfterSet(timingWorkout([longPairA, savedPairB]), savedPairB, savedPairB.sets[0], timingCatalog).seconds, 150, "Round recovery honors a longer per-set rest on either leg");
+const cardioTiming = buildWorkoutTiming(timingWorkout([{ ...plannedEntry("crosstrainer-easy", 2), sets: [
+  { id: "walk-1", type: "working", reps: 3, durationMin: 3, pain: false },
+  { id: "walk-2", type: "working", reps: 5, durationMin: 5, pain: false }
+] }]));
+assert.equal(cardioTiming.workSeconds, 480, "Multiple cardio bouts sum their actual durations");
+assert.equal(cardioTiming.restSeconds, 0, "Continuous cardio has no invented strength rest");
+assert.equal(buildWorkoutTiming(timingWorkout([])).durationMin, 0, "Rest-only plans do not invent a ten-minute workout");
+assert.equal(buildWorkoutTiming(timingWorkout([{ ...timingEntry, skipped: true }])).durationMin, 0);
+assert.equal(getEntryRestRecommendation(timingEntry, exerciseById.get(timingEntry.exerciseId)).seconds, 90);
 const warmupProgressEntry = {
   ...plannedEntry("bench-press", 3),
   sets: [
@@ -1488,6 +1550,42 @@ const reviewableMalformedMetadataOverride = validateReviewableRejectedCoachDraft
 assert.equal(reviewableMalformedMetadataOverride?.requiresUserOverride, true, "Structurally editable AI drafts still surface when review metadata is malformed");
 assert.equal(reviewableMalformedMetadataOverride?.proposal?.recommendedAction, "ask_user", "Malformed AI metadata gets a safe fallback proposal");
 
+const { buildCoachPlanningLimits, presentRejectedCoachDraftResponse } = require(join(buildDir, "aiCoach.js"));
+const newExercise = aiCatalog.find((exercise) => !freshDraft.exercises.some((entry) => entry.exerciseId === exercise.id) && !exercise.mainLift && exercise.riskLevel !== "high");
+assert.ok(newExercise);
+const nullableLoadDraft = {
+  ...freshDraft,
+  durationMin: 15,
+  exercises: [{ ...freshDraft.exercises[0], exerciseId: newExercise.id, plannedSets: 1, sets: [], targetRepRange: [12, 15], recommendedWeightKg: null, recommendedPerHandKg: null, recommendedAssistanceKg: null, targetRir: 6, targetRpe: 4, intensityZone: "recovery" }]
+};
+const nullableLoadPayload = { ...excessiveLowDayAiPayload, workoutDraft: nullableLoadDraft };
+assert.equal(getCoachDraftValidationIssue(nullableLoadPayload, freshDraft, aiCatalog), "valid", "Schema-required null loads and 6 RIR are valid for a new exercise");
+assert.ok(validateCoachDraftResponse(nullableLoadPayload, freshDraft, aiCatalog));
+const overstatedTime = validateCoachDraftResponse({ ...nullableLoadPayload, workoutDraft: { ...nullableLoadDraft, durationMin: 180 } }, freshDraft, aiCatalog);
+assert.ok(overstatedTime, "A wrong AI time label does not reject a workout whose actual prescription fits");
+assert.equal(overstatedTime.workoutDraft.durationMin, estimateWorkoutDuration(overstatedTime.workoutDraft), "Validated AI drafts replace self-reported duration with calculated time");
+const customTimingExercise = { ...exerciseById.get(newExercise.id), id: "custom-timing-exercise" };
+const customTimingPayload = { ...nullableLoadPayload, workoutDraft: { ...nullableLoadDraft, exercises: [{ ...nullableLoadDraft.exercises[0], exerciseId: customTimingExercise.id }] } };
+const customTimedPlan = validateCoachDraftResponse(customTimingPayload, freshDraft, [...aiCatalog, customTimingExercise]);
+assert.ok(customTimedPlan);
+assert.equal(customTimedPlan.workoutDraft.durationMin, estimateWorkoutDuration(customTimedPlan.workoutDraft, [customTimingExercise]), "Server and UI count custom-library exercises in duration");
+const lowLimits = buildCoachPlanningLimits(recoveryVolumeReviewDraft, aiCatalog);
+assert.equal(lowLimits.lowDay, true);
+assert.equal(lowLimits.maxTotalSets, Math.max(8, recoveryVolumeReviewDraft.exercises.reduce((sum, entry) => sum + entry.plannedSets, 0) + 2));
+assert.ok(lowLimits.excludedExerciseIds.includes(aiCatalog.find((exercise) => exercise.mainLift).id));
+assert.equal(TRAINING_COACH_RESPONSE_SCHEMA.properties.workoutDraft.anyOf[0].properties.exercises.minItems, 0, "Rest-only plans are representable in the strict schema");
+const softPresentation = presentRejectedCoachDraftResponse(excessiveLowDayAiPayload, recoveryVolumeReviewDraft, aiCatalog);
+assert.equal(softPresentation?.requiresUserOverride, true);
+assert.equal(softPresentation?.previewOnly, false);
+const unsafeLoadPayload = { ...nullableLoadPayload, proposal: null, workoutDraft: { ...nullableLoadDraft, exercises: [{ ...nullableLoadDraft.exercises[0], recommendedWeightKg: 9999 }] } };
+const blockedPresentation = presentRejectedCoachDraftResponse(unsafeLoadPayload, freshDraft, aiCatalog);
+assert.equal(blockedPresentation?.previewOnly, true, "Malformed metadata cannot hide an unsafe load");
+assert.equal(blockedPresentation?.requiresUserOverride, false);
+assert.equal(blockedPresentation?.workoutDraft?.exercises[0].recommendedWeightKg, 9999, "Rejected draft remains visible without silently changing it");
+assert.match(blockedPresentation?.message ?? "", /cannot be started/);
+const repairedMetadata = presentRejectedCoachDraftResponse({ ...nullableLoadPayload, proposal: null }, freshDraft, aiCatalog);
+assert.equal(repairedMetadata?.previewOnly, false, "Missing review notes do not discard a safe editable workout");
+
 const unknownExerciseAiPayload = {
   source: "ai",
   confidence: 0.8,
@@ -1516,6 +1614,10 @@ const unknownExerciseAiPayload = {
 const unknownExerciseAi = validateCoachDraftResponse(unknownExerciseAiPayload, freshDraft, aiCatalog);
 assert.equal(unknownExerciseAi, null, "AI drafts with unknown exercise IDs are rejected");
 assert.equal(validateReviewableRejectedCoachDraftResponse(unknownExerciseAiPayload, "unknown_exercise_id", aiCatalog), null, "Unknown exercise drafts are not exposed as manual overrides");
+const unknownPreview = presentRejectedCoachDraftResponse(unknownExerciseAiPayload, freshDraft, aiCatalog);
+assert.equal(unknownPreview?.previewOnly, true, "Unknown exercises still receive a read-only preview");
+assert.equal(unknownPreview?.workoutDraft, undefined, "Unknown exercise previews are not executable workouts");
+assert.match(unknownPreview?.rejectedWorkoutPreview?.exercises[0]?.name ?? "", /invented-super-lift.*not in library/);
 
 const protectedDeadliftAiPayload = {
   source: "ai",

@@ -76,12 +76,19 @@ should remain present unless deload or injury/pain says otherwise.
 
 ## AI rules
 
-Deterministic coach is source of truth. AI is assistant-only. AI may explain,
-refine wording, suggest conservative edits, and offer alternatives. AI must not
+AI is the primary planning experience. Deterministic coaching supplies shared
+safety limits and a reliable fallback, not a requirement to copy the prebuilt
+workout. Send the same explicit planning limits used by local validation to AI.
+AI may personalize exercise selection, session identity, order, sets, reps,
+effort, and rest within those limits. AI must not
 silently save changes. AI must not override pain/fatigue/safety constraints. AI
 must not invent completed sets. AI must not recommend aggressive progression
 when readiness is low. AI output must be structured and locally validated. No
-real AI calls in E2E tests.
+real AI calls in E2E tests. Keep readable rejected drafts visible for review.
+Time and total-volume tradeoffs may offer explicit manual selection; pain,
+illness, recovery, and unsafe-load conflicts must remain review-only. Never
+hide a usable AI draft because nullable fields or review metadata differ from
+local representation.
 
 ## UX rules
 

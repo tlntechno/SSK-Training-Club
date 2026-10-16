@@ -22,7 +22,7 @@ export function WorkoutAiReviewPanel({
   onCancel: () => void;
 }) {
   const draft = response?.workoutDraft;
-  const summary = response?.proposal?.summary ?? response?.note ?? notice ?? "AI is checking the workout.";
+  const summary = response?.rejectedWorkoutPreview?.title ?? response?.proposal?.summary ?? response?.note ?? notice ?? "AI is checking the workout.";
   const explanation = response?.explanation?.slice(0, 3) ?? [];
   const warnings = response?.warnings?.slice(0, 3) ?? [];
   const overrideRequired = response?.requiresUserOverride === true;
@@ -32,12 +32,12 @@ export function WorkoutAiReviewPanel({
       return exercise ? `${exercise.name} · ${entry.plannedSets} x ${entry.targetRepRange[0]}-${entry.targetRepRange[1]}` : "";
     })
     .filter(Boolean)
-    .slice(0, 6);
+    .slice(0, 10) ?? response?.rejectedWorkoutPreview?.exercises.map((entry) => `${entry.name} · ${entry.prescription}`);
 
   return (
     <section className="training-workout-ai-panel" data-testid="workout-ai-panel" data-source={response?.source ?? "pending"} data-override={overrideRequired ? "true" : "false"}>
       <div className="training-workout-ai-panel__heading">
-        <span className="training-label">{overrideRequired ? "Workout AI · manual override" : "Workout AI"}</span>
+        <span className="training-label">{response?.previewOnly ? "Workout AI · review only" : overrideRequired ? "Workout AI · manual override" : "Workout AI"}</span>
         <strong>{busy ? "Reviewing workout..." : <FormattedAiText text={summary} />}</strong>
       </div>
       {busy && progress ? (
@@ -72,14 +72,14 @@ export function WorkoutAiReviewPanel({
           </div>
         </div>
       ) : null}
-      {draft ? (
+      {draft || response?.rejectedWorkoutPreview ? (
         <div className="training-workout-ai-panel__actions">
-          <button type="button" className="training-primary-button" onClick={onApply} disabled={!canApply || busy}>
+          <button type="button" className="training-primary-button" onClick={onApply} disabled={!canApply || busy || response?.previewOnly}>
             <CheckCircle2 size={17} />
-            {overrideRequired ? "Apply AI edits anyway" : "Apply AI edits"}
+            {response?.previewOnly ? "Review only" : overrideRequired ? "Apply AI edits anyway" : "Apply AI edits"}
           </button>
           {overrideRequired ? <small>Local coach checks rejected this draft; applying is a manual override.</small> : null}
-          {!canApply ? <small>Logged sets stay untouched, so use this as guidance.</small> : null}
+          {response?.previewOnly ? <small>Safety limits prevent applying this draft. Generate a safer revision.</small> : !canApply ? <small>Logged sets stay untouched, so use this as guidance.</small> : null}
         </div>
       ) : null}
     </section>

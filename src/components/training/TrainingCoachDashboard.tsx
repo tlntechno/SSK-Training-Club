@@ -29,6 +29,7 @@ interface TrainingCoachDashboardProps {
   decision: CoachDecision;
   recommendedDraft: WorkoutSession | null;
   prebuiltDraft: WorkoutSession | null;
+  alternativeDrafts: Partial<Record<AdaptivePlanOption["id"], WorkoutSession>>;
   providerConfig: CoachProviderConfig;
   aiCoachResponse: CoachDraftResponse | null;
   aiCoachBusy: boolean;
@@ -103,6 +104,7 @@ export function TrainingCoachDashboard({
   decision,
   recommendedDraft,
   prebuiltDraft,
+  alternativeDrafts,
   providerConfig,
   aiCoachResponse,
   aiCoachBusy,
@@ -148,7 +150,7 @@ export function TrainingCoachDashboard({
     ? `${readinessCheckIn.sessionSlot ?? "session"} · energy ${readinessCheckIn.energy ?? 3}/5 · ${readinessCheckIn.timeAvailableMin ?? recommended.estimatedDurationMin} min${readinessCheckIn.illnessLevel ? ` · ${illnessLabels[readinessCheckIn.illnessLevel]}` : ""}`
     : "Update how you feel before choosing today’s plan.";
   const checkInOpen = checkInOpenOverride ?? false;
-  const aiPlanReady = aiCoachResponse?.source === "ai" && Boolean(aiCoachResponse.workoutDraft) && aiCoachResponse.requiresUserOverride !== true;
+  const aiPlanReady = aiCoachResponse?.source === "ai" && Boolean(aiCoachResponse.workoutDraft) && !aiCoachResponse.previewOnly && aiCoachResponse.requiresUserOverride !== true;
   const aiPlanOverrideRequired = aiCoachResponse?.source === "ai" && Boolean(aiCoachResponse.workoutDraft) && aiCoachResponse.requiresUserOverride === true;
   const aiPlanFallback = aiCoachResponse?.source === "rules" && aiCoachResponse.fallback === true;
   const showPrebuiltFallback = aiPlanReady || aiPlanOverrideRequired;
@@ -366,9 +368,9 @@ export function TrainingCoachDashboard({
                 </div>
               ) : null}
               <AiWorkoutStudio
-                key={aiCoachResponse?.workoutDraft ? `${aiCoachResponse.workoutDraft.id}-${aiCoachResponse.requiresUserOverride ? "review" : "ready"}` : "prebuilt"}
+                key={aiCoachResponse?.workoutDraft ? `${aiCoachResponse.workoutDraft.id}-${aiCoachResponse.previewOnly ? "blocked" : aiCoachResponse.requiresUserOverride ? "review" : "ready"}` : aiCoachResponse?.rejectedWorkoutPreview ? `preview-${aiCoachResponse.rejectedWorkoutPreview.title}` : "prebuilt"}
                 response={aiCoachResponse} busy={aiCoachBusy} progress={aiCoachProgress} notice={aiCoachNotice}
-                enabled={aiEnabled} recommended={recommended} prebuilt={prebuiltDraft} alternatives={secondaryOptions}
+                enabled={aiEnabled} recommended={recommended} prebuilt={prebuiltDraft} alternatives={secondaryOptions} alternativeDrafts={alternativeDrafts}
                 onGenerate={() => onRefineWithAi(checkInForAction())} onCancel={onCancelAi}
                 onChoose={(option, source) => source === "ai" ? onAcceptOption(option, checkInForAction()) : onAcceptRulesOption(option, checkInForAction())}
               />
@@ -386,7 +388,7 @@ export function TrainingCoachDashboard({
               {aiCoachResponse?.source === "ai" || aiPlanFallback ? (
                 <div className="training-ai-response" data-override={aiPlanOverrideRequired ? "true" : "false"} data-fallback={aiPlanFallback ? "true" : "false"}>
                   <strong>
-                    {aiPlanOverrideRequired
+                    {aiCoachResponse.previewOnly ? "AI draft · review only" : aiPlanOverrideRequired
                       ? `AI draft rejected · manual override · ${aiCoachResponse.proposal?.confidence ?? "medium"} confidence`
                       : aiPlanFallback
                         ? "AI draft not applied · prebuilt plan active"
@@ -439,7 +441,7 @@ export function TrainingCoachDashboard({
                         {secondaryOptions.map((option) => {
                           const Icon = optionIcons[option.id] ?? Dumbbell;
                           return (
-                            <button key={option.id} type="button" data-testid={`adaptive-option-${option.id}`} className={`training-plan-option training-plan-option--compact ${option.recommended ? "is-recommended" : ""}`} onClick={() => onAcceptOption(option, checkInForAction())}>
+                            <button key={option.id} type="button" data-testid={`adaptive-option-${option.id}`} className={`training-plan-option training-plan-option--compact ${option.recommended ? "is-recommended" : ""}`} onClick={() => onAcceptRulesOption(option, checkInForAction())}>
                               <Icon size={18} />
                               <span>
                                 <strong>{option.title}</strong>
@@ -494,7 +496,7 @@ export function TrainingCoachDashboard({
         sameDayRecovery={sameDayRecovery}
         addonOption={addonOption}
         recoveryOption={recoveryOption}
-        onAcceptOption={onAcceptOption}
+        onAcceptOption={onAcceptRulesOption}
       />
 
       {quickLog}

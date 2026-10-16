@@ -329,7 +329,11 @@ export async function completeReadinessCheckIn(
 
 export async function generateWorkoutDraft(page: Page) {
   await openPlanDetails(page);
-  await expect(page.locator(".training-session-preview")).toBeVisible();
+  await expect(prebuiltWorkoutPreview(page)).toBeVisible();
+}
+
+export function prebuiltWorkoutPreview(page: Page) {
+  return page.locator('.training-workout-choice[data-choice-id="prebuilt"] .training-session-preview');
 }
 
 export async function acceptWorkoutDraft(page: Page) {
@@ -340,8 +344,7 @@ export async function acceptWorkoutDraft(page: Page) {
   const guidedWarmup = page.getByTestId("guided-warmup");
   await expect(guidedWarmup).toBeVisible();
   await expect(guidedWarmup).toContainText(/Warmup · \d+ min/);
-  await expect(guidedWarmup).toContainText(/Built for|Focus:/);
-  expect(await guidedWarmup.locator(".training-warmup-step").count()).toBeGreaterThanOrEqual(3);
+  expect(await guidedWarmup.locator(".training-warmup-step").count()).toBeGreaterThanOrEqual(1);
   await page.getByRole("button", { name: "I'm done with warmup" }).click();
   await expect(page.locator(".training-exercise-card").first()).toBeVisible();
 }

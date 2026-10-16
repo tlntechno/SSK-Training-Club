@@ -74,12 +74,12 @@ const helpers = new Proxy({
   getCoachDraftValidationIssue: () => undefined
 }, { get: (target, key) => key in target ? target[key] : String(key).startsWith("sanitize") ? (value) => value : String(key).startsWith("validate") ? () => valid : {} });
 
-async function invoke(route, mode, responses = [{}], extra = {}) {
+async function invoke(route, mode, responses = [{}], extra = {}, validationOverrides = {}) {
   const calls = [];
   const server = load(`src/app/api/training/${route}/route.ts`, {
     "next/server": { NextResponse: { json: (body, init) => ({ body, status: init?.status ?? 200 }) } },
     "@/features/training/coachModels": models,
-    "@/features/training/aiCoach": helpers,
+    "@/features/training/aiCoach": new Proxy(helpers, { get: (target, key) => key in validationOverrides ? validationOverrides[key] : target[key] }),
     "@/features/training/exerciseLibraryAi": helpers,
     "@/features/training/coachChat": helpers,
     "@/features/training/types": { AI_TIMEOUT_DEFAULT_MS: 60000, AI_TIMEOUT_MIN_MS: 1000, AI_TIMEOUT_MAX_MS: 120000 },
@@ -134,4 +134,16 @@ for (const route of ["coach", "coach-chat"]) {
     assert.equal((await invoke(route, mode, [{ status: 429 }])).calls.length, 1);
   }
 }
-console.log("Coach model tests passed: registry, legacy normalization, all routes, fallback, polling, cancellation (stubbed only).");
+for (const previewOnly of [false, true]) {
+  const presentation = { source: "ai", workoutDraft: draft, previewOnly, requiresUserOverride: !previewOnly, rejectedDraftIssue: previewOnly ? "unsafe_entry_progression" : "duration_exceeds_time_cap" };
+  const result = await invoke("coach", "aiAssistSol", [{}], {}, {
+    getCoachDraftValidationIssue: () => presentation.rejectedDraftIssue,
+    validateCoachDraftResponse: () => null,
+    friendlyCoachDraftValidationMessage: () => "Review this draft before choosing a workout.",
+    presentRejectedCoachDraftResponse: () => presentation
+  });
+  assert.equal(result.body.response, presentation, "Route preserves reviewable and blocked draft presentations instead of replacing them with fallback advice");
+  assert.equal(result.body.modelUsed, models.COACH_MODEL_SOL);
+  assert.equal(result.body.error.code, "validation_rejected");
+}
+console.log("Coach model tests passed: registry, routing, fallback, polling, cancellation, rejected-draft presentation (stubbed only).");

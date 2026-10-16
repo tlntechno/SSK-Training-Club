@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type TouchEvent as ReactTouchEvent } from "react";
 import { AlertTriangle, Brain, CheckCircle2, CircleHelp, Ellipsis, Eye, EyeOff, Plus, PlayCircle, RotateCcw, ShieldAlert, Shuffle, Trash2, Unlink } from "lucide-react";
-import { buildWorkoutWarmupPlan, estimateWorkoutDuration, recommendProgression, suggestRestRecommendation, supportsAssistanceLogging, supportsPerHandLogging } from "@/features/training/planner";
+import { buildWorkoutTiming, buildWorkoutWarmupPlan, estimateWorkoutDuration, getEntryRestRecommendation, recommendProgression, supportsAssistanceLogging, supportsPerHandLogging } from "@/features/training/planner";
 import { countsTowardPlannedWork, getPlannedWorkSetCount } from "@/features/training/setSemantics";
 import { exerciseById } from "@/features/training/seed";
 import { muscleLabels } from "@/features/training/types";
@@ -15,7 +15,7 @@ import { WorkoutNextActions } from "./WorkoutNextActions";
 import { WorkoutWarmupPlanCard } from "./WorkoutWarmupPlanCard";
 import type { ActiveRestTimer, AiProgressState, CoachChatMessage, ExercisePickerTab, ExercisePreviewState, NextSetSuggestionState, WorkoutFlowState } from "./trainingUiTypes";
 import { clearWorkoutFlow, defaultWorkoutFlow, readWorkoutFlow, writeWorkoutFlow } from "./workoutFlowStorage";
-import { formatCardioSummary, formatSetSummary, formatTrainingFocus, getEntryLabel, getEntryLoggedCount, getNextSupersetLeg, getNextWorkoutGroup, getPreferredGroupEntry, getSupersetEntries, getVisibleEntries, getWorkoutGroupProgress, groupWorkoutEntries, newId, selectNumericInput, setIsLogged, type WorkoutEntryGroup } from "./workoutUiUtils";
+import { formatCardioSummary, formatSetSummary, formatTrainingFocus, getEntryLabel, getEntryLoggedCount, getNextSupersetLeg, getNextWorkoutGroup, getPreferredGroupEntry, getSupersetEntries, getVisibleEntries, getWorkoutGroupProgress, groupWorkoutEntries, newId, selectNumericInput, type WorkoutEntryGroup } from "./workoutUiUtils";
 import "./setFeedback.css";
 
 type SetFeedback = NonNullable<SetEntry["feedback"]>;
@@ -191,7 +191,7 @@ export function GuidedWorkoutScreen({
   const activeExercise = activeEntry ? exerciseById.get(activeEntry.exerciseId) : undefined;
   const activePreviewState = activeExercise ? previewStates[activeExercise.id] : undefined;
   const activeIsCardio = activeExercise?.category === "cardio";
-  const activeRest = activeExercise && activeEntry ? suggestRestRecommendation(activeExercise, activeEntry.plannedSetTypes?.[getPlannedWorkSetCount(activeEntry)] ?? "working", activeEntry.trainingFocus, Boolean(activeEntry.supersetGroupId)) : undefined;
+  const activeRest = activeExercise && activeEntry ? getEntryRestRecommendation(activeEntry, activeExercise, activeEntry.plannedSetTypes?.[getPlannedWorkSetCount(activeEntry)] ?? "working") : undefined;
   const activeUnitIndex = activeUnit ? flowUnits.findIndex((unit) => unit.id === activeUnit.id) : -1;
   const activeGroup = activeUnit?.type === "superset" ? activeUnit.entries : [];
   const nextSupersetLeg = activeEntry ? getNextSupersetLeg(workout, activeEntry) : undefined;
@@ -199,6 +199,7 @@ export function GuidedWorkoutScreen({
   const allWorkDone = visibleEntries.every((entry) => getEntryLoggedCount(entry) >= entry.plannedSets);
   const firstFlowEntryId = flowUnits[0]?.entries[0]?.id;
   const warmupPlan = useMemo(() => buildWorkoutWarmupPlan(workout), [workout]);
+  const timing = useMemo(() => buildWorkoutTiming(workout), [workout]);
   const workoutConstraint = workout.notes?.match(/(?:Re-entry rules active|Falling performance trend):[^.]+\./i)?.[0];
 
   useEffect(() => {
@@ -353,13 +354,8 @@ export function GuidedWorkoutScreen({
     onUpdateSet(entry.id, set.id, { completedAt });
     updateFlow({ activeEntryId: entry.id, expandedSetId: null });
 
-    if (!isCardioEntry) {
-      onStartRest(nextEntry, completedSet, setNumber);
-    } else if (nextEntry.sets.filter(setIsLogged).length < nextEntry.plannedSets) {
-      onSuggestNextSet(nextEntry);
-    } else {
-      onClearNextSet(entry.id);
-    }
+    onStartRest(nextEntry, completedSet, setNumber);
+    if (isCardioEntry) onClearNextSet(entry.id);
   };
 
   const editSet = (entryId: string, setId: string) => {
@@ -696,7 +692,7 @@ export function GuidedWorkoutScreen({
         <div>
           <span className="training-label">Today&apos;s workout</span>
           <h2>{workout.title?.trim() || workout.sessionType.replace(/([a-z])([A-Z])/g, "$1 $2")}</h2>
-          <p>{workout.sessionType} · {workout.exercises.length} exercise{workout.exercises.length === 1 ? "" : "s"} · estimated {estimateWorkoutDuration(workout)} min</p>
+          <p>{workout.sessionType} · {visibleEntries.length} exercise{visibleEntries.length === 1 ? "" : "s"} · estimated {timing.durationMin} min</p>
           {workoutConstraint ? (
             <p className="training-workout-heading__warning">
               <AlertTriangle size={15} />
@@ -721,6 +717,9 @@ export function GuidedWorkoutScreen({
               <RotateCcw size={17} />
               Reset
             </button>
+            <dl className="training-workout-timing" aria-label="Planned time breakdown">
+              {[["Warmup", timing.warmupSeconds], ["Sets / cardio", timing.workSeconds], ["Recovery", timing.restSeconds], ["Changeovers", timing.transitionSeconds]].map(([label, seconds]) => <div key={label}><dt>{label}</dt><dd>{Math.floor(Number(seconds) / 60)}m {Math.round(Number(seconds) % 60)}s</dd></div>)}
+            </dl>
           </div>
         </details>
       </header>
@@ -805,7 +804,7 @@ export function GuidedWorkoutScreen({
                       ? `Part of ${activeGroup.map(getEntryLabel).join(" + ")} · current leg ${activeEntry.plannedSets} sets · ${activeEntry.targetRepRange[0]}-${activeEntry.targetRepRange[1]} reps`
                       : activeIsCardio
                       ? `${activeEntry.plannedSets} cardio log · ${activeEntry.targetRepRange[0]}-${activeEntry.targetRepRange[1]} min · effort ${Math.round(activeEntry.targetRpe ?? 5)}/10`
-                      : `${activeEntry.plannedSets} sets · ${activeEntry.targetRepRange[0]}-${activeEntry.targetRepRange[1]} reps · rest ${activeEntry.supersetRestSeconds ?? activeRest?.seconds ?? 90} sec`}
+                      : `${activeEntry.plannedSets} sets · ${activeEntry.targetRepRange[0]}-${activeEntry.targetRepRange[1]} reps · rest ${activeRest?.seconds ?? 90} sec`}
                   </p>
                   <div className="training-focus-row">
                     <span>{formatTrainingFocus(activeEntry.trainingFocus)}</span>

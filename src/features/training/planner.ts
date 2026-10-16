@@ -286,6 +286,13 @@ export function buildWorkoutWarmupPlan(workout: Pick<WorkoutSession, "sessionTyp
       return exercise ? { entry, exercise } : null;
     })
     .filter((item): item is { entry: ExerciseEntry; exercise: Exercise } => Boolean(item));
+  if (planned.length === 0) return { title: "Rest today", summary: "No workout warmup needed.", durationMin: 0, focusLabels: [], steps: [] };
+  if (planned.every(({ exercise }) => exercise.category === "cardio")) {
+    return { title: "Easy cardio ramp", summary: "Start at an easy pace before the planned cardio work.", durationMin: 3, focusLabels: ["Cardio"], steps: [{ id: "cardio-ramp", tool: "bodyweight", label: "Easy pace", dose: "3 min", cue: "Ease into the session before raising the effort." }] };
+  }
+  if (planned.every(({ entry, exercise }) => exercise.category === "recovery" || entry.trainingFocus === "recovery" || entry.trainingFocus === "prehab")) {
+    return { title: "Gentle movement prep", summary: "Easy movement before the planned mobility or prehab work.", durationMin: 3, focusLabels: ["Movement quality"], steps: [{ id: "gentle-prep", tool: "bodyweight", label: "Easy movement", dose: "3 min", cue: "Move comfortably without adding fatigue." }] };
+  }
   const patternCounts = new Map<MovementPattern, number>();
   const muscleCounts = new Map<MuscleGroup, number>();
 
@@ -473,63 +480,150 @@ export function buildWorkoutWarmupPlan(workout: Pick<WorkoutSession, "sessionTyp
   };
 }
 
-function plannedSetCount(entry: ExerciseEntry) {
-  return Math.max(entry.plannedSets, entry.sets.filter((set) => countsTowardPlannedWork(set) && (set.reps > 0 || Boolean(set.durationMin))).length);
+type TimedWorkout = Pick<WorkoutSession, "sessionType" | "exercises">;
+interface WorkoutTimingSet {
+  entry: ExerciseEntry;
+  exercise: Exercise;
+  set?: SetEntry;
+  type: SetType;
+  round: number;
+  group: ExerciseEntry[];
 }
 
-function estimateEntrySeconds(entry: ExerciseEntry, exercise: Exercise) {
-  const setCount = plannedSetCount(entry);
-  if (exercise.category === "cardio") {
-    const loggedDuration = entry.sets.reduce((total, set) => total + (set.durationMin ?? 0), 0);
-    const plannedDuration = Math.round((entry.targetRepRange[0] + entry.targetRepRange[1]) / 2);
-    return Math.max(loggedDuration, plannedDuration) * 60;
-  }
-
-  const rest = entry.supersetRestSeconds ?? suggestRestRecommendation(exercise, "working", entry.trainingFocus, Boolean(entry.supersetGroupId)).seconds;
-  const workSeconds = exercise.mainLift ? 50 : exercise.category === "recovery" ? 45 : 40;
-  const warmupSets = entry.sets.filter((set) => set.type === "warmup" && (set.reps > 0 || Boolean(set.durationMin))).length;
-  const includesDropset = entry.plannedSetTypes?.includes("dropset") || entry.sets.some((set) => set.type === "dropset");
-  const dropsetSeconds = includesDropset ? 35 : 0;
-  const warmupSeconds = warmupSets * 35 + Math.max(0, warmupSets - 1) * Math.min(90, rest);
-  return setCount * workSeconds + Math.max(0, setCount - 1) * rest + dropsetSeconds + warmupSeconds;
-}
-
-export function estimateWorkoutDuration(workout: Pick<WorkoutSession, "sessionType" | "exercises">, exerciseCatalog: Exercise[] = exercises) {
+function workoutTimingSequence(workout: TimedWorkout, exerciseCatalog: Exercise[]): WorkoutTimingSet[] {
   const catalogById = new Map(exerciseCatalog.map((exercise) => [exercise.id, exercise]));
   const visible = workout.exercises.filter((entry) => !entry.skipped && catalogById.has(entry.exerciseId));
-  const groups = new Map<string, ExerciseEntry[]>();
-  const singles: ExerciseEntry[] = [];
-
+  const seen = new Set<string>();
+  const sequence: WorkoutTimingSet[] = [];
   for (const entry of visible) {
-    if (entry.supersetGroupId) {
-      groups.set(entry.supersetGroupId, [...(groups.get(entry.supersetGroupId) ?? []), entry]);
-    } else {
-      singles.push(entry);
-    }
-  }
-
-  let seconds = buildWorkoutWarmupPlan({ sessionType: workout.sessionType, exercises: visible }, exerciseCatalog).durationMin * 60;
-  for (const entry of singles) {
-    const exercise = catalogById.get(entry.exerciseId);
-    if (exercise) {
-      seconds += estimateEntrySeconds(entry, exercise);
-    }
-  }
-
-  for (const entries of groups.values()) {
-    const groupExercises = entries.flatMap((entry) => {
-      const exercise = catalogById.get(entry.exerciseId);
-      return exercise ? [{ entry, exercise }] : [];
+    if (seen.has(entry.id)) continue;
+    const group = entry.supersetGroupId ? visible.filter((item) => item.supersetGroupId === entry.supersetGroupId) : [entry];
+    const work = group.map((item) => {
+      seen.add(item.id);
+      const exercise = catalogById.get(item.exerciseId)!;
+      for (const set of item.sets.filter((set) => set.type === "warmup" && (set.reps > 0 || (set.durationMin ?? 0) > 0))) {
+        sequence.push({ entry: item, exercise, set, type: "warmup", round: -1, group });
+      }
+      const rows = item.sets.filter((set) => countsTowardPlannedWork(set) && (set.reps > 0 || (set.durationMin ?? 0) > 0));
+      return { entry: item, exercise, rows, count: Math.max(item.plannedSets, rows.length) };
     });
-    const rounds = Math.max(...groupExercises.map(({ entry }) => plannedSetCount(entry)), 0);
-    const workPerRound = groupExercises.reduce((total, { exercise }) => total + (exercise.mainLift ? 50 : 40), 0);
-    const restPerRound = Math.max(...groupExercises.map(({ entry, exercise }) => entry.supersetRestSeconds ?? suggestRestRecommendation(exercise, "working", entry.trainingFocus, true).seconds), 90);
-    seconds += rounds * workPerRound + Math.max(0, rounds - 1) * restPerRound;
+    const rounds = Math.max(...work.map((item) => item.count), 0);
+    for (let round = 0; round < rounds; round += 1) {
+      for (const item of work) {
+        if (round < item.count) sequence.push({ entry: item.entry, exercise: item.exercise, set: item.rows[round], type: item.rows[round]?.type ?? item.entry.plannedSetTypes?.[round] ?? "working", round, group });
+      }
+    }
   }
+  return sequence;
+}
 
-  const flowUnits = singles.length + groups.size;
-  seconds += Math.max(0, flowUnits - 1) * 75;
-  return Math.max(10, Math.round(seconds / 300) * 5);
+export function getEntryRestRecommendation(entry: ExerciseEntry, exercise: Exercise, type: SetType = "working", set?: SetEntry): RestRecommendation {
+  const fallback = suggestRestRecommendation(exercise, type, entry.trainingFocus, Boolean(entry.supersetGroupId));
+  const seconds = set?.restSeconds ?? (type === "warmup" ? fallback.seconds : entry.restSeconds ?? entry.supersetRestSeconds ?? (exercise.category === "cardio" ? 0 : fallback.seconds));
+  return { seconds, reason: set?.restReason ?? entry.restReason ?? fallback.reason };
+}
+
+function timingSetWorkSeconds(item: WorkoutTimingSet) {
+  if ((item.set?.durationMin ?? 0) > 0) return item.set!.durationMin! * 60;
+  const reps = item.set?.reps && item.set.reps > 0 ? item.set.reps : Math.ceil((item.entry.targetRepRange[0] + item.entry.targetRepRange[1]) / 2);
+  if (item.exercise.category === "cardio") return reps * 60;
+  const tempoParts = item.set?.tempo?.trim().split(/[-:]/);
+  const tempo = tempoParts && tempoParts.length >= 3 && tempoParts.length <= 4 && tempoParts.every((part) => /^(\d+|x)$/i.test(part))
+    ? tempoParts.reduce((sum, part) => sum + (part.toLowerCase() === "x" ? 1 : Number(part)), 0) : undefined;
+  const secondsPerRep = tempo && tempo > 0 ? tempo : item.exercise.movementPattern === "carry" ? 1 : item.type === "explosive" ? 2 : item.exercise.mainLift ? 4 : 3;
+  return 10 + reps * secondsPerRep * (item.exercise.movementPattern === "singleLeg" ? 2 : 1);
+}
+
+function exercisesInterfere(a: Exercise, b: Exercise) {
+  return a.primaryMuscles.some((muscle) => b.primaryMuscles.includes(muscle) || b.secondaryMuscles.includes(muscle))
+    || a.secondaryMuscles.some((muscle) => b.primaryMuscles.includes(muscle));
+}
+
+function timingRest(current: WorkoutTimingSet, next: WorkoutTimingSet | undefined, exerciseCatalog: Exercise[]): RestRecommendation & { kind: "set" | "transition" | "superset" | "finished" } {
+  if (!next) return { seconds: 0, reason: "Session complete; no further work needs a rest timer.", kind: "finished" };
+  const base = getEntryRestRecommendation(current.entry, current.exercise, current.type, current.set);
+  if (current.type === "warmup" || current.entry.id === next.entry.id) return { ...base, kind: "set" };
+  const catalog = new Map(exerciseCatalog.map((exercise) => [exercise.id, exercise]));
+  const groupSet = (entry: ExerciseEntry) => {
+    const rows = entry.sets.filter(countsTowardPlannedWork);
+    return rows[Math.min(current.round, rows.length - 1)];
+  };
+  const groupRest = (entry: ExerciseEntry) => {
+    const set = groupSet(entry);
+    return getEntryRestRecommendation(entry, catalog.get(entry.exerciseId)!, set?.type ?? entry.plannedSetTypes?.[current.round] ?? "working", set).seconds;
+  };
+  const samePair = current.entry.supersetGroupId && current.entry.supersetGroupId === next.entry.supersetGroupId;
+  if (samePair && current.round !== next.round) {
+    const roundRest = Math.max(base.seconds, ...current.group.map(groupRest));
+    return { seconds: roundRest, reason: "Superset round complete: recover before repeating the pair.", kind: "superset" };
+  }
+  const from = samePair ? [current.entry] : current.group;
+  const to = samePair ? [next.entry] : next.group;
+  const overlaps = from.some((a) => to.some((b) => exercisesInterfere(catalog.get(a.exerciseId)!, catalog.get(b.exerciseId)!)));
+  const demanding = from.some((entry) => {
+    const set = entry.id === current.entry.id ? current.set : groupSet(entry);
+    return set?.pain || (set?.rir ?? entry.targetRir ?? 3) <= 1 || (set?.rpe ?? entry.targetRpe ?? 7) >= 9 || (set?.feedback?.difficulty ?? 0) >= 4 || entry.musclePriority === "protected";
+  });
+  const systemic = from.some((entry) => {
+    const exercise = catalog.get(entry.exerciseId)!;
+    return ["squat", "hinge", "singleLeg", "carry", "cardio"].includes(exercise.movementPattern) && (entry.intensityZone === "heavy" || (entry.targetRpe ?? 7) >= 8);
+  });
+  const sameEquipment = current.exercise.equipment.some((equipment) => next.exercise.equipment.includes(equipment));
+  const setup = samePair ? sameEquipment ? 15 : 30 : sameEquipment ? 45 : 75;
+  const fullRest = Math.max(base.seconds, ...from.map(groupRest));
+  const recovery = overlaps || demanding ? fullRest : Math.min(fullRest, systemic ? 120 : samePair ? 30 : 60);
+  return {
+    seconds: Math.max(setup, recovery),
+    reason: overlaps ? "The next exercise uses overlapping muscles; keep the recovery time. Setup is included."
+      : demanding ? "The last set was demanding; keep recovery before changing exercises. Setup is included."
+        : systemic ? "Different muscles next, but demanding whole-body work still needs recovery. Setup is included."
+          : `Non-competing muscles next: shorter ${samePair ? "superset changeover" : "transition rest"}, including setup.`,
+    kind: samePair ? "superset" : "transition"
+  };
+}
+
+export function getWorkoutRestAfterSet(workout: TimedWorkout, entry: ExerciseEntry, set: SetEntry, exerciseCatalog: Exercise[] = exercises) {
+  const updated = { ...workout, exercises: workout.exercises.map((item) => item.id === entry.id ? entry : item) };
+  const sequence = workoutTimingSequence(updated, exerciseCatalog);
+  const index = sequence.findIndex((item) => item.entry.id === entry.id && item.set?.id === set.id);
+  if (index < 0) {
+    const exercise = exerciseCatalog.find((item) => item.id === entry.exerciseId);
+    return exercise ? { ...getEntryRestRecommendation(entry, exercise, set.type, set), kind: "set" as const } : { seconds: 90, reason: "Rest before the next set.", kind: "set" as const };
+  }
+  const next = sequence.slice(index + 1).find((item) => !item.set?.completedAt);
+  return timingRest(sequence[index], next, exerciseCatalog);
+}
+
+export function buildWorkoutTiming(workout: TimedWorkout, exerciseCatalog: Exercise[] = exercises) {
+  const sequence = workoutTimingSequence(workout, exerciseCatalog);
+  if (!sequence.length) return { warmupSeconds: 0, workSeconds: 0, restSeconds: 0, transitionSeconds: 0, totalSeconds: 0, durationMin: 0 };
+  const warmupPlan = buildWorkoutWarmupPlan(workout, exerciseCatalog);
+  let warmupSeconds = warmupPlan.durationMin * 60;
+  let workSeconds = 0;
+  let restSeconds = 0;
+  let transitionSeconds = 0;
+  let firstRampSeconds = 0;
+  for (let index = 0; index < sequence.length; index += 1) {
+    const item = sequence[index];
+    const work = timingSetWorkSeconds(item);
+    const rest = timingRest(item, sequence[index + 1], exerciseCatalog);
+    if (item.type === "warmup") {
+      warmupSeconds += work + rest.seconds;
+      if (item.entry.id === sequence[0].entry.id) firstRampSeconds += work + rest.seconds;
+    } else {
+      workSeconds += work;
+      if (rest.kind === "transition" || (rest.kind === "superset" && sequence[index + 1]?.round === item.round)) transitionSeconds += rest.seconds;
+      else restSeconds += rest.seconds;
+    }
+  }
+  // The warmup plan already includes a first-lift ramp; explicit ramp sets replace that allowance.
+  if (warmupPlan.steps.some((step) => step.tool === "ramp")) warmupSeconds -= Math.min(180, firstRampSeconds);
+  const totalSeconds = warmupSeconds + workSeconds + restSeconds + transitionSeconds;
+  return { warmupSeconds, workSeconds, restSeconds, transitionSeconds, totalSeconds, durationMin: Math.ceil(totalSeconds / 60) };
+}
+
+export function estimateWorkoutDuration(workout: TimedWorkout, exerciseCatalog: Exercise[] = exercises) {
+  return buildWorkoutTiming(workout, exerciseCatalog).durationMin;
 }
 
 export function recommendProgression(exercise: Exercise, entry: ExerciseEntry) {
@@ -2076,7 +2170,7 @@ export function buildPersonalizedWorkoutDraft(input: BuildPersonalizedWorkoutDra
   if (illness.active) {
     const restOnly = illness.restOnly || input.readiness.pain || Boolean(input.readiness.painAreas?.length) || Boolean(input.trainingContext?.pain.localizedPain || input.trainingContext?.sameDay.painLogged);
     const duration = restOnly ? 0 : Math.max(0, Math.min(illness.maxDurationMin, input.readiness.timeAvailableMin ?? illness.maxDurationMin));
-    return {
+    const workout: WorkoutSession = {
       id: draftId("workout"),
       date: (input.now ?? new Date()).toISOString(),
       title: restOnly ? "Rest today" : "Gentle mobility only",
@@ -2098,6 +2192,8 @@ export function buildPersonalizedWorkoutDraft(input: BuildPersonalizedWorkoutDra
         notes: `At most ${duration} minutes total, RPE 5 or lower. Keep it calm, not breathless.`
       }))
     };
+    const estimatedDurationMin = estimateWorkoutDuration(workout);
+    return { ...workout, durationMin: estimatedDurationMin, estimatedDurationMin };
   }
   if (input.option.id === "recovery") {
     return buildRecoveryDraft(input);

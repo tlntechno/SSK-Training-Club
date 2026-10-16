@@ -52,7 +52,7 @@ import { buildAdaptiveCoachDecision, getTodaysCoachNote, getTodaysReadiness, nor
 import { COACH_MODELS, getCoachProviderName, getStoredCoachModel, isBackgroundCoachMode } from "@/features/training/coachModels";
 import { addMomentumQuest, addMomentumReward, completeMomentumQuest, completionIdForQuest, getMomentumTotals, redeemMomentumReward, undoMomentumQuest } from "@/features/training/gamification";
 import { buildSetPrescriptionSnapshot, getExerciseHistorySamples } from "@/features/training/loadPrescription";
-import { buildDeterministicNextSetSuggestion, buildPersonalizedWorkoutDraft, buildSetTargetSnapshot, buildWeeklyPlan, createManualExerciseEntry, estimateWorkoutDuration, getDefaultWorkoutEntries, recommendTrainingBlock, suggestRestRecommendation } from "@/features/training/planner";
+import { buildDeterministicNextSetSuggestion, buildPersonalizedWorkoutDraft, buildSetTargetSnapshot, buildWeeklyPlan, createManualExerciseEntry, estimateWorkoutDuration, getDefaultWorkoutEntries, getEntryRestRecommendation, getWorkoutRestAfterSet, recommendTrainingBlock, suggestRestRecommendation } from "@/features/training/planner";
 import { exerciseById, exercises, getBlock, mergeCustomExercises } from "@/features/training/seed";
 import { buildRecentMuscleRecovery, scoreMuscleStimulus, summarizeRecovery, summarizeWeeklyCardio } from "@/features/training/scoring";
 import { countsTowardPerformance } from "@/features/training/setSemantics";
@@ -1252,7 +1252,8 @@ export function TrainingApp() {
     [activeBlockId, data, muscleScores, plan, recentMuscleRecovery, todaysReadiness, trainingContext, trainingNow]
   );
   const recommendedDraftPreview = useMemo(() => (data ? createPersonalizedDraftFromData(data, activeBlockId, undefined, trainingNow) : null), [activeBlockId, data, trainingNow]);
-  const effectiveRecommendedDraft = aiCoachResponse?.workoutDraft ?? recommendedDraftPreview;
+  const alternativeDraftPreviews = useMemo(() => data && adaptiveDecision ? Object.fromEntries(adaptiveDecision.options.filter((option) => option.id !== adaptiveDecision.recommendedOptionId).map((option) => [option.id, createPersonalizedDraftFromData(data, activeBlockId, option, trainingNow)])) : {}, [activeBlockId, adaptiveDecision, data, trainingNow]);
+  const effectiveRecommendedDraft = (aiCoachResponse?.previewOnly ? undefined : aiCoachResponse?.workoutDraft) ?? recommendedDraftPreview;
   const activeRestRemainingSec = activeRestTimer ? getRestTimerRemaining(activeRestTimer, restClockNow) : 0;
 
   useEffect(() => {
@@ -1775,12 +1776,18 @@ export function TrainingApp() {
 
   const startRest = (entry: ExerciseEntry, set: SetEntry, setNumber: number) => {
     const exercise = exerciseById.get(entry.exerciseId);
-    const rest = exercise ? suggestRestRecommendation(exercise, set.type, entry.trainingFocus, Boolean(entry.supersetGroupId)) : { seconds: 90, reason: "Default rest: enough time to reset before the next set." };
-    const seconds = set.restSeconds ?? entry.supersetRestSeconds ?? rest.seconds;
     const workoutForSuggestion = {
       ...draftWorkout,
       exercises: draftWorkout.exercises.map((item) => (item.id === entry.id ? entry : item))
     };
+    const rest = getWorkoutRestAfterSet(workoutForSuggestion, entry, set, exercises);
+    const seconds = rest.seconds;
+    if (seconds <= 0) {
+      if (activeRestTimer) void cancelRestNotification(activeRestTimer);
+      setActiveRestTimer(null);
+      clearNextSetSuggestion(entry.id);
+      return;
+    }
     const startedAt = Date.now();
     const cueId = newId("rest-cue");
     if (restAlertsEnabled) {
@@ -1801,7 +1808,7 @@ export function TrainingApp() {
       setId: set.id,
       setNumber,
       durationSec: seconds,
-      reason: set.restReason ?? entry.restReason ?? rest.reason,
+      reason: rest.reason,
       startedAt,
       status: "running"
     });
@@ -2011,6 +2018,10 @@ export function TrainingApp() {
   };
 
   const acceptAdaptiveOption = (option: AdaptivePlanOption, source: "ai-if-ready" | "rules" = "ai-if-ready", readinessOverride?: ReadinessCheckIn) => {
+    if (source === "ai-if-ready" && option.id === adaptiveDecision.recommendedOptionId && aiCoachResponse?.previewOnly) {
+      setAiCoachNotice(aiCoachResponse.message ?? "This AI draft is for review only. Choose a safer workout or regenerate.");
+      return;
+    }
     const draftData = readinessOverride
       ? { ...data, readiness: [{ ...readinessOverride, date: trainingNow.toISOString() }, ...data.readiness] }
       : data;
@@ -2057,6 +2068,9 @@ export function TrainingApp() {
     }
 
     const requestPayload = buildCoachDraftRequest(requestData, requestReadiness, adaptiveDecision, deterministicDraft, trainingNow);
+    if (aiCoachResponse?.rejectedDraftIssue) {
+      requestPayload.userRequest = `${requestPayload.userRequest ?? ""} The previous draft needed revision because of ${aiCoachResponse.rejectedDraftIssue}. Correct that issue using planningLimits; return a complete safe workout rather than repeating the same conflict.`;
+    }
     aiPlanReadinessKeyRef.current = readinessPlanKey(requestReadiness);
     const controller = new AbortController();
     const timeoutMs = effectiveAiTimeoutMs(data.coachProviderConfig);
@@ -2084,13 +2098,14 @@ export function TrainingApp() {
       setAiCoachResponse(result.response);
 
       if (result.response.source === "ai") {
-        const draftMessage = result.response.workoutDraft
+        const draftMessage = result.response.previewOnly ? result.response.message ?? "AI draft is shown for review only. Generate a safer revision."
+          : result.response.workoutDraft
           ? result.response.requiresUserOverride
             ? result.response.message ?? "AI draft failed local coach checks. Review it carefully before choosing it anyway."
             : "AI plan is ready; review it below, then start."
           : result.response.message ?? "AI returned guidance only, so the prebuilt plan stayed active.";
         setAiCoachNotice(draftMessage);
-        setNotice(result.response.workoutDraft ? (result.response.requiresUserOverride ? "AI draft is available as a manual override." : "AI tailored workout is ready to review.") : "Prebuilt workout stayed active.");
+        setNotice(result.response.previewOnly ? "AI draft is visible for review; safety limits prevent starting it." : result.response.workoutDraft ? (result.response.requiresUserOverride ? "AI draft is available as a manual override." : "AI tailored workout is ready to review.") : "Prebuilt workout stayed active.");
       } else if (result.configured === false) {
         setAiCoachNotice("AI is not configured yet, so the prebuilt plan stayed active.");
         setNotice("AI assist needs the server key before it can run.");
@@ -2133,6 +2148,9 @@ export function TrainingApp() {
         ? `Review this in-progress workout. ${loggedSetCount} sets are already logged, so do not rely on replacing completed work. Suggest what to add, swap, reduce, or avoid for the remaining session using only the active exercise library.`
         : "Review this editable workout draft. Suggest useful add/change/reduce edits from the active exercise library based on today's check-in, recent training, muscle gaps, soreness, and current cycle. Return a complete workoutDraft if changes are useful.";
     const requestPayload = buildCoachDraftRequest(data, todaysReadiness, adaptiveDecision, draftWorkout, trainingNow, userRequest);
+    if (workoutAiResponse?.rejectedDraftIssue) {
+      requestPayload.userRequest = `${requestPayload.userRequest ?? ""} Correct the previous draft's ${workoutAiResponse.rejectedDraftIssue} conflict using planningLimits.`;
+    }
     const controller = new AbortController();
     const timeoutMs = effectiveAiTimeoutMs(data.coachProviderConfig);
     const payload = { mode: data.coachProviderConfig.mode, timeoutMs, request: requestPayload };
@@ -2159,7 +2177,7 @@ export function TrainingApp() {
       setWorkoutAiResponse(result.response);
 
       if (result.response.source === "ai") {
-        const canApply = Boolean(result.response.workoutDraft && loggedSetCount === 0);
+        const canApply = Boolean(result.response.workoutDraft && !result.response.previewOnly && loggedSetCount === 0);
         const message = canApply
           ? result.response.requiresUserOverride
             ? result.response.message ?? "AI workout edits failed local coach checks. Review carefully before applying anyway."
@@ -2345,6 +2363,10 @@ export function TrainingApp() {
   };
 
   const applyWorkoutAiEdits = () => {
+    if (workoutAiResponse?.previewOnly) {
+      setWorkoutAiNotice(workoutAiResponse.message ?? "This draft is for review only; safety limits prevent applying it.");
+      return;
+    }
     if (!workoutAiResponse?.workoutDraft) {
       setWorkoutAiNotice("No AI workout edits are ready to apply.");
       return;
@@ -2582,6 +2604,7 @@ export function TrainingApp() {
             decision={adaptiveDecision}
             recommendedDraft={effectiveRecommendedDraft}
             prebuiltDraft={recommendedDraftPreview}
+            alternativeDrafts={alternativeDraftPreviews}
             providerConfig={data.coachProviderConfig}
             aiCoachResponse={aiCoachResponse}
             aiCoachBusy={aiCoachBusy}
@@ -4098,7 +4121,7 @@ function buildNextSetCoachRequest(
 
 function createSet(entry: ExerciseEntry, exercise: Exercise, type: SetType, workout?: WorkoutSession): SetEntry {
   const target = buildSetTargetSnapshot(entry, type);
-  const rest = suggestRestRecommendation(exercise, type, entry.trainingFocus, Boolean(entry.supersetGroupId));
+  const rest = getEntryRestRecommendation(entry, exercise, type);
   return {
     id: newId("set"),
     type,
@@ -4106,7 +4129,7 @@ function createSet(entry: ExerciseEntry, exercise: Exercise, type: SetType, work
     reps: target.reps ?? entry.targetRepRange[1],
     rir: target.rir ?? (type === "warmup" || type === "prehab" ? 4 : entry.targetRir ?? 2),
     rpe: type === "warmup" || type === "prehab" ? 6 : entry.targetRpe ?? 8,
-    restSeconds: entry.supersetRestSeconds ?? rest.seconds,
+    restSeconds: rest.seconds,
     restReason: entry.restReason ?? rest.reason,
     pain: false,
     prescription: buildSetPrescriptionSnapshot(entry, workout)
