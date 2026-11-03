@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { authNotConfiguredResponse, isTrainingSessionValid, trainingAuthConfigured, unauthorizedTrainingResponse } from "@/features/training/serverAuth";
 import { readTrainingSyncRecord, writeTrainingSyncRecord } from "@/features/training/serverSyncStore";
 import type { TrainingBackup } from "@/features/training/types";
+import { assertTrainingBackup } from "@/features/training/backupValidation";
 
 export const runtime = "nodejs";
 
@@ -44,6 +45,9 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ ok: false, message: "Missing training backup payload." }, { status: 400 });
   }
 
+  try { assertTrainingBackup(body.backup); } catch {
+    return NextResponse.json({ ok: false, message: "Invalid training backup. The server copy was not changed." }, { status: 400 });
+  }
   const record = await writeTrainingSyncRecord(body.backup as TrainingBackup);
   return NextResponse.json({ ok: true, authenticated: true, record });
 }

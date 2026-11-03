@@ -36,6 +36,8 @@ try {
   const workout = { id: "history", completed: true, date: prehab.completedAt, sessionType: "upper strength", exercises: [{ exerciseId: "bench-press", ...prehab.prescription, sets: [prehab.set] }] };
   const history = getExerciseHistorySamples([workout], "bench-press");
   assert.equal(history.length, 1, "Completed prehab sets can supply fallback load history");
+  const repeatedEntryHistory = getExerciseHistorySamples([{ ...workout, exercises: [...workout.exercises, { ...workout.exercises[0], sets: [{ ...prehab.set, id: "later-context", reps: 6, weightKg: 50 }] }] }], "bench-press");
+  assert.equal(repeatedEntryHistory.length, 2, "Separate entries for the same movement keep all actual training contexts");
   const reference = selectContextualLoadReference(history, desired);
   assert.equal(reference.match, "fallback");
   const translated = ceiling(reference);
@@ -72,6 +74,7 @@ try {
   const sore = ceiling(reference, { readiness: { ...readiness, muscleSoreness: [{ muscle: "chest", severity: "sore" }] } });
   assert.ok(sore.maxWeightKg < translated.maxWeightKg);
   assert.ok(sore.rirFloor >= 3);
+  assert.ok(ceiling(reference, { readiness: { ...readiness, muscleSoreness: [{ muscle: "triceps", severity: "verySore" }] } }).maxWeightKg > 0, "Secondary-muscle soreness caps load without treating it as primary-muscle exclusion");
   for (const signals of [{ pain: true }, { painAreas: ["chest"] }, { muscleSoreness: [{ muscle: "chest", severity: "verySore" }] }]) {
     assert.equal(ceiling(reference, { readiness: { ...readiness, ...signals } }).maxWeightKg, undefined, "Pain and very sore strength work remain blocked");
   }

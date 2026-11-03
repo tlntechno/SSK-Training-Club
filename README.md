@@ -68,13 +68,27 @@ Most portfolio copy can be changed without touching component markup:
 npm run typecheck
 npm run lint
 npm test
+npm run test:e2e
 npm run build
+git diff --check
 ```
 
-`npm test` runs the training domain tests, then starts or reuses a local Next.js dev server and smoke-checks the portfolio route, `/work`, route metadata,
+`npm test` runs training domain, production-boundary, model-contract, contextual-load, illness and set-feedback tests, then starts or reuses a local Next.js dev server and smoke-checks the portfolio route, `/work`, route metadata,
 generated Open Graph image metadata, structured data, not-found recovery, runtime error-boundary presence, the
 work-gallery filter hooks, all current case studies, all `/ssk/...` pages, `robots.txt`, `sitemap.xml` and the legacy
-SSK redirects, plus `/training`. The current suite reports `79 pages, 5 source checks and 8 redirects`.
+SSK redirects, plus `/training`.
+
+### Training Release Checks
+
+- AI is the primary planning action. The fallback remains available without a network, key or sign-in. Generation and application are separate user actions.
+- Test accepted, reviewable and safety-blocked drafts; workout title/type; contextual loads; soreness/pain/illness; set feedback; same-day sessions; and adaptations that preserve saved performance.
+- Distinguish draft values from completed activity. Exercise changes must never transfer a saved load to another movement. Rewards require actual saved work.
+- Browser tests stub every paid AI endpoint. Never run paid provider calls as part of automated tests. Mobile and desktop coverage includes cardio units, Momentum, reduced motion, persistence, backup rejection and day rollover.
+- Habit/reward data belongs in encrypted transport, local backups and authenticated sync, never AI requests. Exported JSON contains private health and habit history; treat it as sensitive.
+- Before release, test a configured provider manually, then test sign-in, backup round-trip and server-copy conflict resolution on the deployed host. Initial differing histories require a choice; ongoing sync remains last-write-wins, not a multiwriter merge.
+- Configure a provider-side spending cap and deployment-level rate limiting for sign-in and AI. In-process throttles and device request limits are not a durable spending guarantee.
+- Test the installed iPhone PWA online/offline, after an app update, with a locked screen and with music. Browser suspension and audio mixing remain OS-controlled; desktop automation cannot certify them.
+- Local automated checks are release evidence, not a claim of verified deployment or physical-device behaviour. Run browser tests and the standalone build sequentially because they share the Next.js build directory.
 
 ## Environment
 

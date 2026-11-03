@@ -5,6 +5,7 @@ import path from "node:path";
 type FixtureName =
   | "fresh-user"
   | "demo-strength-cut-user"
+  | "demo-strength-ready-user"
   | "fatigue-heavy-lower-user"
   | "cardio-collision-user"
   | "pain-flag-user"
@@ -81,7 +82,12 @@ function resolveDatePlaceholders(value: unknown): unknown {
 }
 
 export async function readTrainingFixture(name: FixtureName): Promise<TrainingFixture> {
-  return resolveDatePlaceholders(JSON.parse(await readFile(fixturePath(name), "utf8"))) as TrainingFixture;
+  const fixture = resolveDatePlaceholders(JSON.parse(await readFile(fixturePath(name === "demo-strength-ready-user" ? "demo-strength-cut-user" : name), "utf8"))) as TrainingFixture;
+  if (name === "demo-strength-ready-user") {
+    // End the prior cycle on a mixed session so this fixture explicitly starts with strength.
+    (fixture.workouts as Array<{ sessionType: string }>)[0].sessionType = "full body";
+  }
+  return fixture;
 }
 
 export async function readAiFixture(name: AiFixtureName): Promise<TrainingFixture> {
@@ -211,6 +217,7 @@ export async function importBackup(page: Page, fixture: FixtureName | TrainingFi
 
   await page.goto(`/training?fixture=${Date.now()}`);
   await waitForTrainingApp(page);
+  await openTodayPlan(page);
 }
 
 export async function loadDemoData(page: Page) {
@@ -239,7 +246,25 @@ export async function openDashboardSignals(page: Page) {
 }
 
 export async function openPlanDetails(page: Page) {
+  await openTodayPlan(page);
   await openDetails(page.locator(".training-inner-disclosure:not(.training-note-disclosure)").filter({ hasText: "More" }).first());
+}
+
+export async function openTodayPlan(page: Page) {
+  await expect(page.getByTestId("adaptive-coach")).toBeVisible();
+  const review = page.getByRole("button", { name: "Review today's plan", exact: true });
+  if (await review.isVisible()) await review.click();
+}
+
+export async function openReadiness(page: Page) {
+  const edit = page.getByTestId("edit-check-in");
+  if (await edit.isVisible()) await edit.click();
+  else {
+    const update = page.getByRole("button", { name: "Update check-in", exact: true });
+    if (await update.isVisible()) await update.click();
+    else await page.getByTestId("start-workout-journey").click();
+  }
+  await expect(page.getByRole("dialog", { name: "How are you feeling?" })).toBeVisible();
 }
 
 export async function openProfileDataTools(page: Page) {
@@ -262,15 +287,14 @@ async function setRange(page: Page, testId: string, value: number) {
 }
 
 async function openCheckInStep(page: Page, title: string) {
-  await openDetails(page.locator(".training-checkin-step").filter({ hasText: title }));
+  await page.getByRole("tab", { name: title, exact: true }).click();
 }
 
 export async function completeReadinessCheckIn(
   page: Page,
   values: Partial<{ sleep: number; soreness: number; focus: number; stress: number; illness: number; pain: boolean; painAreas: string[]; time: number; note: string }>
 ) {
-  const checkInPanel = page.locator(".training-checkin-panel");
-  await openDetails(checkInPanel);
+  await openReadiness(page);
 
   if (values.sleep !== undefined || values.soreness !== undefined || values.focus !== undefined || values.stress !== undefined || values.illness !== undefined) {
     await openCheckInStep(page, "Body signals");
@@ -305,22 +329,12 @@ export async function completeReadinessCheckIn(
     await page.getByLabel("Preferred workout duration in minutes").fill(String(values.time));
   }
   if (values.note !== undefined) {
-    await page.getByPlaceholder("Anything the rules should consider today?").fill(values.note);
+    await page.getByLabel("Optional check-in note").fill(values.note);
   }
   if (values.painAreas?.length) {
     await openCheckInStep(page, "Sore areas");
     for (const painArea of values.painAreas) {
-      const chip = page.locator(".training-sore-chip").filter({ hasText: painArea }).first();
-      await expect(chip).toBeVisible();
-      for (let attempt = 0; attempt < 5; attempt += 1) {
-        const currentSeverity = (await chip.getAttribute("data-severity")) ?? "none";
-        if (currentSeverity === "pain") {
-          break;
-        }
-        await chip.click();
-        await expect(chip).not.toHaveAttribute("data-severity", currentSeverity);
-      }
-      await expect(chip).toContainText("Pain");
+      await page.getByLabel(`${painArea} soreness`, { exact: true }).selectOption("pain");
     }
   }
   await page.getByTestId("save-readiness").click();
@@ -337,6 +351,7 @@ export function prebuiltWorkoutPreview(page: Page) {
 }
 
 export async function acceptWorkoutDraft(page: Page) {
+  await openTodayPlan(page);
   await page.getByTestId("choose-workout").click();
   await expect(page.getByTestId("workout-screen")).toBeVisible();
   const workoutScreen = page.getByTestId("workout-screen");

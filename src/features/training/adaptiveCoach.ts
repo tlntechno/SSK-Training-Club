@@ -441,7 +441,7 @@ function fitDuration(templateMin: number, timeAvailableMin?: number) {
   return buildTrainingDurationPolicy(timeAvailableMin, templateMin).preferredMin;
 }
 
-function buildPlanOptions(input: BuildAdaptiveCoachDecisionInput, recommendedOptionId: AdaptivePlanOption["id"], sameDayCompletedCount = 0) {
+function buildPlanOptions(input: BuildAdaptiveCoachDecisionInput, recommendedOptionId: AdaptivePlanOption["id"], sameDayCompletedCount = 0, readinessValue = 100) {
   const illness = buildIllnessPolicy(input.readiness);
   if (illness.active) {
     return [{
@@ -490,7 +490,7 @@ function buildPlanOptions(input: BuildAdaptiveCoachDecisionInput, recommendedOpt
       id: "planned",
       title: `Do planned ${plannedTitle}`,
       summary: currentDay?.mainGoal ?? "Run the planned strength session.",
-      intensity: input.readiness.pain || input.readiness.stress >= 4 || contextCaution ? "caution" : "normal",
+      intensity: input.readiness.pain || input.readiness.stress >= 4 || contextCaution || readinessValue < 80 ? "caution" : "normal",
       sessionType: currentDay?.type ?? "upper strength",
       estimatedDurationMin: plannedDuration,
       fatigueCost: currentDay?.fatigueRating ?? 4,
@@ -499,7 +499,7 @@ function buildPlanOptions(input: BuildAdaptiveCoachDecisionInput, recommendedOpt
       actions: [
         timeFitAction,
         hasSameDaySession ? "Session two: trim volume and stop before fatigue piles up." : "No earlier workout logged today.",
-        input.readiness.stress >= 4 || contextCaution ? "Keep 2-3+ RIR and avoid ego sets." : "Use normal intensity on main lifts.",
+        input.readiness.stress >= 4 || contextCaution || readinessValue < 80 ? "Keep 2-3+ RIR and avoid ego sets." : "Use normal intensity on main lifts.",
         currentDay?.cardioAddon ?? "Keep cardio easy if you add it.",
         ...contextActions
       ],
@@ -596,7 +596,7 @@ export function buildAdaptiveCoachDecision(input: BuildAdaptiveCoachDecisionInpu
   } else if (sameDayWorkouts.length > 0 && recommendedOptionId === "planned") {
     recommendedOptionId = "easier";
   }
-  const options = buildPlanOptions(input, recommendedOptionId, sameDayWorkouts.length);
+  const options = buildPlanOptions(input, recommendedOptionId, sameDayWorkouts.length, readiness.value);
   const selected = options.find((option) => option.id === recommendedOptionId) ?? options[0];
   const recoveryWarnings = input.recovery.filter((session) => isWithinRollingWeek(session.date, now) && session.dizzinessOrHeadache).length;
   const warnings: string[] = [];

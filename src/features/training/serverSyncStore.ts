@@ -1,6 +1,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { normalizeTrainingBackup } from "./adaptiveCoach";
+import { assertTrainingBackup } from "./backupValidation";
 import type { TrainingBackup } from "./types";
 
 const STORE_NAME = "training-companion-sync";
@@ -46,6 +47,7 @@ export async function readTrainingSyncRecord(): Promise<TrainingSyncRecord | nul
 }
 
 export async function writeTrainingSyncRecord(backup: TrainingBackup): Promise<TrainingSyncRecord> {
+  assertTrainingBackup(backup);
   const updatedAt = new Date().toISOString();
   const record: TrainingSyncRecord = {
     updatedAt,

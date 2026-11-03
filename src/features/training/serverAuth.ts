@@ -48,13 +48,15 @@ export function isTrainingSessionValid(request: NextRequest) {
     return false;
   }
 
-  const [issuedAt, nonce, signature] = cookie.split(".");
+  const parts = cookie.split(".");
+  if (parts.length !== 3) return false;
+  const [issuedAt, nonce, signature] = parts;
   if (!issuedAt || !nonce || !signature) {
     return false;
   }
 
   const issuedAtMs = Number(issuedAt);
-  if (!Number.isFinite(issuedAtMs) || Date.now() - issuedAtMs > SESSION_MAX_AGE_SECONDS * 1000) {
+  if (!Number.isFinite(issuedAtMs) || issuedAtMs > Date.now() || Date.now() - issuedAtMs > SESSION_MAX_AGE_SECONDS * 1000) {
     return false;
   }
 

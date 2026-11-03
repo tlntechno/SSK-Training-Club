@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { Brain, Plus, Save } from "lucide-react";
 import { exerciseById, exercises } from "@/features/training/seed";
 import { suggestSubstitutions } from "@/features/training/substitutions";
@@ -34,16 +34,27 @@ export function LibraryScreen({
   const [equipment, setEquipment] = useState("");
   const [preference, setPreference] = useState("");
   const [aiPrompt, setAiPrompt] = useState("");
-  const [selectedId, setSelectedId] = useState("leg-press");
+  const [selectedId, setSelectedId] = useState("");
+  const detail = useRef<HTMLDetailsElement>(null);
   const selected = exerciseById.get(selectedId) ?? exercises[0];
   const visible = exercises.filter((exercise) => !exercise.legacyOnly);
   const filtered = visible.filter((exercise) => `${exercise.name} ${exercise.category} ${[...exercise.primaryMuscles, ...exercise.secondaryMuscles].map((item) => muscleLabels[item]).join(" ")} ${exercise.equipment.join(" ")}`.toLowerCase().includes(query.toLowerCase()) && (!category || exercise.category === category) && (!muscle || [...exercise.primaryMuscles, ...exercise.secondaryMuscles].includes(muscle as keyof typeof muscleLabels)) && (!equipment || exercise.equipment.includes(equipment)) && (!preference || (exercisePreferences[exercise.id] ?? "neutral") === preference));
   const filtering = Boolean(query.trim() || category || muscle || equipment || preference);
+  const selectionVisible = Boolean(selectedId) && filtered.some((exercise) => exercise.id === selectedId);
+  const selectExercise = (id: string) => {
+    setSelectedId(id);
+    requestAnimationFrame(() => {
+      if (!detail.current) return;
+      detail.current.open = true;
+      detail.current.scrollIntoView({ block: "start", behavior: "instant" });
+      detail.current.querySelector("summary")?.focus({ preventScroll: true });
+    });
+  };
   const substitutions = suggestSubstitutions(selected, exercises, { preferSameEquipment: true });
   const draftExercise = aiResponse?.exercise;
-  const resultSummary = query.trim()
-    ? `${filtered.length} match${filtered.length === 1 ? "" : "es"} for "${query.trim()}"`
-    : `${exercises.length} exercises available`;
+  const resultSummary = filtering
+    ? `${filtered.length} match${filtered.length === 1 ? "" : "es"}${query.trim() ? ` for "${query.trim()}"` : ""}`
+    : `${visible.length} exercises available`;
 
   const submitAiPrompt = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -75,6 +86,7 @@ export function LibraryScreen({
         </div>
       </div>
 
+      <input className="training-search" value={query} onChange={(event) => { setQuery(event.target.value); setSelectedId(""); }} placeholder="Search exercise, muscle, equipment" aria-label="Search exercise library" />
       <details className="training-library-ai" data-testid="library-ai-panel" open={aiBusy || Boolean(aiResponse || aiNotice) ? true : undefined}>
         <summary className="training-library-ai__heading">
           <div>
@@ -139,20 +151,15 @@ export function LibraryScreen({
         </div>
       </details>
 
-      <input
-        className="training-search"
-        value={query}
-        onChange={(event) => setQuery(event.target.value)}
-        placeholder="Search exercise, muscle, equipment"
-        aria-label="Search exercise library"
-      />
       <div className="training-library-layout">
+        <details className="training-library-filter-disclosure"><summary>Filters</summary>
         <div className="training-library-filters">
           <label>Category<select aria-label="Filter exercise category" value={category} onChange={(event) => setCategory(event.target.value)}><option value="">All categories</option>{[...new Set(visible.map((item) => item.category))].sort().map((item) => <option key={item}>{item}</option>)}</select></label>
           <label>Muscle<select aria-label="Filter exercise muscle" value={muscle} onChange={(event) => setMuscle(event.target.value)}><option value="">All muscles</option>{Object.entries(muscleLabels).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
           <label>Equipment<select aria-label="Filter exercise equipment" value={equipment} onChange={(event) => setEquipment(event.target.value)}><option value="">All equipment</option>{[...new Set(visible.flatMap((item) => item.equipment))].sort().map((item) => <option key={item}>{item}</option>)}</select></label>
           <label>Preference<select aria-label="Filter exercise preference" value={preference} onChange={(event) => setPreference(event.target.value)}><option value="">All preferences</option>{["avoid", "neutral", "like", "love"].map((item) => <option key={item} value={item}>{item}</option>)}</select></label>
         </div>
+        </details>
         <details className="training-library-browser" open={filtering ? true : undefined}>
           <summary>
             <div>
@@ -163,7 +170,7 @@ export function LibraryScreen({
           <div className="training-library-list">
             {filtered.length > 0 ? (
               filtered.map((exercise) => (
-                <button key={exercise.id} type="button" className={exercise.id === selected.id ? "is-active" : ""} onClick={() => setSelectedId(exercise.id)}>
+                <button key={exercise.id} type="button" className={exercise.id === selectedId ? "is-active" : ""} onClick={() => selectExercise(exercise.id)}>
                   <strong>{exercise.name}</strong>
                   <span>{exercise.category} · {exercise.suggestedRepRange[0]}-{exercise.suggestedRepRange[1]} {exercise.doseUnit ?? "reps"}{exercise.id.startsWith("custom-") ? " · custom" : ""}</span>
                 </button>
@@ -173,7 +180,7 @@ export function LibraryScreen({
             )}
           </div>
         </details>
-        <details className="training-panel training-library-detail" open={filtering ? true : undefined}>
+        {selectionVisible ? <details key={selectedId} ref={detail} className="training-panel training-library-detail" open>
           <summary>
             <div>
               <span className="training-label">Selected exercise</span>
@@ -213,7 +220,7 @@ export function LibraryScreen({
               </div>
             </details>
           </div>
-        </details>
+        </details> : filtered.length > 0 ? <p className="training-library-selection-hint">Choose an exercise to see its technique and tips.</p> : null}
       </div>
     </section>
   );

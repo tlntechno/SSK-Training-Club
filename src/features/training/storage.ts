@@ -1,6 +1,7 @@
 "use client";
 
 import { createDefaultCoachProviderConfig, normalizeTrainingBackup } from "./adaptiveCoach";
+import { assertTrainingBackup } from "./backupValidation";
 import { createDefaultGamificationState } from "./gamification";
 import { getCoachProviderName, getStoredCoachModel, normalizeCoachProviderMode } from "./coachModels";
 import { createDemoData } from "./seed";
@@ -264,21 +265,24 @@ export async function saveGamification(state: GamificationState) {
 }
 
 export async function importTrainingBackup(backup: Parameters<typeof normalizeTrainingBackup>[0]) {
+  assertTrainingBackup(backup);
   const normalized = normalizeTrainingBackup(backup);
   const db = await openDatabase();
-  await clearStores(db);
-
-  await putMany(db, "profile", [withStorageProfileId(normalized.profile)]);
-  await putMany(db, "workouts", normalized.workouts);
-  await putMany(db, "cardio", normalized.cardio);
-  await putMany(db, "recovery", normalized.recovery);
-  await putMany(db, "metrics", normalized.metrics);
-  await putMany(db, "readiness", normalized.readiness);
-  await putMany(db, "coachNotes", normalized.coachNotes);
-  await putMany(db, "coachProvider", [normalized.coachProviderConfig]);
-  await putMany(db, "customExercises", normalized.customExercises);
-  await putMany(db, "gamification", [normalized.gamification]);
-  db.close();
+  const transaction = db.transaction([...STORE_NAMES], "readwrite");
+  const done = transactionDone(transaction);
+  try {
+    const records = { profile: [withStorageProfileId(normalized.profile)], workouts: normalized.workouts, cardio: normalized.cardio, recovery: normalized.recovery, metrics: normalized.metrics, readiness: normalized.readiness, coachNotes: normalized.coachNotes, coachProvider: [normalized.coachProviderConfig], customExercises: normalized.customExercises, gamification: [normalized.gamification] };
+    for (const name of STORE_NAMES) {
+      const store = transaction.objectStore(name);
+      store.clear();
+      for (const row of records[name]) store.put(row);
+    }
+    await done;
+  } catch (error) {
+    try { transaction.abort(); } catch { /* The transaction may already have aborted. */ }
+    await done.catch(() => undefined);
+    throw error;
+  } finally { db.close(); }
 }
 
 export async function resetTrainingData() {

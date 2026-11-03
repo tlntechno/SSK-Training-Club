@@ -17,6 +17,8 @@ import type { ActiveRestTimer, AiProgressState, CoachChatMessage, ExercisePicker
 import { clearWorkoutFlow, defaultWorkoutFlow, readWorkoutFlow, writeWorkoutFlow } from "./workoutFlowStorage";
 import { formatCardioSummary, formatSetSummary, formatTrainingFocus, getEntryLabel, getEntryLoggedCount, getNextSupersetLeg, getNextWorkoutGroup, getPreferredGroupEntry, getSupersetEntries, getVisibleEntries, getWorkoutGroupProgress, groupWorkoutEntries, newId, selectNumericInput, type WorkoutEntryGroup } from "./workoutUiUtils";
 import "./setFeedback.css";
+import { validLoggedSet } from "@/features/training/workoutIntegrity";
+import { buildSetPrescriptionSnapshot } from "@/features/training/loadPrescription";
 import { CardioFields, CardioLogForm } from "./CardioFields";
 import { ExercisePreferenceControl } from "./ExercisePreferenceControl";
 import { formatCardioTarget, formatExerciseDose, inferCardioType } from "@/features/training/cardio";
@@ -189,9 +191,12 @@ export function GuidedWorkoutScreen({
   const [flow, setFlow] = useState<WorkoutFlowState>(() => readWorkoutFlow(workout.id));
   const [previewStates, setPreviewStates] = useState<Record<string, ExercisePreviewState>>({});
   const [timelineStuck, setTimelineStuck] = useState(false);
+  const [savedFeedback, setSavedFeedback] = useState("");
+  useEffect(() => { if (!savedFeedback) return; const timer = window.setTimeout(() => setSavedFeedback(""), 2200); return () => window.clearTimeout(timer); }, [savedFeedback]);
   const previewRequestTokens = useRef<Record<string, string>>({});
   const timelineSentinelRef = useRef<HTMLDivElement | null>(null);
   const timelineRef = useRef<HTMLElement | null>(null);
+  const activeHeadingRef = useRef<HTMLHeadingElement | null>(null);
   const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
   const autoDraftAttemptedRef = useRef<Set<string>>(new Set());
   const visibleEntries = getVisibleEntries(workout);
@@ -228,8 +233,19 @@ export function GuidedWorkoutScreen({
 
   useEffect(() => {
     const activeButton = timelineRef.current?.querySelector<HTMLElement>("button.is-active");
-    activeButton?.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "center" });
+    activeButton?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth", block: "nearest", inline: "center" });
   }, [flow.activeEntryId]);
+
+  useEffect(() => {
+    if (flow.phase !== "exercise") return;
+    const frame = requestAnimationFrame(() => {
+      activeHeadingRef.current?.focus({ preventScroll: true });
+      activeHeadingRef.current?.scrollIntoView({ block: "start", behavior: "instant" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [flow.phase, activeEntry?.id]);
+
+  const totalLoggedSets = workout.exercises.reduce((total, entry) => total + entry.sets.filter(validLoggedSet).length, 0);
 
   const updateFlow = (patch: Partial<WorkoutFlowState>) => {
     setFlow((current) => ({
@@ -241,7 +257,7 @@ export function GuidedWorkoutScreen({
   };
 
   const addEditableSet = (entry: ExerciseEntry, initial?: Partial<SetEntry>) => {
-    autoDraftAttemptedRef.current.add(entry.id);
+    autoDraftAttemptedRef.current.add(`${entry.id}:${entry.exerciseId}`);
     const exercise = exerciseById.get(entry.exerciseId);
     const cardioDefaults =
       exercise?.category === "cardio"
@@ -305,7 +321,7 @@ export function GuidedWorkoutScreen({
   };
 
   useEffect(() => {
-    if (flow.phase !== "exercise" || flow.expandedSetId || !activeEntry || activeEntry.sets.length > 0 || autoDraftAttemptedRef.current.has(activeEntry.id)) {
+    if (flow.phase !== "exercise" || flow.expandedSetId || !activeEntry || activeEntry.sets.length > 0 || autoDraftAttemptedRef.current.has(`${activeEntry.id}:${activeEntry.exerciseId}`)) {
       return;
     }
     const timer = window.setTimeout(() => {
@@ -317,7 +333,7 @@ export function GuidedWorkoutScreen({
     return () => window.clearTimeout(timer);
   // Only the active exercise transition should trigger an automatic first draft.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeEntry?.id, activeEntry?.sets.length, flow.expandedSetId, flow.phase]);
+  }, [activeEntry?.id, activeEntry?.exerciseId, activeEntry?.sets.length, flow.expandedSetId, flow.phase]);
 
   const handleSwipeStart = (event: ReactTouchEvent<HTMLDivElement>) => {
     const target = event.target as HTMLElement;
@@ -356,7 +372,9 @@ export function GuidedWorkoutScreen({
 
   const saveSet = (entry: ExerciseEntry, set: SetEntry, setNumber: number) => {
     const completedAt = new Date().toISOString();
-    const completedSet = { ...set, completedAt };
+    if (!validLoggedSet({ ...set, completedAt })) return;
+    setSavedFeedback(`${exerciseById.get(entry.exerciseId)?.category === "cardio" ? "Cardio" : `Set ${setNumber}`} saved`);
+    const completedSet = { ...set, completedAt, prescription: set.completedAt ? set.prescription : buildSetPrescriptionSnapshot(entry, workout) };
     const nextEntry = {
       ...entry,
       sets: entry.sets.map((item) => (item.id === set.id ? completedSet : item))
@@ -481,13 +499,13 @@ export function GuidedWorkoutScreen({
 
     if (!editable) {
       return (
-        <div className="training-compact-set-row" key={set.id} data-testid={`compact-set-${index + 1}`}>
-          <span>{isCardio ? "Cardio" : displayLabel}</span>
+        <div key={set.id} className="training-saved-set"><div className="training-compact-set-row" data-testid={`compact-set-${index + 1}`}>
+          <span>{set.completedAt ? isCardio ? "Cardio" : displayLabel : "Draft"}</span>
           <strong>{isCardio ? formatCardioSummary(set) : formatSetSummary(set)}{set.feedback ? ` · ${set.feedback.difficulty}/5 ${difficultyOptions.find((option) => option.value === set.feedback?.difficulty)?.label ?? ""}` : ""}</strong>
           <button type="button" aria-label={`Edit ${isCardio ? `cardio log ${index + 1}` : displayLabel.toLowerCase()} for ${getEntryLabel(entry)}`} onClick={() => editSet(entry.id, set.id)}>
             Edit
           </button>
-        </div>
+        </div>{set.completedAt && !isCardio ? <SetFeedbackFields feedback={set.feedback} context={`${getEntryLabel(entry)} ${displayLabel.toLowerCase()}`} onChange={(feedback) => onUpdateSet(entry.id, set.id, { feedback })} /> : null}</div>
       );
     }
 
@@ -578,7 +596,10 @@ export function GuidedWorkoutScreen({
             <small>{loadMode === "assistance" ? "Lower assistance means progress." : loadMode === "perHand" && typeof set.perHandKg === "number" ? `${set.perHandKg * 2} kg combined for progression.` : "Total load is used for progression."}</small>
           </div>
         ) : null}
-        <SetFeedbackFields feedback={set.feedback} context={`${getEntryLabel(entry)} ${displayLabel.toLowerCase()}`} onChange={(feedback) => onUpdateSet(entry.id, set.id, { feedback })} />
+        {set.completedAt ? <SetFeedbackFields feedback={set.feedback} context={`${getEntryLabel(entry)} ${displayLabel.toLowerCase()}`} onChange={(feedback) => onUpdateSet(entry.id, set.id, { feedback })} /> : null}
+        <button type="button" className={`training-pain-button ${set.pain ? "is-warning" : ""}`} onClick={() => onUpdateSet(entry.id, set.id, { pain: !set.pain })} aria-label={`Set ${index + 1} pain flag`} aria-pressed={set.pain}>
+          <ShieldAlert size={17} /><span>{set.pain ? "Pain flagged" : "No pain"}</span>
+        </button>
         <details className="training-set-options">
           <summary><Ellipsis size={18} /> Set options</summary>
           <div className="training-set-options__body">
@@ -599,10 +620,6 @@ export function GuidedWorkoutScreen({
               <small>RPE</small>
               <input inputMode="decimal" aria-label={`Set ${index + 1} effort RPE`} value={set.rpe ?? ""} onFocus={selectNumericInput} onClick={selectNumericInput} onChange={(event) => onUpdateSet(entry.id, set.id, { rpe: Number(event.target.value) || undefined })} />
             </label>
-            <button type="button" className={`training-pain-button ${set.pain ? "is-warning" : ""}`} onClick={() => onUpdateSet(entry.id, set.id, { pain: !set.pain })} aria-label={`Set ${index + 1} pain flag`} aria-pressed={set.pain}>
-              <ShieldAlert size={17} />
-              <span>{set.pain ? "Pain flagged" : "No pain"}</span>
-            </button>
             <label className="training-set-field training-set-field--notes">
               <small>Note</small>
               <input aria-label={`Set ${index + 1} note`} value={set.notes ?? ""} onChange={(event) => onUpdateSet(entry.id, set.id, { notes: event.target.value || undefined })} placeholder="Optional" />
@@ -613,7 +630,7 @@ export function GuidedWorkoutScreen({
             </button>
           </div>
         </details>
-        <button type="button" className="training-set-rest-button" onClick={() => saveSet(entry, set, index + 1)} aria-label={`Save set ${index + 1}`}>
+        <button type="button" className="training-set-rest-button" disabled={!validLoggedSet({ ...set, completedAt: "preview" })} onClick={() => saveSet(entry, set, index + 1)} aria-label={`Save set ${index + 1}`}>
           <CheckCircle2 size={16} />
           Save set
         </button>
@@ -647,7 +664,8 @@ export function GuidedWorkoutScreen({
         </button>
       </section>
 
-      <button type="button" className="training-finish-button" onClick={() => onFinish({ sessionRpe: postRpe, pain: postPain, energyAfter, saunaColdPlanned }, flow.startedAt)}>
+      {totalLoggedSets === 0 ? <p className="training-empty">No activity saved yet. Log the work you did before finishing.</p> : null}
+      <button type="button" className="training-finish-button" disabled={totalLoggedSets === 0} onClick={() => onFinish({ sessionRpe: postRpe, pain: postPain, energyAfter, saunaColdPlanned }, flow.startedAt)}>
         <CheckCircle2 size={19} />
         Finish session
       </button>
@@ -655,12 +673,16 @@ export function GuidedWorkoutScreen({
   );
 
   return (
-    <section className="training-screen" data-testid="workout-screen">
+    <section className="training-screen" data-testid="workout-screen" data-workout-phase={flow.phase}>
       <header className="training-workout-heading">
         <div>
           <span className="training-label">Today&apos;s workout</span>
           <h2>{workout.title?.trim() || workout.sessionType.replace(/([a-z])([A-Z])/g, "$1 $2")}</h2>
           <p>{workout.sessionType} · {visibleEntries.length} exercise{visibleEntries.length === 1 ? "" : "s"} · estimated {timing.durationMin} min</p>
+          <div className="training-session-progress" aria-label="Workout progress">
+            <progress max={Math.max(1, visibleEntries.reduce((total, entry) => total + entry.plannedSets, 0))} value={visibleEntries.reduce((total, entry) => total + Math.min(entry.plannedSets, getEntryLoggedCount(entry)), 0)} />
+            <small>{visibleEntries.reduce((total, entry) => total + getEntryLoggedCount(entry), 0)} sets logged</small>
+          </div>
           {workoutConstraint ? (
             <p className="training-workout-heading__warning">
               <AlertTriangle size={15} />
@@ -694,6 +716,7 @@ export function GuidedWorkoutScreen({
       </header>
 
       <div className="training-flow-shell">
+        <div className="training-saved-feedback" role="status" aria-live="polite">{savedFeedback ? <><CheckCircle2 size={17} />{savedFeedback}</> : null}</div>
         <div ref={timelineSentinelRef} className="training-flow-timeline-sentinel" aria-hidden="true" />
         <aside ref={timelineRef} className={`training-flow-timeline ${timelineStuck ? "is-stuck" : ""}`} aria-label="Workout exercise flow">
           {flowUnits.map((unit, index) => {
@@ -767,8 +790,7 @@ export function GuidedWorkoutScreen({
               <div className="training-exercise-card__top">
                 <div>
                   <span>{activeGroup.length > 1 ? "exercise: superset" : activeExercise.category}</span>
-                  <h3>{activeExercise.name}</h3>
-                  <details className="training-exercise-liking"><summary>Exercise preference</summary><ExercisePreferenceControl exerciseId={activeExercise.id} value={exercisePreferences?.[activeExercise.id]} onChange={onExercisePreference} /></details>
+                  <h3 ref={activeHeadingRef} tabIndex={-1}>{activeExercise.name}</h3>
                   <p>
                     {activeGroup.length > 1
                       ? `Part of ${activeGroup.map(getEntryLabel).join(" + ")} · current leg ${activeEntry.plannedSets} sets · ${activeEntry.targetRepRange[0]}-${activeEntry.targetRepRange[1]} reps`
@@ -782,7 +804,7 @@ export function GuidedWorkoutScreen({
                     <span>{activeUnitIndex + 1}/{flowUnits.length}</span>
                   </div>
                 </div>
-                <div className="training-exercise-card__tools">
+                <details className="training-exercise-help"><summary>Technique & exercise options</summary><div className="training-exercise-card__tools">
                   <button type="button" className="training-swap-button" data-testid={`preview-${activeExercise.id}`} onClick={() => loadPreview(activeExercise)} aria-label={`${activePreviewState ? "Hide" : "Show"} preview for ${activeExercise.name}`}>
                     {activePreviewState ? <EyeOff size={18} /> : <Eye size={18} />}
                     <span>{activePreviewState ? "Hide preview" : "Preview"}</span>
@@ -791,7 +813,7 @@ export function GuidedWorkoutScreen({
                     <Shuffle size={18} />
                     <span>Change exercise</span>
                   </button>
-                </div>
+                </div><ExercisePreferenceControl exerciseId={activeExercise.id} value={exercisePreferences?.[activeExercise.id]} onChange={onExercisePreference} /></details>
               </div>
 
               {activeGroup.length > 1 ? (

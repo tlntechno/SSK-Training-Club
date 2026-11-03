@@ -162,7 +162,7 @@ export function WorkoutNextActions({
             {nextSet?.caution ? <p className="is-warning">{nextSet.caution}</p> : null}
           </div>
           {nextSet && !nextSet.stopTraining ? (
-            <button type="button" onClick={() => onApplyNext(nextSet)}>
+            <button type="button" disabled={nextSetState.busy} onClick={() => onApplyNext(nextSet)}>
               Apply
             </button>
           ) : null}

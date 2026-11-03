@@ -1,0 +1,54 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { createHmac } from "node:crypto";
+import vm from "node:vm";
+import ts from "typescript";
+
+const require = createRequire(import.meta.url);
+const authModule = { exports: {} };
+process.env.TRAINING_AUTH_SECRET = "isolated-test-secret-not-a-production-key";
+process.env.TRAINING_ACCESS_CODE = "isolated-test-code";
+const authCode = ts.transpileModule(readFileSync("src/features/training/serverAuth.ts", "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+vm.runInNewContext(authCode, { require, module: authModule, exports: authModule.exports, process, Buffer, Date });
+const auth = authModule.exports;
+const request = (value) => ({ cookies: { get: () => ({ value }) } });
+assert.equal(auth.isTrainingSessionValid(request(auth.createTrainingSessionCookie())), true);
+assert.equal(auth.isTrainingSessionValid(request(`${auth.createTrainingSessionCookie()}.extra`)), false);
+assert.equal(auth.isTrainingSessionValid(request("invalid")), false);
+for (const timestamp of [Date.now() + 86400000, Date.now() - 31 * 86400000]) {
+  const payload = `${timestamp}.test-nonce`;
+  const signature = createHmac("sha256", process.env.TRAINING_AUTH_SECRET).update(payload).digest("base64url");
+  assert.equal(auth.isTrainingSessionValid(request(`${payload}.${signature}`)), false, "Future and expired sessions are rejected even with a valid signature");
+}
+assert.equal(auth.verifyTrainingAccessCode("wrong"), false);
+assert.equal(auth.verifyTrainingAccessCode("isolated-test-code"), true);
+
+const listeners = {};
+const warmed = [];
+const deleted = [];
+const cache = {
+  addAll: async (urls) => warmed.push(...urls),
+  match: async () => new Response('<script src="/_next/static/chunks/training.js"></script><link href="/_next/static/css/training.css">'),
+  put: async () => undefined
+};
+const caches = { open: async () => cache, keys: async () => ["unrelated-user-cache", "training-companion-v2", "training-companion-v3"], delete: async (key) => deleted.push(key) };
+vm.runInNewContext(readFileSync("public/training-sw.js", "utf8"), {
+  self: { location: { hostname: "coach.example", origin: "https://coach.example" }, addEventListener: (type, handler) => { listeners[type] = handler; }, skipWaiting: async () => {}, clients: { claim: async () => {} } },
+  caches, URL, Response, fetch: async () => new Response("asset")
+});
+let pending;
+listeners.install({ waitUntil: (promise) => { pending = promise; } });
+await pending;
+assert.ok(warmed.includes("/_next/static/chunks/training.js"), "The offline app caches executable chunks, not just its HTML");
+assert.ok(warmed.includes("/_next/static/css/training.css"));
+listeners.activate({ waitUntil: (promise) => { pending = promise; } });
+await pending;
+assert.deepEqual(deleted, ["training-companion-v2"], "Worker upgrades never delete unrelated origin caches");
+let response;
+listeners.fetch({ request: { method: "GET", url: "https://coach.example/_next/static/chunks/training.js" }, respondWith: (promise) => { response = promise; } });
+assert.ok(await response, "Cached immutable assets have an offline fetch path");
+response = undefined;
+listeners.fetch({ request: { method: "GET", mode: "navigate", url: "https://coach.example/training/reset" }, respondWith: (promise) => { response = promise; } });
+assert.equal(response, undefined, "Reset pages must never replace the offline app shell");
+console.log("Production boundary tests passed: session integrity and offline cache lifecycle.");

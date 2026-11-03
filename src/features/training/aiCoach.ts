@@ -1,6 +1,7 @@
 import { exerciseById } from "./seed";
 import { cardioTargetMinutes, inferCardioType, validCardioTarget } from "./cardio";
 import { normalizeExercisePreferences } from "./exercisePreferences";
+import { getContextualLoadCeiling, getExerciseHistorySamples, selectContextualLoadReference } from "./loadPrescription";
 import { estimateWorkoutDuration } from "./planner";
 import { buildTrainingDurationPolicy } from "./durationPolicy";
 import { buildIllnessPolicy, normalizeIllnessLevel, recentExposureBlocksExercise } from "./trainingContext";
@@ -315,7 +316,9 @@ export function buildRulesFallbackResponse(request: Partial<CoachDraftRequest>, 
 export function sanitizeCoachDraftRequest(request: CoachDraftRequest) {
   return {
     planningLimits: buildCoachPlanningLimits(request.deterministicDraft, request.availableExerciseCatalog, request.recentSummary?.recentMuscleRecovery ?? request.localDecision?.recentMuscleRecovery, request.recentSummary?.trainingContext ?? request.localDecision?.trainingContext),
+    loadPolicy: { effectiveRepLimit: 30, taperAboveReps: 12, taperFactor: 0.5, intensityCaps: { heavy: 0.92, moderate: 0.82, easy: 0.72, recovery: 0.60 }, primarySorenessCaps: { mild: 0.95, sore: 0.90, verySore: 0.75 }, instruction: "Use actual historical sets for the exact exercise, matching load mode, focus and set type first. Calibrated max = weight * (1 + (min(12, reps+RIR) + max(0, min(30,reps+RIR)-12)*0.5)/30). Divide by the same rep factor at today target reps+target RIR, then apply the lower intensity ceiling and soreness cap. Never invent loads without history. The server validates candidate-specific targets." },
     feedbackGuidance,
+    coachingNotes: request.coachingNotes?.slice(0, 5).map((note) => ({ date: note.date, body: note.body.slice(0, 600) })),
     profile: {
       heightCm: request.profile.heightCm,
       weightKg: request.profile.weightKg,
@@ -342,7 +345,8 @@ export function sanitizeCoachDraftRequest(request: CoachDraftRequest) {
       timeAvailableMin: request.readiness.timeAvailableMin,
       sessionSlot: request.readiness.sessionSlot,
       note: request.readiness.note?.slice(0, 500),
-      muscleSoreness: request.readiness.muscleSoreness
+      muscleSoreness: request.readiness.muscleSoreness,
+      painAreas: request.readiness.painAreas
     },
     illness: buildIllnessPolicy(request.readiness),
     todayState: request.todayState
@@ -532,7 +536,9 @@ function exerciseHasInventedLog(entry: ExerciseEntry) {
   return entry.sets.some((set) => Boolean(set.completedAt) || set.reps > 0 || typeof set.weightKg === "number" || set.pain);
 }
 
-function entryIsSafe(entry: ExerciseEntry, catalogById: Map<string, CoachExerciseCatalogItem>, localEntry?: ExerciseEntry) {
+type LoadValidationContext = Pick<CoachDraftRequest, "readiness" | "recentWorkouts">;
+
+function entryIsSafe(entry: ExerciseEntry, catalogById: Map<string, CoachExerciseCatalogItem>, localEntry?: ExerciseEntry, context?: LoadValidationContext) {
   const exercise = catalogById.get(entry.exerciseId);
   if (!exercise) {
     return false;
@@ -566,11 +572,23 @@ function entryIsSafe(entry: ExerciseEntry, catalogById: Map<string, CoachExercis
     return false;
   }
 
+  if (context) {
+    const desired = { setType: entry.trainingFocus === "prehab" ? "prehab" as const : "working" as const, trainingFocus: entry.trainingFocus, intensityZone: entry.intensityZone ?? "moderate", targetRepRange: entry.targetRepRange, targetRir: entry.targetRir ?? 3, loadMode: entry.loadMode };
+    const reference = selectContextualLoadReference(getExerciseHistorySamples(context.recentWorkouts, entry.exerciseId), desired);
+    const fullExercise = { ...exercise, difficulty: "medium" as const, substitutions: [], techniqueCues: [], warnings: [] };
+    const ceiling = getContextualLoadCeiling({ exercise: fullExercise, reference, targetRepRange: entry.targetRepRange, targetRir: desired.targetRir, intensityZone: desired.intensityZone, readiness: context.readiness, trainingFocus: entry.trainingFocus });
+    if (entry.targetRir != null && entry.targetRir < ceiling.rirFloor) return false;
+    if (entry.recommendedWeightKg != null && (ceiling.maxWeightKg === undefined || entry.recommendedWeightKg > ceiling.maxWeightKg + 0.01)) return false;
+    if (entry.recommendedAssistanceKg != null && (!reference || reference.sample.set.assistanceKg === undefined || ceiling.soreness.blocked || entry.recommendedAssistanceKg < reference.sample.set.assistanceKg)) return false;
+    // Candidate-specific history authorizes a new exercise, not membership in the fallback draft.
+    if (!localEntry) return !ceiling.soreness.blocked || (entry.recommendedWeightKg == null && entry.recommendedAssistanceKg == null);
+  }
+
   if (!localEntry) {
     return entry.recommendedWeightKg == null && entry.recommendedPerHandKg == null && entry.recommendedAssistanceKg == null;
   }
 
-  if (typeof entry.recommendedWeightKg === "number" && (typeof localEntry.recommendedWeightKg !== "number" || entry.recommendedWeightKg > localEntry.recommendedWeightKg + 0.5)) {
+  if (!context && typeof entry.recommendedWeightKg === "number" && (typeof localEntry.recommendedWeightKg !== "number" || entry.recommendedWeightKg > localEntry.recommendedWeightKg + 0.5)) {
     return false;
   }
 
@@ -626,6 +644,8 @@ function getWorkoutDraftReviewIssue(value: unknown, catalogById: Map<string, Coa
     return "duration_exceeds_time_cap";
   }
 
+  const exerciseIds = new Set<string>();
+  const entryIds = new Set<string>();
   for (const entry of value.exercises) {
     if (!isRecord(entry) || typeof entry.exerciseId !== "string" || typeof entry.plannedSets !== "number" || !Array.isArray(entry.targetRepRange) || !Array.isArray(entry.sets)) {
       return "invalid_entry_shape";
@@ -634,6 +654,9 @@ function getWorkoutDraftReviewIssue(value: unknown, catalogById: Map<string, Coa
     if (!catalogById.has(entry.exerciseId)) {
       return "unknown_exercise_id";
     }
+    if (exerciseIds.has(entry.exerciseId) || (typeof entry.id === "string" && entryIds.has(entry.id))) return "invalid_entry_shape";
+    exerciseIds.add(entry.exerciseId);
+    if (typeof entry.id === "string") entryIds.add(entry.id);
 
     const candidate = entry as unknown as ExerciseEntry;
     if (!validCardioTarget(entry.cardioTarget) || (entry.cardioTarget != null && catalogById.get(candidate.exerciseId)?.category !== "cardio")) return "invalid_cardio_target";
@@ -706,8 +729,8 @@ export function buildCoachPlanningLimits(localDraft?: WorkoutSession, availableE
       "Honor exercisePreferences: avoid is excluded, love outranks like within suitable patterns. Use exerciseVarietyPct as an approximate accessory exploration share; keep main lifts stable. Never override safety to satisfy preference.",
       "For cardio use cardioTarget with durationMin or distanceMeters, optional watts and intensity. For a distance target include estimatedDurationMin for scheduling; do not log it as actual time. Never express meters as repetitions. Mobility is a category: choose a named catalog movement, never generic mobility.",
       "Cardio, mobility and recovery may use zero rest. Strength exercises need at least 15 seconds when specifying rest; null uses the local default. Respect each exercise doseUnit for holds, carries and stretches.",
-      "Null load fields mean choose by target RIR. If an exercise has no matching exerciseCeilings item, all three load fields must be null; history alone does not authorize a load.",
-      "Stay at or below maximumLoadKg and at or above minimumAssistanceKg/minimumRir. Null ceilings mean omit that load. Per-hand load must be half total load.",
+      "Null load fields mean choose by target RIR. Use exact-exercise history and loadPolicy for candidate-specific rep/intensity targets; no reliable history means all load fields null. Local draft is a fallback, not an exercise whitelist.",
+      "exerciseCeilings describe the fallback prescription only. Recalculate candidate-specific load ceilings from exact-exercise history and loadPolicy when changing reps, focus or intensity. Respect minimumRir and readiness restrictions; no reliable history means omit load. Per-hand load must be half total load.",
       "Low days exclude main lifts, high-risk exercises, and heavy intensity. Respect protectedMuscleEffort when any primary muscle is protected.",
       "During returnRamp do not add sets to existing exercises, or prescribe heavy main lifts; respect its targetRirFloor.",
       "Active illness requires recovery sessionType, recovery intensity, only illness.allowedExerciseIds, no positive loads, and its duration, RPE, RIR, exercise and set limits. Rest-only requires an empty exercises array.",
@@ -722,7 +745,8 @@ function getWorkoutDraftSafetyIssue(
   localDraft: WorkoutSession | undefined,
   catalogById: Map<string, CoachExerciseCatalogItem>,
   recentMuscleRecovery?: RecentMuscleRecoverySummary,
-  trainingContext?: TrainingContext
+  trainingContext?: TrainingContext,
+  loadContext?: LoadValidationContext
 ): string | null {
   if (!isRecord(value)) {
     return "draft_not_object";
@@ -817,7 +841,7 @@ function getWorkoutDraftSafetyIssue(
       return "protected_muscle_loaded";
     }
 
-    if (!entryIsSafe(candidate, catalogById, localEntry)) {
+    if (!entryIsSafe(candidate, catalogById, localEntry, loadContext)) {
       return "unsafe_entry_progression";
     }
   }
@@ -828,8 +852,8 @@ function getWorkoutDraftSafetyIssue(
   return null;
 }
 
-function workoutDraftIsSafe(value: unknown, localDraft: WorkoutSession | undefined, catalogById: Map<string, CoachExerciseCatalogItem>, recentMuscleRecovery?: RecentMuscleRecoverySummary, trainingContext?: TrainingContext): value is WorkoutSession {
-  return getWorkoutDraftSafetyIssue(value, localDraft, catalogById, recentMuscleRecovery, trainingContext) === null;
+function workoutDraftIsSafe(value: unknown, localDraft: WorkoutSession | undefined, catalogById: Map<string, CoachExerciseCatalogItem>, recentMuscleRecovery?: RecentMuscleRecoverySummary, trainingContext?: TrainingContext, loadContext?: LoadValidationContext): value is WorkoutSession {
+  return getWorkoutDraftSafetyIssue(value, localDraft, catalogById, recentMuscleRecovery, trainingContext, loadContext) === null;
 }
 
 function normalizeNullableText(value: string | null | undefined) {
@@ -955,7 +979,7 @@ function validateSubstitutions(value: unknown, catalogById: Map<string, CoachExe
   return value as CoachDraftResponse["substitutions"];
 }
 
-export function getCoachDraftValidationIssue(value: unknown, deterministicDraft?: WorkoutSession, availableExerciseCatalog?: CoachExerciseCatalogItem[], recentMuscleRecovery?: RecentMuscleRecoverySummary, trainingContext?: TrainingContext): string {
+export function getCoachDraftValidationIssue(value: unknown, deterministicDraft?: WorkoutSession, availableExerciseCatalog?: CoachExerciseCatalogItem[], recentMuscleRecovery?: RecentMuscleRecoverySummary, trainingContext?: TrainingContext, loadContext?: LoadValidationContext): string {
   if (!isRecord(value)) {
     return "response_not_object";
   }
@@ -980,10 +1004,10 @@ export function getCoachDraftValidationIssue(value: unknown, deterministicDraft?
     return "missing_workout_draft";
   }
 
-  return getWorkoutDraftSafetyIssue(value.workoutDraft, deterministicDraft, buildCatalogById(availableExerciseCatalog), recentMuscleRecovery, trainingContext) ?? "valid";
+  return getWorkoutDraftSafetyIssue(value.workoutDraft, deterministicDraft, buildCatalogById(availableExerciseCatalog), recentMuscleRecovery, trainingContext, loadContext) ?? "valid";
 }
 
-export function validateCoachDraftResponse(value: unknown, deterministicDraft?: WorkoutSession, availableExerciseCatalog?: CoachExerciseCatalogItem[], recentMuscleRecovery?: RecentMuscleRecoverySummary, trainingContext?: TrainingContext): CoachDraftResponse | null {
+export function validateCoachDraftResponse(value: unknown, deterministicDraft?: WorkoutSession, availableExerciseCatalog?: CoachExerciseCatalogItem[], recentMuscleRecovery?: RecentMuscleRecoverySummary, trainingContext?: TrainingContext, loadContext?: LoadValidationContext): CoachDraftResponse | null {
   if (!isRecord(value)) {
     return null;
   }
@@ -1015,7 +1039,7 @@ export function validateCoachDraftResponse(value: unknown, deterministicDraft?: 
     return null;
   }
 
-  if (!workoutDraftIsSafe(value.workoutDraft, deterministicDraft, catalogById, recentMuscleRecovery, trainingContext)) {
+  if (!workoutDraftIsSafe(value.workoutDraft, deterministicDraft, catalogById, recentMuscleRecovery, trainingContext, loadContext)) {
     return null;
   }
 
@@ -1044,11 +1068,11 @@ export function validateReviewableRejectedCoachDraftResponse(value: unknown, rej
   return buildRejectedDraftPresentation(value, rejectedDraftIssue, availableExerciseCatalog, false);
 }
 
-export function presentRejectedCoachDraftResponse(value: unknown, localDraft?: WorkoutSession, availableExerciseCatalog?: CoachExerciseCatalogItem[], recentMuscleRecovery?: RecentMuscleRecoverySummary, trainingContext?: TrainingContext): CoachDraftResponse | null {
+export function presentRejectedCoachDraftResponse(value: unknown, localDraft?: WorkoutSession, availableExerciseCatalog?: CoachExerciseCatalogItem[], recentMuscleRecovery?: RecentMuscleRecoverySummary, trainingContext?: TrainingContext, loadContext?: LoadValidationContext): CoachDraftResponse | null {
   if (!isRecord(value)) return null;
   // Recheck the workout itself: malformed review metadata must not mask a safety conflict.
-  const safetyIssue = getWorkoutDraftSafetyIssue(value.workoutDraft, localDraft, buildCatalogById(availableExerciseCatalog), recentMuscleRecovery, trainingContext) ?? "valid";
-  const issue = safetyIssue === "valid" ? getCoachDraftValidationIssue(value, localDraft, availableExerciseCatalog, recentMuscleRecovery, trainingContext) : safetyIssue;
+  const safetyIssue = getWorkoutDraftSafetyIssue(value.workoutDraft, localDraft, buildCatalogById(availableExerciseCatalog), recentMuscleRecovery, trainingContext, loadContext) ?? "valid";
+  const issue = safetyIssue === "valid" ? getCoachDraftValidationIssue(value, localDraft, availableExerciseCatalog, recentMuscleRecovery, trainingContext, loadContext) : safetyIssue;
   const presentation = buildRejectedDraftPresentation(value, issue, availableExerciseCatalog, !overridableDraftIssues.has(safetyIssue));
   if (presentation?.workoutDraft) {
     presentation.workoutDraft.illnessLevel = normalizeIllnessLevel(localDraft?.illnessLevel ?? trainingContext?.illness?.level);
@@ -1346,6 +1370,8 @@ export function validateNextSetCoachResponse(value: unknown, deterministic: Next
   if (!isRecord(value)) {
     return null;
   }
+  const numericFields = ["targetReps", "targetRir", "targetRpe", "restSeconds", "recommendedWeightKg", "recommendedPerHandKg", "recommendedAssistanceKg"];
+  if (numericFields.some((key) => value[key] != null && (typeof value[key] !== "number" || !Number.isFinite(value[key])))) return null;
 
   if (value.shouldApplyAutomatically !== false || !["low", "medium", "high"].includes(String(value.confidence)) || !["warmup", "working", "backoff", "dropset", "superset", "amrap", "explosive", "prehab"].includes(String(value.setType))) {
     return null;
@@ -1379,10 +1405,10 @@ export function validateNextSetCoachResponse(value: unknown, deterministic: Next
     return null;
   }
 
-  if (deterministic.caution && targetRir !== undefined && deterministic.targetRir !== undefined && targetRir < deterministic.targetRir) {
+  if (targetRir !== undefined && deterministic.targetRir !== undefined && targetRir < deterministic.targetRir) {
     return null;
   }
-  if (deterministic.caution && targetRpe !== undefined && deterministic.targetRpe !== undefined && targetRpe > deterministic.targetRpe) return null;
+  if (targetRpe !== undefined && deterministic.targetRpe !== undefined && targetRpe > deterministic.targetRpe) return null;
   if (["dropset", "amrap", "explosive", "superset"].includes(String(value.setType)) && value.setType !== deterministic.setType) return null;
 
   if (recommendedWeightKg !== undefined && (deterministic.recommendedWeightKg === undefined || recommendedWeightKg > deterministic.recommendedWeightKg + 0.5)) {
@@ -1392,6 +1418,7 @@ export function validateNextSetCoachResponse(value: unknown, deterministic: Next
   if (recommendedAssistanceKg !== undefined && deterministic.recommendedAssistanceKg !== undefined && recommendedAssistanceKg < deterministic.recommendedAssistanceKg - 0.5) {
     return null;
   }
+  if (recommendedAssistanceKg !== undefined && deterministic.recommendedAssistanceKg === undefined) return null;
 
   return {
     recommendedWeightKg,

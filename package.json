@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint .",
-    "test": "node scripts/domain-tests.mjs && node scripts/coach-model-tests.mjs && node scripts/load-prescription-tests.mjs && node scripts/illness-domain-tests.mjs && node scripts/set-feedback-tests.mjs && node scripts/smoke-routes.mjs",
+    "test": "node scripts/domain-tests.mjs && node scripts/production-tests.mjs && node scripts/coach-model-tests.mjs && node scripts/load-prescription-tests.mjs && node scripts/illness-domain-tests.mjs && node scripts/set-feedback-tests.mjs && node scripts/smoke-routes.mjs",
     "test:all": "npm run typecheck && npm run lint && npm test && npm run test:e2e",
     "test:e2e": "playwright test",
     "test:e2e:debug": "playwright test --debug",

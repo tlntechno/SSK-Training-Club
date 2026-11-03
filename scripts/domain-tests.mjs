@@ -37,6 +37,7 @@ const tsc = spawnSync(
     "--rootDir",
     join(rootDir, "src", "features", "training"),
     join(rootDir, "src", "features", "training", "types.ts"),
+    join(rootDir, "src", "features", "training", "workoutIntegrity.ts"),
     join(rootDir, "src", "features", "training", "exercisePreview.ts"),
     join(rootDir, "src", "features", "training", "exerciseLibraryAi.ts"),
     join(rootDir, "src", "features", "training", "seed.ts"),
@@ -591,6 +592,7 @@ const cautionDecision = buildAdaptiveCoachDecision({
   readiness: readiness({ sleepQuality: 3, soreness: 3, motivation: 3, stress: 3 })
 });
 assert.equal(cautionDecision.recommendedOptionId, "planned", "60-79 readiness still keeps planned work");
+assert.equal(cautionDecision.options.find((option) => option.id === "planned").intensity, "caution", "The prescription agrees with the caution readiness label");
 assert.match(cautionDecision.explanation.join(" "), /cap dropsets/i, "Caution readiness explains fatigue caps");
 
 const modifyDecision = buildAdaptiveCoachDecision({
@@ -2038,7 +2040,8 @@ assert.match(trainingAppSource, /createBufferSource/, "Rest lead-ins and complet
 assert.match(trainingAppSource, /scheduleRestSoundSequence\(getRestTimerRemaining/, "Every active rest schedules the full sound sequence from its current finish time");
 
 const dashboardSource = readFileSync(join(rootDir, "src", "components", "training", "TrainingCoachDashboard.tsx"), "utf8");
-assert.match(dashboardSource, /<h1>SSK Coach<\/h1>/, "Dashboard uses the provisional SSK Coach title");
+assert.match(dashboardSource, /data-testid="start-workout-journey"/, "Today centers the start-workout journey");
+assert.match(dashboardSource, /<WorkoutCheckIn/, "Starting a workout collects today's body signals before planning");
 const studioSource = readFileSync(join(rootDir, "src", "components", "training", "AiWorkoutStudio.tsx"), "utf8");
 assert.match(studioSource, /data-testid="generate-ai-plan"/, "Workout studio exposes an AI plan generation action");
 assert.doesNotMatch(dashboardSource, /Planner: .*Uses your check-in/, "Coach dashboard keeps planner implementation copy out of the user interface");
@@ -2074,6 +2077,13 @@ assert.match(formatExerciseDose(rowingEntry, exerciseById.get("rowing")), /2000 
 assert.equal(validCardioTarget({ distanceMeters: -1 }), false);
 assert.equal(validCardioTarget({ distanceMeters: 2000, watts: NaN }), false);
 assert.equal(validCardioTarget({ distanceMeters: 2000 }), true);
+const cardioFallback = buildPersonalizedWorkoutDraft({ ...adaptiveInput, blockId: "cutRecomp", option: { ...plannedOption, sessionType: "cardio", title: "Easy cardio" } });
+assert.equal(cardioFallback.sessionType, "cardio");
+assert.ok(cardioFallback.exercises.length > 0 && cardioFallback.exercises.every((entry) => exerciseById.get(entry.exerciseId)?.category === "cardio"), "A cardio fallback cannot contain strength work under a cardio title");
+assert.ok(cardioFallback.exercises.every((entry) => entry.cardioTarget?.durationMin > 0 && entry.sets.length === 0), "Cardio fallback targets time without inventing activity");
+assert.equal(cardioFallback.durationMin, estimateWorkoutDuration(cardioFallback));
+const scheduledRecovery = buildPersonalizedWorkoutDraft({ ...adaptiveInput, blockId: "deload", option: { ...plannedOption, sessionType: "recovery", title: "Recovery day" } });
+assert.ok(scheduledRecovery.exercises.every((entry) => entry.intensityZone === "recovery" && !exerciseById.get(entry.exerciseId)?.mainLift), "A scheduled recovery day cannot become heavy strength under a recovery title");
 const rowWorkout = { ...freshDraft, id: "row-workout", sessionType: "cardio", completed: true, exercises: [{ ...rowingEntry, sets: [{ id: "row-bout", type: "working", reps: 0, distanceMeters: 2000, watts: 130, effort: 4, pain: false, completedAt: now.toISOString() }] }] };
 const rowRecords = collectCardioSessions([], [rowWorkout, rowWorkout], exercises);
 assert.equal(rowRecords.length, 1, "Workout cardio is deduplicated by stable set identity");
@@ -2109,4 +2119,35 @@ assert.equal(acceptedRowAi.workoutDraft.durationMin, estimateWorkoutDuration(acc
 const gentleAiPayload = { ...rowAiPayload, workoutDraft: { ...rowAiPayload.workoutDraft, sessionType: "recovery", exercises: [{ ...rowAiPayload.workoutDraft.exercises[0], exerciseId: "ankle-rocks", cardioTarget: null, restSeconds: 0 }] } };
 assert.ok(validateCoachDraftResponse(gentleAiPayload, freshDraft, exercises), "Named mobility may have zero rest without a false rejection");
 assert.equal(validateCoachDraftResponse({ ...rowAiPayload, workoutDraft: { ...rowAiPayload.workoutDraft, exercises: [{ ...rowAiPayload.workoutDraft.exercises[0], cardioTarget: { distanceMeters: -100 } }] } }, freshDraft, exercises), null);
-console.log("Training domain tests passed: scoring, substitutions, rest, planner, progression, cardio, library and preferences.");
+const integrity = require(join(buildDir, "workoutIntegrity.js"));
+const { assertTrainingBackup } = require(join(buildDir, "backupValidation.js"));
+const savedEffort = { id: "honest-set", type: "working", reps: 6, weightKg: 80, rir: 3, rpe: 7, pain: false, completedAt: now.toISOString(), prescription: { targetRepRange: [4, 6], intensityZone: "heavy", trainingFocus: "strength" } };
+const integrityWorkout = { ...freshDraft, id: "integrity", postSession: { sessionRpe: 7 }, exercises: [{ id: "honest-entry", exerciseId: "bench-press", plannedSets: 3, targetRepRange: [4, 6], sets: [savedEffort, { ...savedEffort, id: "unsaved", completedAt: undefined, weightKg: 300 }] }] };
+assert.equal(integrity.completedWorkoutEntries(integrityWorkout)[0].sets.length, 1, "Prefilled drafts never become training history");
+assert.equal(integrity.hasCompleteWorkoutLog(integrityWorkout), false, "One set of three is not a complete log");
+const completeIntegrityWorkout = { ...integrityWorkout, exercises: [{ ...integrityWorkout.exercises[0], plannedSets: 1, sets: [savedEffort] }] };
+assert.equal(integrity.hasCompleteWorkoutLog(completeIntegrityWorkout), true);
+assert.equal(integrity.hasCompleteWorkoutLog({ ...integrityWorkout, exercises: [] }), false, "Empty sessions do not earn complete logging awards");
+const swappedIntegrity = integrity.replaceWorkoutExercise(integrityWorkout, "honest-entry", { id: "new", exerciseId: "dumbbell-bench-press", plannedSets: 2, targetRepRange: [8, 12], sets: [] }, "retained-bench");
+assert.equal(swappedIntegrity.exercises[0].exerciseId, "bench-press");
+assert.equal(swappedIntegrity.exercises[0].sets[0].weightKg, 80);
+assert.equal(swappedIntegrity.exercises[1].sets.length, 0, "Swaps never attribute the previous lift's load to a new exercise");
+const adaptation = integrity.adaptRemainingWorkout(integrityWorkout, { ...freshDraft, title: "Adapted to your feedback", sessionType: "recovery", exercises: [{ id: "gentle", exerciseId: "ankle-rocks", plannedSets: 1, targetRepRange: [5, 8], sets: [] }] });
+assert.equal(adaptation.id, "integrity");
+assert.equal(adaptation.exercises[0].sets[0], savedEffort);
+assert.equal(adaptation.exercises[0].plannedSets, 1);
+assert.equal(adaptation.title, "Adapted to your feedback");
+assert.equal(adaptation.exercises[1].exerciseId, "ankle-rocks");
+assert.notEqual(integrity.nextSetContextKey(integrityWorkout, integrityWorkout.exercises[0], { pain: false }), integrity.nextSetContextKey(integrityWorkout, integrityWorkout.exercises[0], { pain: true }));
+assert.equal(integrity.validLoggedSet({ ...savedEffort, weightKg: -1 }), false);
+assert.equal(integrity.validLoggedSet({ ...savedEffort, rir: NaN }), false);
+assert.doesNotThrow(() => assertTrainingBackup(createFreshTrainingData(now)));
+for (const invalid of [{}, { ...v1Backup, workouts: {} }, { ...v1Backup, workouts: [{ id: "bad", date: now.toISOString(), completed: true, exercises: null }] }]) assert.throws(() => assertTrainingBackup(invalid), /valid training backup/);
+assert.doesNotThrow(() => assertTrainingBackup(v1Backup), "Legacy backups remain importable");
+for (const field of ["targetReps", "restSeconds", "recommendedWeightKg", "targetRir"]) assert.equal(validateNextSetCoachResponse({ ...validNextSetAi, [field]: NaN }, validNextSetAi), null, `AI rejects nonfinite ${field}`);
+const contextualDraft = { ...freshDraft, exercises: [{ ...freshDraft.exercises[0], exerciseId: "bench-press", targetRepRange: [15, 20], trainingFocus: "recovery", intensityZone: "recovery", recommendedWeightKg: 80, recommendedPerHandKg: null, recommendedAssistanceKg: null, targetRir: 4, targetRpe: 6 }] };
+const contextualPayload = { ...nullableLoadPayload, workoutDraft: contextualDraft };
+const historyContext = { readiness: readiness({}), recentWorkouts: [{ ...integrityWorkout, completed: true, exercises: [{ ...integrityWorkout.exercises[0], sets: [savedEffort] }] }] };
+assert.equal(validateCoachDraftResponse(contextualPayload, freshDraft, exercises, undefined, undefined, historyContext), null, "Recovery/high-rep AI cannot reuse the historical strength load unchanged");
+assert.ok(validateCoachDraftResponse({ ...contextualPayload, workoutDraft: { ...contextualDraft, exercises: [{ ...contextualDraft.exercises[0], recommendedWeightKg: 35 }] } }, { ...freshDraft, exercises: freshDraft.exercises.filter((entry) => entry.exerciseId !== "bench-press") }, exercises, undefined, undefined, historyContext), "Conservative historical loads are valid even for an exercise absent from the fallback");
+console.log("Training domain tests passed: scoring, adaptations, history integrity, backup validation, contextual AI, cardio, library and preferences.");

@@ -155,7 +155,7 @@ function buildOpenAiRequestBody(coachRequest: CoachDraftRequest, mode: CoachProv
         content:
           "You are an AI-first personal training planner for one known user. Build a complete review-only workoutDraft for today using only exercise IDs from availableExerciseCatalog. You may change exercises, order, muscles emphasized, sets, reps, intensity, rest targets, and moderate supersets when that improves the plan. Rotate suitable accessories and use different sessions to support profile goals, preserving main-lift practice instead of shuffling randomly. Use actual logged set feedback (difficulty, rep quality, remaining capacity, preferred focus) and contextual reps/RIR to personalize; never reuse a high-rep or prehab load unchanged for a different prescription. New exercises without reliable history omit load and use target RIR. Local deterministic rules are safety guardrails: respect pain, fatigue, same-day training, recentMuscleRecovery, muscle-specific soreness, structured illness stage and severe symptoms, check-in notes, protected muscles, recent exercise exposures, time cap, recovery days, and exercise risk. An active illness policy excludes cardio and heavy work; rest-only means no exercises. Never repeat a recently excluded exercise or yesterday's main lift. Never invent completed sets or saved logs; every exercise sets array should be empty. Do not diagnose injuries or recommend max attempts when readiness is low. shouldApplyAutomatically must always be false. If you cannot safely improve the draft, return the safest valid workoutDraft close to the deterministic draft and explain why."
       },
-      { role: "system", content: "The request's planningLimits are the exact contract used by local validation, not optional hints. Use its numeric ceilings, excluded exercise IDs, illness policy and exerciseCeilings before drafting. Null load fields are allowed and required for exercises without a local load ceiling. Prefer a complete conservative workout within these limits over guidance-only responses. A rest-only policy requires zero exercises. Do not invent completed sets. You can change the prebuilt exercise selection and session identity within these safety limits." },
+      { role: "system", content: "Use planningLimits for pain, illness, recovery and effort constraints, and loadPolicy with actual exact-exercise history for candidate-specific loads at your proposed reps and intensity. The fallback workout is not an exercise whitelist. No reliable history means null loads and guidance by reserve. Coaching notes describe preferences, not permission to bypass structured safety signals. Return a complete conservative workout, not invented logs. Rest-only means zero exercises. For an in-progress session propose remaining work; saved sets are preserved locally and never replaced." },
       { role: "user", content: JSON.stringify(sanitizeCoachDraftRequest(coachRequest)) }
     ],
     text: {
@@ -321,11 +321,11 @@ export async function POST(request: NextRequest) {
 
     const recentMuscleRecovery = coachRequest.recentSummary?.recentMuscleRecovery ?? coachRequest.localDecision.recentMuscleRecovery;
     const trainingContext = coachRequest.recentSummary?.trainingContext ?? coachRequest.localDecision.trainingContext;
-    const validationIssue = getCoachDraftValidationIssue(parsed, deterministicDraft, coachRequest.availableExerciseCatalog, recentMuscleRecovery, trainingContext);
-    const validated = validateCoachDraftResponse(parsed, deterministicDraft, coachRequest.availableExerciseCatalog, recentMuscleRecovery, trainingContext);
+    const validationIssue = getCoachDraftValidationIssue(parsed, deterministicDraft, coachRequest.availableExerciseCatalog, recentMuscleRecovery, trainingContext, coachRequest);
+    const validated = validateCoachDraftResponse(parsed, deterministicDraft, coachRequest.availableExerciseCatalog, recentMuscleRecovery, trainingContext, coachRequest);
 
     if (!validated) {
-      const reviewableRejectedDraft = presentRejectedCoachDraftResponse(parsed, deterministicDraft, coachRequest.availableExerciseCatalog, recentMuscleRecovery, trainingContext);
+      const reviewableRejectedDraft = presentRejectedCoachDraftResponse(parsed, deterministicDraft, coachRequest.availableExerciseCatalog, recentMuscleRecovery, trainingContext, coachRequest);
       if (reviewableRejectedDraft) {
         logCoachEvent("warn", "validation_reviewable_rejected_draft", {
           requestId,

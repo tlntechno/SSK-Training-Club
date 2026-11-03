@@ -36,6 +36,7 @@ export type AiProgressState = {
 };
 
 export type NextSetSuggestionState = {
+  contextKey?: string;
   busy: boolean;
   response?: NextSetCoachResponse;
   message?: string;

@@ -593,7 +593,7 @@ export function getWorkoutRestAfterSet(workout: TimedWorkout, entry: ExerciseEnt
     const exercise = exerciseCatalog.find((item) => item.id === entry.exerciseId);
     return exercise ? { ...getEntryRestRecommendation(entry, exercise, set.type, set), kind: "set" as const } : { seconds: 90, reason: "Rest before the next set.", kind: "set" as const };
   }
-  const next = sequence.slice(index + 1).find((item) => !item.set?.completedAt);
+  const next = sequence.slice(index + 1).find((item) => !item.set?.completedAt) ?? sequence.slice(0, index).find((item) => !item.set?.completedAt);
   return timingRest(sequence[index], next, exerciseCatalog);
 }
 
@@ -722,6 +722,8 @@ export function buildDeterministicNextSetSuggestion(exercise: Exercise, entry: E
   const highEffort = (lastSet.rpe ?? 0) >= 9.5 || (lastSet.rir ?? 3) <= 0;
   const missed = lastSet.reps < targetLow;
   const pain = lastSet.pain;
+  let stopTraining = pain;
+  let activeLoadCeiling: number | undefined;
   const reserve = lastSet.rir ?? Math.max(0, Math.round(10 - (lastSet.rpe ?? 8)));
   const cleanTop = lastSet.reps >= targetHigh && reserve >= 2 && (lastSet.rpe ?? 8) < 9;
   const highReserveUsefulSet = lastSet.reps >= targetLow && reserve >= 3 && (lastSet.rpe ?? 8) < 8.5;
@@ -825,12 +827,15 @@ export function buildDeterministicNextSetSuggestion(exercise: Exercise, entry: E
       readiness,
       trainingFocus: entry.trainingFocus
     });
+    activeLoadCeiling = ceiling.maxWeightKg;
     targetReps = Math.max(targetLow, Math.min(targetHigh, ceiling.targetReps));
     targetRir = Math.max(targetRir, ceiling.rirFloor);
     targetRpe = Math.min(targetRpe, 10 - targetRir);
     if (ceiling.soreness.blocked) {
+      stopTraining = true;
       recommendedWeightKg = undefined;
       recommendedPerHandKg = undefined;
+      recommendedAssistanceKg = undefined;
       caution = ceiling.soreness.reason;
       reason = "Do not load this movement while pain or very high soreness overlaps its working muscles.";
       confidence = "high";
@@ -876,11 +881,17 @@ export function buildDeterministicNextSetSuggestion(exercise: Exercise, entry: E
     recommendedPerHandKg = typeof recommendedWeightKg === "number" ? roundLoadToStep(recommendedWeightKg / 2, recommendedWeightKg >= 40 ? 1 : 0.5) : recommendedPerHandKg;
     recommendedWeightKg = typeof recommendedPerHandKg === "number" ? recommendedPerHandKg * 2 : recommendedWeightKg;
   }
+  if (typeof activeLoadCeiling === "number" && typeof recommendedWeightKg === "number" && recommendedWeightKg > activeLoadCeiling) {
+    const step = perHandMode ? activeLoadCeiling >= 40 ? 2 : 1 : activeLoadCeiling >= 20 ? 2.5 : 1;
+    recommendedWeightKg = Math.floor(activeLoadCeiling / step) * step || undefined;
+    recommendedPerHandKg = perHandMode && recommendedWeightKg !== undefined ? recommendedWeightKg / 2 : undefined;
+  }
 
   return {
     recommendedWeightKg,
     recommendedPerHandKg,
     recommendedAssistanceKg,
+    stopTraining,
     targetReps,
     targetRepRange: entry.targetRepRange,
     targetRir,
@@ -1640,7 +1651,7 @@ function recommendNextWeight(exercise: Exercise, repRange: [number, number], opt
   }
 
   return {
-    recommendedWeightKg: roundLoad(next),
+    recommendedWeightKg: contextualCeiling.maxWeightKg === undefined ? roundLoad(next) : Math.floor(Math.min(next, contextualCeiling.maxWeightKg) / (next >= 20 ? 2.5 : 1)) * (next >= 20 ? 2.5 : 1) || undefined,
     weightReason
   };
 }
@@ -2134,11 +2145,11 @@ function buildRecoveryDraft(input: BuildPersonalizedWorkoutDraftInput): WorkoutS
   ].filter((exerciseId) => {
     const exercise = getExercise(exerciseId);
     if (input.profile.exercisePreferences?.[exerciseId] === "avoid") return false;
-    return !exercise || exercise.goals.includes("recovery") || exercise.primaryMuscles.every((muscle) => !recentProtectedSet.has(muscle));
+    return Boolean(exercise && contextAllowsExercise(input.trainingContext, exercise) && (exercise.goals.includes("recovery") || exercise.primaryMuscles.every((muscle) => !recentProtectedSet.has(muscle))));
   }).slice(0, 4);
   const effort = applyContextEffort(getTargetEffort(input.option, input.readiness, "recovery"), input.trainingContext);
   const timeBudgetMin = getTimeBudget(input);
-  const entries: ExerciseEntry[] = recoveryIds.flatMap((exerciseId, index) => {
+  const entries: ExerciseEntry[] = recoveryIds.flatMap((exerciseId) => {
     const exercise = getExercise(exerciseId);
     if (!exercise) {
       return [];
@@ -2148,7 +2159,7 @@ function buildRecoveryDraft(input: BuildPersonalizedWorkoutDraftInput): WorkoutS
       {
         id: draftId(`recovery-${exerciseId}`),
         exerciseId,
-        plannedSets: index === 0 ? 1 : 2,
+        plannedSets: exercise.category === "cardio" ? 1 : 2,
         cardioTarget: exercise.category === "cardio" ? { durationMin: exercise.suggestedRepRange[0], intensity: "easy" } : undefined,
         targetRepRange: exercise.suggestedRepRange,
         sets: [],
@@ -2156,12 +2167,12 @@ function buildRecoveryDraft(input: BuildPersonalizedWorkoutDraftInput): WorkoutS
         targetRpe: effort.rpe,
         intensityZone: effort.zone,
         musclePriority: "recovery",
-        whyIncluded: index === 0 ? "Easy cardio keeps the habit alive without adding hard lower-body fatigue." : "Low-risk movement keeps shoulders and tissue tolerance ticking over.",
+        whyIncluded: exercise.category === "cardio" ? "Easy cardio keeps the habit alive without adding hard lower-body fatigue." : "Low-risk movement keeps shoulders and tissue tolerance ticking over.",
         whyReduced: input.trainingContext?.returnRamp.active ? "Recovery plan selected while returning after missed training." : "Recovery plan selected from readiness or pain/fatigue rules.",
         progressionRule: "Keep this easy. Stop if pain, dizziness, or unusual symptoms show up.",
         alternativeExerciseIds: exercise.substitutions.slice(0, 3),
         trainingFocus: exercise.goals.includes("prehab") ? "prehab" : "recovery",
-        notes: index === 0 ? "Easy zone pace only." : "Keep it light and controlled."
+        notes: exercise.category === "cardio" ? "Easy zone pace only." : "Keep it light and controlled."
       }
     ];
   });
@@ -2211,8 +2222,30 @@ export function buildPersonalizedWorkoutDraft(input: BuildPersonalizedWorkoutDra
     const estimatedDurationMin = estimateWorkoutDuration(workout);
     return { ...workout, durationMin: estimatedDurationMin, estimatedDurationMin };
   }
-  if (input.option.id === "recovery") {
-    return buildRecoveryDraft(input);
+  if (input.option.id === "recovery" || input.option.sessionType === "recovery") {
+    return buildRecoveryDraft({ ...input, option: { ...input.option, id: "recovery", intensity: "recovery" } });
+  }
+
+  if (input.option.sessionType === "cardio") {
+    const timeBudgetMin = getTimeBudget(input);
+    const candidates = exercises.filter((exercise) => exercise.category === "cardio" && !exercise.legacyOnly && input.profile.exercisePreferences?.[exercise.id] !== "avoid" && contextAllowsExercise(input.trainingContext, exercise));
+    candidates.sort((a, b) => {
+      const rank = (exercise: Exercise) => {
+        const index = input.profile.cardioPreferences.indexOf(inferCardioType(exercise)!);
+        return (index < 0 ? 20 : index) - exercisePreferenceScore(input.profile, exercise.id);
+      };
+      return rank(a) - rank(b);
+    });
+    const exercise = candidates.find((item) => !item.id.includes("interval"));
+    const durationMin = Math.max(1, Math.min(input.option.estimatedDurationMin, timeBudgetMin) - 3);
+    const workout: WorkoutSession = {
+      id: draftId("workout"), date: (input.now ?? new Date()).toISOString(), title: input.option.title,
+      sessionType: "cardio", blockId: input.blockId, completed: false, timeBudgetMin,
+      notes: exercise ? "Conversational pace. Reduce effort or stop if pain or unusual symptoms appear." : "No compatible cardio movement is available. Choose rest or review your exercise preferences.",
+      exercises: exercise ? [{ id: draftId(`cardio-${exercise.id}`), exerciseId: exercise.id, plannedSets: 1, sets: [], targetRepRange: [durationMin, durationMin], cardioTarget: { durationMin, intensity: "easy" }, intensityZone: "easy", targetRpe: 4, trainingFocus: "endurance", restSeconds: 0, whyIncluded: "Easy conditioning selected from your cardio preferences and current recovery limits." }] : []
+    };
+    const estimatedDurationMin = estimateWorkoutDuration(workout);
+    return { ...workout, durationMin: estimatedDurationMin, estimatedDurationMin };
   }
 
   const now = input.now ?? new Date();
@@ -2281,7 +2314,7 @@ export function buildPersonalizedWorkoutDraft(input: BuildPersonalizedWorkoutDra
       sets: [],
       recommendedWeightKg: load.recommendedWeightKg,
       recommendedPerHandKg: loadPreference?.loadMode === "perHand"
-        ? loadPreference.perHandKg ?? (typeof load.recommendedWeightKg === "number" ? roundLoad(load.recommendedWeightKg / 2) : undefined)
+        ? (typeof load.recommendedWeightKg === "number" ? load.recommendedWeightKg / 2 : undefined)
         : undefined,
       recommendedAssistanceKg: typeof loadPreference?.assistanceKg === "number" ? roundLoad(loadPreference.assistanceKg + assistanceIncrease) : undefined,
       loadMode: loadPreference?.loadMode,

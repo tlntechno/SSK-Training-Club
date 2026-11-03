@@ -17,6 +17,8 @@ export function ExercisePickerModal({
 }) {
   const [activeTab, setActiveTab] = useState<ExercisePickerTab>(state.initialTab);
   const [query, setQuery] = useState("");
+  const [category, setCategory] = useState("");
+  const [equipment, setEquipment] = useState("");
   const sourceExercise = state.sourceExerciseId ? exerciseById.get(state.sourceExerciseId) : undefined;
   const currentExerciseIds = new Set(workout.exercises.map((entry) => entry.exerciseId));
   const similarContext = sourceExercise?.goals.includes("strength") ? { preferSameEquipment: true, goal: "strength" as const } : { preferSameEquipment: true };
@@ -41,6 +43,7 @@ export function ExercisePickerModal({
   const normalizedQuery = query.trim().toLowerCase();
   const allOptions = exercises
     .filter((exercise) => !exercise.legacyOnly)
+    .filter((exercise) => (!category || exercise.category === category) && (!equipment || exercise.equipment.includes(equipment)))
     .filter((exercise) => {
       if (!normalizedQuery) {
         return true;
@@ -96,12 +99,16 @@ export function ExercisePickerModal({
             <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Exercise, muscle, equipment" aria-label="Search exercises" />
           </label>
         ) : null}
+        {activeTab === "all" ? <div className="training-picker-filters">
+          <label>Category<select aria-label="Picker category" value={category} onChange={(event) => setCategory(event.target.value)}><option value="">All categories</option>{[...new Set(exercises.filter((exercise) => !exercise.legacyOnly).map((exercise) => exercise.category))].sort().map((item) => <option key={item}>{item}</option>)}</select></label>
+          <label>Equipment<select aria-label="Picker equipment" value={equipment} onChange={(event) => setEquipment(event.target.value)}><option value="">All equipment</option>{[...new Set(exercises.filter((exercise) => !exercise.legacyOnly).flatMap((exercise) => exercise.equipment))].sort().map((item) => <option key={item}>{item}</option>)}</select></label>
+        </div> : null}
 
         <div className="training-picker-list">
           {options.length === 0 ? (
             <p className="training-empty">{activeTab === "similar" ? "No close substitutions found. Use All to choose freely." : "No exercises match that search."}</p>
           ) : null}
-          {options.slice(0, 80).map(({ exercise, reason }) => {
+          {options.map(({ exercise, reason }) => {
             const isSource = sourceExercise?.id === exercise.id;
             const alreadyInWorkout = currentExerciseIds.has(exercise.id);
 

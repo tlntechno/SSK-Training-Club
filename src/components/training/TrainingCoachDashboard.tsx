@@ -1,7 +1,9 @@
 "use client";
 
-import { useState, type ReactNode, type ToggleEvent } from "react";
-import { Activity, AlertTriangle, CheckCircle2, ChevronRight, Dumbbell, Flame, Save, ShieldAlert, Zap } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import Image from "next/image";
+import { WorkoutCheckIn, illnessLabels } from "./WorkoutCheckIn";
+import { Activity, AlertTriangle, ArrowLeft, ArrowUpRight, CheckCircle2, ChevronRight, Dumbbell, Flame, Play, Save, Sparkles, Zap } from "lucide-react";
 import { AiWorkoutStudio } from "./AiWorkoutStudio";
 import { exerciseById } from "@/features/training/seed";
 import { formatCardioType, muscleLabels } from "@/features/training/types";
@@ -13,9 +15,6 @@ import type {
   CoachDecision,
   CoachNote,
   CoachProviderConfig,
-  MuscleGroup,
-  MuscleSorenessSeverity,
-  IllnessLevel,
   ReadinessCheckIn,
   TrainingBackup,
   WorkoutSession,
@@ -38,12 +37,17 @@ interface TrainingCoachDashboardProps {
   aiCoachProgress: AiProgressState | null;
   readinessCheckIn: ReadinessCheckIn;
   coachNote: CoachNote;
+  planOpen: boolean;
+  onPlanOpen: (open: boolean) => void;
+  activeWorkoutTitle?: string;
+  onContinueWorkout: () => void;
   onSaveReadiness: (checkIn: ReadinessCheckIn) => void;
   onSaveCoachNote: (note: CoachNote) => void;
   onAcceptOption: (option: AdaptivePlanOption, checkIn?: ReadinessCheckIn) => void;
   onAcceptRulesOption: (option: AdaptivePlanOption, checkIn?: ReadinessCheckIn) => void;
   onRefineWithAi: (checkIn?: ReadinessCheckIn) => void;
   onCancelAi: () => void;
+  onConfigureAi: () => void;
   coachChat?: ReactNode;
   momentumPanel: ReactNode;
   quickLog: ReactNode;
@@ -55,48 +59,6 @@ const optionIcons: Record<AdaptivePlanOption["id"], typeof Dumbbell> = {
   addon: Flame,
   recovery: Activity
 };
-
-function checkInValue(value: string) {
-  return Number(value) as ReadinessCheckIn["sleepQuality"];
-}
-
-function formatImpact(impact: number) {
-  if (impact === 0) {
-    return "0";
-  }
-
-  return `${impact > 0 ? "+" : ""}${impact}`;
-}
-
-const sorenessGroups: { title: string; muscles: MuscleGroup[] }[] = [
-  { title: "Upper", muscles: ["chest", "frontDelts", "sideDelts", "rearDelts", "upperBackTraps", "lats", "biceps", "triceps", "forearmsGrip", "rotatorCuffScapula"] },
-  { title: "Lower", muscles: ["quads", "hamstrings", "glutes", "lowerBack", "calves"] },
-  { title: "Core", muscles: ["abs", "obliques"] }
-];
-type SoreAreaState = MuscleSorenessSeverity | "pain" | undefined;
-const sorenessCycle: SoreAreaState[] = [undefined, "mild", "sore", "verySore", "pain"];
-const illnessLabels = ["Feeling well", "Coming down with something", "Ill", "Very ill / feverish", "Recovering from illness"] as const;
-
-function nextSoreAreaState(current?: SoreAreaState) {
-  const index = sorenessCycle.indexOf(current);
-  return sorenessCycle[(index + 1) % sorenessCycle.length];
-}
-
-function sorenessSummary(checkIn: ReadinessCheckIn) {
-  const sore = checkIn.muscleSoreness ?? [];
-  const painAreas = checkIn.painAreas ?? [];
-  if (sore.length === 0 && painAreas.length === 0) {
-    return "No specific sore areas selected.";
-  }
-
-  const painLabels = painAreas.slice(0, 3).map((muscle) => `${muscleLabels[muscle]} pain`);
-  const soreLabels = sore.slice(0, 4).map((item) => `${muscleLabels[item.muscle]} ${item.severity}`);
-  return [...painLabels, ...soreLabels].slice(0, 4).join(" · ");
-}
-
-function formatSessionTypeTitle(sessionType: WorkoutSession["sessionType"]) {
-  return sessionType.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/^./, (letter) => letter.toUpperCase());
-}
 
 export function TrainingCoachDashboard({
   data,
@@ -113,19 +75,23 @@ export function TrainingCoachDashboard({
   aiCoachProgress,
   readinessCheckIn,
   coachNote,
+  planOpen,
+  onPlanOpen,
+  activeWorkoutTitle,
+  onContinueWorkout,
   onSaveReadiness,
   onSaveCoachNote,
   onAcceptOption,
   onAcceptRulesOption,
   onRefineWithAi,
   onCancelAi,
+  onConfigureAi,
   coachChat,
   momentumPanel,
   quickLog
 }: TrainingCoachDashboardProps) {
-  const [draftCheckIn, setDraftCheckIn] = useState(readinessCheckIn);
+  const [checkInOpen, setCheckInOpen] = useState(false);
   const [noteBody, setNoteBody] = useState(coachNote.body);
-  const [checkInOpenOverride, setCheckInOpenOverride] = useState<boolean | null>(null);
   const nextDay = plan.days[1];
   const recommended = decision.options.find((option) => option.id === decision.recommendedOptionId) ?? decision.options[0];
   const trainingContext = decision.trainingContext;
@@ -150,7 +116,6 @@ export function TrainingCoachDashboard({
   const readinessSummary = hasFreshCheckIn
     ? `${readinessCheckIn.sessionSlot ?? "session"} · energy ${readinessCheckIn.energy ?? 3}/5 · ${readinessCheckIn.timeAvailableMin ?? recommended.estimatedDurationMin} min${readinessCheckIn.illnessLevel ? ` · ${illnessLabels[readinessCheckIn.illnessLevel]}` : ""}`
     : "Update how you feel before choosing today’s plan.";
-  const checkInOpen = checkInOpenOverride ?? false;
   const aiPlanReady = aiCoachResponse?.source === "ai" && Boolean(aiCoachResponse.workoutDraft) && !aiCoachResponse.previewOnly && aiCoachResponse.requiresUserOverride !== true;
   const aiPlanOverrideRequired = aiCoachResponse?.source === "ai" && Boolean(aiCoachResponse.workoutDraft) && aiCoachResponse.requiresUserOverride === true;
   const aiPlanFallback = aiCoachResponse?.source === "rules" && aiCoachResponse.fallback === true;
@@ -177,50 +142,18 @@ export function TrainingCoachDashboard({
     targetMuscles.length > 0 ? `focus ${targetMuscles.map((muscle) => muscleLabels[muscle]).join(", ")}` : "current cycle",
     protectedMuscles.length > 0 ? `protect ${protectedMuscles.map((muscle) => muscleLabels[muscle]).join(", ")}` : "no protected muscles"
   ].filter(Boolean);
-  const visiblePlanTitle = recommendedDraft?.title?.trim() || formatSessionTypeTitle(recommended.sessionType) || decision.primaryTitle;
 
-  const toggleMuscleSoreness = (muscle: MuscleGroup) => {
-    setDraftCheckIn((current) => {
-      const existing = current.muscleSoreness?.find((item) => item.muscle === muscle);
-      const isPainArea = current.painAreas?.includes(muscle);
-      const next = nextSoreAreaState(isPainArea ? "pain" : existing?.severity);
-      const remaining = (current.muscleSoreness ?? []).filter((item) => item.muscle !== muscle);
-      const remainingPainAreas = (current.painAreas ?? []).filter((item) => item !== muscle);
-      return {
-        ...current,
-        muscleSoreness: next && next !== "pain" ? [...remaining, { muscle, severity: next }] : remaining,
-        painAreas: next === "pain" ? [...remainingPainAreas, muscle] : remainingPainAreas
-      };
-    });
+  const saveCheckIn = (checkIn: ReadinessCheckIn, generate: boolean) => {
+    const saved = { ...checkIn, date: currentDate.toISOString() };
+    setCheckInOpen(false);
+    onPlanOpen(true);
+    onSaveReadiness(saved);
+    if (generate) onRefineWithAi(saved);
   };
 
-  const handleSoreAreasToggle = (event: ToggleEvent<HTMLDetailsElement>) => {
-    if (!event.currentTarget.open || typeof window === "undefined") {
-      return;
-    }
-
-    const target = event.currentTarget;
-    window.requestAnimationFrame(() => {
-      target.scrollIntoView({ block: "center" });
-    });
-  };
-
-  const saveCheckIn = () => {
-    setCheckInOpenOverride(false);
-    onSaveReadiness({
-      ...draftCheckIn,
-      date: currentDate.toISOString()
-    });
-  };
-
-  const checkInForAction = () => {
-    const checkIn = { ...draftCheckIn, date: currentDate.toISOString() };
-    if (JSON.stringify({ ...draftCheckIn, date: undefined }) !== JSON.stringify({ ...readinessCheckIn, date: undefined })) {
-      onSaveReadiness(checkIn);
-    }
-    return checkIn;
-  };
-
+  const checkInForAction = () => readinessCheckIn;
+  const recentWorkouts = data.workouts.filter((workout) => workout.completed && currentDate.getTime() - new Date(workout.completedAt ?? workout.date).getTime() < 7 * 86400000);
+  const showPlan = planOpen && hasFreshCheckIn;
   const saveNote = () => {
     onSaveCoachNote({
       ...coachNote,
@@ -231,136 +164,51 @@ export function TrainingCoachDashboard({
 
   return (
     <section className="training-screen training-dashboard training-coach-dashboard" data-testid="adaptive-coach">
-      <header className="training-dashboard-heading">
-        <span className="training-label">Today</span>
-        <h1>SSK Coach</h1>
-      </header>
+      {sameDayWorkouts.length > 0 ? <section className="training-completion-receipt" tabIndex={-1} aria-label="Workout completed" data-testid="workout-completion-receipt">
+        <CheckCircle2 size={25} /><div><span className="training-label">Completed today</span>{sameDayWorkouts.map((session) => <p key={session.id}><strong>{session.title || session.sessionType.replace(/([a-z])([A-Z])/g, "$1 $2")}</strong><small>{session.durationMin ? `${session.durationMin} min · ` : ""}Workout and post-session check saved</small></p>)}</div>
+      </section> : null}
+      {!showPlan ? (
+        <>
+          <header className="training-home-heading">
+            <span className="training-label">{currentDate.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" })}</span>
+            <h1>Your training.<br /><span>Your pace.</span></h1>
+          </header>
+          <section className="training-start-scene" aria-label="Today's training">
+            <Image src="/images/hero-gym.png" alt="The strength floor and training track" fill sizes="(max-width: 760px) 100vw, 1040px" priority />
+            <div className="training-start-scene__content">
+              <span className="training-start-scene__eyebrow"><Sparkles size={16} /> Your personal AI coach</span>
+              <h2>{activeWorkoutTitle ? "Pick up where you left off." : sameDayWorkouts.length ? "You showed up today." : "A session that meets you where you are."}</h2>
+              <p>{activeWorkoutTitle ?? "Check in. Find your rhythm. Make it yours."}</p>
+              <button type="button" className="training-start-workout" data-testid="start-workout-journey" onClick={(event) => { event.currentTarget.focus(); if (activeWorkoutTitle) onContinueWorkout(); else setCheckInOpen(true); }}>
+                <Play size={20} fill="currentColor" /><span>{activeWorkoutTitle ? "Continue workout" : sameDayWorkouts.length ? "Plan another session" : "Start workout"}</span><ArrowUpRight size={23} />
+              </button>
+            </div>
+          </section>
+          <div className="training-home-pulse">
+            <div><strong>{recentWorkouts.length}</strong><span>sessions this week</span></div>
+            <div><strong>{readinessCheckIn.timeAvailableMin ?? 60}<small> min</small></strong><span>time for you</span></div>
+            <button type="button" className="training-text-action" onClick={() => setCheckInOpen(true)}>{hasFreshCheckIn ? "Update check-in" : "Check in"}<ChevronRight size={17} /></button>
+          </div>
+          {hasFreshCheckIn ? <button type="button" className="training-home-plan-link" onClick={() => onPlanOpen(true)}><Sparkles size={19} /><span>Review today&apos;s plan</span><ArrowUpRight size={19} /></button> : null}
+        </>
+      ) : (
+        <header className="training-plan-heading">
+          <button type="button" className="training-round-action" aria-label="Back to Today" title="Back to Today" onClick={() => onPlanOpen(false)}><ArrowLeft size={21} /></button>
+          <div><span className="training-label">Made for today</span><h1>Your next session.</h1></div>
+        </header>
+      )}
 
-      <details className="training-panel training-checkin-panel training-checkin-panel--primary" data-checkin-state={hasFreshCheckIn ? "saved" : "empty"} open={checkInOpen} onToggle={(event) => setCheckInOpenOverride(event.currentTarget.open)}>
-        <summary>
-          <div>
-            <span className="training-label">Check-in</span>
-            <strong>{readinessHeading}</strong>
-            <small>{readinessSummary}</small>
-          </div>
-        </summary>
-        {hasFreshCheckIn ? (
-          <div className="training-reason-grid training-reason-grid--compact">
-            {decision.readiness.factors.slice(0, 5).map((factor) => (
-              <span key={factor.id} className="training-reason-chip" data-tone={factor.tone} title={factor.detail}>
-                {factor.label}
-                <strong>{formatImpact(factor.impact)}</strong>
-              </span>
-            ))}
-          </div>
-        ) : null}
-        {!hasFreshCheckIn ? (
-          <div className="training-checkin-quick-actions">
-            <button type="button" className="training-ghost-button" onClick={saveCheckIn}>
-              Use neutral readiness
-            </button>
-          </div>
-        ) : null}
-        <div className="training-checkin-steps" aria-label="Check-in steps">
-          <details className="training-checkin-step">
-            <summary>
-              <div>
-                <span className="training-label">Step 1</span>
-                <strong>Body signals</strong>
-                <small>Sleep {draftCheckIn.sleepQuality}/5 · sore {draftCheckIn.soreness}/5 · energy {draftCheckIn.energy ?? 3}/5</small>
-              </div>
-            </summary>
-            <div className="training-checkin-grid">
-              <ReadinessSlider testId="readiness-sleep" label="Sleep" value={draftCheckIn.sleepQuality} low="Poor" high="Great" onChange={(value) => setDraftCheckIn((current) => ({ ...current, sleepQuality: value }))} />
-              <ReadinessSlider testId="readiness-soreness" label="Soreness" value={draftCheckIn.soreness} low="Fresh" high="Very sore" onChange={(value) => setDraftCheckIn((current) => ({ ...current, soreness: value }))} />
-              <ReadinessSlider testId="readiness-focus" label="Focus" value={draftCheckIn.motivation} low="Flat" high="Locked in" onChange={(value) => setDraftCheckIn((current) => ({ ...current, motivation: value }))} />
-              <ReadinessSlider testId="readiness-stress" label="Stress" value={draftCheckIn.stress} low="Calm" high="High" onChange={(value) => setDraftCheckIn((current) => ({ ...current, stress: value }))} />
-              <ReadinessSlider testId="readiness-energy" label="Energy" value={draftCheckIn.energy ?? 3} low="Flat" high="Charged" onChange={(value) => setDraftCheckIn((current) => ({ ...current, energy: value }))} />
-              <label className="training-readiness-slider training-illness-slider">
-                <span>Sickness / recovery<strong>{illnessLabels[draftCheckIn.illnessLevel ?? 0]}</strong></span>
-                <input type="range" min="0" max="4" step="1" data-testid="readiness-illness" aria-label="Sickness and recovery" aria-valuetext={illnessLabels[draftCheckIn.illnessLevel ?? 0]} value={draftCheckIn.illnessLevel ?? 0} onChange={(event) => setDraftCheckIn((current) => ({ ...current, illnessLevel: Number(event.target.value) as IllnessLevel }))} />
-                <small><em>Well</em><em>Coming down</em><em>Ill</em><em>Very ill</em><em>Recovering</em></small>
-                {draftCheckIn.illnessLevel ? <p>{draftCheckIn.illnessLevel === 2 || draftCheckIn.illnessLevel === 3 ? "Rest today. Fever, chest symptoms, or widespread aches mean no workout." : "Keep it calm: lighter work, extra reserve, and no cardio. Rest if symptoms worsen."}</p> : null}
-              </label>
-              <label className="training-pain-toggle training-illness-red-flag">
-                <input type="checkbox" aria-label="Fever, chest symptoms, or widespread aches" checked={draftCheckIn.illnessSymptomsSevere === true} onChange={(event) => setDraftCheckIn((current) => ({ ...current, illnessSymptomsSevere: event.target.checked }))} />
-                <span><ShieldAlert size={18} /> Fever, chest symptoms, or widespread aches</span>
-              </label>
-            </div>
-          </details>
-          <details className="training-checkin-step">
-            <summary>
-              <div>
-                <span className="training-label">Step 2</span>
-                <strong>Session setup</strong>
-                <small>{draftCheckIn.timeAvailableMin ?? recommended.estimatedDurationMin} min · {draftCheckIn.sessionSlot ?? "afternoon"} · {draftCheckIn.pain ? "pain flagged" : "no pain"}</small>
-              </div>
-            </summary>
-            <div className="training-checkin-grid training-checkin-grid--session">
-              <label className="training-set-field">
-                <small>Preferred workout duration</small>
-                <input type="number" inputMode="numeric" min="15" max="180" aria-label="Preferred workout duration in minutes" value={draftCheckIn.timeAvailableMin ?? ""} onChange={(event) => setDraftCheckIn((current) => ({ ...current, timeAvailableMin: Number(event.target.value) || undefined }))} placeholder="Minutes, e.g. 90" />
-              </label>
-              <label className="training-set-field">
-                <small>Slot</small>
-                <select aria-label="Session slot" value={draftCheckIn.sessionSlot ?? "afternoon"} onChange={(event) => setDraftCheckIn((current) => ({ ...current, sessionSlot: event.target.value as typeof draftCheckIn.sessionSlot }))}>
-                  <option value="morning">Morning</option>
-                  <option value="midday">Midday</option>
-                  <option value="afternoon">Afternoon</option>
-                  <option value="evening">Evening</option>
-                </select>
-              </label>
-              <label className="training-pain-toggle">
-                <input type="checkbox" aria-label="Pain flag" checked={draftCheckIn.pain} onChange={(event) => setDraftCheckIn((current) => ({ ...current, pain: event.target.checked }))} />
-                <span><ShieldAlert size={18} /> Pain flag</span>
-              </label>
-              <label className="training-checkin-note">
-                Optional note
-                <textarea aria-label="Optional check-in note" value={draftCheckIn.note ?? ""} onChange={(event) => setDraftCheckIn((current) => ({ ...current, note: event.target.value }))} placeholder="Anything the rules should consider today?" />
-              </label>
-            </div>
-          </details>
-          <details className="training-checkin-step training-sore-areas" onToggle={handleSoreAreasToggle}>
-            <summary>
-              <div>
-                <span className="training-label">Step 3</span>
-                <strong>Sore areas</strong>
-                <small>{sorenessSummary(draftCheckIn)}</small>
-              </div>
-            </summary>
-            <div className="training-sore-area-groups">
-              {sorenessGroups.map((group) => (
-                <div key={group.title} className="training-sore-area-group">
-                  <strong>{group.title}</strong>
-                  <div>
-                    {group.muscles.map((muscle) => {
-                      const severity = draftCheckIn.muscleSoreness?.find((item) => item.muscle === muscle)?.severity;
-                      const painArea = draftCheckIn.painAreas?.includes(muscle);
-                      return (
-                        <button key={muscle} type="button" className="training-sore-chip" data-severity={painArea ? "pain" : severity ?? "none"} onClick={() => toggleMuscleSoreness(muscle)}>
-                          {muscleLabels[muscle]}
-                          {painArea ? <span>Pain</span> : severity ? <span>{severity}</span> : null}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </details>
-        </div>
-        <button type="button" className="training-ghost-button training-checkin-save" data-testid="save-readiness" onClick={saveCheckIn}>
-          <Save size={17} />
-          Save check-in
-        </button>
-      </details>
+      {hasFreshCheckIn && showPlan ? <button type="button" className="training-checkin-summary" data-testid="edit-check-in" onClick={() => setCheckInOpen(true)}>
+        <span className="training-checkin-summary__score">{decision.readiness.value}<small>/100</small></span>
+        <span><strong>{readinessHeading}</strong><small>{readinessSummary}</small></span><ChevronRight size={19} />
+      </button> : null}
+      {checkInOpen ? <WorkoutCheckIn initial={readinessCheckIn} aiEnabled={aiEnabled} onClose={() => setCheckInOpen(false)} onSave={saveCheckIn} /> : null}
 
-      <section className="training-recommendation-panel training-recommendation-panel--workflow" data-plan-state={hasFreshCheckIn ? "ready" : "waiting"}>
+      <section className="training-recommendation-panel training-recommendation-panel--workflow" data-plan-state={hasFreshCheckIn ? "ready" : "waiting"} hidden={!showPlan}>
         <div className="training-recommendation-main">
-          <span className="training-label">{hasFreshCheckIn ? aiEnabled ? "Your AI coach" : "Recommended now" : "Today’s plan"}</span>
-          <h2>{hasFreshCheckIn ? aiEnabled ? aiPlanReady ? "Built for today" : "What does today need?" : visiblePlanTitle : "Check in to build today’s plan"}</h2>
+          {!hasFreshCheckIn ? <><span className="training-label">Today’s plan</span><h2>Check in to build today’s plan</h2></> : null}
           {!hasFreshCheckIn ? <p>Your recent training is ready. Add today’s body signals before starting or generating a plan.</p> : null}
-          {hasFreshCheckIn ? (
+          {showPlan ? (
             <>
               {decision.warnings[0] ? (
                 <div className="training-ai-status" data-tone="warning">
@@ -373,11 +221,12 @@ export function TrainingCoachDashboard({
                 response={aiCoachResponse} busy={aiCoachBusy} progress={aiCoachProgress} notice={aiCoachNotice}
                 enabled={aiEnabled} recommended={recommended} prebuilt={prebuiltDraft} alternatives={secondaryOptions} alternativeDrafts={alternativeDrafts}
                 onGenerate={() => onRefineWithAi(checkInForAction())} onCancel={onCancelAi}
+                onConfigureAi={onConfigureAi}
                 onChoose={(option, source) => source === "ai" ? onAcceptOption(option, checkInForAction()) : onAcceptRulesOption(option, checkInForAction())}
               />
             </>
           ) : null}
-          {hasFreshCheckIn ? <details className="training-inner-disclosure">
+          {showPlan ? <details className="training-inner-disclosure">
             <summary>
               <span>More</span>
               <small>Alternatives, rationale, and recovery</small>
@@ -484,10 +333,6 @@ export function TrainingCoachDashboard({
         </div>
       </section>
 
-      {coachChat}
-
-      {momentumPanel}
-
       <DashboardTodayLog
         key={loggedTodayCount > 0 ? "today-log-active" : "today-log-empty"}
         loggedTodayCount={loggedTodayCount}
@@ -499,8 +344,11 @@ export function TrainingCoachDashboard({
         recoveryOption={recoveryOption}
         onAcceptOption={onAcceptRulesOption}
       />
-
+      <div className="training-home-support">
+      {momentumPanel}
+      {coachChat}
       {quickLog}
+      </div>
     </section>
   );
 }
@@ -561,35 +409,5 @@ function DashboardTodayLog({
         ) : null}
       </div>
     </details>
-  );
-}
-
-function ReadinessSlider({
-  testId,
-  label,
-  value,
-  low,
-  high,
-  onChange
-}: {
-  testId: string;
-  label: string;
-  value: ReadinessCheckIn["sleepQuality"];
-  low: string;
-  high: string;
-  onChange: (value: ReadinessCheckIn["sleepQuality"]) => void;
-}) {
-  return (
-    <label className="training-readiness-slider">
-      <span>
-        {label}
-        <strong>{value}/5</strong>
-      </span>
-      <input data-testid={testId} type="range" min="1" max="5" aria-label={`${label} readiness score`} value={value} onChange={(event) => onChange(checkInValue(event.target.value))} />
-      <small>
-        <em>{low}</em>
-        <em>{high}</em>
-      </small>
-    </label>
   );
 }

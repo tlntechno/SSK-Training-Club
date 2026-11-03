@@ -700,6 +700,7 @@ export interface CoachProviderConfig {
 }
 
 export interface CoachDraftRequest {
+  coachingNotes?: Array<{ date: string; body: string }>;
   staticUserContext?: {
     personalApp: boolean;
     sex?: "male";

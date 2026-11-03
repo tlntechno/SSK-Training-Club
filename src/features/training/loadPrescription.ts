@@ -84,28 +84,29 @@ export function getExerciseHistorySamples(workouts: WorkoutSession[], exerciseId
     .sort((a, b) => new Date(b.completedAt ?? b.date).getTime() - new Date(a.completedAt ?? a.date).getTime());
 
   for (const workout of completed) {
-    const entry = workout.exercises.find((item) => item.exerciseId === exerciseId && !item.skipped);
-    if (!entry) continue;
-    for (const set of [...entry.sets].reverse()) {
-      // Prehab supplies load evidence only; shared hard-set/progression semantics stay unchanged.
-      if ((!countsTowardPerformance(set) && set.type !== "prehab") || !Number.isFinite(set.reps) || set.reps <= 0) continue;
-      if (typeof set.weightKg !== "number" && typeof set.assistanceKg !== "number") continue;
-      const fallback = buildSetPrescriptionSnapshot(entry, workout);
-      samples.push({
-        workoutId: workout.id,
-        workoutTitle: workout.title,
-        sessionType: workout.sessionType,
-        completedAt: set.completedAt ?? workout.completedAt ?? workout.date,
-        exerciseId,
-        set: { ...set },
-        prescription: {
-          ...fallback,
-          ...set.prescription,
-          targetRepRange: set.prescription?.targetRepRange ?? fallback.targetRepRange,
-          loadMode: set.prescription?.loadMode ?? inferredLoadMode(set, entry)
-        }
-      });
-      if (samples.length >= limit) return samples.sort((a, b) => sampleTime(b) - sampleTime(a));
+    const entries = workout.exercises.filter((item) => item.exerciseId === exerciseId && !item.skipped);
+    for (const entry of entries) {
+      for (const set of [...entry.sets].reverse()) {
+        // Prehab supplies load evidence only; shared hard-set/progression semantics stay unchanged.
+        if ((!countsTowardPerformance(set) && set.type !== "prehab") || !Number.isFinite(set.reps) || set.reps <= 0) continue;
+        if (typeof set.weightKg !== "number" && typeof set.assistanceKg !== "number") continue;
+        const fallback = buildSetPrescriptionSnapshot(entry, workout);
+        samples.push({
+          workoutId: workout.id,
+          workoutTitle: workout.title,
+          sessionType: workout.sessionType,
+          completedAt: set.completedAt ?? workout.completedAt ?? workout.date,
+          exerciseId,
+          set: { ...set },
+          prescription: {
+            ...fallback,
+            ...set.prescription,
+            targetRepRange: set.prescription?.targetRepRange ?? fallback.targetRepRange,
+            loadMode: set.prescription?.loadMode ?? inferredLoadMode(set, entry)
+          }
+        });
+        if (samples.length >= limit) return samples.sort((a, b) => sampleTime(b) - sampleTime(a));
+      }
     }
   }
   return samples.sort((a, b) => sampleTime(b) - sampleTime(a));
@@ -174,12 +175,14 @@ export function getSorenessLoadAdjustment(exercise: Exercise, readiness: Readine
   let rirFloor: number | undefined;
   let useLowerRepTarget = false;
   let strongest: "mild" | "sore" | "verySore" | undefined;
+  let verySorePrimary = false;
   for (const soreness of readiness.muscleSoreness ?? []) {
     const primary = exercise.primaryMuscles.includes(soreness.muscle);
     const secondary = exercise.secondaryMuscles.includes(soreness.muscle);
     if (!primary && !secondary) continue;
     multiplier = Math.min(multiplier, severityMultiplier(soreness.severity, primary));
     if (primary) {
+      if (soreness.severity === "verySore") verySorePrimary = true;
       if (soreness.severity === "mild") rirFloor = Math.max(rirFloor ?? 0, 3);
       if (soreness.severity === "sore") rirFloor = Math.max(rirFloor ?? 0, 3);
       if (soreness.severity === "verySore") rirFloor = Math.max(rirFloor ?? 0, 4);
@@ -189,7 +192,7 @@ export function getSorenessLoadAdjustment(exercise: Exercise, readiness: Readine
     if (!strongest || rank[soreness.severity] > rank[strongest]) strongest = soreness.severity;
   }
 
-  const blocked = strongest === "verySore" && focus !== "recovery" && focus !== "prehab";
+  const blocked = verySorePrimary && focus !== "recovery" && focus !== "prehab";
   return {
     multiplier,
     rirFloor,

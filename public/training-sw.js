@@ -1,4 +1,4 @@
-const CACHE_NAME = "training-companion-v2";
+const CACHE_NAME = "training-companion-v3";
 const CACHE_PREFIX = "training-companion-";
 const CORE_ASSETS = ["/training", "/training-manifest.webmanifest", "/training/icon.svg"];
 const CORE_ASSET_SET = new Set(CORE_ASSETS);
@@ -59,7 +59,13 @@ if (IS_LOCAL_DEV) {
 } else {
   self.addEventListener("install", (event) => {
     event.waitUntil(
-      caches.open(CACHE_NAME).then((cache) => cache.addAll(CORE_ASSETS)).then(() => self.skipWaiting())
+      caches.open(CACHE_NAME).then(async (cache) => {
+        await cache.addAll(CORE_ASSETS);
+        const shell = await cache.match("/training");
+        const html = await shell.text();
+        const assets = [...new Set([...html.matchAll(/["'](\/_next\/static\/[^"']+)["']/g)].map((match) => match[1]))];
+        await cache.addAll(assets);
+      }).then(() => self.skipWaiting())
     );
   });
 
@@ -67,7 +73,7 @@ if (IS_LOCAL_DEV) {
     event.waitUntil(
       caches
         .keys()
-        .then((keys) => Promise.all(keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key))))
+        .then((keys) => Promise.all(keys.filter((key) => key.startsWith(CACHE_PREFIX) && key !== CACHE_NAME).map((key) => caches.delete(key))))
         .then(() => self.clients.claim())
     );
   });
@@ -83,15 +89,24 @@ if (IS_LOCAL_DEV) {
     }
 
     if (requestUrl.pathname.startsWith("/_next/")) {
+      if (requestUrl.pathname.startsWith("/_next/static/")) {
+        event.respondWith(caches.open(CACHE_NAME).then(async (cache) => {
+          const cached = await cache.match(event.request);
+          if (cached) return cached;
+          const response = await fetch(event.request);
+          if (response.ok) await cache.put(event.request, response.clone());
+          return response;
+        }));
+      }
       return;
     }
 
-    if (event.request.mode === "navigate" && requestUrl.pathname.startsWith("/training")) {
+    if (event.request.mode === "navigate" && ["/training", "/training/"].includes(requestUrl.pathname)) {
       event.respondWith(
         fetch(event.request)
           .then((response) => {
             const copy = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put("/training", copy));
+            if (response.ok) event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.put("/training", copy)));
             return response;
           })
           .catch(() => caches.match("/training"))
@@ -108,7 +123,7 @@ if (IS_LOCAL_DEV) {
 
           return fetch(event.request).then((response) => {
             const copy = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+            if (response.ok) event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy)));
             return response;
           });
         })
