@@ -68,7 +68,7 @@ export function WorkoutNextActions({
   return (
     <div className={`training-flow-actions ${transitionReady ? "is-transition-ready" : ""}`}>
       {!hasOpenSet || restTimer ? (
-        <div className="training-workout-dock" data-testid="workout-dock">
+        <div className={`training-workout-dock ${hasOpenSet ? "training-workout-dock--editing" : ""}`} data-testid="workout-dock">
         {!hasOpenSet ? <div className="training-flow-actions__primary">
           {nextSupersetLeg && nextSupersetIsBehind ? (
             <button type="button" className="training-primary-button" onClick={onStartNextSuperset}>

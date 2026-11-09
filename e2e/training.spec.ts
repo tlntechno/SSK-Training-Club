@@ -1510,7 +1510,7 @@ test.describe("Adaptive AI Training Coach", () => {
     await acceptWorkoutDraft(page);
     const card = page.locator(".training-exercise-card--active");
     await openSetComposer(card, 1);
-    const feedback = card.locator(".training-set-feedback");
+    const feedback = card.getByTestId("after-set-feedback").locator(".training-set-feedback");
     await expect(feedback).toHaveCount(0);
     await card.getByLabel("Set 1 load in kg", { exact: true }).fill("40");
     await card.getByLabel("Set 1 reps", { exact: true }).fill("6");
@@ -1541,7 +1541,8 @@ test.describe("Adaptive AI Training Coach", () => {
     await page.reload();
     await expect(card.getByTestId("compact-set-1")).toContainText("5/5 Extremely hard");
     await card.getByTestId("compact-set-1").getByRole("button", { name: /Edit/ }).click();
-    await expect(feedback.getByRole("button", { name: /difficulty 5: Extremely hard/ })).toHaveAttribute("aria-pressed", "true");
+    await card.locator(".training-saved-set-feedback > summary").click();
+    await expect(card.locator(".training-saved-set-feedback").getByRole("button", { name: /difficulty 5: Extremely hard/ })).toHaveAttribute("aria-pressed", "true");
   });
 
   test("sickness check-in persists and reaches AI with calm non-cardio fallback", async ({ page }) => {

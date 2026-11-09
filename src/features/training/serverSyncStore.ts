@@ -1,7 +1,9 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { normalizeTrainingBackup } from "./adaptiveCoach";
 import { assertTrainingBackup } from "./backupValidation";
+import { PersonalExerciseSyncConflict, reconcilePersonalExerciseSync } from "./personalExerciseSync";
 import type { TrainingBackup } from "./types";
 
 const STORE_NAME = "training-companion-sync";
@@ -13,53 +15,54 @@ export interface TrainingSyncRecord {
 }
 
 async function readLocalRecord(): Promise<TrainingSyncRecord | null> {
-  try {
-    const raw = await readFile(join(process.cwd(), ".next", "training-sync.json"), "utf8");
-    return JSON.parse(raw) as TrainingSyncRecord;
-  } catch {
-    return null;
-  }
+  try { return JSON.parse(await readFile(join(process.cwd(), ".next", "training-sync.json"), "utf8")) as TrainingSyncRecord; }
+  catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; throw error; }
 }
 
 async function writeLocalRecord(record: TrainingSyncRecord) {
   const directory = join(process.cwd(), ".next");
   await mkdir(directory, { recursive: true });
-  await writeFile(join(directory, "training-sync.json"), JSON.stringify(record, null, 2), "utf8");
+  const temporary = join(directory, `training-sync-${randomUUID()}.tmp`);
+  await writeFile(temporary, JSON.stringify(record, null, 2), "utf8");
+  await rename(temporary, join(directory, "training-sync.json"));
 }
 
 async function getNetlifyStore() {
-  if (!process.env.NETLIFY && !process.env.NETLIFY_BLOBS_CONTEXT) {
-    return null;
-  }
-
+  if (!process.env.NETLIFY && !process.env.NETLIFY_BLOBS_CONTEXT) return null;
   const { getStore } = await import("@netlify/blobs");
-  return getStore(STORE_NAME);
+  return getStore({ name: STORE_NAME, consistency: "strong" });
 }
 
 export async function readTrainingSyncRecord(): Promise<TrainingSyncRecord | null> {
   const store = await getNetlifyStore();
-  if (!store) {
-    return readLocalRecord();
-  }
-
-  const record = await store.get(STORE_KEY, { type: "json" });
-  return record ? (record as TrainingSyncRecord) : null;
+  if (!store) return readLocalRecord();
+  return await store.get(STORE_KEY, { type: "json", consistency: "strong" }) as TrainingSyncRecord | null;
 }
+
+// The local development fallback is a single Node process; Netlify uses its ETag CAS below.
+let localWriteQueue: Promise<unknown> = Promise.resolve();
 
 export async function writeTrainingSyncRecord(backup: TrainingBackup): Promise<TrainingSyncRecord> {
   assertTrainingBackup(backup);
-  const updatedAt = new Date().toISOString();
-  const record: TrainingSyncRecord = {
-    updatedAt,
-    backup: normalizeTrainingBackup({ ...backup, exportedAt: updatedAt })
+  const prepare = (previous: TrainingSyncRecord | null): TrainingSyncRecord => {
+    const updatedAt = new Date().toISOString();
+    return { updatedAt, backup: reconcilePersonalExerciseSync(normalizeTrainingBackup({ ...backup, exportedAt: updatedAt }), previous?.backup, randomUUID) };
   };
   const store = await getNetlifyStore();
-
   if (!store) {
-    await writeLocalRecord(record);
-    return record;
+    const result = localWriteQueue.then(async () => {
+      const record = prepare(await readLocalRecord());
+      await writeLocalRecord(record);
+      return record;
+    });
+    localWriteQueue = result.catch(() => undefined);
+    return result;
   }
-
-  await store.setJSON(STORE_KEY, record);
+  const previous = await store.getWithMetadata(STORE_KEY, { type: "json", consistency: "strong" });
+  const record = prepare(previous?.data as TrainingSyncRecord | null);
+  const condition = previous ? { onlyIfMatch: previous.etag } : { onlyIfNew: true as const };
+  if (previous && !previous.etag) throw new Error("The server copy could not be versioned. Your data was not changed.");
+  const result = await store.setJSON(STORE_KEY, record, condition);
+  if (!result.modified) throw new PersonalExerciseSyncConflict();
   return record;
 }

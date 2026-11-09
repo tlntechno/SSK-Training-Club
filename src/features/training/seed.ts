@@ -1,3 +1,5 @@
+import { applyPersonalExerciseDefinition } from "./exerciseOverrides";
+import type { PersonalExerciseDefinition } from "./types";
 import { enrichExercise, expandedExercises } from "./libraryContent";
 import type {
   BodyMetric,
@@ -968,13 +970,18 @@ if (legacyMobility) { legacyMobility.name = "Mobility - unspecified"; legacyMobi
 exercises.push(...expandedExercises.filter((item) => !exercises.some((existing) => existing.id === item.id)));
 
 const seededExercises = [...exercises];
+const baseExerciseById = new Map(seededExercises.map((exercise) => [exercise.id, exercise]));
 const seededExerciseIds = new Set(seededExercises.map((item) => item.id));
 
 export const exerciseById = new Map(exercises.map((item) => [item.id, item]));
 
 export const slugExerciseId = slug;
 
-export function mergeCustomExercises(customExercises: Exercise[] = []) {
+export function getBaseExercise(id: string) {
+  return baseExerciseById.get(id);
+}
+
+export function mergeCustomExercises(customExercises: Exercise[] = [], definitions: PersonalExerciseDefinition[] = []) {
   const uniqueCustomExercises = new Map<string, Exercise>();
 
   for (const item of customExercises) {
@@ -986,11 +993,13 @@ export function mergeCustomExercises(customExercises: Exercise[] = []) {
     uniqueCustomExercises.set(id, enrichExercise({ ...item, id }));
   }
 
+  baseExerciseById.clear();
+  for (const exercise of [...seededExercises, ...uniqueCustomExercises.values()]) baseExerciseById.set(exercise.id, exercise);
+
   exercises.splice(
     0,
     exercises.length,
-    ...seededExercises,
-    ...Array.from(uniqueCustomExercises.values()).sort((a, b) => a.name.localeCompare(b.name))
+    ...[...seededExercises, ...Array.from(uniqueCustomExercises.values()).sort((a, b) => a.name.localeCompare(b.name))].map((exercise) => applyPersonalExerciseDefinition(exercise, definitions.find((definition) => definition.id === exercise.id)))
   );
 
   exerciseById.clear();

@@ -1,19 +1,22 @@
 "use client";
 
 import { createDefaultCoachProviderConfig, normalizeTrainingBackup } from "./adaptiveCoach";
+import { assertPersonalExerciseDefinitions } from "./exerciseOverrides";
 import { assertTrainingBackup } from "./backupValidation";
 import { createDefaultGamificationState } from "./gamification";
 import { getCoachProviderName, getStoredCoachModel, normalizeCoachProviderMode } from "./coachModels";
 import { createDemoData } from "./seed";
 import { AI_TIMEOUT_DEFAULT_MS, AI_TIMEOUT_MAX_MS, AI_TIMEOUT_MIN_MS } from "./types";
-import type { BodyMetric, CardioSession, CoachNote, CoachProviderConfig, Exercise, GamificationState, ReadinessCheckIn, RecoverySession, TrainingBackup, UserProfile, WorkoutSession } from "./types";
+import type { BodyMetric, CardioSession, CoachNote, CoachProviderConfig, Exercise, GamificationState, ReadinessCheckIn, RecoverySession, TrainingBackup, PersonalExerciseDefinition, UserProfile, WorkoutSession } from "./types";
 
 const DB_NAME = "ssk-training-companion";
-const DB_VERSION = 4;
+const DB_VERSION = 5;
 const PROFILE_KEY = "local-user";
-const STORE_NAMES = ["profile", "workouts", "cardio", "recovery", "metrics", "readiness", "coachNotes", "coachProvider", "customExercises", "gamification"] as const;
+const STORE_NAMES = ["profile", "workouts", "cardio", "recovery", "metrics", "readiness", "coachNotes", "coachProvider", "customExercises", "gamification", "personalExerciseDefinitions"] as const;
 type StoreName = (typeof STORE_NAMES)[number];
-type StoreRecord = UserProfile | WorkoutSession | CardioSession | RecoverySession | BodyMetric | ReadinessCheckIn | CoachNote | CoachProviderConfig | Exercise | GamificationState;
+type PersonalExerciseSyncMetadata = { id: "__personal_exercise_sync__"; revision: string | null };
+const PERSONAL_EXERCISE_SYNC_ID = "__personal_exercise_sync__";
+type StoreRecord = UserProfile | WorkoutSession | CardioSession | RecoverySession | BodyMetric | ReadinessCheckIn | CoachNote | CoachProviderConfig | Exercise | GamificationState | PersonalExerciseDefinition | PersonalExerciseSyncMetadata;
 
 function requestToPromise<T>(request: IDBRequest<T>) {
   return new Promise<T>((resolve, reject) => {
@@ -118,6 +121,8 @@ export function createFreshTrainingData(now = new Date()): TrainingBackup {
     coachNotes: [],
     coachProviderConfig: createDefaultCoachProviderConfig(now),
     customExercises: [],
+    personalExerciseDefinitions: [],
+    personalExerciseDefinitionsRevision: null,
     gamification: createDefaultGamificationState(now)
   };
 }
@@ -169,6 +174,9 @@ export async function loadTrainingData(): Promise<TrainingBackup> {
   const coachNotes = await getAll<CoachNote>(await openDatabase(), "coachNotes");
   const coachProvider = await getAll<CoachProviderConfig>(await openDatabase(), "coachProvider");
   const customExercises = await getAll<Exercise>(await openDatabase(), "customExercises");
+  const personalRows = await getAll<PersonalExerciseDefinition | PersonalExerciseSyncMetadata>(await openDatabase(), "personalExerciseDefinitions");
+  const personalExerciseDefinitions = personalRows.filter((row): row is PersonalExerciseDefinition => row.id !== PERSONAL_EXERCISE_SYNC_ID);
+  const syncMetadata = personalRows.find((row) => row.id === PERSONAL_EXERCISE_SYNC_ID) as PersonalExerciseSyncMetadata | undefined;
   const gamification = await getAll<GamificationState>(await openDatabase(), "gamification");
 
   return normalizeTrainingBackup({
@@ -182,6 +190,8 @@ export async function loadTrainingData(): Promise<TrainingBackup> {
     readiness: readiness.sort((a, b) => b.date.localeCompare(a.date)),
     coachNotes: coachNotes.sort((a, b) => b.date.localeCompare(a.date)),
     coachProviderConfig: coachProvider[0],
+    personalExerciseDefinitions,
+    personalExerciseDefinitionsRevision: syncMetadata?.revision ?? null,
     customExercises: customExercises.sort((a, b) => a.name.localeCompare(b.name)),
     gamification: gamification[0]
   });
@@ -258,6 +268,27 @@ export async function saveCustomExercise(exercise: Exercise) {
   db.close();
 }
 
+export async function savePersonalExerciseDefinition(definition: PersonalExerciseDefinition | null, exerciseId: string) {
+  if (definition) {
+    assertPersonalExerciseDefinitions([definition]);
+    if (definition.id !== exerciseId) throw new Error("Exercise identity cannot change.");
+  }
+  const db = await openDatabase();
+  try {
+    const transaction = db.transaction("personalExerciseDefinitions", "readwrite");
+    const done = transactionDone(transaction);
+    const store = transaction.objectStore("personalExerciseDefinitions");
+    if (definition) store.put(definition); else store.delete(exerciseId);
+    await done;
+  } finally { db.close(); }
+}
+
+export async function savePersonalExerciseSyncRevision(revision: string | null) {
+  const db = await openDatabase();
+  try { await putMany(db, "personalExerciseDefinitions", [{ id: PERSONAL_EXERCISE_SYNC_ID, revision }]); }
+  finally { db.close(); }
+}
+
 export async function saveGamification(state: GamificationState) {
   const db = await openDatabase();
   await putMany(db, "gamification", [state]);
@@ -271,7 +302,7 @@ export async function importTrainingBackup(backup: Parameters<typeof normalizeTr
   const transaction = db.transaction([...STORE_NAMES], "readwrite");
   const done = transactionDone(transaction);
   try {
-    const records = { profile: [withStorageProfileId(normalized.profile)], workouts: normalized.workouts, cardio: normalized.cardio, recovery: normalized.recovery, metrics: normalized.metrics, readiness: normalized.readiness, coachNotes: normalized.coachNotes, coachProvider: [normalized.coachProviderConfig], customExercises: normalized.customExercises, gamification: [normalized.gamification] };
+    const records = { profile: [withStorageProfileId(normalized.profile)], workouts: normalized.workouts, cardio: normalized.cardio, recovery: normalized.recovery, metrics: normalized.metrics, readiness: normalized.readiness, coachNotes: normalized.coachNotes, coachProvider: [normalized.coachProviderConfig], customExercises: normalized.customExercises, gamification: [normalized.gamification], personalExerciseDefinitions: [...(normalized.personalExerciseDefinitions ?? []), { id: PERSONAL_EXERCISE_SYNC_ID, revision: normalized.personalExerciseDefinitionsRevision ?? null } as PersonalExerciseSyncMetadata] };
     for (const name of STORE_NAMES) {
       const store = transaction.objectStore(name);
       store.clear();

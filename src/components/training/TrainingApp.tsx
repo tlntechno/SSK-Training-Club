@@ -1,5 +1,9 @@
 "use client";
 
+import { personalExerciseDefinitionsContent } from "@/features/training/personalExerciseSync";
+import { savePersonalExerciseDefinition, savePersonalExerciseSyncRevision } from "@/features/training/storage";
+import type { PersonalExerciseDefinition } from "@/features/training/types";
+
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   AlertTriangle,
@@ -490,6 +494,7 @@ function hasMeaningfulTrainingData(data: TrainingBackup) {
     data.readiness.length ||
     data.coachNotes.length ||
     data.customExercises.length ||
+    data.personalExerciseDefinitions?.length ||
     data.gamification.completions.length ||
     data.gamification.redemptions.length ||
     data.profile.heightCm ||
@@ -499,11 +504,11 @@ function hasMeaningfulTrainingData(data: TrainingBackup) {
 }
 
 function toSyncBackup(data: TrainingBackup): TrainingBackup {
-  return { ...data, exportedAt: new Date().toISOString() };
+  return { ...data, personalExerciseDefinitions: data.personalExerciseDefinitions ?? [], exportedAt: new Date().toISOString() };
 }
 
 function activateCustomExerciseLibrary(data: TrainingBackup): TrainingBackup {
-  mergeCustomExercises(data.customExercises);
+  mergeCustomExercises(data.customExercises, data.personalExerciseDefinitions);
   return data;
 }
 
@@ -519,7 +524,8 @@ function syncContentHash(data: TrainingBackup) {
     coachNotes: data.coachNotes,
     coachProviderConfig: data.coachProviderConfig,
     customExercises: data.customExercises,
-    gamification: data.gamification
+    gamification: data.gamification,
+    personalExerciseDefinitions: personalExerciseDefinitionsContent(data.personalExerciseDefinitions)
   });
 }
 
@@ -606,6 +612,14 @@ export function TrainingApp() {
   const [syncState, setSyncState] = useState<TrainingSyncState>({ status: "idle", message: "Local first. Sign in to sync." });
   const syncReadyRef = useRef(false);
   const lastSyncHashRef = useRef("");
+  const personalExerciseSyncRevisionRef = useRef<string | null>(null);
+  const syncResetInProgressRef = useRef(false);
+  const syncGenerationRef = useRef(0);
+  const syncWritesRef = useRef(new Set<Promise<unknown>>());
+  const personalCommitRef = useRef(0);
+  const personalPublishedRef = useRef(0);
+  const importCommitRef = useRef(0);
+  const importPublishedRef = useRef(0);
   const [activeTab, setActiveTab] = useState<Tab>("dashboard");
   const [dashboardPlanOpen, setDashboardPlanOpen] = useState(false);
   const completionFocusPending = useRef(false);
@@ -684,6 +698,28 @@ export function TrainingApp() {
         // Visual celebration remains available when audio is blocked.
       }
     }
+  };
+
+  const pushTrainingBackup = async (backup: TrainingBackup, expectedRevision = personalExerciseSyncRevisionRef.current, isReset = false) => {
+    if (syncResetInProgressRef.current && !isReset) throw new Error("A data reset is in progress. Please wait.");
+    const generation = syncGenerationRef.current;
+    const operation = (async () => {
+      const record = await pushServerTrainingBackup({ ...backup, personalExerciseDefinitions: backup.personalExerciseDefinitions ?? [], personalExerciseDefinitionsRevision: expectedRevision });
+      const revision = record.backup.personalExerciseDefinitionsRevision ?? null;
+      // A reset waits for earlier writes and uses their acknowledged revision, without
+      // granting that revision to retained pre-reset data or an obsolete render.
+      personalExerciseSyncRevisionRef.current = revision;
+      if (!isReset && !syncResetInProgressRef.current && generation === syncGenerationRef.current) {
+        await savePersonalExerciseSyncRevision(revision);
+        if (!syncResetInProgressRef.current && generation === syncGenerationRef.current) {
+          setData((current) => current ? { ...current, personalExerciseDefinitionsRevision: revision } : current);
+        }
+      }
+      return record;
+    })();
+    syncWritesRef.current.add(operation);
+    try { return await operation; }
+    finally { syncWritesRef.current.delete(operation); }
   };
 
   const saveMomentumState = async (state: TrainingBackup["gamification"]) => {
@@ -1019,6 +1055,7 @@ export function TrainingApp() {
         if (!mounted) {
           return;
         }
+        personalExerciseSyncRevisionRef.current = loaded.personalExerciseDefinitionsRevision ?? null;
         activateCustomExerciseLibrary(loaded);
         setData(loaded);
         const recommended = recommendTrainingBlock(loaded.profile, loaded.workouts);
@@ -1059,16 +1096,17 @@ export function TrainingApp() {
   }, [data]);
 
   useEffect(() => {
-    if (!data || authState.status !== "authenticated" || syncReadyRef.current) {
+    if (!data || authState.status !== "authenticated" || syncReadyRef.current || syncResetInProgressRef.current) {
       return;
     }
 
     let cancelled = false;
+    const generation = syncGenerationRef.current;
     setSyncState({ status: "syncing", message: "Checking server copy..." });
 
     fetchServerTrainingBackup()
       .then(async (record) => {
-        if (cancelled) {
+        if (cancelled || syncResetInProgressRef.current || generation !== syncGenerationRef.current) {
           return;
         }
 
@@ -1079,10 +1117,11 @@ export function TrainingApp() {
         if (record?.backup && !hasMeaningfulTrainingData(data)) {
           await importTrainingBackup(record.backup);
           const loaded = await loadTrainingData();
-          if (cancelled) {
+          if (cancelled || syncResetInProgressRef.current || generation !== syncGenerationRef.current) {
             return;
           }
 
+          personalExerciseSyncRevisionRef.current = loaded.personalExerciseDefinitionsRevision ?? null;
           activateCustomExerciseLibrary(loaded);
           setData(loaded);
           const recommended = recommendTrainingBlock(loaded.profile, loaded.workouts);
@@ -1092,8 +1131,8 @@ export function TrainingApp() {
           lastSyncHashRef.current = syncContentHash(loaded);
           setSyncState({ status: "synced", message: "Pulled latest server copy.", lastSyncedAt: record.updatedAt });
         } else {
-          const pushed = await pushServerTrainingBackup(data);
-          if (cancelled) {
+          const pushed = await pushTrainingBackup(data);
+          if (cancelled || syncResetInProgressRef.current || generation !== syncGenerationRef.current) {
             return;
           }
 
@@ -1103,7 +1142,7 @@ export function TrainingApp() {
         syncReadyRef.current = true;
       })
       .catch((error: Error) => {
-        if (!cancelled) {
+        if (!cancelled && !syncResetInProgressRef.current && generation === syncGenerationRef.current) {
           syncReadyRef.current = false;
           setSyncState({ status: "error", message: error.message || "Server sync failed. Local data is still safe." });
         }
@@ -1115,28 +1154,32 @@ export function TrainingApp() {
   }, [authState.status, data]);
 
   useEffect(() => {
-    if (!data || authState.status !== "authenticated" || !syncReadyRef.current) {
+    if (!data || authState.status !== "authenticated" || !syncReadyRef.current || syncResetInProgressRef.current) {
       return;
     }
 
+    const generation = syncGenerationRef.current;
     const syncHash = syncContentHash(data);
     if (syncHash === lastSyncHashRef.current) {
       return;
     }
 
     const timeout = window.setTimeout(() => {
+      if (syncResetInProgressRef.current || generation !== syncGenerationRef.current || !syncReadyRef.current) return;
       if (typeof navigator !== "undefined" && !navigator.onLine) {
         setSyncState({ status: "offline", message: "Offline. Changes will sync when you are back online." });
         return;
       }
 
       setSyncState({ status: "syncing", message: "Syncing server copy..." });
-      pushServerTrainingBackup(data)
+      pushTrainingBackup(data)
         .then((record) => {
+          if (syncResetInProgressRef.current || generation !== syncGenerationRef.current) return;
           lastSyncHashRef.current = syncContentHash(data);
           setSyncState({ status: "synced", message: "Synced to server.", lastSyncedAt: record.updatedAt });
         })
         .catch((error: Error) => {
+          if (syncResetInProgressRef.current || generation !== syncGenerationRef.current) return;
           setSyncState({ status: "error", message: error.message || "Server sync failed. Local data is still safe." });
         });
     }, 1400);
@@ -1418,6 +1461,8 @@ export function TrainingApp() {
   };
 
   const syncNow = async () => {
+    if (syncResetInProgressRef.current) return;
+    const generation = syncGenerationRef.current;
     if (authState.status !== "authenticated") {
       setNotice("Sign in to sync with the server.");
       return;
@@ -1426,22 +1471,27 @@ export function TrainingApp() {
     setSyncState({ status: "syncing", message: "Syncing server copy..." });
     try {
       const remote = await fetchServerTrainingBackup();
+      if (syncResetInProgressRef.current || generation !== syncGenerationRef.current) return;
       if (remote && syncContentHash(remote.backup) !== syncContentHash(data)) {
         if (!window.confirm("Replace the server history with this device's history? Cancel keeps both copies unchanged. Export a backup first if you need both.")) {
           setSyncState({ status: "error", message: "Both copies were kept. Choose Use server copy or Sync now when ready." });
           return;
         }
       }
-      const record = await pushServerTrainingBackup(data);
+      const record = await pushTrainingBackup(data, remote?.backup.personalExerciseDefinitionsRevision ?? null);
+      if (syncResetInProgressRef.current || generation !== syncGenerationRef.current) return;
       lastSyncHashRef.current = syncContentHash(data);
       syncReadyRef.current = true;
       setSyncState({ status: "synced", message: "Synced to server.", lastSyncedAt: record.updatedAt });
-    } catch (error) { setSyncState({ status: "error", message: error instanceof Error ? error.message : "Sync failed. Local history is unchanged." }); }
+    } catch (error) { if (!syncResetInProgressRef.current && generation === syncGenerationRef.current) setSyncState({ status: "error", message: error instanceof Error ? error.message : "Sync failed. Local history is unchanged." }); }
   };
 
   const restoreServerCopy = async () => {
+    if (syncResetInProgressRef.current) return;
+    const generation = syncGenerationRef.current;
     try {
       const remote = await fetchServerTrainingBackup();
+      if (syncResetInProgressRef.current || generation !== syncGenerationRef.current) return;
       if (!remote) { setNotice("There is no server history to restore."); return; }
       if (!window.confirm("Use the server history on this device? Your current history will be downloaded as a backup first.")) return;
       exportBackup();
@@ -1450,7 +1500,7 @@ export function TrainingApp() {
         syncReadyRef.current = true;
         setSyncState({ status: "synced", message: "Server history restored.", lastSyncedAt: remote.updatedAt });
       }
-    } catch { setSyncState({ status: "error", message: "Could not restore the server copy. Local history is unchanged." }); }
+    } catch { if (!syncResetInProgressRef.current && generation === syncGenerationRef.current) setSyncState({ status: "error", message: "Could not restore the server copy. Local history is unchanged." }); }
   };
 
   if (authState.status === "checking") {
@@ -2404,6 +2454,25 @@ export function TrainingApp() {
     }
   };
 
+  const persistPersonalExerciseDefinition = async (id: string, definition: PersonalExerciseDefinition | null) => {
+    if (syncResetInProgressRef.current) throw new Error("A data reset is in progress. Please wait.");
+    const generation = syncGenerationRef.current;
+    let committed = 0;
+    const saving = savePersonalExerciseDefinition(definition, id).then(() => { committed = ++personalCommitRef.current; });
+    syncWritesRef.current.add(saving);
+    try { await saving; } finally { syncWritesRef.current.delete(saving); }
+    if (syncResetInProgressRef.current || generation !== syncGenerationRef.current) return;
+    setData((current) => {
+      if (!current) return current;
+      const definitions = (current.personalExerciseDefinitions ?? []).filter((item) => item.id !== id);
+      if (definition) definitions.push(definition);
+      const next = { ...current, personalExerciseDefinitions: definitions };
+      activateCustomExerciseLibrary(next);
+      return next;
+    });
+    personalPublishedRef.current = Math.max(personalPublishedRef.current, committed);
+  };
+
   const persistCustomExercise = async (exercise: Exercise) => {
     const existingIds = exercises.map((item) => item.id).filter((id) => id !== exercise.id);
     const saved: Exercise = {
@@ -2412,7 +2481,7 @@ export function TrainingApp() {
     };
     const nextCustomExercises = [...data.customExercises.filter((item) => item.id !== saved.id), saved].sort((a, b) => a.name.localeCompare(b.name));
 
-    mergeCustomExercises(nextCustomExercises);
+    mergeCustomExercises(nextCustomExercises, data.personalExerciseDefinitions);
     setData((current) => (current ? { ...current, customExercises: nextCustomExercises } : current));
     setLibraryAiResponse(null);
     setLibraryAiNotice(`${saved.name} added to your library.`);
@@ -2454,6 +2523,7 @@ export function TrainingApp() {
   };
 
   const exportBackup = () => {
+    if (syncResetInProgressRef.current) { setNotice("Data is being refreshed. Reload before exporting if the reset could not finish."); return; }
     const backup: TrainingBackup = { ...data, exportedAt: new Date().toISOString() };
     const blob = new Blob([JSON.stringify(backup, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
@@ -2465,12 +2535,8 @@ export function TrainingApp() {
     setNotice("JSON backup exported.");
   };
 
-  const importBackup = async (file: File) => {
-    try {
-    if (file.size > 25 * 1024 * 1024) throw new Error("Backup is too large. Maximum size is 25 MB.");
-    const parsed = JSON.parse(await file.text()) as Parameters<typeof normalizeTrainingBackup>[0];
-    await importTrainingBackup(parsed);
-    const loaded = await loadTrainingData();
+  const publishImportedTrainingData = (loaded: TrainingBackup) => {
+    personalExerciseSyncRevisionRef.current = loaded.personalExerciseDefinitionsRevision ?? null;
     activateCustomExerciseLibrary(loaded);
     setData(loaded);
     setAiCoachResponse(null);
@@ -2486,34 +2552,97 @@ export function TrainingApp() {
     const recommended = recommendTrainingBlock(loaded.profile, loaded.workouts);
     setActiveBlockId(recommended);
     setDraftWorkout(createPersonalizedDraftFromData(loaded, recommended, undefined, trainingNow));
+  };
+
+  const importBackup = async (file: File) => {
+    if (syncResetInProgressRef.current) return false;
+    const generation = syncGenerationRef.current;
+    try {
+    if (file.size > 25 * 1024 * 1024) throw new Error("Backup is too large. Maximum size is 25 MB.");
+    const parsed = JSON.parse(await file.text()) as Parameters<typeof normalizeTrainingBackup>[0];
+    if (syncResetInProgressRef.current || generation !== syncGenerationRef.current) return false;
+    let committed = 0;
+    const importing = importTrainingBackup(parsed).then(() => { committed = ++importCommitRef.current; });
+    syncWritesRef.current.add(importing);
+    try { await importing; } finally { syncWritesRef.current.delete(importing); }
+    const loaded = await loadTrainingData();
+    if (syncResetInProgressRef.current || generation !== syncGenerationRef.current) return false;
+    publishImportedTrainingData(loaded);
+    importPublishedRef.current = Math.max(importPublishedRef.current, committed);
     setNotice("Backup imported. Your training history is ready.");
     return true;
-    } catch (error) { setNotice(`Backup import failed: ${error instanceof Error ? error.message : "Your data was not changed."}`); }
+    } catch (error) { if (!syncResetInProgressRef.current && generation === syncGenerationRef.current) setNotice(`Backup import failed: ${error instanceof Error ? error.message : "Your data was not changed."}`); }
   };
 
   const resetLocalData = async () => {
+    if (syncResetInProgressRef.current) return;
+    const previousReady = syncReadyRef.current;
+    syncResetInProgressRef.current = true;
+    syncReadyRef.current = false;
+    syncGenerationRef.current += 1;
     setNotice("Deleting local training data...");
     const fresh = createFreshTrainingData();
+    let serverResetDone = authState.status !== "authenticated";
 
     try {
-      await clearTrainingRuntimeState();
+      // Old requests must settle before publishing the clear. Scheduled callbacks
+      // are fenced by generation, including callbacks that start after this wait.
+      await Promise.allSettled([...syncWritesRef.current]);
       if (authState.status === "authenticated") {
-        const record = await pushServerTrainingBackup(fresh);
-        lastSyncHashRef.current = syncContentHash(fresh);
+        const record = await pushTrainingBackup(fresh, personalExerciseSyncRevisionRef.current, true);
         setSyncState({ status: "synced", message: "Server copy reset.", lastSyncedAt: record.updatedAt });
+        serverResetDone = true;
       }
+      const cleared = { ...fresh, personalExerciseDefinitionsRevision: authState.status === "authenticated" ? personalExerciseSyncRevisionRef.current : null };
+      lastSyncHashRef.current = syncContentHash(cleared);
+      personalPublishedRef.current = personalCommitRef.current;
+      importPublishedRef.current = importCommitRef.current;
+      setData(cleared);
+      await clearTrainingRuntimeState();
       await deleteTrainingDatabase();
       window.location.replace(`/training?fresh=${Date.now()}`);
-    } catch {
+    } catch (error) {
+      if (!serverResetDone) {
+        // Local writes can commit while reset waits, even though their old render
+        // is fenced. Publish those completed writes before reopening normal sync.
+        try {
+          const imported = importCommitRef.current > importPublishedRef.current;
+          const personalSaved = personalCommitRef.current > personalPublishedRef.current;
+          if (!imported) await savePersonalExerciseSyncRevision(personalExerciseSyncRevisionRef.current);
+          if (imported || personalSaved) {
+            const loaded = await loadTrainingData();
+            if (imported) {
+              publishImportedTrainingData(loaded);
+            } else {
+              setData((current) => {
+                const recovered = { ...(current ?? loaded), personalExerciseDefinitions: loaded.personalExerciseDefinitions ?? [], personalExerciseDefinitionsRevision: personalExerciseSyncRevisionRef.current };
+                activateCustomExerciseLibrary(recovered);
+                return recovered;
+              });
+            }
+            personalPublishedRef.current = personalCommitRef.current;
+            importPublishedRef.current = importCommitRef.current;
+          } else {
+            setData((current) => current ? { ...current, personalExerciseDefinitionsRevision: personalExerciseSyncRevisionRef.current } : current);
+          }
+        } catch {
+          setNotice("Reset was not completed. Saved changes are still stored, but could not be refreshed. Reload before editing, syncing or exporting.");
+          return;
+        }
+        syncResetInProgressRef.current = false;
+        syncReadyRef.current = previousReady;
+        setNotice(`Reset failed: ${error instanceof Error ? error.message : "Server copy could not be reset."} Existing data and any completed saves have been kept.`);
+        return;
+      }
       try {
         const resetFresh = await resetTrainingData();
-        if (authState.status === "authenticated") {
-          const record = await pushServerTrainingBackup(resetFresh);
-          lastSyncHashRef.current = syncContentHash(resetFresh);
-          setSyncState({ status: "synced", message: "Server copy reset.", lastSyncedAt: record.updatedAt });
-        }
-        activateCustomExerciseLibrary(resetFresh);
-        setData(resetFresh);
+        const cleared = { ...resetFresh, personalExerciseDefinitionsRevision: authState.status === "authenticated" ? personalExerciseSyncRevisionRef.current : null };
+        if (authState.status === "authenticated") await savePersonalExerciseSyncRevision(cleared.personalExerciseDefinitionsRevision);
+        lastSyncHashRef.current = syncContentHash(cleared);
+        syncResetInProgressRef.current = false;
+        syncReadyRef.current = authState.status === "authenticated";
+        activateCustomExerciseLibrary(cleared);
+        setData(cleared);
         setAiCoachResponse(null);
         setAiCoachNotice(null);
         setWorkoutAiResponse(null);
@@ -2524,13 +2653,15 @@ export function TrainingApp() {
         setActiveRestTimer(null);
         setNextSetSuggestions({});
         clearWorkoutFlow();
-        const recommended = recommendTrainingBlock(resetFresh.profile, resetFresh.workouts);
+        const recommended = recommendTrainingBlock(cleared.profile, cleared.workouts);
         setActiveBlockId(recommended);
-        setDraftWorkout(createPersonalizedDraftFromData(resetFresh, recommended, undefined, trainingNow));
+        setDraftWorkout(createPersonalizedDraftFromData(cleared, recommended, undefined, trainingNow));
         setActiveTab("dashboard");
         setNotice("Local training data reset. Reload if cached data appears again.");
       } catch {
-        setNotice("Reset failed. Export your backup, close other training tabs, and try again.");
+        setNotice(authState.status === "authenticated"
+          ? "The server copy was reset, but this browser could not be cleared. Close other training tabs and reload; changes will stay unsynced until then."
+          : "Could not clear this browser. Close other training tabs and reload. Your existing stored data may still be present.");
       }
     }
   };
@@ -2717,6 +2848,8 @@ export function TrainingApp() {
 
         {activeTab === "workout" ? (
           <GuidedWorkoutScreen
+            personalExerciseDefinitions={data.personalExerciseDefinitions}
+            onSavePersonalExercise={persistPersonalExerciseDefinition}
             key={draftWorkout.id}
             workout={draftWorkout}
             exercisePreferences={data.profile.exercisePreferences}

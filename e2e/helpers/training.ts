@@ -18,8 +18,8 @@ type AiFixtureName = "ai-success-response" | "ai-invalid-response";
 type TrainingFixture = Record<string, unknown>;
 
 const DB_NAME = "ssk-training-companion";
-const DB_VERSION = 4;
-const STORE_NAMES = ["profile", "workouts", "cardio", "recovery", "metrics", "readiness", "coachNotes", "coachProvider", "customExercises", "gamification"] as const;
+const DB_VERSION = 5;
+const STORE_NAMES = ["profile", "workouts", "cardio", "recovery", "metrics", "readiness", "coachNotes", "coachProvider", "customExercises", "gamification", "personalExerciseDefinitions"] as const;
 const OFFLINE_MODE_STORAGE_KEY = "ssk-training-offline-mode";
 
 const exerciseIdsByName: Record<string, string> = {
@@ -191,6 +191,7 @@ export async function importBackup(page: Page, fixture: FixtureName | TrainingFi
         coachNotes?: Record<string, unknown>[];
         coachProviderConfig?: Record<string, unknown>;
         customExercises?: Record<string, unknown>[];
+        personalExerciseDefinitions?: Record<string, unknown>[];
         gamification?: Record<string, unknown>;
       };
 
@@ -209,6 +210,7 @@ export async function importBackup(page: Page, fixture: FixtureName | TrainingFi
         await putRecords("coachProvider", [backupRecord.coachProviderConfig]);
       }
       await putRecords("customExercises", backupRecord.customExercises ?? []);
+      await putRecords("personalExerciseDefinitions", backupRecord.personalExerciseDefinitions ?? []);
       await putRecords("gamification", backupRecord.gamification ? [backupRecord.gamification] : []);
       db.close();
     },

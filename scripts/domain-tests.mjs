@@ -1933,7 +1933,11 @@ assert.equal(fallback.source, "rules", "No-key AI path falls back to rules");
 assert.equal(fallback.fallback, true, "Fallback response is explicit");
 
 const storageSource = readFileSync(join(rootDir, "src", "features", "training", "storage.ts"), "utf8");
-assert.match(storageSource, /const DB_VERSION = 4;/, "IndexedDB storage is bumped for Momentum");
+assert.ok(Number(storageSource.match(/const DB_VERSION = (\d+);/)?.[1]) >= 5, "Personal exercise definitions require a post-Momentum storage upgrade");
+assert.match(storageSource, /"personalExerciseDefinitions"/, "Migration adds the personal exercise store alongside existing history stores");
+const upgradeSource = storageSource.slice(storageSource.indexOf("request.onupgradeneeded"), storageSource.indexOf("request.onsuccess", storageSource.indexOf("request.onupgradeneeded")));
+assert.match(upgradeSource, /if \(!db.objectStoreNames.contains\(store\)\)/, "Upgrade only creates missing stores");
+assert.doesNotMatch(upgradeSource, /\.clear\(|deleteObjectStore|deleteDatabase/, "Upgrade must not clear existing history or preferences");
 assert.match(storageSource, /"readiness"/, "Storage migration includes readiness store");
 assert.match(storageSource, /"coachNotes"/, "Storage migration includes coach notes store");
 assert.match(storageSource, /"coachProvider"/, "Storage migration includes provider settings store");

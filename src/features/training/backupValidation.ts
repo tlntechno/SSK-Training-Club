@@ -1,3 +1,4 @@
+import { assertPersonalExerciseDefinitions } from "./exerciseOverrides";
 import type { TrainingBackup } from "./types";
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -11,6 +12,9 @@ function validNumbers(value: Record<string, unknown>) {
 export function assertTrainingBackup(value: unknown): asserts value is TrainingBackup {
   const fail = () => { throw new Error("This is not a valid training backup. Your existing data has not been changed."); };
   if (!record(value) || ![1, 2, 3].includes(Number(value.version)) || !record(value.profile)) return fail();
+  if (value.personalExerciseDefinitions !== undefined) assertPersonalExerciseDefinitions(value.personalExerciseDefinitions);
+  if (value.personalExerciseDefinitionsRevision !== undefined && value.personalExerciseDefinitionsRevision !== null && (typeof value.personalExerciseDefinitionsRevision !== "string" || !/^[A-Za-z0-9_-]{1,120}$/.test(value.personalExerciseDefinitionsRevision))) return fail();
+  if (value.personalExerciseDefinitionsRevision != null && value.personalExerciseDefinitions === undefined) return fail();
   const profile = value.profile;
   if (!validNumbers(profile)) return fail();
   if (typeof profile.id !== "string" || typeof profile.updatedAt !== "string" || !Array.isArray(profile.primaryGoals) || !Array.isArray(profile.cardioPreferences) || !Array.isArray(profile.recoveryPreferences) || typeof profile.injuryNotes !== "string" || typeof profile.heightCm !== "number" || typeof profile.weightKg !== "number") return fail();

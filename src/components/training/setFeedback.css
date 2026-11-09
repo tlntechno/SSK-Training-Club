@@ -124,3 +124,58 @@
   color: inherit;
   font: inherit;
 }
+
+.training-app .training-exercise-card--active .training-exercise-card__top {
+  grid-template-columns: minmax(0, 1fr);
+}
+.training-app .training-exercise-help {
+  min-width: 0;
+  margin-block: 8px;
+}
+.training-app .training-exercise-help > summary {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: 56px;
+  padding: 8px 18px;
+  width: 100%;
+  border-radius: 8px;
+  background: var(--training-surface-2, #26352d);
+  color: var(--training-text);
+  cursor: pointer;
+  list-style: none;
+  font-size: 15px;
+  font-weight: 650;
+}
+.training-app .training-exercise-help > summary::-webkit-details-marker { display: none; }
+.training-app .training-exercise-help[open] > summary > svg { transform: rotate(180deg); }
+.training-app .training-exercise-help > summary > span { color: inherit; font: inherit; }
+.training-personal-exercise, .training-personal-exercise form, .training-personal-exercise label,
+.training-personal-exercise details[open] { display: grid; gap: 10px; min-width: 0; }
+.training-personal-exercise { margin-block: 12px; }
+.training-personal-exercise p, .training-personal-logging { color: var(--training-muted); font-size: 13px; overflow-wrap: anywhere; white-space: pre-wrap; }
+.training-personal-exercise input, .training-personal-exercise textarea {
+  box-sizing: border-box;
+  width: 100%; min-width: 0; min-height: 44px;
+  padding: 10px; border-radius: 6px;
+  background: var(--training-surface-2, #26352d); color: var(--training-text); font: inherit;
+}
+.training-personal-exercise textarea { min-height: 80px; resize: vertical; }
+.training-personal-exercise__actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.training-personal-exercise__actions button { min-height: 44px; }
+.training-personal-instructions { overflow-wrap: anywhere; }
+.training-saved-set-feedback { grid-column: 1 / -1; }
+.training-app .training-saved-set-feedback > summary { color: var(--training-text); }
+.training-app .training-workout-dock { max-height: min(46dvh, 410px); overflow-y: auto; overscroll-behavior: contain; }
+.training-app .training-workout-dock--editing { position: static; box-sizing: border-box; width: 100%; margin: 0; max-height: none; overflow: visible; }
+.training-app .training-flow-main { padding-bottom: min(50dvh, 440px); }
+.training-after-set-feedback > summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; cursor: pointer; font-size: 13px; overflow-wrap: anywhere; }
+.training-after-set-feedback:not([open]) > summary > svg { transform: rotate(180deg); }
+.training-after-set-feedback .training-set-feedback__rating button { min-height: 58px; grid-template-rows: 16px 28px; }
+.training-app .training-set-feedback__choice select { background: var(--training-surface-2, #26352d); }
+.training-app .training-set-feedback__segments button { border-radius: 6px; transition: none; }
+.training-app .training-set-feedback__segments button[aria-pressed="true"] { background: #d9f576; color: #17201a; }
+.training-app .training-set-feedback__segments button[aria-pressed="true"] :is(strong, small) { color: inherit; }
+.training-after-set-feedback .training-set-feedback__rating small { font-size: 10px; line-height: 1.15; }

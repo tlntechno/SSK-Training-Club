@@ -229,6 +229,14 @@ export interface Exercise {
   gentleWhenIll?: boolean;
 }
 
+export interface PersonalExerciseDefinition {
+  id: string;
+  name: string;
+  techniqueCues: string[];
+  guidance?: Omit<ExerciseGuidance, "sourceUrl">;
+  loggingNotes: string;
+}
+
 export interface CoachExerciseCatalogItem {
   id: string;
   name: string;
@@ -1001,5 +1009,7 @@ export interface TrainingBackup {
   coachNotes: CoachNote[];
   coachProviderConfig: CoachProviderConfig;
   customExercises: Exercise[];
+  personalExerciseDefinitions?: PersonalExerciseDefinition[];
+  personalExerciseDefinitionsRevision?: string | null;
   gamification: GamificationState;
 }

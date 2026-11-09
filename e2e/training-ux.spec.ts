@@ -36,8 +36,8 @@ test("active set has a clear save, feedback follows saving, and completion stays
   await card.getByLabel("Set 1 load in kg", { exact: true }).fill("40");
   await card.getByLabel("Set 1 reps", { exact: true }).fill("6");
   await save.click();
-  await expect(card.locator(".training-set-feedback")).toBeVisible();
-  await card.getByRole("button", { name: /difficulty 3:/ }).click();
+  await expect(card.getByTestId("after-set-feedback")).toBeVisible();
+  await card.getByTestId("after-set-feedback").getByRole("button", { name: /difficulty 3:/ }).click();
   await expect(card.getByTestId("compact-set-1")).toContainText("3/5");
   expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
   await finishWorkout(page);

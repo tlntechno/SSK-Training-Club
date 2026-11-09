@@ -4,7 +4,7 @@ import { exercisePreferenceScore, isExplorationSlot } from "./exercisePreference
 import { buildTrainingDurationPolicy } from "./durationPolicy";
 import { getContextualLoadCeiling, getExerciseHistorySamples, getSorenessLoadAdjustment, selectContextualLoadReference, type ContextualLoadReference, type DesiredLoadContext } from "./loadPrescription";
 import { countsTowardPerformance, countsTowardPlannedWork } from "./setSemantics";
-import { exercises, getBlock, getExercise } from "./seed";
+import { exercises, getBlock, getExercise, getBaseExercise } from "./seed";
 import { buildIllnessPolicy, deriveActiveCycleBlock, isGlobalPerformanceConcern, recentExposureBlocksExercise } from "./trainingContext";
 import { muscleLabels, normalizeSetFeedback } from "./types";
 import type {
@@ -1349,7 +1349,7 @@ function getRecentExerciseSummary(exerciseId: string, workouts: WorkoutSession[]
 }
 
 export function supportsAssistanceLogging(exercise?: Exercise) {
-  const name = exercise?.name.toLowerCase() ?? "";
+  const name = (exercise ? getBaseExercise(exercise.id)?.name ?? exercise.name : "").toLowerCase();
   return Boolean(exercise?.movementPattern === "verticalPull" && (name.includes("pull-up") || name.includes("chin-up") || name.includes("assisted")));
 }
 

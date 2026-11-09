@@ -71,6 +71,7 @@ export type WorkoutFlowState = {
   phase: WorkoutFlowPhase;
   activeEntryId?: string;
   expandedSetId?: string | null;
+  feedbackTarget?: { entryId: string; setId: string };
   startedAt?: string;
   warmupDone?: boolean;
   lastUpdatedAt?: string;

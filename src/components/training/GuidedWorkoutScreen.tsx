@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type TouchEvent as ReactTouchEvent } from "react";
-import { AlertTriangle, Brain, CheckCircle2, CircleHelp, Ellipsis, Eye, EyeOff, Plus, PlayCircle, RotateCcw, ShieldAlert, Shuffle, Trash2, Unlink } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type TouchEvent as ReactTouchEvent } from "react";
+import { AlertTriangle, ChevronDown, Brain, CheckCircle2, CircleHelp, Ellipsis, Eye, EyeOff, Plus, PlayCircle, RotateCcw, ShieldAlert, Shuffle, Trash2, Unlink } from "lucide-react";
 import { buildWorkoutTiming, buildWorkoutWarmupPlan, estimateWorkoutDuration, getEntryRestRecommendation, recommendProgression, supportsAssistanceLogging, supportsPerHandLogging } from "@/features/training/planner";
 import { countsTowardPlannedWork, getPlannedWorkSetCount } from "@/features/training/setSemantics";
 import { exerciseById } from "@/features/training/seed";
@@ -9,6 +9,8 @@ import { muscleLabels } from "@/features/training/types";
 import type { CoachDraftResponse, Exercise, ExerciseEntry, ExercisePreviewResponse, NextSetCoachResponse, SetEntry, SetType, WorkoutSession } from "@/features/training/types";
 import { CoachChatPanel } from "./CoachChatPanel";
 import { ExercisePreviewPanel } from "./ExercisePreviewPanel";
+import { PersonalExerciseEditor } from "./PersonalExerciseEditor";
+import type { PersonalExerciseDefinition } from "@/features/training/types";
 import { RestTimer } from "./RestTimer";
 import { WorkoutAiReviewPanel } from "./WorkoutAiReviewPanel";
 import { WorkoutNextActions } from "./WorkoutNextActions";
@@ -75,7 +77,7 @@ function SetFeedbackFields({ feedback, context, onChange }: {
       </div>
       {feedback ? (
         <details className="training-set-feedback__details">
-          <summary aria-label={`${context} more feedback`}><Ellipsis size={16} aria-hidden="true" /> More feedback</summary>
+          <summary aria-label={`${context} additional feedback details`}><Ellipsis size={16} aria-hidden="true" /> Additional details</summary>
           <div className="training-set-feedback__extras">
             <FeedbackChoices label="Rep quality" context={context} value={feedback.repQuality} options={[{ value: "smooth", label: "Smooth" }, { value: "mixed", label: "Mixed" }, { value: "grindy", label: "Grindy" }]} onChange={(repQuality) => onChange({ ...feedback, repQuality })} />
             <FeedbackChoices label="Capacity" context={context} value={feedback.capacity} options={[{ value: "more", label: "More" }, { value: "same", label: "Same" }, { value: "less", label: "Less" }]} onChange={(capacity) => onChange({ ...feedback, capacity })} />
@@ -97,7 +99,17 @@ function SetFeedbackFields({ feedback, context, onChange }: {
   );
 }
 
+function SavedSetFeedback({ setId, context, onExpanded, children }: { setId: string; context: string; onExpanded: (id: string, expanded: boolean) => void; children: ReactNode }) {
+  useEffect(() => () => onExpanded(setId, false), [setId, onExpanded]);
+  return <details className="training-set-feedback__details training-saved-set-feedback" onToggle={(event) => onExpanded(setId, event.currentTarget.open)}>
+    <summary aria-label={`${context} more feedback`}><Ellipsis size={16} aria-hidden="true" /> More feedback</summary>
+    {children}
+  </details>;
+}
+
 type GuidedWorkoutScreenProps = {
+  personalExerciseDefinitions?: PersonalExerciseDefinition[];
+  onSavePersonalExercise: (id: string, definition: PersonalExerciseDefinition | null) => Promise<void>;
   workout: WorkoutSession;
   exercisePreferences?: Record<string, ExercisePreference>;
   onExercisePreference: (id: string, value: ExercisePreference) => void;
@@ -143,6 +155,8 @@ type GuidedWorkoutScreenProps = {
 
 export function GuidedWorkoutScreen({
   workout,
+  personalExerciseDefinitions,
+  onSavePersonalExercise,
   exercisePreferences,
   onExercisePreference,
   onLogCardio,
@@ -191,6 +205,15 @@ export function GuidedWorkoutScreen({
   const [flow, setFlow] = useState<WorkoutFlowState>(() => readWorkoutFlow(workout.id));
   const [previewStates, setPreviewStates] = useState<Record<string, ExercisePreviewState>>({});
   const [timelineStuck, setTimelineStuck] = useState(false);
+  const [inlineFeedbackIds, setInlineFeedbackIds] = useState<Set<string>>(() => new Set());
+  const onInlineFeedbackExpanded = useCallback((id: string, expanded: boolean) => {
+    setInlineFeedbackIds((current) => {
+      if (current.has(id) === expanded) return current;
+      const next = new Set(current);
+      if (expanded) next.add(id); else next.delete(id);
+      return next;
+    });
+  }, []);
   const [savedFeedback, setSavedFeedback] = useState("");
   useEffect(() => { if (!savedFeedback) return; const timer = window.setTimeout(() => setSavedFeedback(""), 2200); return () => window.clearTimeout(timer); }, [savedFeedback]);
   const previewRequestTokens = useRef<Record<string, string>>({});
@@ -204,6 +227,11 @@ export function GuidedWorkoutScreen({
   const activeUnit = flowUnits.find((unit) => unit.entries.some((entry) => entry.id === flow.activeEntryId)) ?? flowUnits[0];
   const activeEntry = getPreferredGroupEntry(activeUnit, flow.activeEntryId);
   const activeExercise = activeEntry ? exerciseById.get(activeEntry.exerciseId) : undefined;
+  const personalDefinition = personalExerciseDefinitions?.find((definition) => definition.id === activeExercise?.id);
+  const feedbackEntry = workout.exercises.find((entry) => entry.id === flow.feedbackTarget?.entryId);
+  const feedbackSet = feedbackEntry?.sets.find((set) => set.id === flow.feedbackTarget?.setId && set.completedAt);
+  const feedbackNumber = feedbackEntry && feedbackSet ? feedbackEntry.sets.slice(0, feedbackEntry.sets.indexOf(feedbackSet) + 1).filter((set) => feedbackSet.type === "warmup" ? set.type === "warmup" : countsTowardPlannedWork(set)).length : 0;
+  const inlineFeedbackVisible = activeEntry?.sets.some((set) => inlineFeedbackIds.has(set.id));
   const activePreviewState = activeExercise ? previewStates[activeExercise.id] : undefined;
   const activeIsCardio = activeExercise?.category === "cardio";
   const activeRest = activeExercise && activeEntry ? getEntryRestRecommendation(activeEntry, activeExercise, activeEntry.plannedSetTypes?.[getPlannedWorkSetCount(activeEntry)] ?? "working") : undefined;
@@ -382,7 +410,7 @@ export function GuidedWorkoutScreen({
     const isCardioEntry = exerciseById.get(entry.exerciseId)?.category === "cardio";
 
     onUpdateSet(entry.id, set.id, { completedAt });
-    updateFlow({ activeEntryId: entry.id, expandedSetId: null });
+    updateFlow({ activeEntryId: entry.id, expandedSetId: null, ...(!isCardioEntry ? { feedbackTarget: { entryId: entry.id, setId: set.id } } : {}) });
 
     onStartRest(nextEntry, completedSet, setNumber);
     if (isCardioEntry) onClearNextSet(entry.id);
@@ -487,6 +515,12 @@ export function GuidedWorkoutScreen({
     onReset();
   };
 
+  const renderInlineFeedback = (entry: ExerciseEntry, set: SetEntry, label: string) => (
+    <SavedSetFeedback setId={set.id} context={`${getEntryLabel(entry)} ${label.toLowerCase()}`} onExpanded={onInlineFeedbackExpanded}>
+      <SetFeedbackFields feedback={set.feedback} context={`${getEntryLabel(entry)} ${label.toLowerCase()}`} onChange={(feedback) => onUpdateSet(entry.id, set.id, { feedback })} />
+    </SavedSetFeedback>
+  );
+
   const renderSet = (entry: ExerciseEntry, set: SetEntry, index: number) => {
     const editable = flow.expandedSetId === set.id;
     const exercise = exerciseById.get(entry.exerciseId);
@@ -505,7 +539,7 @@ export function GuidedWorkoutScreen({
           <button type="button" aria-label={`Edit ${isCardio ? `cardio log ${index + 1}` : displayLabel.toLowerCase()} for ${getEntryLabel(entry)}`} onClick={() => editSet(entry.id, set.id)}>
             Edit
           </button>
-        </div>{set.completedAt && !isCardio ? <SetFeedbackFields feedback={set.feedback} context={`${getEntryLabel(entry)} ${displayLabel.toLowerCase()}`} onChange={(feedback) => onUpdateSet(entry.id, set.id, { feedback })} /> : null}</div>
+        </div>{set.completedAt && !isCardio ? renderInlineFeedback(entry, set, displayLabel) : null}</div>
       );
     }
 
@@ -596,7 +630,7 @@ export function GuidedWorkoutScreen({
             <small>{loadMode === "assistance" ? "Lower assistance means progress." : loadMode === "perHand" && typeof set.perHandKg === "number" ? `${set.perHandKg * 2} kg combined for progression.` : "Total load is used for progression."}</small>
           </div>
         ) : null}
-        {set.completedAt ? <SetFeedbackFields feedback={set.feedback} context={`${getEntryLabel(entry)} ${displayLabel.toLowerCase()}`} onChange={(feedback) => onUpdateSet(entry.id, set.id, { feedback })} /> : null}
+        {set.completedAt ? renderInlineFeedback(entry, set, displayLabel) : null}
         <button type="button" className={`training-pain-button ${set.pain ? "is-warning" : ""}`} onClick={() => onUpdateSet(entry.id, set.id, { pain: !set.pain })} aria-label={`Set ${index + 1} pain flag`} aria-pressed={set.pain}>
           <ShieldAlert size={17} /><span>{set.pain ? "Pain flagged" : "No pain"}</span>
         </button>
@@ -804,7 +838,8 @@ export function GuidedWorkoutScreen({
                     <span>{activeUnitIndex + 1}/{flowUnits.length}</span>
                   </div>
                 </div>
-                <details className="training-exercise-help"><summary>Technique & exercise options</summary><div className="training-exercise-card__tools">
+              </div>
+                <details key={activeEntry.id} className="training-exercise-help"><summary><span>Options</span><ChevronDown size={20} aria-hidden="true" /></summary><div className="training-exercise-card__tools">
                   <button type="button" className="training-swap-button" data-testid={`preview-${activeExercise.id}`} onClick={() => loadPreview(activeExercise)} aria-label={`${activePreviewState ? "Hide" : "Show"} preview for ${activeExercise.name}`}>
                     {activePreviewState ? <EyeOff size={18} /> : <Eye size={18} />}
                     <span>{activePreviewState ? "Hide preview" : "Preview"}</span>
@@ -813,8 +848,12 @@ export function GuidedWorkoutScreen({
                     <Shuffle size={18} />
                     <span>Change exercise</span>
                   </button>
-                </div><ExercisePreferenceControl exerciseId={activeExercise.id} value={exercisePreferences?.[activeExercise.id]} onChange={onExercisePreference} /></details>
-              </div>
+                </div><ExercisePreferenceControl exerciseId={activeExercise.id} value={exercisePreferences?.[activeExercise.id]} onChange={onExercisePreference} />
+                  <PersonalExerciseEditor key={activeExercise.id} exercise={activeExercise} definition={personalDefinition} onSave={onSavePersonalExercise} />
+                  {activePreviewState ? <ExercisePreviewPanel state={activePreviewState} fallbackExercise={activeExercise} /> : null}
+                  <div className="training-personal-instructions"><h4>Technique</h4><ul>{activeExercise.techniqueCues.map((cue, index) => <li key={index}>{cue}</li>)}</ul>{activeExercise.guidance ? <><p>{activeExercise.guidance.setup}</p><ol>{activeExercise.guidance.execution.map((step, index) => <li key={index}>{step}</li>)}</ol><p>{activeExercise.guidance.breathing}</p><h4>Common mistakes</h4><ul>{activeExercise.guidance.mistakes.map((step, index) => <li key={index}>{step}</li>)}</ul><h4>Tips</h4><ul>{activeExercise.guidance.tips.map((step, index) => <li key={index}>{step}</li>)}</ul></> : null}{activeExercise.warnings.map((warning, index) => <p key={index}>{warning}</p>)}</div>
+                </details>
+              {personalDefinition?.loggingNotes ? <p className="training-personal-logging">How I log this: {personalDefinition.loggingNotes}</p> : null}
 
               {activeGroup.length > 1 ? (
                 <div className="training-superset-flow-card" data-testid="superset-group">
@@ -847,8 +886,6 @@ export function GuidedWorkoutScreen({
                   </div>
                 </div>
               ) : null}
-
-              {activePreviewState ? <ExercisePreviewPanel state={activePreviewState} fallbackExercise={activeExercise} /> : null}
 
               <div className="training-exercise-recommendation training-exercise-recommendation--compact" data-priority={activeEntry.musclePriority ?? "maintenance"}>
                 <div>
@@ -910,7 +947,9 @@ export function GuidedWorkoutScreen({
                     </div>
                   </details>
                 )}
-                restTimer={activeRestTimer ? (
+                restTimer={(activeRestTimer || feedbackSet) ? (
+                  <>
+                  {activeRestTimer ? (
                   <RestTimer
                     timer={activeRestTimer}
                     remainingSec={activeRestRemainingSec}
@@ -919,7 +958,12 @@ export function GuidedWorkoutScreen({
                     onSkip={onSkipRest}
                     onAddThirty={() => onAddRestTime(30)}
                     onDone={onCompleteRest}
-                  />
+                  />) : null}
+                  {feedbackEntry && feedbackSet && !inlineFeedbackVisible ? <details key={feedbackSet.id} open className="training-after-set-feedback" data-testid="after-set-feedback" data-set-id={feedbackSet.id}>
+                    <summary>{getEntryLabel(feedbackEntry)} · {feedbackSet.type === "warmup" ? "warmup" : "set"} {feedbackNumber} feedback <ChevronDown size={16} aria-hidden="true" /></summary>
+                    <SetFeedbackFields feedback={feedbackSet.feedback} context={`${getEntryLabel(feedbackEntry)} ${feedbackSet.type === "warmup" ? "warmup" : "set"} ${feedbackNumber}`} onChange={(feedback) => onUpdateSet(feedbackEntry.id, feedbackSet.id, { feedback })} />
+                  </details> : null}
+                  </>
                 ) : null}
                 onStartSet={() => startEditableSet(activeEntry)}
                 onDuplicate={() => duplicateLastSet(activeEntry)}

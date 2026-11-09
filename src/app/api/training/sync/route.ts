@@ -1,3 +1,4 @@
+import { PersonalExerciseSyncConflict } from "@/features/training/personalExerciseSync";
 import { NextResponse, type NextRequest } from "next/server";
 import { authNotConfiguredResponse, isTrainingSessionValid, trainingAuthConfigured, unauthorizedTrainingResponse } from "@/features/training/serverAuth";
 import { readTrainingSyncRecord, writeTrainingSyncRecord } from "@/features/training/serverSyncStore";
@@ -48,6 +49,11 @@ export async function POST(request: NextRequest) {
   try { assertTrainingBackup(body.backup); } catch {
     return NextResponse.json({ ok: false, message: "Invalid training backup. The server copy was not changed." }, { status: 400 });
   }
-  const record = await writeTrainingSyncRecord(body.backup as TrainingBackup);
-  return NextResponse.json({ ok: true, authenticated: true, record });
+  try {
+    const record = await writeTrainingSyncRecord(body.backup as TrainingBackup);
+    return NextResponse.json({ ok: true, authenticated: true, record });
+  } catch (error) {
+    if (error instanceof PersonalExerciseSyncConflict) return NextResponse.json({ ok: false, message: error.message }, { status: 409 });
+    throw error;
+  }
 }
