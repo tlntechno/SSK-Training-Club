@@ -15,3 +15,8 @@ yarn-debug.log*
 
 # Local Netlify folder
 .netlify
+
+# Local review state, private configuration and generated artifacts
+/.jarvis-team-policy-backups/
+/artifacts/
+/docs/**/*-DISPATCH.json

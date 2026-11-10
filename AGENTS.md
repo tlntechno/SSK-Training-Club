@@ -102,3 +102,42 @@ suggestion" in user-facing UI. The user should always know:
 - how to log it
 
 Mobile gym usability matters more than dashboard density.
+
+<!-- BEGIN:nextjs-agent-rules -->
+
+## This is NOT the Next.js you know
+
+This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
+
+This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
+
+<!-- END:nextjs-agent-rules -->
+
+<!-- BEGIN ORCA PROJECT COORDINATION v2 -->
+## Projektsamordning och rapportering
+
+Denna aktuella samordningsregel ersätter endast äldre regler om vem som startar,
+bokför och namnger specialister och vem som rapporterar till användaren. Övriga
+projektregler, modellval, filägarskap, behörigheter och GUI-förbud gäller oförändrat.
+En projektsamordnare får välja, starta, namnge, följa upp och avsluta avgränsade
+specialistuppdrag inom redan godkänt projektomfång. Specialister får inte delegera
+eller skapa underteam; ingen ytterligare samordnarnivå tillkommer.
+
+Läs rollkontrakt i /Users/pthzxe/orca/control-center/team/roles.json och metoden i
+/Users/pthzxe/orca/control-center/team/skills/jarvis-project-routing/SKILL.md. Startande samordnare
+reserverar före start och binder kvitto i gemensam team/slots.py med stabil egen
+project:<projekt-id>-ägare och samma --project-id. Samordnaren ansvarar för exakt
+filägarskap, verifierat handle, namngivning/återläsning och verkliga avslutskvitton.
+Okänd start/liveness behåller reservationen. Bevara befintliga uppdrag, ID:n och
+callbacks; byt inte ägare, starta om eller flytta pågående arbete för denna regel.
+Använd stödd lokal helper-routing och egen mailbox; läs inte Jarvis Run-inbox.
+
+Specialister rapporterar internt endast till sin projektsamordnare. Samordnaren
+sammanfattar meningsfulla resultat, blockerare och användarbeslut endast till Jarvis.
+Bara Jarvis skickar användarrapporter och initierar OS-/ljudnotiser. Inga extra
+commentary/final-sammanfattningar, egna notiser eller samma rapport till både
+samordnare och Jarvis. Behåll ask/reply/worker_done, callbacks och obligatoriska
+plattformsgodkännanden. Läs /Users/pthzxe/orca/control-center/team/workflows/reporting.md.
+Instruktioner stänger inte av Orcas automatiska notiser: använd endast verifierat
+stött snävt filter, aldrig global muting som tystar Jarvis eller callbacks.
+<!-- END ORCA PROJECT COORDINATION v2 -->
