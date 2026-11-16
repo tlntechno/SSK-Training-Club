@@ -4,7 +4,7 @@ Updated2026-11-16. Owner: Jarvis after builder checkpoint. Read AGENTS, this fil
 relevant topic files; docs/DESIGN.md is missing. Decisions: docs/decisions.md.
 
 PWA is the current priority; native iOS is paused. Work on branch test, Root owns
-commit/push. No explicit deploy or Netlify checks. Preserve user edits in
+commit/push. User authorized a Netlify test branch deploy; production stays untouched. Preserve user edits in
 "docs/ios-product-backlog.md" and "docs/ios-approved-requirement-changes-20261111.md".
 
 User standard: the implementing builder also owns browser/visual verification and
@@ -28,3 +28,13 @@ Not proven: physical iPhone Safari/standalone/OS keyboard; full E2E suite not ru
 Known limits: aborted provider request may be charged without a local count; old
 same-revision clients may drop new setup flags. Full lint hits ignored .netlify build
 output; source lint passes. Local3176 is synthetic test data, not real training data.
+
+Branch deploy: https://test--pontusthelin.netlify.app/training, Netlify Git build
+of2bd6d17, deploy6afb0eaab67a22e5685497b3. HTML/JS/CSS200; builder mobile/desktop
+login rendering PASS,0consoleerrors. Authenticated remote workout flow UNTESTED.
+Production deploy6af300fe4ee19cc146a986dd unchanged. See BRANCH-DEPLOY-VIEW.md.
+
+Top-of-screen fix (after test deploy, local, not yet published): the header row now keeps its height below the
+iPhone status-bar inset (`--training-safe-top`). On the training route the global "Skip to content" link is hidden
+inside the page until keyboard focus (no overscroll artifact), scrolling is not smooth, and `<main>` is the
+focusable skip target. Portfolio unchanged. See TOP-SCROLL-FIX.md; physical Safari untested.

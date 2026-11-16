@@ -1,5 +1,8 @@
 /* Shared visual language for the coach, separate from the club website. */
 .training-app.training-premium {
+  /* Top inset of the iPhone status bar in a black-translucent standalone PWA (0 elsewhere). One variable, so the
+     header and the status strip always agree. */
+  --training-safe-top: env(safe-area-inset-top, 0px);
   --training-bg: #101211;
   --training-surface: #181c1a;
   --training-surface-2: #222724;
@@ -64,7 +67,9 @@
 
 /* Four quiet destinations, with settings and body recovery kept in the top bar. */
 .training-premium .training-navigation { position: relative; z-index: 75; }
-.training-premium .training-navigation__top { width: min(1040px, calc(100% - 48px)); height: 96px; padding-top: env(safe-area-inset-top); margin: 0 auto; display: flex; align-items: center; justify-content: space-between; }
+/* The header row keeps its full height below the status-bar inset (border-box: height = inset + row). Before, the
+   inset was taken out of a fixed 82/96 px, squeezing the 44 px controls up under the status bar. */
+.training-premium .training-navigation__top { --training-header-row: 96px; box-sizing: border-box; width: min(1040px, calc(100% - 48px)); height: calc(var(--training-header-row) + var(--training-safe-top)); padding-top: var(--training-safe-top); margin: 0 auto; display: flex; align-items: center; justify-content: space-between; }
 .training-premium .training-wordmark { display: flex; align-items: baseline; gap: 9px; padding: 0; background: transparent; }
 .training-premium .training-wordmark > span { display: flex; align-items: center; font-size: 28px; font-weight: 750; line-height: 1; }
 .training-premium .training-wordmark svg { color: #b9efce; }
@@ -288,7 +293,7 @@
 }
 @media (max-width: 600px) {
   .training-premium .training-shell, .training-premium .training-navigation__top { width: calc(100% - 40px); }
-  .training-premium .training-navigation__top { height: 82px; }
+  .training-premium .training-navigation__top { --training-header-row: 82px; }
   .training-premium .training-home-heading { padding: 8px 0 26px; }
   .training-premium .training-home-heading h1 { font-size: 36px; }
   .training-premium .training-start-scene { margin-inline: -20px; min-height: 330px; padding: 28px 24px; }
@@ -311,7 +316,16 @@
    grey on this route; keep the page dark here only, and give the status-bar inset an opaque app background so
    scrolled content never sits under the clock. The strip has no pointer events, so it cannot eat taps. */
 html:has(.training-app), body:has(.training-app) { background: #101211; color-scheme: dark; }
-.training-app.training-premium::before { content: ""; position: fixed; inset: 0 0 auto; z-index: 80; height: env(safe-area-inset-top, 0px); background: var(--training-bg); pointer-events: none; }
+/* The portfolio's global smooth scrolling is not used by the training app (every scroll passes its own behavior);
+   on this route it could let an animated scroll race a later instant scroll-to-top and stop short of the header. */
+html:has(.training-app) { scroll-behavior: auto; }
+.training-app.training-premium::before { content: ""; position: fixed; inset: 0 0 auto; z-index: 80; height: var(--training-safe-top); background: var(--training-bg); pointer-events: none; }
+/* The site-wide "Skip to content" link (root layout) parks itself above the document with a negative transform;
+   in the iOS rubber-band overscroll that area becomes visible as a stray yellow button. On the training route it
+   is visually hidden inside the page (no layout space, no negative position) until keyboard focus, then shown
+   below the status bar. Other routes keep the global behaviour. */
+body:has(.training-app) .skip-link:not(:focus) { top: 0; left: 0; width: 1px; height: 1px; min-height: 0; padding: 0; border: 0; overflow: hidden; white-space: nowrap; clip-path: inset(50%); box-shadow: none; transform: none; transition: none; }
+body:has(.training-app) .skip-link:focus { position: fixed; top: calc(env(safe-area-inset-top, 0px) + 10px); transform: none; }
 /* The sticky exercise navigator is opaque (no see-through blur of the content scrolling under it), and the
    active exercise heading scrolls into view below the status-bar inset plus the navigator. */
 .training-app.training-premium .training-flow-timeline { background: var(--training-bg); -webkit-backdrop-filter: none; backdrop-filter: none; }

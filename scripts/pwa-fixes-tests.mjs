@@ -327,8 +327,10 @@ try {
   test("R7: dark page background and status-bar strip are scoped to the training app only", () => {
     const css = readFileSync(src("components/training/training-premium.css"), "utf8");
     assert.match(css, /html:has\(\.training-app\), body:has\(\.training-app\) \{ background: #101211;/);
-    assert.match(css, /\.training-app\.training-premium::before \{[^}]*position: fixed;[^}]*height: env\(safe-area-inset-top, 0px\);[^}]*pointer-events: none;/);
+    assert.match(css, /\.training-app\.training-premium::before \{[^}]*position: fixed;[^}]*height: var\(--training-safe-top\);[^}]*pointer-events: none;/);
     assert.doesNotMatch(css, /(^|\n)\s*(html|body)\s*\{/, "no unscoped html/body rule");
+    assert.match(css, /--training-safe-top: env\(safe-area-inset-top, 0px\);/, "strip and header share the real inset");
+    assert.match(css, /\.training-navigation__top \{ --training-header-row: 96px; box-sizing: border-box;[^}]*height: calc\(var\(--training-header-row\) \+ var\(--training-safe-top\)\); padding-top: var\(--training-safe-top\);/, "header row keeps its full height below the inset");
     assert.match(css, /\.training-app\.training-premium \.training-flow-timeline \{ background: var\(--training-bg\); -webkit-backdrop-filter: none; backdrop-filter: none; \}/, "navigator is opaque, no blur");
     assert.match(css, /scroll-margin-top: calc\(max\(6px, env\(safe-area-inset-top, 0px\)\) \+ 88px\)/);
   });

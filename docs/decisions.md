@@ -37,3 +37,7 @@
 8. **An explicit editor-opening action reveals Save.** Edit, Set N, Add set, Duplicate and Apply scroll Save clear
    of the bottom nav and floating timer. The automatic Set 1 draft on entering an exercise does not, so the
    heading focus stays. A stop card shows no rest advice.
+9. **Training header and skip link (2026-11-16).** The status-bar inset is added on top of the header row
+   (`--training-safe-top`), never taken out of it. On the training route only, the site-wide skip link is hidden
+   inside the page until focused (not parked above the document) and `html` scrolling is not smooth. The global
+   portfolio rules stay unchanged.

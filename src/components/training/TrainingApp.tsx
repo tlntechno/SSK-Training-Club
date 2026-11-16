@@ -1418,7 +1418,7 @@ export function TrainingApp() {
 
   if (!data || !plan || !weeklyCardio || !todaysReadiness || !todaysCoachNote || !adaptiveDecision) {
     return (
-      <main id="main-content" className="training-app training-app--loading">
+      <main id="main-content" tabIndex={-1} className="training-app training-app--loading">
         <TrainingPwaRegistrar />
         <div className="training-loading">
           <Dumbbell size={34} />
@@ -1501,7 +1501,7 @@ export function TrainingApp() {
 
   if (authState.status === "checking") {
     return (
-      <main id="main-content" className="training-app training-app--loading">
+      <main id="main-content" tabIndex={-1} className="training-app training-app--loading">
         <TrainingPwaRegistrar />
         <div className="training-loading">
           <KeyRound size={34} />
@@ -2745,7 +2745,7 @@ export function TrainingApp() {
           : "";
 
   return (
-    <main id="main-content" className="training-app training-premium">
+    <main id="main-content" tabIndex={-1} className="training-app training-premium">
       <TrainingPwaRegistrar />
       <TrainingNavigation active={activeTab} onNavigate={(tab) => {
         if (tab === "dashboard") setDashboardPlanOpen(false);
@@ -3328,7 +3328,7 @@ function AuthScreen({
   const [message, setMessage] = useState(authState.message ?? syncState.message);
 
   return (
-    <main id="main-content" className="training-app training-auth-screen">
+    <main id="main-content" tabIndex={-1} className="training-app training-auth-screen">
       <TrainingPwaRegistrar />
       <section className="training-auth-card">
         <div>
