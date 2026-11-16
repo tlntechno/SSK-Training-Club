@@ -7,7 +7,10 @@ export class PersonalExerciseSyncConflict extends Error {
 export function personalExerciseDefinitionsContent(definitions: PersonalExerciseDefinition[] = []) {
   return JSON.stringify([...definitions].sort((a, b) => a.id.localeCompare(b.id)).map((definition) => ({
     id: definition.id, name: definition.name, techniqueCues: definition.techniqueCues, loggingNotes: definition.loggingNotes,
-    guidance: definition.guidance ? { setup: definition.guidance.setup, execution: definition.guidance.execution, breathing: definition.guidance.breathing, mistakes: definition.guidance.mistakes, tips: definition.guidance.tips } : undefined
+    guidance: definition.guidance ? { setup: definition.guidance.setup, execution: definition.guidance.execution, breathing: definition.guidance.breathing, mistakes: definition.guidance.mistakes, tips: definition.guidance.tips } : undefined,
+    // Setup flags count only when on, so definitions without them (or with false) keep their previous fingerprint.
+    ...(definition.assisted === true ? { assisted: true } : {}),
+    ...(definition.unilateral === true ? { unilateral: true } : {})
   })));
 }
 

@@ -1,0 +1,648 @@
+#!/usr/bin/env node
+// Focused regressions for the 2026-11-16 PWA fixes (R1-R7). No browser, no network, no AI provider calls:
+// pure domain/UI-state modules plus server-rendered component markup (react-dom/server).
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import Module, { createRequire } from "node:module";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = fileURLToPath(new URL("..", import.meta.url));
+// Build inside node_modules/.cache so compiled components resolve react/lucide-react from this project.
+mkdirSync(join(root, "node_modules/.cache"), { recursive: true });
+const build = mkdtempSync(join(root, "node_modules/.cache/ssk-pwa-fixes-"));
+const src = (path) => join(root, "src", path);
+let failures = 0;
+const results = [];
+const pendingAsync = [];
+const testAsync = (name, fn) => pendingAsync.push(async () => {
+  try { await fn(); results.push(`ok   ${name}`); }
+  catch (error) { failures += 1; results.push(`FAIL ${name}\n     ${error?.stack?.split("\n").slice(0, 3).join("\n     ")}`); }
+});
+const test = (name, fn) => {
+  try { fn(); results.push(`ok   ${name}`); }
+  catch (error) { failures += 1; results.push(`FAIL ${name}\n     ${error?.stack?.split("\n").slice(0, 3).join("\n     ")}`); }
+};
+
+try {
+  writeFileSync(join(build, "tsconfig.json"), JSON.stringify({
+    compilerOptions: {
+      target: "ES2022", module: "commonjs", moduleResolution: "node", jsx: "react-jsx", strict: true, skipLibCheck: true,
+      esModuleInterop: true, ignoreDeprecations: "6.0", rootDir: src(""), outDir: join(build, "out"), types: ["node"],
+      baseUrl: root, paths: { "@/*": ["src/*"] }, typeRoots: [join(root, "node_modules/@types")]
+    },
+    files: [
+      "components/training/checkInDraft.ts", "components/training/autoNextSet.ts", "components/training/extraSet.ts",
+      "components/training/workoutDraftFlow.ts", "components/training/nextSetDispatch.ts", "components/training/keyboardInset.ts", "components/training/WorkoutNextActions.tsx", "components/training/WorkoutCheckIn.tsx",
+      "features/training/planner.ts", "features/training/exerciseOverrides.ts", "features/training/backupValidation.ts",
+      "features/training/aiCoach.ts", "features/training/workoutIntegrity.ts", "features/training/adaptiveCoach.ts", "features/training/personalExerciseSync.ts"
+    ].map(src)
+  }));
+  const compiled = spawnSync(process.execPath, [join(root, "node_modules/typescript/bin/tsc"), "-p", join(build, "tsconfig.json")], { cwd: root, encoding: "utf8" });
+  assert.equal(compiled.status, 0, compiled.stdout + compiled.stderr);
+
+  // Resolve the app's "@/..." alias to the compiled output; everything else comes from node_modules.
+  const out = join(build, "out");
+  const originalResolve = Module._resolveFilename;
+  Module._resolveFilename = function resolve(request, ...rest) {
+    return originalResolve.call(this, request.startsWith("@/") ? join(out, request.slice(2)) : request, ...rest);
+  };
+  const require = createRequire(join(root, "package.json"));
+  const load = (path) => require(join(out, path));
+
+  const { readinessRemountKey, readCheckInDraft, writeCheckInDraft, clearCheckInDraft, CHECK_IN_DRAFT_STORAGE_KEY } = load("components/training/checkInDraft.js");
+  const { createAutoNextSetScheduler, AUTO_NEXT_SET_DELAY_MS } = load("components/training/autoNextSet.js");
+  const { getExtraSetBlockReason } = load("components/training/extraSet.js");
+  const { resolveOpenSetId, shouldAutoDraftFirstSet, autoDraftKey, applyLoadSetupToDraftSets, resolveSetLoadBasis } = load("components/training/workoutDraftFlow.js");
+  const { getTodaysReadiness } = load("features/training/adaptiveCoach.js");
+  const { buildDeterministicNextSetSuggestion, resolveEntryLoadMode, supportsAssistanceLogging, supportsPerHandLogging, logsPerSide } = load("features/training/planner.js");
+  const { isPersonalExerciseDefinition, applyPersonalExerciseDefinition, makePersonalExerciseDefinition } = load("features/training/exerciseOverrides.js");
+  const { assertTrainingBackup } = load("features/training/backupValidation.js");
+  const { sanitizeNextSetCoachRequest } = load("features/training/aiCoach.js");
+  const { validLoggedSet, completedWorkoutEntries, replaceWorkoutExercise } = load("features/training/workoutIntegrity.js");
+  const { exercises, createDemoData } = load("features/training/seed.js");
+  const { normalizeTrainingBackup } = load("features/training/adaptiveCoach.js");
+  const { formatSetSummary } = load("components/training/workoutUiUtils.js");
+  const React = require("react");
+  const { renderToStaticMarkup } = require("react-dom/server");
+
+  const memoryStorage = () => {
+    const values = new Map();
+    return { getItem: (key) => values.get(key) ?? null, setItem: (key, value) => values.set(key, String(value)), removeItem: (key) => values.delete(key), values };
+  };
+  const byName = (name) => { const found = exercises.find((item) => item.name === name); assert.ok(found, name); return found; };
+
+  // ---------------- R1 check-in stays open ----------------
+  test("R1: dashboard remount key is stable across 30 s wall-clock and visibility refreshes without a saved check-in (>20 s open)", () => {
+    const start = new Date("2026-11-16T12:52:00");
+    const keys = [0, 15, 25, 30, 60, 90].map((seconds) => readinessRemountKey(getTodaysReadiness([], new Date(start.getTime() + seconds * 1000))));
+    assert.equal(new Set(keys).size, 1, `key changed while the check-in was open: ${keys.join(", ")}`);
+    // The previous key also contained the default check-in's date (= now), so every refresh remounted the dashboard.
+    const oldKey = (readiness) => `${readiness.id}-${readiness.date}`;
+    assert.notEqual(oldKey(getTodaysReadiness([], start)), oldKey(getTodaysReadiness([], new Date(start.getTime() + 30000))), "repro: old key changes after 30 s");
+  });
+  test("R1: saving a check-in or a new day still produces a new key", () => {
+    const now = new Date("2026-11-16T12:52:00");
+    const saved = { ...getTodaysReadiness([], now), id: "readiness-saved-1", date: now.toISOString(), sleepQuality: 5 };
+    assert.notEqual(readinessRemountKey(getTodaysReadiness([saved], now)), readinessRemountKey(getTodaysReadiness([], now)));
+    assert.notEqual(readinessRemountKey(getTodaysReadiness([], new Date("2026-11-17T08:00:00"))), readinessRemountKey(getTodaysReadiness([], now)));
+  });
+  test("R1: unsaved check-in input survives a reload for the same day, is dropped on another day, cleared explicitly", () => {
+    const storage = memoryStorage();
+    const value = { ...getTodaysReadiness([], new Date("2026-11-16T12:52:00")), sleepQuality: 5, note: "knee ok" };
+    writeCheckInDraft({ dayKey: "2026-11-16", step: 2, value }, storage);
+    assert.deepEqual(readCheckInDraft("2026-11-16", storage), { dayKey: "2026-11-16", step: 2, value });
+    assert.equal(readCheckInDraft("2026-11-17", storage), null);
+    assert.equal(storage.values.has(CHECK_IN_DRAFT_STORAGE_KEY), false, "stale draft removed");
+    writeCheckInDraft({ dayKey: "2026-11-16", step: 9, value }, storage);
+    assert.equal(readCheckInDraft("2026-11-16", storage).step, 0, "invalid step is clamped");
+    clearCheckInDraft(storage);
+    assert.equal(readCheckInDraft("2026-11-16", storage), null);
+    storage.setItem(CHECK_IN_DRAFT_STORAGE_KEY, "{not json");
+    assert.equal(readCheckInDraft("2026-11-16", storage), null);
+  });
+  test("R1: WorkoutCheckIn restores the unsaved draft (values and step) when it mounts again", () => {
+    const { WorkoutCheckIn } = load("components/training/WorkoutCheckIn.js");
+    const storage = memoryStorage();
+    const initial = getTodaysReadiness([], new Date("2026-11-16T12:52:00"));
+    writeCheckInDraft({ dayKey: "2026-11-16", step: 1, value: { ...initial, note: "Draft note kept", timeAvailableMin: 45 } }, storage);
+    globalThis.window = { localStorage: storage };
+    try {
+      const html = renderToStaticMarkup(React.createElement(WorkoutCheckIn, { initial, dayKey: "2026-11-16", aiEnabled: false, onClose() {}, onSave() {} }));
+      assert.match(html, /Draft note kept/);
+      assert.match(html, /value="45"/);
+      assert.match(html, /<small>2 \/ 3<\/small>/);
+    } finally { delete globalThis.window; }
+  });
+
+  // ---------------- R3 Set 1 ready on a new exercise ----------------
+  const draftSet = (id, extra = {}) => ({ id, type: "working", reps: 8, weightKg: 50, rir: 2, rpe: 8, pain: false, ...extra });
+  const savedSet = (id, extra = {}) => draftSet(id, { completedAt: "2026-11-16T12:40:00.000Z", ...extra });
+  test("R3: a ghost open-set id (set gone) neither blocks Set 1 drafting nor counts as an open set", () => {
+    const entry = { id: "e-dip", exerciseId: "russian-dip", sets: [] };
+    assert.equal(resolveOpenSetId(entry, "set-from-previous-exercise"), null);
+    assert.equal(shouldAutoDraftFirstSet({ phase: "exercise", openSetId: resolveOpenSetId(entry, "set-from-previous-exercise"), entry, attempted: new Set() }), true);
+  });
+  test("R3: swapping an exercise drops its unsaved draft; the replacement gets a fresh Set 1 (no AI needed)", () => {
+    const workout = { id: "w", date: "2026-11-16", sessionType: "full body", completed: false, exercises: [{ id: "e1", exerciseId: "triceps-pushdown", plannedSets: 3, targetRepRange: [8, 12], sets: [savedSet("s1"), draftSet("d1")] }] };
+    const replaced = replaceWorkoutExercise(workout, "e1", { id: "x", exerciseId: "russian-dip", plannedSets: 2, targetRepRange: [3, 8], sets: [] }, "kept");
+    const entry = replaced.exercises.find((item) => item.id === "e1");
+    const openSetId = resolveOpenSetId(entry, "d1");
+    assert.equal(openSetId, null);
+    assert.equal(shouldAutoDraftFirstSet({ phase: "exercise", openSetId, entry, attempted: new Set([autoDraftKey({ id: "e1", exerciseId: "triceps-pushdown" })]) }), true);
+  });
+  test("R3: no duplicate drafts on rerender, switching back, or reload", () => {
+    const attempted = new Set();
+    const empty = { id: "e2", exerciseId: "russian-dip", sets: [] };
+    assert.equal(shouldAutoDraftFirstSet({ phase: "exercise", openSetId: null, entry: empty, attempted }), true);
+    attempted.add(autoDraftKey(empty));
+    assert.equal(shouldAutoDraftFirstSet({ phase: "exercise", openSetId: null, entry: empty, attempted }), false, "rerender before state lands");
+    const withDraft = { ...empty, sets: [draftSet("d2")] };
+    assert.equal(shouldAutoDraftFirstSet({ phase: "exercise", openSetId: null, entry: withDraft, attempted: new Set() }), false, "reload/back: persisted draft prevents a second");
+    assert.equal(resolveOpenSetId(withDraft, "d2"), "d2");
+    assert.equal(shouldAutoDraftFirstSet({ phase: "warmup", openSetId: null, entry: empty, attempted: new Set() }), false);
+  });
+  test("R3: a draft is not a logged set (no stats, no completed work, no auto suggestion)", () => {
+    const set = draftSet("d3");
+    assert.equal(validLoggedSet(set), false);
+    assert.deepEqual(completedWorkoutEntries({ exercises: [{ id: "e", exerciseId: "x", sets: [set] }] }), []);
+  });
+
+  // ---------------- R4 debounced auto suggestion ----------------
+  const fakeTimers = () => {
+    let now = 0; let nextId = 1; const queue = new Map();
+    return {
+      setTimeout: (callback, ms) => { const id = nextId++; queue.set(id, { at: now + ms, callback }); return id; },
+      clearTimeout: (id) => { queue.delete(id); },
+      advance(ms) {
+        const target = now + ms;
+        for (;;) {
+          const due = [...queue.entries()].filter(([, t]) => t.at <= target).sort((a, b) => a[1].at - b[1].at)[0];
+          if (!due) break;
+          queue.delete(due[0]); now = due[1].at; due[1].callback();
+        }
+        now = target;
+      },
+      pending: () => queue.size
+    };
+  };
+  const ratedWorkout = (feedback, extra = {}) => ({
+    id: "w1", completed: false,
+    exercises: [
+      { id: "chest", exerciseId: "machine-chest-press", sets: [savedSet("c1", { feedback })], ...extra.chest },
+      { id: "dip", exerciseId: "russian-dip", sets: [savedSet("d1", { feedback: { difficulty: 4 } })] }
+    ]
+  });
+  const harness = (initialWorkout) => {
+    const timers = fakeTimers();
+    const live = { workout: initialWorkout, activeEntryId: "chest", suggestions: new Set() };
+    const requests = [];
+    const scheduler = createAutoNextSetScheduler({
+      timers,
+      getLive: () => ({ workout: live.workout, activeEntryId: live.activeEntryId, hasSuggestion: (id) => live.suggestions.has(id) }),
+      request: (entry) => { requests.push(entry); live.suggestions.add(entry.id); }
+    });
+    return { timers, live, requests, scheduler };
+  };
+  const target = { workoutId: "w1", entryId: "chest", setId: "c1" };
+
+  test("R4: rating triggers exactly one suggestion after the documented 1200 ms delay, using the latest saved rating", () => {
+    assert.equal(AUTO_NEXT_SET_DELAY_MS, 1200);
+    const h = harness(ratedWorkout({ difficulty: 1 }));
+    h.scheduler.schedule(target);
+    h.timers.advance(800);
+    h.live.workout = ratedWorkout({ difficulty: 3 }); // user changes the rating before the delay ends
+    h.scheduler.schedule(target);
+    h.timers.advance(1199);
+    assert.equal(h.requests.length, 0, "debounced: nothing before 1200 ms after the last change");
+    h.timers.advance(1);
+    assert.equal(h.requests.length, 1);
+    assert.equal(h.requests[0].id, "chest");
+    assert.deepEqual(h.requests[0].sets[0].feedback, { difficulty: 3 }, "live context at fire time, not the first tap");
+    h.timers.advance(10000);
+    assert.equal(h.requests.length, 1, "idempotent: no second request for the same rating");
+  });
+  test("R4: switching exercise or workout cancels; the other exercise's rating is never used", () => {
+    const h = harness(ratedWorkout({ difficulty: 1 }));
+    h.scheduler.schedule(target);
+    h.live.activeEntryId = "dip";
+    h.timers.advance(2000);
+    assert.equal(h.requests.length, 0);
+    const h2 = harness(ratedWorkout({ difficulty: 1 }));
+    h2.scheduler.schedule(target);
+    h2.live.workout = { ...ratedWorkout({ difficulty: 1 }), id: "w2" };
+    h2.timers.advance(2000);
+    assert.equal(h2.requests.length, 0);
+    const h3 = harness(ratedWorkout({ difficulty: 1 }));
+    h3.scheduler.schedule(target);
+    h3.scheduler.cancel(); // unmount / explicit exercise change
+    h3.timers.advance(2000);
+    assert.equal(h3.requests.length, 0);
+    assert.equal(h3.timers.pending(), 0);
+  });
+  test("R4: deleted, un-saved, cleared or superseded sets do not trigger", () => {
+    for (const mutate of [
+      (w) => ({ ...w, exercises: w.exercises.map((e) => e.id === "chest" ? { ...e, sets: [] } : e) }),
+      (w) => ({ ...w, exercises: w.exercises.map((e) => e.id === "chest" ? { ...e, sets: [{ ...e.sets[0], completedAt: undefined }] } : e) }),
+      (w) => ({ ...w, exercises: w.exercises.map((e) => e.id === "chest" ? { ...e, sets: [{ ...e.sets[0], feedback: undefined }] } : e) }),
+      (w) => ({ ...w, exercises: w.exercises.map((e) => e.id === "chest" ? { ...e, sets: [...e.sets, savedSet("c2")] } : e) })
+    ]) {
+      const h = harness(ratedWorkout({ difficulty: 2 }));
+      h.scheduler.schedule(target);
+      h.live.workout = mutate(h.live.workout);
+      h.timers.advance(1200);
+      assert.equal(h.requests.length, 0);
+    }
+  });
+  test("R4: a manual suggestion during the delay wins; no second reserved call", () => {
+    const h = harness(ratedWorkout({ difficulty: 2 }));
+    h.scheduler.schedule(target);
+    h.live.suggestions.add("chest"); // manual "Suggest next set" created a suggestion/request
+    h.timers.advance(1200);
+    assert.equal(h.requests.length, 0);
+  });
+  test("R4/image 8: 'easy' + matching RIR gives at most one small step and keeps target RIR floors (documented, unchanged)", () => {
+    const press = byName("Machine chest press");
+    const entry = { id: "chest", exerciseId: press.id, targetRepRange: [8, 12], plannedSets: 3, trainingFocus: "hypertrophy", intensityZone: "moderate", targetRir: 2, targetRpe: 8, recommendedWeightKg: 50, sets: [savedSet("c1", { weightKg: 50, reps: 8, rir: 4, rpe: 6, feedback: { difficulty: 1 } })] };
+    const readiness = { id: "r", date: "2026-11-16T10:00:00Z", pain: false, sleepQuality: 4, energy: 4, soreness: 2, motivation: 4, stress: 2 };
+    const next = buildDeterministicNextSetSuggestion(press, entry, readiness);
+    // At most one small load step; the readiness load ceiling may trade load for reps inside the rep range.
+    assert.ok(next.recommendedWeightKg <= 52.5, `got ${next.recommendedWeightKg}`);
+    assert.ok(next.targetReps >= 8 && next.targetReps <= 12);
+    assert.ok(next.targetRir >= 2, "target RIR never drops below the planned floor");
+    const ill = buildDeterministicNextSetSuggestion(press, entry, { ...readiness, illnessLevel: 2 });
+    assert.equal(ill.stopTraining, true, "illness protection unchanged");
+  });
+
+  test("R4 (Grok): an easy rating keeps today's soreness floor explanation; no extra 'next time' hint in the panel", () => {
+    const press = byName("Machine chest press");
+    const entry = { id: "chest", exerciseId: press.id, targetRepRange: [8, 12], plannedSets: 3, trainingFocus: "hypertrophy", intensityZone: "moderate", targetRir: 2, targetRpe: 8, recommendedWeightKg: 50, sets: [savedSet("c1", { weightKg: 50, reps: 10, rir: 4, rpe: 6, feedback: { difficulty: 1 } })] };
+    const sore = { id: "r", date: "2026-11-16T10:00:00Z", pain: false, sleepQuality: 4, energy: 4, soreness: 3, motivation: 4, stress: 2, muscleSoreness: press.primaryMuscles.map((muscle) => ({ muscle, severity: "sore" })) };
+    const next = buildDeterministicNextSetSuggestion(press, entry, sore);
+    assert.equal(next.stopTraining, false, "sore (not pain) still allows a set");
+    assert.ok(next.targetRir >= 3, `soreness floor kept: ${next.targetRir}`);
+    assert.match(next.reason, /Keep at least 3 reps in reserve/, `protective reason kept: ${next.reason}`);
+    assert.match(next.reason, /easy|Hold the load/, "and one feedback-aware explanation");
+    const pained = buildDeterministicNextSetSuggestion(press, { ...entry, sets: [savedSet("c1", { weightKg: 50, reps: 10, rir: 4, pain: true, feedback: { difficulty: 1 } })] }, { ...sore, muscleSoreness: [] });
+    assert.ok((pained.recommendedWeightKg ?? 0) < 50 || pained.stopTraining, "pain guard unchanged");
+    const { WorkoutNextActions: Actions } = load("components/training/WorkoutNextActions.js");
+    const html = renderToStaticMarkup(React.createElement(Actions, {
+      workout: { id: "w", exercises: [entry] }, entry, allWorkDone: false, nextSetState: { contextKey: "k", busy: false, response: { ...next, source: "rules" } },
+      fallbackProgression: "Progress next time: add the smallest jump or 1-2 reps.",
+      onStartSet() {}, onAddExtraSet() {}, onDuplicate() {}, onRestLast() {}, onStartNextSuperset() {}, onStartNextRound() {}, onMoveNext() {}, onSkip() {}, onSuggestNext() {}, onApplyNext() {}, onPostSession() {}
+    }));
+    assert.doesNotMatch(html, /Progress next time/);
+  });
+
+  // ---------------- R5 Add set after the planned sets ----------------
+  const { WorkoutNextActions } = load("components/training/WorkoutNextActions.js");
+  const press = byName("Machine chest press");
+  const actions = (props) => renderToStaticMarkup(React.createElement(WorkoutNextActions, {
+    workout: { id: "w", exercises: [] }, allWorkDone: false, onStartSet() {}, onAddExtraSet() {}, onDuplicate() {}, onRestLast() {},
+    onStartNextSuperset() {}, onStartNextRound() {}, onMoveNext() {}, onSkip() {}, onSuggestNext() {}, onApplyNext() {}, onPostSession() {}, ...props
+  }));
+  const pressEntry = (sets) => ({ id: "chest", exerciseId: press.id, plannedSets: 2, targetRepRange: [8, 12], sets });
+  test("R5: after the planned sets an explicit 'Add set' sits next to 'Next exercise'", () => {
+    const entry = pressEntry([savedSet("a"), savedSet("b")]);
+    const html = actions({ workout: { id: "w", exercises: [entry] }, entry, nextVisibleEntry: { id: "dip", exerciseId: "russian-dip", sets: [] } });
+    assert.match(html, /data-testid="next-exercise-prompt"/);
+    assert.match(html, /data-testid="add-extra-set-machine-chest-press"[^>]*>.*Add set/);
+    assert.doesNotMatch(html, /add-extra-set-machine-chest-press"[^>]*disabled/);
+  });
+  test("R5: the last exercise offers 'Add set' beside the post-session check", () => {
+    const entry = pressEntry([savedSet("a"), savedSet("b")]);
+    const html = actions({ workout: { id: "w", exercises: [entry] }, entry, allWorkDone: true });
+    assert.match(html, /Post-session check/);
+    assert.match(html, /Add set/);
+  });
+  test("R5: not offered before the planned sets are done, while a set is open, or for cardio", () => {
+    const partial = pressEntry([savedSet("a")]);
+    assert.doesNotMatch(actions({ workout: { id: "w", exercises: [partial] }, entry: partial }), /Add set/);
+    const done = pressEntry([savedSet("a"), savedSet("b"), draftSet("c")]);
+    assert.doesNotMatch(actions({ workout: { id: "w", exercises: [done] }, entry: done, expandedSetId: "c" }), /Add set/);
+    assert.doesNotMatch(actions({ workout: { id: "w", exercises: [done] }, entry: pressEntry([savedSet("a"), savedSet("b")]), isCardio: true }), /Add set/);
+  });
+  test("R5: illness, pain and stop decisions disable extra sets with a visible reason", () => {
+    const entry = pressEntry([savedSet("a"), savedSet("b")]);
+    assert.equal(getExtraSetBlockReason({ entry, readiness: { illnessLevel: 0 } }), undefined);
+    assert.match(getExtraSetBlockReason({ entry, readiness: { illnessLevel: 1 } }), /illness/);
+    assert.match(getExtraSetBlockReason({ entry, readiness: { illnessLevel: 0, illnessSymptomsSevere: true } }), /illness/);
+    assert.match(getExtraSetBlockReason({ entry: pressEntry([savedSet("a", { pain: true })]) }), /Pain/);
+    assert.match(getExtraSetBlockReason({ entry, suggestion: { stopTraining: true, reason: "Rest now." } }), /Rest now/);
+    const html = actions({ workout: { id: "w", exercises: [entry] }, entry, extraSetBlockedReason: "Your illness check-in allows no extra sets today." });
+    assert.match(html, /add-extra-set-machine-chest-press"[^>]*disabled/);
+    assert.match(html, /allows no extra sets today/);
+  });
+  test("R6: the dock no longer carries the rest timer (it floats separately)", () => {
+    const source = readFileSync(src("components/training/GuidedWorkoutScreen.tsx"), "utf8");
+    const dockProp = source.slice(source.indexOf("restTimer={"), source.indexOf("onStartSet={"));
+    assert.doesNotMatch(dockProp, /<RestTimer/);
+    assert.match(source, /className="training-rest-float"/);
+    const css = readFileSync(src("components/training/setFeedback.css"), "utf8");
+    assert.match(css, /\.training-rest-float \{ position: fixed;[^}]*bottom: calc\(max\(12px, env\(safe-area-inset-bottom\)\) \+ 78px\)/);
+    assert.match(css, /\.training-workout-dock--editing \{ position: static;/);
+    assert.match(css, /padding-bottom: calc\(12px \+ var\(--rest-float-height, 0px\)\)/);
+  });
+  test("R7: dark page background and status-bar strip are scoped to the training app only", () => {
+    const css = readFileSync(src("components/training/training-premium.css"), "utf8");
+    assert.match(css, /html:has\(\.training-app\), body:has\(\.training-app\) \{ background: #101211;/);
+    assert.match(css, /\.training-app\.training-premium::before \{[^}]*position: fixed;[^}]*height: env\(safe-area-inset-top, 0px\);[^}]*pointer-events: none;/);
+    assert.doesNotMatch(css, /(^|\n)\s*(html|body)\s*\{/, "no unscoped html/body rule");
+    assert.match(css, /\.training-app\.training-premium \.training-flow-timeline \{ background: var\(--training-bg\); -webkit-backdrop-filter: none; backdrop-filter: none; \}/, "navigator is opaque, no blur");
+    assert.match(css, /scroll-margin-top: calc\(max\(6px, env\(safe-area-inset-top, 0px\)\) \+ 88px\)/);
+  });
+
+  // ---------------- R2 assisted / unilateral setup ----------------
+  const dip = byName("Russian dip");
+  const pullUp = byName("Pull-up");
+  const dumbbell = exercises.find((item) => item.equipment.some((eq) => eq.toLowerCase().startsWith("dumbbell")) && item.category !== "cardio");
+  test("R2: setup toggles persist in the personal definition; old definitions and backups stay valid", () => {
+    const definition = { ...makePersonalExerciseDefinition(dip), assisted: true, unilateral: false };
+    assert.equal(isPersonalExerciseDefinition(definition), true);
+    assert.equal(isPersonalExerciseDefinition(makePersonalExerciseDefinition(dip)), true, "definition without flags (older format)");
+    assert.equal(isPersonalExerciseDefinition({ ...definition, assisted: "yes" }), false);
+    assert.equal(isPersonalExerciseDefinition({ ...definition, weightKg: 40 }), false, "allowlist still strict");
+    const backup = normalizeTrainingBackup(createDemoData());
+    assertTrainingBackup({ ...backup, personalExerciseDefinitions: [definition] });
+    assertTrainingBackup(JSON.parse(JSON.stringify({ ...backup, personalExerciseDefinitions: [definition] })));
+    const applied = applyPersonalExerciseDefinition(dip, JSON.parse(JSON.stringify(definition)));
+    assert.deepEqual(applied.personalLoadSetup, { assisted: true });
+    assert.deepEqual(makePersonalExerciseDefinition(applied).assisted, true, "editor reopens with the saved toggle");
+  });
+  test("R2: assisted setup makes kg mean assistance; old Russian-dip total-load history keeps its meaning", () => {
+    const assistedDip = applyPersonalExerciseDefinition(dip, { ...makePersonalExerciseDefinition(dip), assisted: true });
+    assert.equal(supportsAssistanceLogging(dip), false);
+    assert.equal(supportsAssistanceLogging(assistedDip), true);
+    assert.equal(resolveEntryLoadMode({}, assistedDip), "assistance");
+    assert.equal(resolveEntryLoadMode({ loadMode: "load" }, assistedDip), "load", "explicit Total choice is respected");
+    assert.equal(resolveEntryLoadMode({ loadMode: "assistance" }, dip), "load", "no silent assistance without the toggle");
+    const entry = { id: "dip", exerciseId: dip.id, loadMode: "assistance", targetRepRange: [3, 8], plannedSets: 2, trainingFocus: "strength", targetRir: 2, targetRpe: 8, recommendedWeightKg: 47 };
+    const clean = buildDeterministicNextSetSuggestion(assistedDip, { ...entry, sets: [savedSet("s", { weightKg: undefined, assistanceKg: 40, reps: 8, rir: 2, rpe: 8 })] });
+    assert.equal(clean.recommendedWeightKg, undefined, "never a total-load suggestion for assisted work");
+    assert.ok(clean.recommendedAssistanceKg < 40, "progression lowers assistance");
+    const hard = buildDeterministicNextSetSuggestion(assistedDip, { ...entry, sets: [savedSet("s", { weightKg: undefined, assistanceKg: 40, reps: 2, rir: 0, rpe: 10 })] });
+    assert.ok(hard.recommendedAssistanceKg > 40, "struggling adds assistance");
+    assert.equal(buildDeterministicNextSetSuggestion(assistedDip, { ...entry, sets: [] }).recommendedWeightKg, undefined, "first set: the old 47 kg is not offered as assistance or load");
+    const ill = buildDeterministicNextSetSuggestion(assistedDip, { ...entry, sets: [savedSet("s", { weightKg: undefined, assistanceKg: 40 })] }, { id: "r", date: "x", pain: false, sleepQuality: 3, soreness: 3, motivation: 3, stress: 3, illnessLevel: 3 });
+    assert.equal(ill.stopTraining, true, "illness still stops");
+    const oldSet = savedSet("old", { weightKg: 47, notes: "Assisted" });
+    const migrated = applyLoadSetupToDraftSets({ ...entry, loadMode: undefined, sets: [oldSet, draftSet("draft", { weightKg: 47 })] }, { assisted: true }, {});
+    assert.deepEqual(migrated.sets[0], oldSet, "saved history is not rewritten");
+    assert.equal(migrated.sets[1].weightKg, undefined, "open draft cannot silently save 47 kg as load");
+    assert.equal(migrated.loadMode, "assistance");
+  });
+  test("R2 (Grok): a saved 40 kg load set keeps its basis after turning on Assisted; only new drafts use assistance", () => {
+    const assistedBasis = { loadMode: "assistance", perSide: false };
+    const old = savedSet("old", { weightKg: 40, notes: "Assisted" });
+    assert.deepEqual(resolveSetLoadBasis(old, assistedBasis), { loadMode: "load", perSide: false }, "editor shows Total load 40 kg, not an empty assistance field");
+    assert.deepEqual(resolveSetLoadBasis(savedSet("a", { weightKg: undefined, assistanceKg: 40 }), { loadMode: "load", perSide: false }).loadMode, "assistance");
+    assert.deepEqual(resolveSetLoadBasis(savedSet("p", { perHandKg: 20, weightKg: 40 }), { loadMode: "load", perSide: true }), { loadMode: "perHand", perSide: false }, "old per-hand set is not reread as per side");
+    assert.deepEqual(resolveSetLoadBasis(draftSet("d"), assistedBasis), assistedBasis, "new draft follows the explicit setup");
+    const source = readFileSync(src("components/training/GuidedWorkoutScreen.tsx"), "utf8");
+    assert.match(source, /resolveSetLoadBasis\(set, \{ loadMode: resolveEntryLoadMode\(entry, exercise\)/, "composer binds to the set's own basis");
+    assert.match(source, /\(assistanceCapable \|\| perHandCapable\) && !set\.completedAt/, "mode switch is not offered on saved sets");
+  });
+  test("R2: one-arm setup logs per side without halving or doubling", () => {
+    assert.ok(dumbbell);
+    const oneArm = applyPersonalExerciseDefinition(dumbbell, { ...makePersonalExerciseDefinition(dumbbell), unilateral: true });
+    assert.equal(supportsPerHandLogging(dumbbell), true);
+    assert.equal(supportsPerHandLogging(oneArm), false, "no per-hand x2 conversion for one-arm work");
+    assert.equal(logsPerSide(oneArm), true);
+    assert.equal(resolveEntryLoadMode({ loadMode: "perHand" }, oneArm), "load");
+    const moved = applyLoadSetupToDraftSets({ id: "e", exerciseId: dumbbell.id, loadMode: "perHand", sets: [draftSet("d", { perHandKg: 20, weightKg: 40 }), savedSet("s", { perHandKg: 20, weightKg: 40 })] }, { unilateral: true }, {});
+    assert.equal(moved.sets[0].weightKg, 20, "per-hand 20 kg stays 20 kg per side (not 40, not 10)");
+    assert.equal(moved.sets[0].perSide, true);
+    assert.equal(moved.sets[1].weightKg, 40, "saved set untouched");
+    assert.equal(moved.sets[1].perSide, undefined);
+    assert.match(formatSetSummary(savedSet("x", { weightKg: 20, reps: 12, perSide: true })), /20 kg x 12 per side/);
+    const nativePull = applyLoadSetupToDraftSets({ id: "p", exerciseId: pullUp.id, loadMode: "assistance", sets: [] }, { unilateral: true }, {});
+    assert.equal(nativePull.loadMode, "assistance", "a natively assisted pull-up keeps assistance when only 'one side' changes");
+  });
+  test("R2: AI next-set context carries the load meaning (assistance mode, per-side sets)", () => {
+    const sanitized = sanitizeNextSetCoachRequest({ exercise: { id: dip.id }, loadMode: "assistance", targetRepRange: [3, 8], plannedSets: 2, currentSets: [savedSet("s", { assistanceKg: 40, weightKg: undefined, perSide: true })], previousSets: [], readiness: {}, deterministic: {} });
+    assert.equal(sanitized.loadMode, "assistance");
+    assert.equal(sanitized.currentSets[0].perSide, true);
+    assert.ok(sanitized.feedbackGuidance.some((line) => /less assistance is harder/.test(line)));
+  });
+
+  // ---------------- Follow-up after Grok's final review ----------------
+  const { dispatchNextSetSuggestion } = load("components/training/nextSetDispatch.js");
+  const { computeKeyboardInset, attachKeyboardInset, KEYBOARD_MIN_INSET_PX } = load("components/training/keyboardInset.js");
+  const { validateNextSetCoachResponse } = load("features/training/aiCoach.js");
+
+  test("Follow-up 1: very sore + easy + RIR 4 keeps the stop, its reason and no load (no progression text)", () => {
+    const pressEx = byName("Machine chest press");
+    const entry = { id: "chest", exerciseId: pressEx.id, targetRepRange: [8, 12], plannedSets: 3, trainingFocus: "hypertrophy", intensityZone: "moderate", targetRir: 2, targetRpe: 8, recommendedWeightKg: 50, sets: [savedSet("c1", { weightKg: 50, reps: 10, rir: 4, rpe: 6, feedback: { difficulty: 1, repQuality: "smooth", capacity: "more" } })] };
+    const verySore = { id: "r", date: "2026-11-16T10:00:00Z", pain: false, sleepQuality: 4, energy: 4, soreness: 3, motivation: 4, stress: 2, muscleSoreness: pressEx.primaryMuscles.map((muscle) => ({ muscle, severity: "verySore" })) };
+    const next = buildDeterministicNextSetSuggestion(pressEx, entry, verySore);
+    assert.equal(next.stopTraining, true);
+    assert.equal(next.recommendedWeightKg, undefined, "no load while stopped");
+    assert.match(next.reason, /^Do not load this movement/);
+    assert.doesNotMatch(next.reason, /small load step|felt easy|Hold the load/);
+    // Pain on the set: stop reason preserved too (previously overwritten by the easy-feedback text).
+    const pained = buildDeterministicNextSetSuggestion(pressEx, { ...entry, sets: [{ ...entry.sets[0], pain: true }] }, { ...verySore, muscleSoreness: [] });
+    assert.equal(pained.stopTraining, true);
+    assert.match(pained.reason, /^Pain was flagged/);
+    assert.ok(pained.recommendedWeightKg <= 45, "pain reduction unchanged (0.9 x)");
+    // Illness path unchanged.
+    const ill = buildDeterministicNextSetSuggestion(pressEx, entry, { ...verySore, muscleSoreness: [], illnessLevel: 2 });
+    assert.equal(ill.stopTraining, true);
+    assert.match(ill.reason, /illness/);
+    // Sore (non-stop) still gets the protective floor plus one feedback-aware sentence.
+    const sore = buildDeterministicNextSetSuggestion(pressEx, entry, { ...verySore, muscleSoreness: pressEx.primaryMuscles.map((muscle) => ({ muscle, severity: "sore" })) });
+    assert.equal(sore.stopTraining, false);
+    assert.match(sore.reason, /Keep at least 3 reps in reserve/);
+    assert.match(sore.reason, /felt easy|Hold the load/);
+  });
+
+  // Mirrors TrainingApp's wiring: save -> requestNextSetSuggestion(..., "save"), rating -> scheduler -> "rating",
+  // button -> "manual"; updateSet clears + aborts the entry's suggestion. Real planner, scheduler, dispatch helper and
+  // validator; only fetch is a fake provider (no network).
+  const flush = () => new Promise((resolve) => setImmediate(resolve));
+  const appHarness = ({ mode = "claudeNative", dailyLimit = 3, initialCount = 0, autoRespond = true } = {}) => {
+    const timers = fakeTimers();
+    const pressEx = byName("Machine chest press");
+    const state = {
+      workout: { id: "w1", completed: false, exercises: [{ id: "chest", exerciseId: pressEx.id, targetRepRange: [8, 12], plannedSets: 3, trainingFocus: "hypertrophy", intensityZone: "moderate", targetRir: 2, targetRpe: 8, recommendedWeightKg: 50, sets: [draftSet("c1", { weightKg: 50, reps: 10, rir: 3 })] }] },
+      activeEntryId: "chest", suggestions: {}, controllers: {}, dailyCount: initialCount
+    };
+    const calls = [];
+    const fakePost = (rawBody, signal) => new Promise((resolve, reject) => {
+      const body = JSON.parse(rawBody);
+      const call = { body, settled: false };
+      calls.push(call);
+      const respond = () => { if (call.settled) return; call.settled = true; resolve({ ok: true, json: async () => ({ ok: true, configured: true, response: { ...body.request.deterministic, source: "ai", reason: "Fake provider reply." } }) }); };
+      call.respond = respond;
+      signal.addEventListener("abort", () => { if (!call.settled) { call.settled = true; reject(Object.assign(new Error("aborted"), { name: "AbortError" })); } });
+      if (autoRespond) queueMicrotask(respond);
+    });
+    const entryNow = () => state.workout.exercises.find((item) => item.id === "chest");
+    const clearSuggestion = (entryId) => { state.controllers[entryId]?.abort(); delete state.controllers[entryId]; delete state.suggestions[entryId]; };
+    const updateSet = (patch) => {
+      clearSuggestion("chest");
+      state.workout = { ...state.workout, exercises: state.workout.exercises.map((entry) => entry.id === "chest" ? { ...entry, sets: entry.sets.map((set) => set.id === "c1" ? { ...set, ...patch } : set) } : entry) };
+    };
+    const request = async (entry, trigger) => {
+      state.controllers[entry.id]?.abort();
+      const controller = new AbortController();
+      state.controllers[entry.id] = controller;
+      const workoutId = state.workout.id;
+      const deterministic = buildDeterministicNextSetSuggestion(pressEx, { ...entry, sets: entry.sets.filter((set) => set.completedAt) });
+      return dispatchNextSetSuggestion({
+        trigger, mode, deterministic, timeoutMs: 15000, dailyLimit,
+        readDailyCount: () => state.dailyCount, incrementDailyCount: () => { state.dailyCount += 1; },
+        post: fakePost, signal: controller.signal,
+        buildRequest: () => ({ exercise: { id: pressEx.id }, targetRepRange: entry.targetRepRange, plannedSets: entry.plannedSets, currentSets: entry.sets.filter((set) => set.completedAt), previousSets: [], readiness: {}, deterministic }),
+        validate: validateNextSetCoachResponse,
+        isCurrent: (allowAborted = false) => (allowAborted || !controller.signal.aborted) && state.controllers[entry.id] === controller && state.workout.id === workoutId,
+        publish: (value) => { state.suggestions[entry.id] = value; }
+      });
+    };
+    const scheduler = createAutoNextSetScheduler({
+      timers,
+      getLive: () => ({ workout: state.workout, activeEntryId: state.activeEntryId, hasSuggestion: (id) => Boolean(state.suggestions[id]) }),
+      request: (entry) => { state.lastAuto = request(entry, "rating"); }
+    });
+    return {
+      timers, state, calls, scheduler,
+      save: async () => { updateSet({ completedAt: "2026-11-16T12:00:00.000Z" }); await request(entryNow(), "save"); },
+      // The pre-fix startRest asked the provider on Save (any non-"save" trigger behaves like that).
+      saveOldFlow: async () => { updateSet({ completedAt: "2026-11-16T12:00:00.000Z" }); await request(entryNow(), "manual"); },
+      rate: (difficulty) => { updateSet({ feedback: { difficulty } }); scheduler.schedule({ workoutId: state.workout.id, entryId: "chest", setId: "c1" }); },
+      manual: async () => { scheduler.cancel(); await request(entryNow(), "manual"); },
+      settle: async () => { await flush(); await state.lastAuto; await flush(); }
+    };
+  };
+
+  testAsync("Follow-up 2: Save -> Rate makes ONE provider request after 1200 ms with the latest confirmed rating", async () => {
+    const h = appHarness();
+    await h.save();
+    assert.equal(h.calls.length, 0, "Save alone does not call the provider (local suggestion only)");
+    assert.equal(h.state.suggestions.chest.busy, false);
+    h.rate(1);
+    h.timers.advance(700);
+    h.rate(2); // corrected tap
+    h.timers.advance(1199);
+    assert.equal(h.calls.length, 0);
+    h.timers.advance(1);
+    await h.settle();
+    assert.equal(h.calls.length, 1, "exactly one provider request");
+    assert.deepEqual(h.calls[0].body.request.currentSets.at(-1).feedback, { difficulty: 2 }, "request built from the latest rating");
+    assert.equal(h.state.dailyCount, 1);
+    assert.match(h.state.suggestions.chest.message, /AI next-set suggestion ready/);
+    h.timers.advance(5000); await h.settle();
+    assert.equal(h.calls.length, 1, "no second call");
+  });
+  testAsync("Follow-up 2: repro of the old flow: a provider call on Save plus the rating call = two requests", async () => {
+    const h = appHarness();
+    await h.saveOldFlow();
+    h.rate(1); h.timers.advance(1200); await h.settle();
+    assert.equal(h.calls.length, 2, "documents why the save-time provider call was removed");
+  });
+  testAsync("Follow-up 2: manual Suggest works without a rating; manual during the delay replaces the automatic call", async () => {
+    const h = appHarness();
+    await h.save();
+    await h.manual();
+    assert.equal(h.calls.length, 1, "manual without rating reaches the provider");
+    const h2 = appHarness();
+    await h2.save();
+    h2.rate(3);
+    h2.timers.advance(500);
+    await h2.manual();
+    h2.timers.advance(2000); await h2.settle();
+    assert.equal(h2.calls.length, 1, "one request: the manual one");
+  });
+  testAsync("Follow-up 2: session/exercise switch cancels the pending call; a stale configured reply is counted but not shown", async () => {
+    const h = appHarness();
+    await h.save();
+    h.rate(2);
+    h.scheduler.cancel(); // unmount on session switch (GuidedWorkoutScreen is keyed by workout id)
+    h.timers.advance(2000); await h.settle();
+    assert.equal(h.calls.length, 0);
+    const h2 = appHarness({ autoRespond: false });
+    await h2.save();
+    h2.rate(2);
+    h2.timers.advance(1200); await flush();
+    assert.equal(h2.calls.length, 1);
+    h2.state.workout = { ...h2.state.workout, id: "w2" }; // session changed while the provider was answering
+    h2.calls[0].respond(); await h2.settle();
+    assert.equal(h2.state.dailyCount, 1, "true accounting: the configured provider answered, so it counts");
+    assert.notEqual(h2.state.suggestions.chest?.message, "AI next-set suggestion ready.", "stale reply is not shown");
+  });
+  testAsync("Follow-up 2: abort before any reply is not counted (documented gap); limit, rules-only and stop never dispatch", async () => {
+    const h = appHarness({ autoRespond: false });
+    await h.save();
+    h.rate(1);
+    h.timers.advance(1200); await flush();
+    assert.equal(h.calls.length, 1);
+    h.rate(2); // changing the rating aborts the in-flight request before any reply
+    h.timers.advance(1200); await flush();
+    assert.equal(h.calls.length, 2);
+    h.calls[1].respond(); await h.settle();
+    assert.equal(h.state.dailyCount, 1, "only the answered call is counted; the aborted one may still have been charged server-side");
+    for (const options of [{ dailyLimit: 3, initialCount: 3 }, { mode: "rulesOnly" }]) {
+      const blocked = appHarness(options);
+      await blocked.save(); blocked.rate(1); blocked.timers.advance(1200); await blocked.settle();
+      await blocked.manual();
+      assert.equal(blocked.calls.length, 0, JSON.stringify(options));
+    }
+  });
+  test("Follow-up 2: product wiring uses the triggers (save = local, rating = auto, button = manual)", () => {
+    const app = readFileSync(src("components/training/TrainingApp.tsx"), "utf8");
+    const screen = readFileSync(src("components/training/GuidedWorkoutScreen.tsx"), "utf8");
+    assert.match(app, /requestNextSetSuggestion\(entry, workoutForSuggestion, "save"\)/);
+    assert.match(app, /dispatchNextSetSuggestion\(\{\s*trigger,/);
+    assert.match(app, /if \(result\.configured\)|incrementDailyCount: \(\) => incrementDailyAiRequestCount\(trainingNow\)/);
+    assert.match(screen, /liveRef\.current\.request\(entry, "rating"\)/);
+    assert.match(screen, /onSuggestNextSet\(activeEntry, "manual"\)/);
+  });
+
+  test("Follow-up 3: keyboard inset calculation", () => {
+    assert.equal(computeKeyboardInset({ layoutHeight: 844, visualHeight: 844, visualOffsetTop: 0 }), 0);
+    assert.equal(computeKeyboardInset({ layoutHeight: 844, visualHeight: 800, visualOffsetTop: 0 }), 0, `toolbar jitter < ${KEYBOARD_MIN_INSET_PX}px`);
+    assert.equal(computeKeyboardInset({ layoutHeight: 844, visualHeight: 508, visualOffsetTop: 0 }), 336);
+    assert.equal(computeKeyboardInset({ layoutHeight: 844, visualHeight: 508, visualOffsetTop: 120 }), 216, "scrolled visual viewport");
+    assert.equal(computeKeyboardInset({ layoutHeight: 844, visualHeight: Number.NaN, visualOffsetTop: 0 }), 0);
+  });
+  test("Follow-up 3: keyboard inset follows resize/scroll and cleans up", () => {
+    const listeners = new Map();
+    const eventTarget = () => ({ addEventListener: (type, fn) => listeners.set(`${type}`, [...(listeners.get(type) ?? []), fn]), removeEventListener: (type, fn) => listeners.set(type, (listeners.get(type) ?? []).filter((item) => item !== fn)) });
+    const viewport = { ...eventTarget(), height: 844, offsetTop: 0 };
+    const win = { addEventListener() {}, removeEventListener() {}, innerHeight: 844, visualViewport: viewport };
+    const props = new Map(); const attrs = new Map();
+    const target = { style: { setProperty: (key, value) => props.set(key, value), removeProperty: (key) => props.delete(key) }, setAttribute: (key, value) => attrs.set(key, value), removeAttribute: (key) => attrs.delete(key) };
+    const cleanup = attachKeyboardInset(target, win);
+    assert.equal(attrs.has("data-keyboard"), false);
+    viewport.height = 500; listeners.get("resize").forEach((fn) => fn());
+    assert.equal(attrs.get("data-keyboard"), "open");
+    assert.equal(props.get("--training-keyboard-inset"), "344px");
+    viewport.offsetTop = 100; listeners.get("scroll").forEach((fn) => fn());
+    assert.equal(props.get("--training-keyboard-inset"), "244px");
+    viewport.height = 844; viewport.offsetTop = 0; listeners.get("resize").forEach((fn) => fn());
+    assert.equal(attrs.has("data-keyboard"), false);
+    viewport.height = 500; listeners.get("resize").forEach((fn) => fn());
+    cleanup();
+    assert.equal(attrs.has("data-keyboard"), false, "cleanup clears the state");
+    assert.equal(props.has("--training-keyboard-inset"), false);
+    assert.equal((listeners.get("resize") ?? []).length + (listeners.get("scroll") ?? []).length, 0, "listeners removed");
+    assert.doesNotThrow(() => attachKeyboardInset(target, { innerHeight: 1, addEventListener() {}, removeEventListener() {} })(), "no visualViewport: no-op");
+  });
+  test("Follow-up 3: no focus rule hides the rest timer or navigation; keyboard rules lift the timer and reserve space", () => {
+    const css = readFileSync(src("components/training/setFeedback.css"), "utf8") + readFileSync(src("components/training/training-premium.css"), "utf8");
+    assert.doesNotMatch(css, /:focus\)[^{]*\{[^}]*display:\s*none/, "no focus-based hiding");
+    assert.doesNotMatch(css, /training-rest-float[^{]*\{[^}]*display:\s*none/);
+    assert.match(css, /\.training-app\[data-keyboard="open"\] \.training-rest-float \{ bottom: calc\(var\(--training-keyboard-inset, 0px\) \+ 8px\);/);
+    assert.match(css, /\.training-app\[data-keyboard="open"\] \.training-flow-main \{ padding-bottom: calc\(12px \+ var\(--rest-float-height, 0px\) \+ var\(--training-keyboard-inset, 0px\)\); \}/);
+    const screen = readFileSync(src("components/training/GuidedWorkoutScreen.tsx"), "utf8");
+    assert.match(screen, /attachKeyboardInset\(screenRef\.current\?\.closest<HTMLElement>\("\.training-app"\), window\)/);
+  });
+
+  test("Follow-up 4: sync fingerprint includes assisted/unilateral, backward compatible for definitions without them", () => {
+    const { personalExerciseDefinitionsContent, reconcilePersonalExerciseSync } = load("features/training/personalExerciseSync.js");
+    const base = makePersonalExerciseDefinition(dip);
+    const legacy = JSON.stringify([{ id: base.id, name: base.name, techniqueCues: base.techniqueCues, loggingNotes: base.loggingNotes, guidance: base.guidance ? { setup: base.guidance.setup, execution: base.guidance.execution, breathing: base.guidance.breathing, mistakes: base.guidance.mistakes, tips: base.guidance.tips } : undefined }]);
+    assert.equal(personalExerciseDefinitionsContent([base]), legacy, "old definitions keep their exact fingerprint");
+    assert.equal(personalExerciseDefinitionsContent([{ ...base, assisted: false, unilateral: undefined }]), legacy, "false/absent are equal");
+    assert.notEqual(personalExerciseDefinitionsContent([{ ...base, assisted: true }]), legacy);
+    assert.notEqual(personalExerciseDefinitionsContent([{ ...base, unilateral: true }]), personalExerciseDefinitionsContent([{ ...base, assisted: true }]));
+    const previous = { personalExerciseDefinitions: [base], personalExerciseDefinitionsRevision: "rev-1" };
+    const toggled = reconcilePersonalExerciseSync({ personalExerciseDefinitions: [{ ...base, assisted: true }], personalExerciseDefinitionsRevision: "rev-1" }, previous, () => "rev-2");
+    assert.equal(toggled.personalExerciseDefinitionsRevision, "rev-2", "turning on Assisted is a real change that syncs");
+    const same = reconcilePersonalExerciseSync({ personalExerciseDefinitions: [{ ...base, assisted: false }], personalExerciseDefinitionsRevision: "rev-1" }, previous, () => "rev-X");
+    assert.equal(same.personalExerciseDefinitionsRevision, "rev-1", "no spurious revision for an unchanged legacy definition");
+  });
+  for (const run of pendingAsync) await run();
+} catch (error) {
+  failures += 1;
+  results.push(`FAIL setup\n     ${error?.stack ?? error}`);
+} finally {
+  rmSync(build, { recursive: true, force: true });
+}
+
+console.log(results.join("\n"));
+if (failures) {
+  console.error(`${failures} PWA fix test(s) failed`);
+  process.exit(1);
+}
+console.log(`PWA fix tests passed (${results.length})`);

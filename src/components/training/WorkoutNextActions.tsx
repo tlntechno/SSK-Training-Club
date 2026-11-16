@@ -19,8 +19,9 @@ export function WorkoutNextActions({
   isCardio,
   restTimer,
   supportContent,
-  fallbackProgression,
+  extraSetBlockedReason,
   onStartSet,
+  onAddExtraSet,
   onDuplicate,
   onRestLast,
   onStartNextSuperset,
@@ -41,8 +42,11 @@ export function WorkoutNextActions({
   isCardio?: boolean;
   restTimer?: ReactNode;
   supportContent?: ReactNode;
-  fallbackProgression?: string;
+  /** Set when illness, pain or a stop decision rules out work beyond the planned sets. */
+  extraSetBlockedReason?: string;
   onStartSet: () => void;
+  /** Explicit choice to add an editable draft set after the planned sets are done (never auto-logged). */
+  onAddExtraSet: () => void;
   onDuplicate: () => void;
   onRestLast: () => void;
   onStartNextSuperset: () => void;
@@ -63,6 +67,7 @@ export function WorkoutNextActions({
   const firstSupersetLeg = getSupersetEntries(workout, entry)[0];
   const canStartNextRound = Boolean(!nextSupersetLeg && firstSupersetLeg && getEntryLoggedCount(firstSupersetLeg) < firstSupersetLeg.plannedSets && loggedSets > 0);
   const transitionReady = !nextSupersetIsBehind && !canStartNextRound && loggedSets >= entry.plannedSets;
+  const offerExtraSet = transitionReady && !isCardio;
   const testKey = entryTestKey(entry);
 
   return (
@@ -109,6 +114,14 @@ export function WorkoutNextActions({
           ) : null}
 
           {transitionReady && nextVisibleEntry ? <span className="training-next-exercise-name">{getEntryLabel(nextVisibleEntry)}</span> : null}
+
+          {offerExtraSet ? (
+            <button type="button" className="training-ghost-button training-add-extra-set" data-testid={`add-extra-set-${testKey}`} disabled={Boolean(extraSetBlockedReason)} onClick={onAddExtraSet} aria-describedby={extraSetBlockedReason ? `extra-set-blocked-${testKey}` : undefined}>
+              <Plus size={17} />
+              Add set
+            </button>
+          ) : null}
+          {offerExtraSet && extraSetBlockedReason ? <small id={`extra-set-blocked-${testKey}`} className="training-add-extra-set__reason">{extraSetBlockedReason}</small> : null}
         </div> : null}
         {restTimer}
         </div>
@@ -157,7 +170,6 @@ export function WorkoutNextActions({
                   : ""}${nextSet?.targetReps ?? entry.targetRepRange[1]} reps · ${nextSet?.targetRir ?? entry.targetRir ?? 2} RIR`}
             </strong>
             {nextSet?.reason ? <p>{nextSet.reason}</p> : null}
-            {nextSet?.source === "rules" && fallbackProgression ? <p>{fallbackProgression}</p> : null}
             {nextSet?.restReason ? <p>{nextSet.restReason}</p> : null}
             {nextSet?.caution ? <p className="is-warning">{nextSet.caution}</p> : null}
           </div>

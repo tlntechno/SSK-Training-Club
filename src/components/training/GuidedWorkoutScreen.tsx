@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type TouchEvent as ReactTouchEvent } from "react";
 import { AlertTriangle, ChevronDown, Brain, CheckCircle2, CircleHelp, Ellipsis, Eye, EyeOff, Plus, PlayCircle, RotateCcw, ShieldAlert, Shuffle, Trash2, Unlink } from "lucide-react";
-import { buildWorkoutTiming, buildWorkoutWarmupPlan, estimateWorkoutDuration, getEntryRestRecommendation, recommendProgression, supportsAssistanceLogging, supportsPerHandLogging } from "@/features/training/planner";
+import { buildWorkoutTiming, buildWorkoutWarmupPlan, estimateWorkoutDuration, getEntryRestRecommendation, logsPerSide, resolveEntryLoadMode, supportsAssistanceLogging, supportsPerHandLogging } from "@/features/training/planner";
 import { countsTowardPlannedWork, getPlannedWorkSetCount } from "@/features/training/setSemantics";
 import { exerciseById } from "@/features/training/seed";
 import { muscleLabels } from "@/features/training/types";
@@ -17,6 +17,9 @@ import { WorkoutNextActions } from "./WorkoutNextActions";
 import { WorkoutWarmupPlanCard } from "./WorkoutWarmupPlanCard";
 import type { ActiveRestTimer, AiProgressState, CoachChatMessage, ExercisePickerTab, ExercisePreviewState, NextSetSuggestionState, WorkoutFlowState } from "./trainingUiTypes";
 import { clearWorkoutFlow, defaultWorkoutFlow, readWorkoutFlow, writeWorkoutFlow } from "./workoutFlowStorage";
+import { createAutoNextSetScheduler, type AutoNextSetLiveContext } from "./autoNextSet";
+import { attachKeyboardInset } from "./keyboardInset";
+import { autoDraftKey, resolveOpenSetId, resolveSetLoadBasis, shouldAutoDraftFirstSet } from "./workoutDraftFlow";
 import { formatCardioSummary, formatSetSummary, formatTrainingFocus, getEntryLabel, getEntryLoggedCount, getNextSupersetLeg, getNextWorkoutGroup, getPreferredGroupEntry, getSupersetEntries, getVisibleEntries, getWorkoutGroupProgress, groupWorkoutEntries, newId, selectNumericInput, type WorkoutEntryGroup } from "./workoutUiUtils";
 import "./setFeedback.css";
 import { validLoggedSet } from "@/features/training/workoutIntegrity";
@@ -24,7 +27,8 @@ import { buildSetPrescriptionSnapshot } from "@/features/training/loadPrescripti
 import { CardioFields, CardioLogForm } from "./CardioFields";
 import { ExercisePreferenceControl } from "./ExercisePreferenceControl";
 import { formatCardioTarget, formatExerciseDose, inferCardioType } from "@/features/training/cardio";
-import type { CardioSession, ExercisePreference } from "@/features/training/types";
+import type { CardioSession, ExercisePreference, ReadinessCheckIn } from "@/features/training/types";
+import { getExtraSetBlockReason } from "./extraSet";
 
 type SetFeedback = NonNullable<SetEntry["feedback"]>;
 
@@ -108,6 +112,8 @@ function SavedSetFeedback({ setId, context, onExpanded, children }: { setId: str
 }
 
 type GuidedWorkoutScreenProps = {
+  /** Today's check-in; used to keep illness limits on extra sets. */
+  readiness?: ReadinessCheckIn | null;
   personalExerciseDefinitions?: PersonalExerciseDefinition[];
   onSavePersonalExercise: (id: string, definition: PersonalExerciseDefinition | null) => Promise<void>;
   workout: WorkoutSession;
@@ -133,7 +139,8 @@ type GuidedWorkoutScreenProps = {
   onDeleteSet: (entryId: string, setId: string) => void;
   onSetLoadMode: (entryId: string, mode: NonNullable<ExerciseEntry["loadMode"]>) => void;
   onStartRest: (entry: ExerciseEntry, set: SetEntry, setNumber: number) => void;
-  onSuggestNextSet: (entry: ExerciseEntry) => void;
+  /** "rating": automatic after a settled rating; "manual": the Suggest next set button. */
+  onSuggestNextSet: (entry: ExerciseEntry, trigger?: "rating" | "manual") => void;
   onClearNextSet: (entryId: string) => void;
   onApplyNextSet: (entryId: string, suggestion: NextSetCoachResponse) => string | undefined;
   onPauseRest: () => void;
@@ -155,6 +162,7 @@ type GuidedWorkoutScreenProps = {
 
 export function GuidedWorkoutScreen({
   workout,
+  readiness,
   personalExerciseDefinitions,
   onSavePersonalExercise,
   exercisePreferences,
@@ -228,7 +236,13 @@ export function GuidedWorkoutScreen({
   const activeEntry = getPreferredGroupEntry(activeUnit, flow.activeEntryId);
   const activeExercise = activeEntry ? exerciseById.get(activeEntry.exerciseId) : undefined;
   const personalDefinition = personalExerciseDefinitions?.find((definition) => definition.id === activeExercise?.id);
-  const feedbackEntry = workout.exercises.find((entry) => entry.id === flow.feedbackTarget?.entryId);
+  // A stored open-set id can outlive its set (exercise swapped, AI edits, reload). Only a set that exists in the
+  // active exercise counts as open; otherwise Set 1 drafting and the action dock would be blocked by a ghost.
+  const openSetId = resolveOpenSetId(activeEntry, flow.expandedSetId);
+  // After-set feedback belongs to the exercise (or superset) on screen, never to the previous exercise.
+  const feedbackEntry = activeUnit?.entries.some((entry) => entry.id === flow.feedbackTarget?.entryId)
+    ? workout.exercises.find((entry) => entry.id === flow.feedbackTarget?.entryId)
+    : undefined;
   const feedbackSet = feedbackEntry?.sets.find((set) => set.id === flow.feedbackTarget?.setId && set.completedAt);
   const feedbackNumber = feedbackEntry && feedbackSet ? feedbackEntry.sets.slice(0, feedbackEntry.sets.indexOf(feedbackSet) + 1).filter((set) => feedbackSet.type === "warmup" ? set.type === "warmup" : countsTowardPlannedWork(set)).length : 0;
   const inlineFeedbackVisible = activeEntry?.sets.some((set) => inlineFeedbackIds.has(set.id));
@@ -273,6 +287,44 @@ export function GuidedWorkoutScreen({
     return () => cancelAnimationFrame(frame);
   }, [flow.phase, activeEntry?.id]);
 
+  const liveRef = useRef<AutoNextSetLiveContext & { request: (entry: ExerciseEntry, trigger?: "rating" | "manual") => void }>({ workout, activeEntryId: activeEntry?.id, hasSuggestion: (entryId) => Boolean(nextSetSuggestions[entryId]), request: onSuggestNextSet });
+  useEffect(() => {
+    liveRef.current = { workout, activeEntryId: flow.phase === "exercise" ? activeEntry?.id : undefined, hasSuggestion: (entryId) => Boolean(nextSetSuggestions[entryId]), request: onSuggestNextSet };
+  });
+  const [autoNextSet] = useState(() => createAutoNextSetScheduler({
+    timers: { setTimeout: (callback, ms) => window.setTimeout(callback, ms), clearTimeout: (handle) => window.clearTimeout(handle as number) },
+    getLive: () => liveRef.current,
+    request: (entry) => liveRef.current.request(entry, "rating")
+  }));
+  useEffect(() => () => autoNextSet.cancel(), [autoNextSet]);
+  useEffect(() => { autoNextSet.cancel(); }, [autoNextSet, workout.id, activeEntry?.id, flow.phase]);
+
+  /** Saves a rating on a saved set; the next-set suggestion follows automatically once the rating settles. */
+  const rateSavedSet = (entry: ExerciseEntry, set: SetEntry, feedback: SetFeedback | undefined) => {
+    onUpdateSet(entry.id, set.id, { feedback });
+    if (feedback && set.completedAt && set.type !== "warmup" && exerciseById.get(entry.exerciseId)?.category !== "cardio") autoNextSet.schedule({ workoutId: workout.id, entryId: entry.id, setId: set.id });
+    else autoNextSet.cancel();
+  };
+
+  const screenRef = useRef<HTMLElement | null>(null);
+  const restFloatRef = useRef<HTMLDivElement | null>(null);
+  const restFloatVisible = Boolean(activeRestTimer) && flow.phase !== "idle";
+  useEffect(() => {
+    // Reserve exactly the floating timer's height (collapsed or expanded) so Save/Apply are never covered.
+    const screen = screenRef.current;
+    const float = restFloatRef.current;
+    if (!screen) return;
+    if (!restFloatVisible || !float) { screen.style.removeProperty("--rest-float-height"); return; }
+    const sync = () => screen.style.setProperty("--rest-float-height", `${Math.ceil(float.getBoundingClientRect().height)}px`);
+    sync();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(sync);
+    observer.observe(float);
+    return () => observer.disconnect();
+  }, [restFloatVisible]);
+
+  useEffect(() => attachKeyboardInset(screenRef.current?.closest<HTMLElement>(".training-app"), window), []);
+
   const totalLoggedSets = workout.exercises.reduce((total, entry) => total + entry.sets.filter(validLoggedSet).length, 0);
 
   const updateFlow = (patch: Partial<WorkoutFlowState>) => {
@@ -285,7 +337,7 @@ export function GuidedWorkoutScreen({
   };
 
   const addEditableSet = (entry: ExerciseEntry, initial?: Partial<SetEntry>) => {
-    autoDraftAttemptedRef.current.add(`${entry.id}:${entry.exerciseId}`);
+    autoDraftAttemptedRef.current.add(autoDraftKey(entry));
     const exercise = exerciseById.get(entry.exerciseId);
     const cardioDefaults =
       exercise?.category === "cardio"
@@ -349,7 +401,7 @@ export function GuidedWorkoutScreen({
   };
 
   useEffect(() => {
-    if (flow.phase !== "exercise" || flow.expandedSetId || !activeEntry || activeEntry.sets.length > 0 || autoDraftAttemptedRef.current.has(`${activeEntry.id}:${activeEntry.exerciseId}`)) {
+    if (!activeEntry || !shouldAutoDraftFirstSet({ phase: flow.phase, openSetId, entry: activeEntry, attempted: autoDraftAttemptedRef.current })) {
       return;
     }
     const timer = window.setTimeout(() => {
@@ -361,11 +413,11 @@ export function GuidedWorkoutScreen({
     return () => window.clearTimeout(timer);
   // Only the active exercise transition should trigger an automatic first draft.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeEntry?.id, activeEntry?.exerciseId, activeEntry?.sets.length, flow.expandedSetId, flow.phase]);
+  }, [activeEntry?.id, activeEntry?.exerciseId, activeEntry?.sets.length, openSetId, flow.phase]);
 
   const handleSwipeStart = (event: ReactTouchEvent<HTMLDivElement>) => {
     const target = event.target as HTMLElement;
-    if (flow.expandedSetId || target.closest("button, input, select, textarea, summary, details, a, [role='dialog'], .training-flow-timeline")) {
+    if (openSetId || target.closest("button, input, select, textarea, summary, details, a, [role='dialog'], .training-flow-timeline")) {
       swipeStartRef.current = null;
       return;
     }
@@ -399,6 +451,7 @@ export function GuidedWorkoutScreen({
   };
 
   const saveSet = (entry: ExerciseEntry, set: SetEntry, setNumber: number) => {
+    autoNextSet.cancel();
     const completedAt = new Date().toISOString();
     if (!validLoggedSet({ ...set, completedAt })) return;
     setSavedFeedback(`${exerciseById.get(entry.exerciseId)?.category === "cardio" ? "Cardio" : `Set ${setNumber}`} saved`);
@@ -417,10 +470,12 @@ export function GuidedWorkoutScreen({
   };
 
   const editSet = (entryId: string, setId: string) => {
+    autoNextSet.cancel();
     updateFlow({ phase: "exercise", activeEntryId: entryId, expandedSetId: setId });
   };
 
   const deleteSet = (entry: ExerciseEntry, set: SetEntry) => {
+    autoNextSet.cancel();
     onDeleteSet(entry.id, set.id);
     onClearNextSet(entry.id);
     updateFlow({ phase: "exercise", activeEntryId: entry.id, expandedSetId: null });
@@ -517,12 +572,12 @@ export function GuidedWorkoutScreen({
 
   const renderInlineFeedback = (entry: ExerciseEntry, set: SetEntry, label: string) => (
     <SavedSetFeedback setId={set.id} context={`${getEntryLabel(entry)} ${label.toLowerCase()}`} onExpanded={onInlineFeedbackExpanded}>
-      <SetFeedbackFields feedback={set.feedback} context={`${getEntryLabel(entry)} ${label.toLowerCase()}`} onChange={(feedback) => onUpdateSet(entry.id, set.id, { feedback })} />
+      <SetFeedbackFields feedback={set.feedback} context={`${getEntryLabel(entry)} ${label.toLowerCase()}`} onChange={(feedback) => rateSavedSet(entry, set, feedback)} />
     </SavedSetFeedback>
   );
 
   const renderSet = (entry: ExerciseEntry, set: SetEntry, index: number) => {
-    const editable = flow.expandedSetId === set.id;
+    const editable = openSetId === set.id;
     const exercise = exerciseById.get(entry.exerciseId);
     const isCardio = exercise?.category === "cardio";
     const precedingSets = entry.sets.slice(0, index);
@@ -556,12 +611,9 @@ export function GuidedWorkoutScreen({
 
     const assistanceCapable = supportsAssistanceLogging(exercise);
     const perHandCapable = supportsPerHandLogging(exercise);
-    const requestedLoadMode = entry.loadMode ?? "load";
-    const loadMode = requestedLoadMode === "assistance" && assistanceCapable
-      ? "assistance"
-      : requestedLoadMode === "perHand" && perHandCapable
-        ? "perHand"
-        : "load";
+    // Saved sets keep their recorded basis; only drafts follow the current exercise setup.
+    const { loadMode, perSide } = resolveSetLoadBasis(set, { loadMode: resolveEntryLoadMode(entry, exercise), perSide: logsPerSide(exercise) });
+    const sideSuffix = perSide ? " per side" : "";
     const setTypeLabel = set.type === "dropset" ? "Dropset" : set.type === "working" ? "Working" : set.type.charAt(0).toUpperCase() + set.type.slice(1);
 
     return (
@@ -582,37 +634,38 @@ export function GuidedWorkoutScreen({
         </div>
         <div className="training-set-composer__inputs">
           <label className="training-set-field training-set-field--load">
-            <small>{loadMode === "assistance" ? "Assistance · kg" : loadMode === "perHand" ? "Per hand · kg" : "Total load · kg"}</small>
+            <small>{loadMode === "assistance" ? `Assistance${sideSuffix} · kg` : loadMode === "perHand" ? "Per hand · kg" : perSide ? "Load per side · kg" : "Total load · kg"}</small>
             <input
               inputMode="decimal"
-              aria-label={loadMode === "assistance" ? `Set ${index + 1} assistance in kg` : loadMode === "perHand" ? `Set ${index + 1} load per hand in kg` : `Set ${index + 1} load in kg`}
+              aria-label={loadMode === "assistance" ? `Set ${index + 1} assistance${sideSuffix} in kg` : loadMode === "perHand" ? `Set ${index + 1} load per hand in kg` : `Set ${index + 1} load${sideSuffix} in kg`}
               value={loadMode === "assistance" ? set.assistanceKg ?? "" : loadMode === "perHand" ? set.perHandKg ?? "" : set.weightKg ?? ""}
               onFocus={selectNumericInput}
               onClick={selectNumericInput}
               onChange={(event) => {
                 const value = Number(event.target.value) || undefined;
+                const sideMarker = perSide ? { perSide: true } : {};
                 onUpdateSet(
                   entry.id,
                   set.id,
                   loadMode === "assistance"
-                    ? { assistanceKg: value, weightKg: undefined, perHandKg: undefined }
+                    ? { assistanceKg: value, weightKg: undefined, perHandKg: undefined, ...sideMarker }
                     : loadMode === "perHand"
                       ? { perHandKg: value, weightKg: typeof value === "number" ? value * 2 : undefined, assistanceKg: undefined }
-                      : { weightKg: value, perHandKg: undefined, assistanceKg: undefined }
+                      : { weightKg: value, perHandKg: undefined, assistanceKg: undefined, ...sideMarker }
                 );
               }}
             />
           </label>
           <label className="training-set-field training-set-field--reps">
-            <small>{exercise?.doseUnit === "seconds" ? "Seconds" : exercise?.doseUnit === "meters" ? "Meters" : "Reps"}</small>
-            <input inputMode="numeric" aria-label={`Set ${index + 1} ${exercise?.doseUnit ?? "reps"}`} value={set.reps} onFocus={selectNumericInput} onClick={selectNumericInput} onChange={(event) => onUpdateSet(entry.id, set.id, { reps: Number(event.target.value) || 0 })} />
+            <small>{exercise?.doseUnit === "seconds" ? "Seconds" : exercise?.doseUnit === "meters" ? "Meters" : "Reps"}{sideSuffix}</small>
+            <input inputMode="numeric" aria-label={`Set ${index + 1} ${exercise?.doseUnit ?? "reps"}${sideSuffix}`} value={set.reps} onFocus={selectNumericInput} onClick={selectNumericInput} onChange={(event) => onUpdateSet(entry.id, set.id, { reps: Number(event.target.value) || 0 })} />
           </label>
           <label className="training-set-field training-set-field--rir">
             <small>RIR</small>
             <input inputMode="numeric" aria-label={`Set ${index + 1} reps in reserve`} value={set.rir ?? ""} onFocus={selectNumericInput} onClick={selectNumericInput} onChange={(event) => onUpdateSet(entry.id, set.id, { rir: Number(event.target.value) })} />
           </label>
         </div>
-        {assistanceCapable || perHandCapable ? (
+        {(assistanceCapable || perHandCapable) && !set.completedAt ? (
           <div className="training-load-mode" role="group" aria-label={`Set ${index + 1} load mode`}>
             <button type="button" className={loadMode === "load" ? "is-active" : ""} aria-pressed={loadMode === "load"} onClick={() => {
               onSetLoadMode(entry.id, "load");
@@ -627,7 +680,7 @@ export function GuidedWorkoutScreen({
               onSetLoadMode(entry.id, "assistance");
               onUpdateSet(entry.id, set.id, { weightKg: undefined, perHandKg: undefined, assistanceKg: set.assistanceKg ?? entry.recommendedAssistanceKg });
             }}>Assist</button> : null}
-            <small>{loadMode === "assistance" ? "Lower assistance means progress." : loadMode === "perHand" && typeof set.perHandKg === "number" ? `${set.perHandKg * 2} kg combined for progression.` : "Total load is used for progression."}</small>
+            <small>{loadMode === "assistance" ? "Lower assistance means progress." : loadMode === "perHand" && typeof set.perHandKg === "number" ? `${set.perHandKg * 2} kg combined for progression.` : perSide ? "Per-side load is used for progression." : "Total load is used for progression."}</small>
           </div>
         ) : null}
         {set.completedAt ? renderInlineFeedback(entry, set, displayLabel) : null}
@@ -707,7 +760,7 @@ export function GuidedWorkoutScreen({
   );
 
   return (
-    <section className="training-screen" data-testid="workout-screen" data-workout-phase={flow.phase}>
+    <section ref={screenRef} className="training-screen" data-testid="workout-screen" data-workout-phase={flow.phase}>
       <header className="training-workout-heading">
         <div>
           <span className="training-label">Today&apos;s workout</span>
@@ -893,11 +946,11 @@ export function GuidedWorkoutScreen({
                   <strong>
                     {activeIsCardio
                       ? `${formatCardioTarget(activeEntry)} · effort ${Math.round(activeEntry.targetRpe ?? 5)}/10`
-                      : `${activeEntry.loadMode === "assistance" && typeof activeEntry.recommendedAssistanceKg === "number"
-                        ? `${activeEntry.recommendedAssistanceKg} kg assist`
+                      : `${resolveEntryLoadMode(activeEntry, activeExercise) === "assistance"
+                        ? typeof activeEntry.recommendedAssistanceKg === "number" ? `${activeEntry.recommendedAssistanceKg} kg assist` : "Choose assistance by feel"
                         : activeEntry.recommendedWeightKg
-                          ? `${activeEntry.recommendedWeightKg} kg`
-                          : "Choose by feel"} · ${activeEntry.targetRepRange[0]}-${activeEntry.targetRepRange[1]} reps`}
+                          ? `${activeEntry.recommendedWeightKg} kg${logsPerSide(activeExercise) ? " per side" : ""}`
+                          : "Choose by feel"} · ${activeEntry.targetRepRange[0]}-${activeEntry.targetRepRange[1]} reps${logsPerSide(activeExercise) ? " per side" : ""}`}
                   </strong>
                   <small>
                     {activeExercise.primaryMuscles.map((muscle) => muscleLabels[muscle]).slice(0, 3).join(" / ") || "General conditioning"} · {activeEntry.intensityZone ?? "moderate"}
@@ -917,11 +970,10 @@ export function GuidedWorkoutScreen({
                 entry={activeEntry}
                 nextSupersetLeg={nextSupersetLeg}
                 nextVisibleEntry={nextVisibleEntry}
-                expandedSetId={flow.expandedSetId}
+                expandedSetId={openSetId}
                 allWorkDone={allWorkDone}
                 nextSetState={nextSetSuggestions[activeEntry.id]}
                 isCardio={activeIsCardio}
-                fallbackProgression={recommendProgression(activeExercise, activeEntry)}
                 supportContent={(
                   <details className="training-exercise-guidance">
                     <summary>
@@ -947,25 +999,17 @@ export function GuidedWorkoutScreen({
                     </div>
                   </details>
                 )}
-                restTimer={(activeRestTimer || feedbackSet) ? (
+                restTimer={feedbackEntry && feedbackSet && !inlineFeedbackVisible ? (
                   <>
-                  {activeRestTimer ? (
-                  <RestTimer
-                    timer={activeRestTimer}
-                    remainingSec={activeRestRemainingSec}
-                    alertStatus={restAlertStatus}
-                    onPause={onPauseRest}
-                    onSkip={onSkipRest}
-                    onAddThirty={() => onAddRestTime(30)}
-                    onDone={onCompleteRest}
-                  />) : null}
                   {feedbackEntry && feedbackSet && !inlineFeedbackVisible ? <details key={feedbackSet.id} open className="training-after-set-feedback" data-testid="after-set-feedback" data-set-id={feedbackSet.id}>
                     <summary>{getEntryLabel(feedbackEntry)} · {feedbackSet.type === "warmup" ? "warmup" : "set"} {feedbackNumber} feedback <ChevronDown size={16} aria-hidden="true" /></summary>
-                    <SetFeedbackFields feedback={feedbackSet.feedback} context={`${getEntryLabel(feedbackEntry)} ${feedbackSet.type === "warmup" ? "warmup" : "set"} ${feedbackNumber}`} onChange={(feedback) => onUpdateSet(feedbackEntry.id, feedbackSet.id, { feedback })} />
+                    <SetFeedbackFields feedback={feedbackSet.feedback} context={`${getEntryLabel(feedbackEntry)} ${feedbackSet.type === "warmup" ? "warmup" : "set"} ${feedbackNumber}`} onChange={(feedback) => rateSavedSet(feedbackEntry, feedbackSet, feedback)} />
                   </details> : null}
                   </>
                 ) : null}
                 onStartSet={() => startEditableSet(activeEntry)}
+                extraSetBlockedReason={getExtraSetBlockReason({ entry: activeEntry, readiness, suggestion: nextSetSuggestions[activeEntry.id]?.response })}
+                onAddExtraSet={() => startEditableSet(activeEntry)}
                 onDuplicate={() => duplicateLastSet(activeEntry)}
                 onRestLast={() => {
                   const set = activeEntry.sets.at(-1);
@@ -980,7 +1024,7 @@ export function GuidedWorkoutScreen({
                   onSkip(activeEntry.id);
                   moveToNextEntry();
                 }}
-                onSuggestNext={() => onSuggestNextSet(activeEntry)}
+                onSuggestNext={() => { autoNextSet.cancel(); onSuggestNextSet(activeEntry, "manual"); }}
                 onApplyNext={(suggestion) => applyNextSet(activeEntry, suggestion)}
                 onPostSession={() => updateFlow({ phase: "postSession", expandedSetId: null })}
               />
@@ -997,6 +1041,22 @@ export function GuidedWorkoutScreen({
           {flow.phase === "postSession" ? renderPostSession() : null}
         </div>
       </div>
+
+      {activeRestTimer && flow.phase !== "idle" ? (
+        // Fixed above the bottom navigation, outside the exercise card: it does not scroll, move with feedback,
+        // or remount when the exercise changes, so remaining time and expanded/collapsed state stay put.
+        <div ref={restFloatRef} className="training-rest-float" data-testid="rest-float">
+          <RestTimer
+            timer={activeRestTimer}
+            remainingSec={activeRestRemainingSec}
+            alertStatus={restAlertStatus}
+            onPause={onPauseRest}
+            onSkip={onSkipRest}
+            onAddThirty={() => onAddRestTime(30)}
+            onDone={onCompleteRest}
+          />
+        </div>
+      ) : null}
 
       <CoachChatPanel
         messages={coachChatMessages}

@@ -3,6 +3,7 @@
 import { useState, type ReactNode } from "react";
 import Image from "next/image";
 import { WorkoutCheckIn, illnessLabels } from "./WorkoutCheckIn";
+import { readCheckInDraft } from "./checkInDraft";
 import { Activity, AlertTriangle, ArrowLeft, ArrowUpRight, CheckCircle2, ChevronRight, Dumbbell, Flame, Play, Save, Sparkles, Zap } from "lucide-react";
 import { AiWorkoutStudio } from "./AiWorkoutStudio";
 import { exerciseById } from "@/features/training/seed";
@@ -90,7 +91,8 @@ export function TrainingCoachDashboard({
   momentumPanel,
   quickLog
 }: TrainingCoachDashboardProps) {
-  const [checkInOpen, setCheckInOpen] = useState(false);
+  // An unsaved check-in draft from today (for example after a reload) reopens the dialog until it is saved or closed.
+  const [checkInOpen, setCheckInOpen] = useState(() => Boolean(readCheckInDraft(localDateKey(currentDate))));
   const [noteBody, setNoteBody] = useState(coachNote.body);
   const nextDay = plan.days[1];
   const recommended = decision.options.find((option) => option.id === decision.recommendedOptionId) ?? decision.options[0];
@@ -202,7 +204,7 @@ export function TrainingCoachDashboard({
         <span className="training-checkin-summary__score">{decision.readiness.value}<small>/100</small></span>
         <span><strong>{readinessHeading}</strong><small>{readinessSummary}</small></span><ChevronRight size={19} />
       </button> : null}
-      {checkInOpen ? <WorkoutCheckIn initial={readinessCheckIn} aiEnabled={aiEnabled} onClose={() => setCheckInOpen(false)} onSave={saveCheckIn} /> : null}
+      {checkInOpen ? <WorkoutCheckIn initial={readinessCheckIn} dayKey={currentDateKey} aiEnabled={aiEnabled} onClose={() => setCheckInOpen(false)} onSave={saveCheckIn} /> : null}
 
       <section className="training-recommendation-panel training-recommendation-panel--workflow" data-plan-state={hasFreshCheckIn ? "ready" : "waiting"} hidden={!showPlan}>
         <div className="training-recommendation-main">

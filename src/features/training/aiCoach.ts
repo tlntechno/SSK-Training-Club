@@ -29,7 +29,8 @@ const SET_FEEDBACK_SCHEMA = {
 const feedbackGuidance = [
   "Set feedback describes perceived fatigue, rep quality, capacity, and a preference; it does not replace logged reps, RIR, pain, or illness limits.",
   "Difficulty 1-2 permits at most conservative progression when logged RIR agrees; difficulty 4 means hold/reduce, and 5 means reduce and leave more reserve.",
-  "Keep reps inside today's target range. Preferred focus is context for a later explicit choice, never permission to switch to harder work in this session."
+  "Keep reps inside today's target range. Preferred focus is context for a later explicit choice, never permission to switch to harder work in this session.",
+  "loadMode assistance means assistanceKg is help from a machine or band: less assistance is harder, so progression lowers assistance and never treats it as added load. A set with perSide true logged kg and reps for one side; never halve or double it."
 ];
 
 const SET_ENTRY_SCHEMA = {
@@ -1210,7 +1211,8 @@ export function sanitizeNextSetCoachRequest(request: NextSetCoachRequest) {
       rir: set.rir,
       rpe: set.rpe,
       pain: set.pain,
-      feedback: normalizeSetFeedback(set.feedback)
+      feedback: normalizeSetFeedback(set.feedback),
+      ...(set.perSide ? { perSide: true } : {})
     })),
     previousSets: request.previousSets.slice(0, 6).map((history) => {
       const sample = history as typeof history & { set?: SetEntry };
@@ -1229,6 +1231,7 @@ export function sanitizeNextSetCoachRequest(request: NextSetCoachRequest) {
           rir: set.rir,
           rpe: set.rpe,
           pain: set.pain,
+          ...(set.perSide ? { perSide: true } : {}),
           feedback: normalizeSetFeedback(set.feedback)
         }
       };

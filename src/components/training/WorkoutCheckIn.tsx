@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Check, ShieldAlert, Sparkles, X } from "lucide-react";
 import { muscleLabels, type IllnessLevel, type MuscleGroup, type MuscleSorenessSeverity, type ReadinessCheckIn } from "@/features/training/types";
+import { clearCheckInDraft, readCheckInDraft, writeCheckInDraft } from "./checkInDraft";
 
 export const illnessLabels = ["Feeling well", "Coming down with something", "Ill", "Very ill / feverish", "Recovering from illness"] as const;
 const groups: { title: string; muscles: MuscleGroup[] }[] = [
@@ -14,14 +15,19 @@ const severityLabels = { mild: "Mild", sore: "Sore", verySore: "Very sore", pain
 const severities: (MuscleSorenessSeverity | "pain" | undefined)[] = [undefined, "mild", "sore", "verySore", "pain"];
 const steps = ["Body signals", "Session setup", "Sore areas"];
 
-export function WorkoutCheckIn({ initial, aiEnabled, onClose, onSave }: {
+export function WorkoutCheckIn({ initial, dayKey, aiEnabled, onClose, onSave }: {
   initial: ReadinessCheckIn;
+  /** Local day of this check-in; unsaved input is kept per day across reloads and timer/visibility refreshes. */
+  dayKey: string;
   aiEnabled: boolean;
   onClose: () => void;
   onSave: (value: ReadinessCheckIn, generate: boolean) => void;
 }) {
-  const [value, setValue] = useState(initial);
-  const [step, setStep] = useState(0);
+  const [restored] = useState(() => readCheckInDraft(dayKey));
+  const [value, setValue] = useState(() => restored?.value ?? initial);
+  const [step, setStep] = useState(() => restored?.step ?? 0);
+  useEffect(() => { writeCheckInDraft({ dayKey, step, value }); }, [dayKey, step, value]);
+  const close = () => { clearCheckInDraft(); onClose(); };
   const dialog = useRef<HTMLDialogElement>(null);
   const durationInput = useRef<HTMLInputElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -55,11 +61,13 @@ export function WorkoutCheckIn({ initial, aiEnabled, onClose, onSave }: {
     return { ...current, muscleSoreness: next && next !== "pain" ? [...sore, { muscle, severity: next }] : sore, painAreas: next === "pain" ? [...pain, muscle] : pain };
   });
   const submit = (generate: boolean) => {
-    if (validateSession()) onSave(value, generate);
+    if (!validateSession()) return;
+    clearCheckInDraft();
+    onSave(value, generate);
   };
-  return <dialog ref={dialog} className="training-checkin-dialog" aria-labelledby="checkin-title" onCancel={(event) => { event.preventDefault(); onClose(); }}>
+  return <dialog ref={dialog} className="training-checkin-dialog" aria-labelledby="checkin-title" onCancel={(event) => { event.preventDefault(); close(); }}>
     <div className="training-checkin-dialog__top">
-      <button type="button" className="training-round-action" aria-label={step ? "Previous check-in step" : "Close check-in"} title={step ? "Back" : "Close"} onClick={() => step ? changeStep(step - 1) : onClose()}>{step ? <ArrowLeft size={21} /> : <X size={21} />}</button>
+      <button type="button" className="training-round-action" aria-label={step ? "Previous check-in step" : "Close check-in"} title={step ? "Back" : "Close"} onClick={() => step ? changeStep(step - 1) : close()}>{step ? <ArrowLeft size={21} /> : <X size={21} />}</button>
       <span>Before we begin</span><small>{step + 1} / 3</small>
     </div>
     <div className="training-checkin-step-nav" role="tablist" aria-label="Check-in steps">

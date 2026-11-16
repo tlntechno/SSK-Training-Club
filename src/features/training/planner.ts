@@ -14,6 +14,7 @@ import type {
   CardioSession,
   Exercise,
   ExerciseEntry,
+  LoadMode,
   MovementPattern,
   MuscleGroup,
   MuscleStimulusScore,
@@ -701,7 +702,7 @@ export function buildDeterministicNextSetSuggestion(exercise: Exercise, entry: E
   if (!lastSet) {
     return {
       targetRepRange: entry.targetRepRange,
-      recommendedWeightKg: defaultWeight,
+      recommendedWeightKg: assistanceMode ? undefined : defaultWeight,
       recommendedPerHandKg: perHandMode ? entry.recommendedPerHandKg ?? (typeof defaultWeight === "number" ? roundLoad(defaultWeight / 2) : undefined) : undefined,
       recommendedAssistanceKg: assistanceMode ? lastAssistance : undefined,
       targetReps: targetHigh,
@@ -727,7 +728,8 @@ export function buildDeterministicNextSetSuggestion(exercise: Exercise, entry: E
   const reserve = lastSet.rir ?? Math.max(0, Math.round(10 - (lastSet.rpe ?? 8)));
   const cleanTop = lastSet.reps >= targetHigh && reserve >= 2 && (lastSet.rpe ?? 8) < 9;
   const highReserveUsefulSet = lastSet.reps >= targetLow && reserve >= 3 && (lastSet.rpe ?? 8) < 8.5;
-  let recommendedWeightKg = lastWeight;
+  // In assistance mode kg means help, so a total-load recommendation would invert the meaning.
+  let recommendedWeightKg = assistanceMode ? undefined : lastWeight;
   let recommendedPerHandKg = perHandMode
     ? lastSet.perHandKg ?? entry.recommendedPerHandKg ?? (typeof lastWeight === "number" ? roundLoad(lastWeight / 2) : undefined)
     : undefined;
@@ -738,6 +740,7 @@ export function buildDeterministicNextSetSuggestion(exercise: Exercise, entry: E
   let reason = "Repeat the load and aim for the same reps with cleaner execution.";
   let caution: string | undefined;
   let confidence: NextSetCoachResponse["confidence"] = "medium";
+  let protectiveReason: string | undefined;
 
   if (assistanceMode && typeof lastAssistance === "number") {
     const reserve = lastSet?.rir ?? Math.max(0, Math.round(10 - (lastSet?.rpe ?? 8)));
@@ -829,7 +832,9 @@ export function buildDeterministicNextSetSuggestion(exercise: Exercise, entry: E
     });
     activeLoadCeiling = ceiling.maxWeightKg;
     targetReps = Math.max(targetLow, Math.min(targetHigh, ceiling.targetReps));
+    const rirBeforeFloor = targetRir;
     targetRir = Math.max(targetRir, ceiling.rirFloor);
+    if (targetRir > rirBeforeFloor) protectiveReason = `${ceiling.soreness.reason ?? "Today's limits"} Keep at least ${targetRir} reps in reserve.`;
     targetRpe = Math.min(targetRpe, 10 - targetRir);
     if (ceiling.soreness.blocked) {
       stopTraining = true;
@@ -847,12 +852,15 @@ export function buildDeterministicNextSetSuggestion(exercise: Exercise, entry: E
       recommendedWeightKg = roundLoad(ceiling.maxWeightKg);
       recommendedPerHandKg = perHandMode && typeof recommendedWeightKg === "number" ? roundLoad(recommendedWeightKg / 2) : undefined;
       reason = `${ceiling.soreness.reason ?? "Today's prescription uses a lower load ceiling"} Stay inside today's rep range and effort target.`;
+      protectiveReason = targetRir > rirBeforeFloor ? `${reason} Keep at least ${targetRir} reps in reserve.` : reason;
       caution = ceiling.soreness.reason;
     }
   }
 
   const feedback = normalizeSetFeedback(lastSet.feedback);
-  if (feedback) {
+  // A stop (pain, or pain/very high soreness on the working muscles) is final for this set: feedback may not
+  // replace the stop reason or add progression/load text to it.
+  if (feedback && !stopTraining) {
     const lowReadiness = Boolean(readiness && ((readiness.energy ?? 3) <= 2 || readiness.sleepQuality <= 2 || readiness.stress >= 4 || readiness.soreness >= 4 || readiness.pain));
     const reduce = feedback.difficulty >= 4 || feedback.capacity === "less" || feedback.repQuality === "grindy" || lowReadiness;
     const reserveAgrees = typeof lastSet.rir === "number" && lastSet.rir >= 3 && !highEffort && !missed && !pain;
@@ -869,7 +877,9 @@ export function buildDeterministicNextSetSuggestion(exercise: Exercise, entry: E
       const allowSmallProgress = feedback.difficulty <= 2 && reserveAgrees && feedback.capacity !== "same" && feedback.repQuality !== "mixed";
       if (typeof lastWeight === "number" && typeof recommendedWeightKg === "number") recommendedWeightKg = Math.min(recommendedWeightKg, lastWeight + (allowSmallProgress ? getLoadIncrement(exercise) : 0));
       if (assistanceMode && typeof lastAssistance === "number") recommendedAssistanceKg = Math.max(recommendedAssistanceKg ?? lastAssistance, lastAssistance - (allowSmallProgress ? 2.5 : 0));
-      reason = allowSmallProgress ? "The set felt easy and your logged RIR agrees. Use at most one small load step within today's target." : "Hold the load. An easy feeling alone is not enough to progress without matching logged reserve and clean reps.";
+      const feedbackReason = allowSmallProgress ? "The set felt easy and your logged RIR agrees. Use at most one small load step within today's target." : "Hold the load. An easy feeling alone is not enough to progress without matching logged reserve and clean reps.";
+      // Feedback never hides today's protective limit (soreness floor or lower load ceiling).
+      reason = protectiveReason ? `${protectiveReason} ${feedbackReason}` : feedbackReason;
     }
     if (feedback.preferredFocus && feedback.preferredFocus !== focus) {
       caution = [caution, "Focus preference saved as context only; keep this session's planned focus and effort limits."].filter(Boolean).join(" ");
@@ -1349,12 +1359,31 @@ function getRecentExerciseSummary(exerciseId: string, workouts: WorkoutSession[]
 }
 
 export function supportsAssistanceLogging(exercise?: Exercise) {
+  if (exercise?.personalLoadSetup?.assisted === true) return true;
   const name = (exercise ? getBaseExercise(exercise.id)?.name ?? exercise.name : "").toLowerCase();
   return Boolean(exercise?.movementPattern === "verticalPull" && (name.includes("pull-up") || name.includes("chin-up") || name.includes("assisted")));
 }
 
 export function supportsPerHandLogging(exercise?: Exercise) {
+  // A one-arm setup logs per side; the paired-dumbbell "per hand x2" conversion must not apply.
+  if (exercise?.personalLoadSetup?.unilateral === true) return false;
   return Boolean(exercise?.equipment.some((item) => item.toLowerCase().startsWith("dumbbell")));
+}
+
+/** One arm/leg at a time, per the user's own exercise setup: kg and reps are per side, never converted. */
+export function logsPerSide(exercise?: Exercise) {
+  return exercise?.personalLoadSetup?.unilateral === true;
+}
+
+/**
+ * Effective load mode for logging and suggestions. An explicit entry mode wins while the exercise still supports
+ * it; an entry without a mode follows the user's assisted setup. Unsupported modes fall back to total load.
+ */
+export function resolveEntryLoadMode(entry: Pick<ExerciseEntry, "loadMode">, exercise?: Exercise): LoadMode {
+  const requested = entry.loadMode ?? (exercise?.personalLoadSetup?.assisted ? "assistance" : "load");
+  if (requested === "assistance" && supportsAssistanceLogging(exercise)) return "assistance";
+  if (requested === "perHand" && supportsPerHandLogging(exercise)) return "perHand";
+  return "load";
 }
 
 export function getRecentAssistancePreference(exerciseId: string, workouts: WorkoutSession[]) {

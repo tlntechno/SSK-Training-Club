@@ -304,3 +304,13 @@
 @media (prefers-reduced-motion: reduce) {
   .training-premium *, .training-premium *::before, .training-premium *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
+
+/* Status-bar area (black-translucent PWA). The site-wide body is white, which tints the iOS top edge effect light
+   grey on this route; keep the page dark here only, and give the status-bar inset an opaque app background so
+   scrolled content never sits under the clock. The strip has no pointer events, so it cannot eat taps. */
+html:has(.training-app), body:has(.training-app) { background: #101211; color-scheme: dark; }
+.training-app.training-premium::before { content: ""; position: fixed; inset: 0 0 auto; z-index: 80; height: env(safe-area-inset-top, 0px); background: var(--training-bg); pointer-events: none; }
+/* The sticky exercise navigator is opaque (no see-through blur of the content scrolling under it), and the
+   active exercise heading scrolls into view below the status-bar inset plus the navigator. */
+.training-app.training-premium .training-flow-timeline { background: var(--training-bg); -webkit-backdrop-filter: none; backdrop-filter: none; }
+.training-app.training-premium .training-exercise-card--active h3 { scroll-margin-top: calc(max(6px, env(safe-area-inset-top, 0px)) + 88px); }

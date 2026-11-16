@@ -8,7 +8,7 @@ export function PersonalExerciseEditor({ exercise, definition, onSave }: {
   onSave: (id: string, definition: PersonalExerciseDefinition | null) => Promise<void>;
 }) {
   const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(() => makePersonalExerciseDefinition(exercise, definition?.loggingNotes));
+  const [draft, setDraft] = useState(() => makePersonalExerciseDefinition(exercise, definition?.loggingNotes, definition ?? {}));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const persist = async (value: PersonalExerciseDefinition | null) => {
@@ -20,12 +20,18 @@ export function PersonalExerciseEditor({ exercise, definition, onSave }: {
   return (
     <section className="training-personal-exercise" aria-label="Personal exercise definition">
       <p>Personal exercise · saved here and synced between your devices when signed in. Included in JSON backups.</p>
-      {!editing ? <button type="button" className="training-ghost-button" onClick={() => { setDraft(makePersonalExerciseDefinition(exercise, definition?.loggingNotes)); setError(""); setEditing(true); }}>Edit exercise</button> : (
+      {!editing && (definition?.assisted || definition?.unilateral) ? <p className="training-personal-exercise__current">Your setup: {[definition.assisted ? "assisted (kg = assistance)" : "", definition.unilateral ? "one side at a time (per-side kg and reps)" : ""].filter(Boolean).join(" · ")}</p> : null}
+      {!editing ? <button type="button" className="training-ghost-button" onClick={() => { setDraft(makePersonalExerciseDefinition(exercise, definition?.loggingNotes, definition ?? {})); setError(""); setEditing(true); }}>Edit exercise</button> : (
         <form onSubmit={(event) => { event.preventDefault(); if (isPersonalExerciseDefinition(draft)) void persist(draft); }}>
           <label>Exercise name<input required maxLength={160} value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} /></label>
           <label>Technique cues · one per line<textarea maxLength={30000} value={draft.techniqueCues.join("\n")} onChange={(event) => setDraft({ ...draft, techniqueCues: event.target.value.split("\n") })} /></label>
           <label>How I log this exercise<textarea maxLength={2000} value={draft.loggingNotes} placeholder="For example: one arm at a time; 12 reps per arm; record the cable stack shown." onChange={(event) => setDraft({ ...draft, loggingNotes: event.target.value })} /></label>
-          <p>Describe whether your reps are per side or total, and whether kg mean per arm, per hand or total. These notes do not convert weights or reps. Existing logs keep their recorded values.</p>
+          <fieldset className="training-personal-exercise__setup">
+            <legend>How you do this exercise</legend>
+            <label className="training-pain-toggle"><input type="checkbox" checked={draft.assisted === true} onChange={(event) => setDraft({ ...draft, assisted: event.target.checked || undefined })} /><span>Assisted · kg is help from the machine or band (less assistance = harder)</span></label>
+            <label className="training-pain-toggle"><input type="checkbox" checked={draft.unilateral === true} onChange={(event) => setDraft({ ...draft, unilateral: event.target.checked || undefined })} /><span>One arm or leg at a time · kg and reps are per side</span></label>
+          </fieldset>
+          <p>These settings apply to new sets and suggestions. Per-side values are never halved or doubled. Sets you already logged keep their recorded values and meaning.</p>
           <details>
             <summary>Detailed instructions</summary>
             {(["setup", "breathing", "execution", "mistakes", "tips"] as const).map((key) => {

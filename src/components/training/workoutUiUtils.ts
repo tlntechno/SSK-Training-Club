@@ -101,7 +101,7 @@ export function formatSetSummary(set: SetEntry) {
       ? `${set.perHandKg} kg/hand (${set.weightKg ?? set.perHandKg * 2} kg total)`
       : typeof set.weightKg === "number" ? `${set.weightKg} kg` : "bodyweight";
   const rir = typeof set.rir === "number" ? `${set.rir} RIR` : "RIR not set";
-  return `${load} x ${set.reps} · ${rir}${set.pain ? " · pain flagged" : ""}`;
+  return `${load} x ${set.reps}${set.perSide ? " per side" : ""} · ${rir}${set.pain ? " · pain flagged" : ""}`;
 }
 
 export function formatCardioSummary(set: SetEntry) {

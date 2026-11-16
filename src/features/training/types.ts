@@ -227,9 +227,20 @@ export interface Exercise {
   guidance?: ExerciseGuidance;
   legacyOnly?: boolean;
   gentleWhenIll?: boolean;
+  /** The user's own setup for this exercise, from their personal definition. Never set by the catalog. */
+  personalLoadSetup?: PersonalLoadSetup;
 }
 
-export interface PersonalExerciseDefinition {
+/**
+ * How the user performs an exercise. `assisted`: the kg entered is assistance (machine/band help), so less is
+ * harder. `unilateral`: one arm/leg at a time; kg and reps are per side and are never halved or doubled.
+ */
+export interface PersonalLoadSetup {
+  assisted?: boolean;
+  unilateral?: boolean;
+}
+
+export interface PersonalExerciseDefinition extends PersonalLoadSetup {
   id: string;
   name: string;
   techniqueCues: string[];
@@ -313,6 +324,8 @@ export interface SetEntry {
   intervals?: boolean;
   prescription?: SetPrescriptionSnapshot;
   feedback?: SetFeedback;
+  /** Load and reps were logged per side (unilateral setup). Absent on older records, which keep their meaning. */
+  perSide?: boolean;
 }
 
 export interface SetFeedback {

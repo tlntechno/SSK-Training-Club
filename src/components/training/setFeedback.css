@@ -168,9 +168,26 @@
 .training-personal-instructions { overflow-wrap: anywhere; }
 .training-saved-set-feedback { grid-column: 1 / -1; }
 .training-app .training-saved-set-feedback > summary { color: var(--training-text); }
-.training-app .training-workout-dock { max-height: min(46dvh, 410px); overflow-y: auto; overscroll-behavior: contain; }
-.training-app .training-workout-dock--editing { position: static; box-sizing: border-box; width: 100%; margin: 0; max-height: none; overflow: visible; }
-.training-app .training-flow-main { padding-bottom: min(50dvh, 440px); }
+/* Workout bottom layering: the action dock (next action + after-set feedback) stays in the page flow so it can
+   never cover Save/Apply; only the rest timer floats, fixed above the bottom navigation and safe area. */
+.training-app .training-workout-dock,
+.training-app .training-workout-dock--editing { position: static; inset: auto; z-index: auto; box-sizing: border-box; width: 100%; margin: 0; max-height: none; overflow: visible; }
+.training-app .training-flow-main { padding-bottom: calc(12px + var(--rest-float-height, 0px)); }
+.training-app .training-rest-float { position: fixed; left: 50%; bottom: calc(max(12px, env(safe-area-inset-bottom)) + 78px); z-index: 74; box-sizing: border-box; width: min(470px, calc(100% - 32px)); max-height: calc(100dvh - max(12px, env(safe-area-inset-bottom)) - 78px - max(24px, env(safe-area-inset-top))); overflow-y: auto; overscroll-behavior: contain; transform: translateX(-50%); border-radius: 16px; background: #1d2621f5; box-shadow: 0 10px 32px #0007; backdrop-filter: blur(16px); }
+.training-app .training-rest-float .training-rest-timer { margin: 0; }
+@media (min-width: 900px) {
+  .training-app .training-rest-float { bottom: max(16px, env(safe-area-inset-bottom)); }
+}
+/* On-screen keyboard (keyboardInset.ts sets data-keyboard + --training-keyboard-inset on the app root): the rest
+   timer stays visible with Skip and its controls, lifted just above the keyboard; content gets the same extra
+   space, and focused fields scroll clear of the timer. Navigation is never hidden. */
+.training-app[data-keyboard="open"] .training-rest-float { bottom: calc(var(--training-keyboard-inset, 0px) + 8px); max-height: calc(100dvh - var(--training-keyboard-inset, 0px) - max(24px, env(safe-area-inset-top))); }
+.training-app[data-keyboard="open"] .training-flow-main { padding-bottom: calc(12px + var(--rest-float-height, 0px) + var(--training-keyboard-inset, 0px)); }
+.training-app[data-keyboard="open"] :is(input, select, textarea) { scroll-margin-bottom: calc(var(--rest-float-height, 0px) + 16px); }
+.training-app .training-add-extra-set { width: 100%; justify-content: center; }
+.training-app .training-add-extra-set__reason { color: var(--training-muted); font-size: 12px; }
+.training-app .training-personal-exercise__setup { display: grid; gap: 8px; margin: 4px 0; padding: 0; border: 0; }
+.training-app .training-personal-exercise__setup legend { margin-bottom: 6px; font-weight: 600; }
 .training-after-set-feedback > summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; cursor: pointer; font-size: 13px; overflow-wrap: anywhere; }
 .training-after-set-feedback:not([open]) > summary > svg { transform: rotate(180deg); }
 .training-after-set-feedback .training-set-feedback__rating button { min-height: 58px; grid-template-rows: 16px 28px; }

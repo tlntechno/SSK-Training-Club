@@ -34,6 +34,9 @@ import { collectCardioSessions, inferCardioType } from "@/features/training/card
 import { LibraryScreen } from "./LibraryScreen";
 import { MomentumCelebration, MomentumRewardsView, MomentumTodayPanel } from "./Momentum";
 import { TrainingCoachDashboard } from "./TrainingCoachDashboard";
+import { readinessRemountKey } from "./checkInDraft";
+import { applyLoadSetupToDraftSets } from "./workoutDraftFlow";
+import { dispatchNextSetSuggestion, type NextSetTrigger } from "./nextSetDispatch";
 import { TrainingNavigation } from "./TrainingNavigation";
 import "./training-premium.css";
 import { TrainingHeatmap } from "./TrainingHeatmap";
@@ -57,7 +60,7 @@ import { COACH_MODELS, getCoachProviderName, getStoredCoachModel, isBackgroundCo
 import { addMomentumQuest, addMomentumReward, completeMomentumQuest, completionIdForQuest, getMomentumTotals, redeemMomentumReward, undoMomentumQuest } from "@/features/training/gamification";
 import { buildSetPrescriptionSnapshot, getExerciseHistorySamples } from "@/features/training/loadPrescription";
 import { validateNextSetCoachResponse } from "@/features/training/aiCoach";
-import { buildDeterministicNextSetSuggestion, buildPersonalizedWorkoutDraft, buildSetTargetSnapshot, buildWeeklyPlan, createManualExerciseEntry, estimateWorkoutDuration, getDefaultWorkoutEntries, getEntryRestRecommendation, getWorkoutRestAfterSet, recommendTrainingBlock, suggestRestRecommendation } from "@/features/training/planner";
+import { buildDeterministicNextSetSuggestion, buildPersonalizedWorkoutDraft, buildSetTargetSnapshot, buildWeeklyPlan, createManualExerciseEntry, estimateWorkoutDuration, getDefaultWorkoutEntries, getEntryRestRecommendation, getWorkoutRestAfterSet, logsPerSide, recommendTrainingBlock, resolveEntryLoadMode, suggestRestRecommendation } from "@/features/training/planner";
 import { exerciseById, exercises, getBlock, mergeCustomExercises } from "@/features/training/seed";
 import { buildRecentMuscleRecovery, scoreMuscleStimulus, summarizeRecovery, summarizeWeeklyCardio } from "@/features/training/scoring";
 import { buildTrainingContext } from "@/features/training/trainingContext";
@@ -141,13 +144,6 @@ type CoachRouteResult = {
   modelUsed?: string;
   job?: { id: string; status: "queued" | "in_progress" | "cancelled" };
   error?: { code: string; message: string; requestId?: string };
-};
-
-type NextSetRouteResult = {
-  ok: boolean;
-  configured?: boolean;
-  response?: NextSetCoachResponse;
-  message?: string;
 };
 
 type CoachChatRouteResult = {
@@ -1727,8 +1723,12 @@ export function TrainingApp() {
       const plannedWorkCount = entry.sets.filter((set) => set.type !== "warmup").length;
       const plannedType = !initial?.type && type === "working" ? entry.plannedSetTypes?.[plannedWorkCount] : undefined;
       const resolvedType = initial?.type ?? plannedType ?? type;
-      const base = createSet(entry, exercise, resolvedType, draftWorkout);
-      return { ...entry, sets: [...entry.sets, { ...base, ...initial, id: setId, type: resolvedType, completedAt: undefined }] };
+      // The user's exercise setup decides what the kg field means (assistance vs load) for new sets.
+      const loadMode = resolveEntryLoadMode(entry, exercise);
+      const modeEntry = loadMode === (entry.loadMode ?? "load") ? entry : { ...entry, loadMode };
+      const base = createSet(modeEntry, exercise, resolvedType, draftWorkout);
+      const perSide = exercise.category !== "cardio" && logsPerSide(exercise) ? { perSide: true } : {};
+      return { ...modeEntry, sets: [...entry.sets, { ...base, ...initial, ...perSide, id: setId, type: resolvedType, completedAt: undefined }] };
     });
     return setId;
   };
@@ -1756,7 +1756,7 @@ export function TrainingApp() {
     }));
   };
 
-  const requestNextSetSuggestion = async (entry: ExerciseEntry, workoutForSuggestion = draftWorkout) => {
+  const requestNextSetSuggestion = async (entry: ExerciseEntry, workoutForSuggestion = draftWorkout, trigger: NextSetTrigger = "manual") => {
     const exercise = exerciseById.get(entry.exerciseId);
     if (!exercise || !data) {
       return;
@@ -1771,25 +1771,10 @@ export function TrainingApp() {
 
     nextSetRequestsRef.current.get(entry.id)?.abort();
     const contextKey = nextSetContextKey(workoutForSuggestion, entry, [todaysReadiness, data.profile]);
+    // Suggestions use the same load meaning as logging (assistance setup inverts progression).
+    entry = entry.loadMode === resolveEntryLoadMode(entry, exercise) ? entry : { ...entry, loadMode: resolveEntryLoadMode(entry, exercise) };
     const deterministic = buildDeterministicNextSetSuggestion(exercise, { ...entry, sets: entry.sets.filter(setIsLogged) }, todaysReadiness);
-    setNextSetSuggestions((current) => ({
-      ...current,
-      [entry.id]: { contextKey, busy: data.coachProviderConfig.mode !== "rulesOnly" && !deterministic.stopTraining, response: deterministic, message: deterministic.stopTraining ? "Stop or change this movement." : data.coachProviderConfig.mode === "rulesOnly" ? "Offline suggestion ready." : "Checking next set..." }
-    }));
-
-    if (data.coachProviderConfig.mode === "rulesOnly" || deterministic.stopTraining) {
-      return;
-    }
-
-    const dailyLimit = Math.max(1, data.coachProviderConfig.dailyRequestLimit ?? 3);
-    if (readDailyAiRequestCount(trainingNow) >= dailyLimit) {
-      setNextSetSuggestions((current) => ({
-        ...current,
-        [entry.id]: { contextKey, busy: false, response: deterministic, message: "Daily AI limit reached; offline suggestion shown." }
-      }));
-      return;
-    }
-
+    const publish = (state: { busy: boolean; response: NextSetCoachResponse; message: string }) => setNextSetSuggestions((current) => ({ ...current, [entry.id]: { contextKey, ...state } }));
     const controller = new AbortController();
     nextSetRequestsRef.current.set(entry.id, controller);
     const contextIsCurrent = (allowAborted = false) => {
@@ -1799,46 +1784,23 @@ export function TrainingApp() {
     };
     const timeoutMs = Math.max(AI_TIMEOUT_MIN_MS, Math.min(AI_TIMEOUT_MAX_MS, data.coachProviderConfig.timeoutMs ?? AI_TIMEOUT_DEFAULT_MS));
     const timeout = window.setTimeout(() => controller.abort(), timeoutMs);
-
+    const suggestionEntry = entry;
     try {
-      const response = await fetch("/api/training/next-set", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          mode: data.coachProviderConfig.mode,
-          timeoutMs,
-          request: buildNextSetCoachRequest(data, todaysReadiness, exercise, entry, deterministic)
-        }),
-        signal: controller.signal
+      await dispatchNextSetSuggestion({
+        trigger,
+        mode: data.coachProviderConfig.mode,
+        deterministic,
+        timeoutMs,
+        dailyLimit: data.coachProviderConfig.dailyRequestLimit ?? 3,
+        readDailyCount: () => readDailyAiRequestCount(trainingNow),
+        incrementDailyCount: () => incrementDailyAiRequestCount(trainingNow),
+        post: (body, signal) => fetch("/api/training/next-set", { method: "POST", headers: { "Content-Type": "application/json" }, body, signal }),
+        signal: controller.signal,
+        buildRequest: () => buildNextSetCoachRequest(data, todaysReadiness, exercise, suggestionEntry, deterministic),
+        validate: validateNextSetCoachResponse,
+        isCurrent: contextIsCurrent,
+        publish
       });
-      const result = (await response.json()) as NextSetRouteResult;
-
-      if (!response.ok || !result.ok || !result.response) {
-        throw new Error(result.message ?? "Next-set request failed.");
-      }
-
-      if (result.configured) {
-        incrementDailyAiRequestCount(trainingNow);
-      }
-
-      if (!contextIsCurrent()) return;
-      const validated = validateNextSetCoachResponse(result.response, deterministic);
-      const nextResponse = validated ? { ...validated, source: result.response.source } : deterministic;
-      setNextSetSuggestions((current) => ({
-        ...current,
-        [entry.id]: {
-          contextKey,
-          busy: false,
-          response: nextResponse,
-          message: nextResponse.source === "ai" ? "AI next-set suggestion ready." : "Offline next-set suggestion ready."
-        }
-      }));
-    } catch {
-      if (!contextIsCurrent(true)) return;
-      setNextSetSuggestions((current) => ({
-        ...current,
-        [entry.id]: { contextKey, busy: false, response: deterministic, message: "Offline next-set suggestion shown." }
-      }));
     } finally {
       window.clearTimeout(timeout);
       if (nextSetRequestsRef.current.get(entry.id) === controller) nextSetRequestsRef.current.delete(entry.id);
@@ -1918,7 +1880,8 @@ export function TrainingApp() {
       status: "running"
     });
     if (set.type !== "warmup" && canSuggestNextSetForEntry(workoutForSuggestion, entry)) {
-      void requestNextSetSuggestion(entry, workoutForSuggestion);
+      // Save shows the local suggestion only; the provider is asked after the rating settles or on manual request.
+      void requestNextSetSuggestion(entry, workoutForSuggestion, "save");
     } else {
       clearNextSetSuggestion(entry.id);
     }
@@ -2470,6 +2433,9 @@ export function TrainingApp() {
       activateCustomExerciseLibrary(next);
       return next;
     });
+    // Open drafts of this exercise follow the new setup; saved sets keep their recorded values and meaning.
+    const previousSetup = data?.personalExerciseDefinitions?.find((item) => item.id === id) ?? {};
+    setDraftWorkout((current) => ({ ...current, exercises: current.exercises.map((entry) => entry.exerciseId === id ? applyLoadSetupToDraftSets(entry, definition ?? {}, previousSetup) : entry) }));
     personalPublishedRef.current = Math.max(personalPublishedRef.current, committed);
   };
 
@@ -2803,7 +2769,7 @@ export function TrainingApp() {
 
         {activeTab === "dashboard" ? (
           <TrainingCoachDashboard
-            key={`${todaysReadiness.id}-${todaysReadiness.date}`}
+            key={readinessRemountKey(todaysReadiness)}
             data={data}
             currentDate={trainingNow}
             plan={plan}
@@ -2852,6 +2818,7 @@ export function TrainingApp() {
             onSavePersonalExercise={persistPersonalExerciseDefinition}
             key={draftWorkout.id}
             workout={draftWorkout}
+            readiness={todaysReadiness}
             exercisePreferences={data.profile.exercisePreferences}
             onExercisePreference={(id, value) => void persistProfile({ ...data.profile, updatedAt: new Date().toISOString(), exercisePreferences: { ...data.profile.exercisePreferences, [id]: value } })}
             onLogCardio={saveQuickCardio}
@@ -2874,7 +2841,7 @@ export function TrainingApp() {
             onDeleteSet={deleteSet}
             onSetLoadMode={(entryId, loadMode) => updateDraftEntry(entryId, (entry) => ({ ...entry, loadMode }))}
             onStartRest={startRest}
-            onSuggestNextSet={requestNextSetSuggestion}
+            onSuggestNextSet={(entry, trigger = "manual") => void requestNextSetSuggestion(entry, draftWorkout, trigger)}
             onClearNextSet={clearNextSetSuggestion}
             onApplyNextSet={applyNextSetSuggestion}
             onPauseRest={pauseRestTimer}
