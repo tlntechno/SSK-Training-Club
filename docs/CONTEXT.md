@@ -1,4 +1,4 @@
-# Context: Training Club PWA (owner: Claude builder, 2026-11-16)
+# Context: Training Club PWA (owner: Jarvis after builder checkpoint, 2026-11-16)
 
 Read order: `AGENTS.md` → this file → `docs/DESIGN.md` (**missing**: no general design direction exists;
 none was invented) → topic files. Decisions: `docs/decisions.md`.
@@ -10,8 +10,8 @@ none was invented) → topic files. Decisions: `docs/decisions.md`.
   paid API fallback. Tests never call real AI providers.
 - User-owned edits that stay untouched: `docs/ios-product-backlog.md`,
   `docs/ios-approved-requirement-changes-20261111.md`.
-- Grok reviews in parallel and writes only `docs/pwa-fixes-20261116/grok/`. Its first findings (saved-set basis,
-  reason text, opaque navigator) are fixed; the AI-count gap is documented in the report.
+- Claude checkpoint and Grok recheck are complete. `docs/pwa-fixes-20261116/grok/RECHECK.md` confirms
+  36 tests; Save → Rate dispatches once. Branch `test` contains this batch; no deployment was performed.
 
 ## Fix batch R1–R7 (2026-11-16): implemented locally, not deployed
 Report: `docs/pwa-fixes-20261116/CLAUDE-REPORT.md`. Regressions: `scripts/pwa-fixes-tests.mjs`
@@ -31,3 +31,6 @@ Report: `docs/pwa-fixes-20261116/CLAUDE-REPORT.md`. Regressions: `scripts/pwa-fi
 ## Not verified
 Physical iPhone Safari/standalone, on-screen keyboard and real GUI interaction. Playwright e2e was not run
 (no browser start allowed this stage).
+
+Known limits: an aborted provider call may be charged without a local count; an old client sending
+a same-revision definition can drop setup flags. Saved workout sets are not rewritten.
