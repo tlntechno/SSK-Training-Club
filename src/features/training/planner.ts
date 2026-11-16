@@ -665,6 +665,8 @@ export function recommendProgression(exercise: Exercise, entry: ExerciseEntry) {
   return "Repeat this load and try to add one rep while keeping 1-2 RIR.";
 }
 
+const PAIN_STOP_REASON = "Pain was flagged on this set. Stop this movement for today; do not load it again.";
+
 export function buildDeterministicNextSetSuggestion(exercise: Exercise, entry: ExerciseEntry, readiness?: ReadinessCheckIn): NextSetCoachResponse {
   const illness = buildIllnessPolicy(readiness ?? {});
   if (illness.active) {
@@ -766,12 +768,13 @@ export function buildDeterministicNextSetSuggestion(exercise: Exercise, entry: E
     targetRpe = defaultRpe;
     reason = "Warmup logged. Move to the planned working target if it moved well.";
   } else if (!assistanceMode && pain) {
-    recommendedWeightKg = lastWeight ? roundLoad(lastWeight * 0.9) : undefined;
+    // Pain on the last set is a stop (stopTraining = pain): no load, no "reduce and continue" advice.
+    recommendedWeightKg = undefined;
     targetReps = targetLow;
     targetRir = 4;
     targetRpe = 6;
-    reason = "Pain was flagged, so reduce load and keep the next set clearly easy.";
-    caution = "Stop or swap the movement if pain changes your mechanics.";
+    reason = PAIN_STOP_REASON;
+    caution = "Swap to a pain-free movement or rest it. Get it checked if the pain persists.";
     confidence = "high";
   } else if (!assistanceMode && (missed || highEffort)) {
     recommendedWeightKg = lastWeight ? roundLoad(lastWeight * 0.975) : undefined;
@@ -890,6 +893,16 @@ export function buildDeterministicNextSetSuggestion(exercise: Exercise, entry: E
   if (perHandMode) {
     recommendedPerHandKg = typeof recommendedWeightKg === "number" ? roundLoadToStep(recommendedWeightKg / 2, recommendedWeightKg >= 40 ? 1 : 0.5) : recommendedPerHandKg;
     recommendedWeightKg = typeof recommendedPerHandKg === "number" ? recommendedPerHandKg * 2 : recommendedWeightKg;
+  }
+  if (stopTraining) {
+    // A stop never carries a load: one unambiguous stop reason, no progression or load text.
+    recommendedWeightKg = undefined;
+    recommendedPerHandKg = undefined;
+    recommendedAssistanceKg = undefined;
+    if (pain) {
+      reason = PAIN_STOP_REASON;
+      caution = caution ?? "Swap to a pain-free movement or rest it. Get it checked if the pain persists.";
+    }
   }
   if (typeof activeLoadCeiling === "number" && typeof recommendedWeightKg === "number" && recommendedWeightKg > activeLoadCeiling) {
     const step = perHandMode ? activeLoadCeiling >= 40 ? 2 : 1 : activeLoadCeiling >= 20 ? 2.5 : 1;

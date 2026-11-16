@@ -919,7 +919,9 @@ const painNextSet = buildDeterministicNextSetSuggestion(bench, {
   trainingFocus: "strength",
   sets: [{ id: "pain-next", type: "working", weightKg: 100, reps: 3, rir: 0, rpe: 10, pain: true }]
 });
-assert.ok(painNextSet.recommendedWeightKg <= 90, "Pain next-set fallback reduces load");
+// 2026-11-16 (Root R4 follow-up): pain on the last set is a stop with no load, replacing the earlier 0.9x reduction.
+assert.equal(painNextSet.stopTraining, true, "Pain next-set fallback stops the movement");
+assert.equal(painNextSet.recommendedWeightKg, undefined, "Pain next-set fallback suggests no load");
 assert.match(painNextSet.caution, /stop|swap/i, "Pain next-set fallback includes a caution");
 
 const morningSameDay = {

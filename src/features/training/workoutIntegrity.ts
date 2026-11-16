@@ -41,6 +41,13 @@ export function adaptRemainingWorkout(current: WorkoutSession, proposed: Workout
   return { ...current, title: proposed.title, sessionType: proposed.sessionType, sessionIntent: proposed.sessionIntent, notes: proposed.notes, exercises: [...finished, ...remaining], completed: false };
 }
 
+/** JSON with object keys sorted, so equal state gives an equal key whatever order fields were assigned in. */
+function stableJson(value: unknown): string {
+  return JSON.stringify(value, (_key, item: unknown) => item && typeof item === "object" && !Array.isArray(item)
+    ? Object.fromEntries(Object.entries(item as Record<string, unknown>).filter(([, field]) => field !== undefined).sort(([a], [b]) => a.localeCompare(b)))
+    : item);
+}
+
 export function nextSetContextKey(workout: WorkoutSession, entry: ExerciseEntry, readiness: unknown) {
-  return JSON.stringify([workout.id, entry, readiness]);
+  return stableJson([workout.id, entry, readiness]);
 }

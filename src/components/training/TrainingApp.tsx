@@ -36,7 +36,7 @@ import { MomentumCelebration, MomentumRewardsView, MomentumTodayPanel } from "./
 import { TrainingCoachDashboard } from "./TrainingCoachDashboard";
 import { readinessRemountKey } from "./checkInDraft";
 import { applyLoadSetupToDraftSets } from "./workoutDraftFlow";
-import { dispatchNextSetSuggestion, type NextSetTrigger } from "./nextSetDispatch";
+import { clearStaleBusySuggestion, dispatchNextSetSuggestion, type NextSetTrigger } from "./nextSetDispatch";
 import { TrainingNavigation } from "./TrainingNavigation";
 import "./training-premium.css";
 import { TrainingHeatmap } from "./TrainingHeatmap";
@@ -1786,7 +1786,7 @@ export function TrainingApp() {
     const timeout = window.setTimeout(() => controller.abort(), timeoutMs);
     const suggestionEntry = entry;
     try {
-      await dispatchNextSetSuggestion({
+      const outcome = await dispatchNextSetSuggestion({
         trigger,
         mode: data.coachProviderConfig.mode,
         deterministic,
@@ -1801,6 +1801,9 @@ export function TrainingApp() {
         isCurrent: contextIsCurrent,
         publish
       });
+      // A stale request must not leave its "Checking..." placeholder behind; a newer request's state is kept.
+      const superseded = nextSetRequestsRef.current.has(entry.id) && nextSetRequestsRef.current.get(entry.id) !== controller;
+      if (outcome === "stale" && !superseded) setNextSetSuggestions((current) => clearStaleBusySuggestion(current, entry.id, contextKey));
     } finally {
       window.clearTimeout(timeout);
       if (nextSetRequestsRef.current.get(entry.id) === controller) nextSetRequestsRef.current.delete(entry.id);
@@ -2818,7 +2821,6 @@ export function TrainingApp() {
             onSavePersonalExercise={persistPersonalExerciseDefinition}
             key={draftWorkout.id}
             workout={draftWorkout}
-            readiness={todaysReadiness}
             exercisePreferences={data.profile.exercisePreferences}
             onExercisePreference={(id, value) => void persistProfile({ ...data.profile, updatedAt: new Date().toISOString(), exercisePreferences: { ...data.profile.exercisePreferences, [id]: value } })}
             onLogCardio={saveQuickCardio}

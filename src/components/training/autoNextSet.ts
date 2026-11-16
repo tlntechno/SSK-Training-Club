@@ -79,3 +79,23 @@ export function createAutoNextSetScheduler({ delayMs = AUTO_NEXT_SET_DELAY_MS, t
     isPending: () => pending !== null
   };
 }
+
+/** Ratings tapped but not yet committed by React, keyed by set id (undefined = rating cleared). */
+export type PendingFeedback = ReadonlyMap<string, SetEntry["feedback"]>;
+
+/**
+ * The entry as the user last left it: committed state plus ratings still waiting for React to commit. Manual
+ * "Suggest next set" right after a rating tap (same event turn) must use the new rating, not the rendered one.
+ */
+export function withPendingFeedback(entry: ExerciseEntry, pending: PendingFeedback): ExerciseEntry {
+  if (!entry.sets.some((set) => pending.has(set.id))) return entry;
+  return { ...entry, sets: entry.sets.map((set) => pending.has(set.id) ? { ...set, feedback: pending.get(set.id) } : set) };
+}
+
+/** Drops pending ratings that the committed workout now contains (or whose set is gone). */
+export function prunePendingFeedback(workout: WorkoutSession, pending: Map<string, SetEntry["feedback"]>) {
+  for (const [setId, feedback] of pending) {
+    const set = workout.exercises.flatMap((entry) => entry.sets).find((item) => item.id === setId);
+    if (!set || JSON.stringify(set.feedback ?? null) === JSON.stringify(feedback ?? null)) pending.delete(setId);
+  }
+}

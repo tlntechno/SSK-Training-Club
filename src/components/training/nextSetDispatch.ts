@@ -74,3 +74,15 @@ export async function dispatchNextSetSuggestion(deps: {
     return "fallback";
   }
 }
+
+/**
+ * After a request ended as "stale", remove only the busy placeholder it published itself (same context key, still
+ * busy). A newer request's state (different key, or a newer request that superseded this one) is left alone.
+ */
+export function clearStaleBusySuggestion<T extends { contextKey?: string; busy: boolean }>(suggestions: Record<string, T>, entryId: string, contextKey: string): Record<string, T> {
+  const current = suggestions[entryId];
+  if (!current || current.contextKey !== contextKey || !current.busy) return suggestions;
+  const next = { ...suggestions };
+  delete next[entryId];
+  return next;
+}

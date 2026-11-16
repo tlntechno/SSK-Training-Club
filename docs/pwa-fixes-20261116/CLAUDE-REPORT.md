@@ -72,9 +72,13 @@ training-premium.css 1f8735863deb.
 ## R5 · Add set after the planned sets
 - **Fix:** `WorkoutNextActions` shows "Add set" next to Next exercise / Post-session check (last exercise
   included) once the planned sets are done. It creates an editable draft in the same exercise and does not log
-  or navigate. It is disabled with a visible reason for illness, pain on this exercise, or a stop decision
-  (`extraSet.ts`). Not offered for cardio, before the plan is done, or while a set is open.
-- **Test:** server-rendered markup for each of these states, plus the block reasons.
+  or navigate. Not offered for cardio, before the plan is done, or while a set is open.
+- **Superseded by the user's decision (2026-11-16, via Root):** the manual button is always visible and
+  clickable, with no block and no explanation, regardless of pain, soreness, illness or an AI stop. It is the
+  user's own choice and separate from the AI's next-set answer, whose safety rules are unchanged. The earlier
+  block (`extraSet.ts`) was removed.
+- **Test:** server-rendered markup for each state; "R5 (user decision)" checks the button stays enabled with a
+  pain flag and an AI stop, with no reason text.
 
 ## R6 · Floating rest timer
 - **Cause:** while a set was open, the dock (`.training-workout-dock--editing`, `position: static`) carried the
@@ -161,6 +165,74 @@ unset (run before fix 4, which only changed a pure function; the generated `next
 Source state: planner.ts 940b795db586, personalExerciseSync.ts 221ed9ac9c03, TrainingApp.tsx 6e3b112a5021,
 GuidedWorkoutScreen.tsx 46aad2866b4c, nextSetDispatch.ts 143e981dc76b, keyboardInset.ts 283932440fb5,
 setFeedback.css 0461c65d976b, pwa-fixes-tests.mjs 06293dbaefc0.
+
+## Follow-up after Grok's browser review (task_b352c3de2f6f, browser/REPORT.md at HEAD 831c693)
+Each fix was checked against the HEAD version of the changed file (`git show HEAD:<file>` swapped in, test run,
+file restored): the new tests fail on HEAD (exit 1) and pass now.
+1. **R4: Hard rating + Suggest in the same event turn: fixed.** Before, Suggest built the request from the
+   rendered entry (old rating 2). When the rating committed, the reply was "stale" and the panel stayed on
+   "Checking...". Now:
+   - `GuidedWorkoutScreen` keeps ratings that are tapped but not yet committed (`pendingFeedbackRef`).
+   - Manual Suggest uses the live committed entry plus that overlay (`withPendingFeedback`, `autoNextSet.ts`).
+   - The context key is stable JSON with sorted keys (`nextSetContextKey`, `workoutIntegrity.ts`), so the overlay
+     entry and the committed entry compare equal.
+   - A request that ends "stale" removes only its own busy placeholder (`clearStaleBusySuggestion`) unless a newer
+     request superseded it.
+   - A configured stale reply is still counted.
+
+   Fake-provider integration with deferred commit covers: two events before commit → request carries Hard (3),
+   shown, busy false, 1 call. Repro with the old closure: rating 2 sent, busy stuck. A newer request wins over an
+   older flight. Cancel mid-flight leaves no busy state.
+2. **Pain stop text/load: fixed.** Pain on the last set now gives "Pain was flagged on this set. Stop this
+   movement for today; do not load it again." with no weight, per-hand or assistance load and no progression
+   text. That applies with or without feedback, and in assisted mode. Illness and very-sore stops are unchanged.
+   The existing `domain-tests` assertion "Pain next-set fallback reduces load" (0.9×) encoded the replaced
+   behaviour, so it now asserts stop + no load, as Root's brief requires.
+3. **R5: no change to blocking.** Per the user's latest decision, there is no soreness/very-sore block, and the
+   manual button is never disabled (see R5). The very-sore block I briefly added was removed before delivery.
+4. **R6/R7 expanded timer: fixed.** `restFloatPlacement.ts` measures the real nav (bottom bar on phones, top bar at
+   ≥900 px) and the viewport/keyboard. It sets `--rest-float-bottom` and `--rest-float-max`: the timer sits 8 px
+   above a bottom nav, 16 px from the bottom under a top nav, and above the keyboard when it is open. Its height
+   is capped at 46% of the visible area and leaves ≥72 px (+ top nav) above. A floor of 56 px keeps the summary
+   row. Inside, the collapse/time/Skip row is sticky. Bottom padding stops the status line ("Rest alerts off")
+   being clipped. At ≤500 px height the controls go to three columns. Geometry tests: 390×844 → bottom 90, max
+   388 (244 fits, clear of nav at 762). 844×390 → bottom 90, max 179, so the timer scrolls and 121 px stay above.
+   1280×900 → bottom 16, max 414 (244 fits, no clipping). Keyboard 336 px → bottom 344. Resize/orientation and
+   cleanup are covered too.
+5. **R3 bonus: fixed.** An empty draft load reads "load not set" (or "assistance not set"). "bodyweight" appears
+   only for equipment-free bodyweight movements without a planned load.
+
+User design feedback applied (direct requests, 2026-11-16):
+- The rating buttons are rounded rectangles (12 px); the clear icon stays round.
+- The action dock has no border, only a slight shadow.
+- Coach chat moved into the Tools panel at the top.
+- Saved-set "More feedback" was removed from the compact row and lives inside the set editor (Edit).
+- Set options use a fluid two-column grid (Type/RPE), with note and Delete at full width. The old four fixed
+  minimum columns overflowed the card above 430 px width.
+
+Commands, each exit 0 unless noted: `npm run typecheck`; `npx eslint src scripts`; `git diff --check`;
+`node scripts/` domain-tests, production-tests, coach-model-tests, load-prescription-tests, illness-domain-tests,
+set-feedback-tests, personal-exercise-tests, training-reset-tests, pwa-fixes-tests (44).
+`npm run lint` exits 1, but only because of the generated `.netlify/` output (6,453 findings in a gitignored Netlify
+build artifact created 14:00, not by this worker). `src` and `scripts` are clean. Not rerun: smoke/build (no
+route or config change).
+One transient Git index operation: `git rm --cached` on `extraSet.ts` was immediately undone with `git reset`. The
+index is unchanged, and the deletion exists only in the working tree. No other Git changes.
+Source state: planner.ts db3272f2837b, workoutIntegrity.ts f0738b9cf4dc, TrainingApp.tsx 9c37a0e7308b,
+GuidedWorkoutScreen.tsx 0868cf72e75c, WorkoutNextActions.tsx eb8d46693c37, autoNextSet.ts 30799157dbb0,
+nextSetDispatch.ts 9783cc10ee59, restFloatPlacement.ts a5a077409170, workoutUiUtils.ts 3b74039276fe,
+setFeedback.css ecb614023109, training-premium.css 7e7fee256b5d, pwa-fixes-tests.mjs 855c0cdfef0a,
+domain-tests.mjs 1966d577dfd1.
+Remaining:
+- Physical Safari/standalone/keyboard is untested.
+- Playwright selectors `.training-saved-set-feedback > summary` (e2e/training.spec.ts:1544,
+  e2e/training-personal-exercise.spec.ts:51/85) now need the set opened with Edit first. e2e was not run or
+  changed in this stage.
+
+## Builder browser pass (task_812dfa695f59)
+See `BUILDER-BROWSER.md`: real webview steps at 390×844, 844×390 and 1280×900 with reviewed screenshots.
+Two fixes came out of it: Save is revealed after an explicit Edit, and no rest advice shows on a stop card. The
+Playwright tests were updated for the new saved-feedback UX (6 passed). Physical Safari is still untested.
 
 ## Verification (2026-11-16, local)
 - `npm run typecheck` exit 0 · `npm run lint` exit 0 · `git diff --check` exit 0.

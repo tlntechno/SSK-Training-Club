@@ -33,7 +33,7 @@ try {
       baseUrl: root, paths: { "@/*": ["src/*"] }, typeRoots: [join(root, "node_modules/@types")]
     },
     files: [
-      "components/training/checkInDraft.ts", "components/training/autoNextSet.ts", "components/training/extraSet.ts",
+      "components/training/checkInDraft.ts", "components/training/autoNextSet.ts", "components/training/restFloatPlacement.ts",
       "components/training/workoutDraftFlow.ts", "components/training/nextSetDispatch.ts", "components/training/keyboardInset.ts", "components/training/WorkoutNextActions.tsx", "components/training/WorkoutCheckIn.tsx",
       "features/training/planner.ts", "features/training/exerciseOverrides.ts", "features/training/backupValidation.ts",
       "features/training/aiCoach.ts", "features/training/workoutIntegrity.ts", "features/training/adaptiveCoach.ts", "features/training/personalExerciseSync.ts"
@@ -53,7 +53,6 @@ try {
 
   const { readinessRemountKey, readCheckInDraft, writeCheckInDraft, clearCheckInDraft, CHECK_IN_DRAFT_STORAGE_KEY } = load("components/training/checkInDraft.js");
   const { createAutoNextSetScheduler, AUTO_NEXT_SET_DELAY_MS } = load("components/training/autoNextSet.js");
-  const { getExtraSetBlockReason } = load("components/training/extraSet.js");
   const { resolveOpenSetId, shouldAutoDraftFirstSet, autoDraftKey, applyLoadSetupToDraftSets, resolveSetLoadBasis } = load("components/training/workoutDraftFlow.js");
   const { getTodaysReadiness } = load("features/training/adaptiveCoach.js");
   const { buildDeterministicNextSetSuggestion, resolveEntryLoadMode, supportsAssistanceLogging, supportsPerHandLogging, logsPerSide } = load("features/training/planner.js");
@@ -303,16 +302,17 @@ try {
     assert.doesNotMatch(actions({ workout: { id: "w", exercises: [done] }, entry: done, expandedSetId: "c" }), /Add set/);
     assert.doesNotMatch(actions({ workout: { id: "w", exercises: [done] }, entry: pressEntry([savedSet("a"), savedSet("b")]), isCardio: true }), /Add set/);
   });
-  test("R5: illness, pain and stop decisions disable extra sets with a visible reason", () => {
-    const entry = pressEntry([savedSet("a"), savedSet("b")]);
-    assert.equal(getExtraSetBlockReason({ entry, readiness: { illnessLevel: 0 } }), undefined);
-    assert.match(getExtraSetBlockReason({ entry, readiness: { illnessLevel: 1 } }), /illness/);
-    assert.match(getExtraSetBlockReason({ entry, readiness: { illnessLevel: 0, illnessSymptomsSevere: true } }), /illness/);
-    assert.match(getExtraSetBlockReason({ entry: pressEntry([savedSet("a", { pain: true })]) }), /Pain/);
-    assert.match(getExtraSetBlockReason({ entry, suggestion: { stopTraining: true, reason: "Rest now." } }), /Rest now/);
-    const html = actions({ workout: { id: "w", exercises: [entry] }, entry, extraSetBlockedReason: "Your illness check-in allows no extra sets today." });
-    assert.match(html, /add-extra-set-machine-chest-press"[^>]*disabled/);
-    assert.match(html, /allows no extra sets today/);
+  test("R5 (user decision): manual Add set is always visible and clickable, with no block or explanation", () => {
+    // Pain flag, stop suggestion: the manual button stays enabled and no reason text appears.
+    const painEntry = pressEntry([savedSet("a"), savedSet("b", { pain: true })]);
+    const stopState = { contextKey: "k", busy: false, response: { stopTraining: true, reason: "Rest now.", targetReps: 0, targetRir: 4, setType: "working", source: "rules" } };
+    const html = actions({ workout: { id: "w", exercises: [painEntry] }, entry: painEntry, allWorkDone: true, nextSetState: stopState });
+    assert.match(html, /data-testid="add-extra-set-machine-chest-press"/);
+    assert.doesNotMatch(html, /add-extra-set-machine-chest-press"[^>]*disabled/);
+    assert.doesNotMatch(html, /no extra sets|extra-set-blocked/);
+    const screen = readFileSync(src("components/training/GuidedWorkoutScreen.tsx"), "utf8");
+    assert.doesNotMatch(screen, /getExtraSetBlockReason|extraSetBlockedReason/, "no readiness/soreness/illness gate on the manual button");
+    assert.match(screen, /onAddExtraSet=\{\(\) => startEditableSet\(activeEntry\)\}/, "click only adds an editable draft in the same exercise");
   });
   test("R6: the dock no longer carries the rest timer (it floats separately)", () => {
     const source = readFileSync(src("components/training/GuidedWorkoutScreen.tsx"), "utf8");
@@ -320,7 +320,7 @@ try {
     assert.doesNotMatch(dockProp, /<RestTimer/);
     assert.match(source, /className="training-rest-float"/);
     const css = readFileSync(src("components/training/setFeedback.css"), "utf8");
-    assert.match(css, /\.training-rest-float \{ position: fixed;[^}]*bottom: calc\(max\(12px, env\(safe-area-inset-bottom\)\) \+ 78px\)/);
+    assert.match(css, /\.training-rest-float \{ --rest-float-fallback-bottom: calc\(max\(12px, env\(safe-area-inset-bottom\)\) \+ 78px\); position: fixed;[^}]*bottom: var\(--rest-float-bottom, var\(--rest-float-fallback-bottom\)\)/);
     assert.match(css, /\.training-workout-dock--editing \{ position: static;/);
     assert.match(css, /padding-bottom: calc\(12px \+ var\(--rest-float-height, 0px\)\)/);
   });
@@ -407,7 +407,10 @@ try {
   });
 
   // ---------------- Follow-up after Grok's final review ----------------
-  const { dispatchNextSetSuggestion } = load("components/training/nextSetDispatch.js");
+  const { dispatchNextSetSuggestion, clearStaleBusySuggestion } = load("components/training/nextSetDispatch.js");
+  const { withPendingFeedback, prunePendingFeedback } = load("components/training/autoNextSet.js");
+  const { nextSetContextKey } = load("features/training/workoutIntegrity.js");
+  const { computeRestFloatPlacement, attachRestFloatPlacement, computeRevealScroll } = load("components/training/restFloatPlacement.js");
   const { computeKeyboardInset, attachKeyboardInset, KEYBOARD_MIN_INSET_PX } = load("components/training/keyboardInset.js");
   const { validateNextSetCoachResponse } = load("features/training/aiCoach.js");
 
@@ -423,8 +426,9 @@ try {
     // Pain on the set: stop reason preserved too (previously overwritten by the easy-feedback text).
     const pained = buildDeterministicNextSetSuggestion(pressEx, { ...entry, sets: [{ ...entry.sets[0], pain: true }] }, { ...verySore, muscleSoreness: [] });
     assert.equal(pained.stopTraining, true);
-    assert.match(pained.reason, /^Pain was flagged/);
-    assert.ok(pained.recommendedWeightKg <= 45, "pain reduction unchanged (0.9 x)");
+    assert.match(pained.reason, /^Pain was flagged on this set\. Stop this movement/);
+    assert.equal(pained.recommendedWeightKg, undefined, "pain stop: no load");
+    assert.doesNotMatch(pained.reason, /reduce load|small load step|felt easy/);
     // Illness path unchanged.
     const ill = buildDeterministicNextSetSuggestion(pressEx, entry, { ...verySore, muscleSoreness: [], illnessLevel: 2 });
     assert.equal(ill.stopTraining, true);
@@ -440,12 +444,12 @@ try {
   // button -> "manual"; updateSet clears + aborts the entry's suggestion. Real planner, scheduler, dispatch helper and
   // validator; only fetch is a fake provider (no network).
   const flush = () => new Promise((resolve) => setImmediate(resolve));
-  const appHarness = ({ mode = "claudeNative", dailyLimit = 3, initialCount = 0, autoRespond = true } = {}) => {
+  const appHarness = ({ mode = "claudeNative", dailyLimit = 3, initialCount = 0, autoRespond = true, deferCommit = false, overlay = true, staleCleanup = true } = {}) => {
     const timers = fakeTimers();
     const pressEx = byName("Machine chest press");
     const state = {
       workout: { id: "w1", completed: false, exercises: [{ id: "chest", exerciseId: pressEx.id, targetRepRange: [8, 12], plannedSets: 3, trainingFocus: "hypertrophy", intensityZone: "moderate", targetRir: 2, targetRpe: 8, recommendedWeightKg: 50, sets: [draftSet("c1", { weightKg: 50, reps: 10, rir: 3 })] }] },
-      activeEntryId: "chest", suggestions: {}, controllers: {}, dailyCount: initialCount
+      activeEntryId: "chest", suggestions: {}, controllers: {}, dailyCount: initialCount, queue: [], pending: new Map()
     };
     const calls = [];
     const fakePost = (rawBody, signal) => new Promise((resolve, reject) => {
@@ -458,16 +462,22 @@ try {
       if (autoRespond) queueMicrotask(respond);
     });
     const entryNow = () => state.workout.exercises.find((item) => item.id === "chest");
-    const clearSuggestion = (entryId) => { state.controllers[entryId]?.abort(); delete state.controllers[entryId]; delete state.suggestions[entryId]; };
-    const updateSet = (patch) => {
-      clearSuggestion("chest");
+    // TrainingApp.updateSet: the abort is immediate, the state updates commit later (React batching).
+    const applyPatch = (patch) => {
+      delete state.suggestions.chest;
       state.workout = { ...state.workout, exercises: state.workout.exercises.map((entry) => entry.id === "chest" ? { ...entry, sets: entry.sets.map((set) => set.id === "c1" ? { ...set, ...patch } : set) } : entry) };
     };
+    const updateSet = (patch) => {
+      state.controllers.chest?.abort(); delete state.controllers.chest;
+      if (deferCommit) state.queue.push(() => applyPatch(patch)); else applyPatch(patch);
+    };
+    const commit = () => { for (const apply of state.queue.splice(0)) apply(); prunePendingFeedback(state.workout, state.pending); };
     const request = async (entry, trigger) => {
       state.controllers[entry.id]?.abort();
       const controller = new AbortController();
       state.controllers[entry.id] = controller;
       const workoutId = state.workout.id;
+      const contextKey = nextSetContextKey(state.workout, entry, null);
       const deterministic = buildDeterministicNextSetSuggestion(pressEx, { ...entry, sets: entry.sets.filter((set) => set.completedAt) });
       return dispatchNextSetSuggestion({
         trigger, mode, deterministic, timeoutMs: 15000, dailyLimit,
@@ -475,8 +485,16 @@ try {
         post: fakePost, signal: controller.signal,
         buildRequest: () => ({ exercise: { id: pressEx.id }, targetRepRange: entry.targetRepRange, plannedSets: entry.plannedSets, currentSets: entry.sets.filter((set) => set.completedAt), previousSets: [], readiness: {}, deterministic }),
         validate: validateNextSetCoachResponse,
-        isCurrent: (allowAborted = false) => (allowAborted || !controller.signal.aborted) && state.controllers[entry.id] === controller && state.workout.id === workoutId,
-        publish: (value) => { state.suggestions[entry.id] = value; }
+        isCurrent: (allowAborted = false) => {
+          const live = state.workout.exercises.find((item) => item.id === entry.id);
+          return (allowAborted || !controller.signal.aborted) && state.controllers[entry.id] === controller && state.workout.id === workoutId && Boolean(live && nextSetContextKey(state.workout, live, null) === contextKey);
+        },
+        // React applies queued updates in event order: while a commit is pending, publish joins the queue.
+        publish: (value) => { const apply = () => { state.suggestions[entry.id] = { contextKey, ...value }; }; if (deferCommit && state.queue.length) state.queue.push(apply); else apply(); }
+      }).then((outcome) => {
+        const superseded = Boolean(state.controllers[entry.id]) && state.controllers[entry.id] !== controller;
+        if (staleCleanup && outcome === "stale" && !superseded) state.suggestions = clearStaleBusySuggestion(state.suggestions, entry.id, contextKey);
+        return outcome;
       });
     };
     const scheduler = createAutoNextSetScheduler({
@@ -489,8 +507,10 @@ try {
       save: async () => { updateSet({ completedAt: "2026-11-16T12:00:00.000Z" }); await request(entryNow(), "save"); },
       // The pre-fix startRest asked the provider on Save (any non-"save" trigger behaves like that).
       saveOldFlow: async () => { updateSet({ completedAt: "2026-11-16T12:00:00.000Z" }); await request(entryNow(), "manual"); },
-      rate: (difficulty) => { updateSet({ feedback: { difficulty } }); scheduler.schedule({ workoutId: state.workout.id, entryId: "chest", setId: "c1" }); },
-      manual: async () => { scheduler.cancel(); await request(entryNow(), "manual"); },
+      rate: (difficulty) => { state.pending.set("c1", { difficulty }); updateSet({ feedback: { difficulty } }); scheduler.schedule({ workoutId: state.workout.id, entryId: "chest", setId: "c1" }); },
+      // GuidedWorkoutScreen: live committed entry plus ratings still pending commit (overlay=false = old closure).
+      manual: (wait = true) => { scheduler.cancel(); const flight = request(overlay ? withPendingFeedback(entryNow(), state.pending) : entryNow(), "manual"); return wait ? flight : flight; },
+      commit,
       settle: async () => { await flush(); await state.lastAuto; await flush(); }
     };
   };
@@ -575,7 +595,8 @@ try {
     assert.match(app, /dispatchNextSetSuggestion\(\{\s*trigger,/);
     assert.match(app, /if \(result\.configured\)|incrementDailyCount: \(\) => incrementDailyAiRequestCount\(trainingNow\)/);
     assert.match(screen, /liveRef\.current\.request\(entry, "rating"\)/);
-    assert.match(screen, /onSuggestNextSet\(activeEntry, "manual"\)/);
+    assert.match(app, /if \(outcome === "stale" && !superseded\) setNextSetSuggestions\(\(current\) => clearStaleBusySuggestion\(current, entry\.id, contextKey\)\)/, "TrainingApp clears its own stale busy placeholder");
+    assert.match(screen, /onSuggestNextSet\(withPendingFeedback\(liveEntry, pendingFeedbackRef\.current\), "manual"\)/);
   });
 
   test("Follow-up 3: keyboard inset calculation", () => {
@@ -612,7 +633,7 @@ try {
     const css = readFileSync(src("components/training/setFeedback.css"), "utf8") + readFileSync(src("components/training/training-premium.css"), "utf8");
     assert.doesNotMatch(css, /:focus\)[^{]*\{[^}]*display:\s*none/, "no focus-based hiding");
     assert.doesNotMatch(css, /training-rest-float[^{]*\{[^}]*display:\s*none/);
-    assert.match(css, /\.training-app\[data-keyboard="open"\] \.training-rest-float \{ bottom: calc\(var\(--training-keyboard-inset, 0px\) \+ 8px\);/);
+    assert.match(css, /\.training-app\[data-keyboard="open"\] \.training-rest-float \{ --rest-float-fallback-bottom: calc\(var\(--training-keyboard-inset, 0px\) \+ 8px\); \}/);
     assert.match(css, /\.training-app\[data-keyboard="open"\] \.training-flow-main \{ padding-bottom: calc\(12px \+ var\(--rest-float-height, 0px\) \+ var\(--training-keyboard-inset, 0px\)\); \}/);
     const screen = readFileSync(src("components/training/GuidedWorkoutScreen.tsx"), "utf8");
     assert.match(screen, /attachKeyboardInset\(screenRef\.current\?\.closest<HTMLElement>\("\.training-app"\), window\)/);
@@ -631,6 +652,176 @@ try {
     assert.equal(toggled.personalExerciseDefinitionsRevision, "rev-2", "turning on Assisted is a real change that syncs");
     const same = reconcilePersonalExerciseSync({ personalExerciseDefinitions: [{ ...base, assisted: false }], personalExerciseDefinitionsRevision: "rev-1" }, previous, () => "rev-X");
     assert.equal(same.personalExerciseDefinitionsRevision, "rev-1", "no spurious revision for an unchanged legacy definition");
+  });
+
+  // ---------------- Follow-up after Grok's browser review ----------------
+  testAsync("Browser fix 1: Hard rating + Suggest in the same event turn (before commit) asks with Hard and never sticks on Checking", async () => {
+    const h = appHarness({ deferCommit: true, autoRespond: false });
+    await h.save(); h.commit();
+    h.rate(2); h.commit();
+    h.rate(3);                 // event 1: rating tap, React has not committed yet
+    const flight = h.manual(); // event 2: Suggest tap in the same turn
+    assert.equal(h.calls.length, 1);
+    assert.deepEqual(h.calls[0].body.request.currentSets.at(-1).feedback, { difficulty: 3 }, "request uses the pending Hard rating, not the rendered Moderate");
+    h.commit();                // rating commits after the request started
+    h.calls[0].respond(); assert.equal(await flight, "shown");
+    assert.equal(h.state.suggestions.chest.busy, false);
+    assert.match(h.state.suggestions.chest.message, /AI next-set suggestion ready/);
+    assert.equal(h.state.dailyCount, 1);
+    h.timers.advance(3000); await h.settle();
+    assert.equal(h.calls.length, 1, "the cancelled 1200 ms timer adds no second call");
+  });
+  testAsync("Browser fix 1: repro of the old closure: stale request and a stuck 'Checking...' without the fixes", async () => {
+    const old = appHarness({ deferCommit: true, autoRespond: false, overlay: false, staleCleanup: false });
+    await old.save(); old.commit(); old.rate(2); old.commit();
+    old.rate(3); const flight = old.manual(); old.commit();
+    assert.deepEqual(old.calls[0].body.request.currentSets.at(-1).feedback, { difficulty: 2 }, "repro: old rating sent");
+    old.calls[0].respond(); assert.equal(await flight, "stale");
+    assert.equal(old.state.suggestions.chest?.busy, true, "repro: busy stays true");
+    // With only the stale cleanup (still old closure) the placeholder is removed instead of sticking.
+    const cleaned = appHarness({ deferCommit: true, autoRespond: false, overlay: false });
+    await cleaned.save(); cleaned.commit(); cleaned.rate(2); cleaned.commit();
+    cleaned.rate(3); const flight2 = cleaned.manual(); cleaned.commit();
+    cleaned.calls[0].respond(); assert.equal(await flight2, "stale");
+    assert.equal(cleaned.state.suggestions.chest, undefined, "no stuck busy");
+    assert.equal(cleaned.state.dailyCount, 1, "the configured stale reply is still counted");
+  });
+  testAsync("Browser fix 1: a newer request wins over an older flight; cancel mid-flight leaves no busy state", async () => {
+    const h = appHarness({ autoRespond: false });
+    await h.save(); h.rate(3);
+    const first = h.manual();
+    const second = h.manual();
+    assert.equal(await first, "stale", "older flight aborted by the newer request");
+    h.calls[1].respond(); assert.equal(await second, "shown");
+    assert.match(h.state.suggestions.chest.message, /AI next-set suggestion ready/);
+    assert.equal(h.state.suggestions.chest.busy, false);
+    assert.equal(h.state.dailyCount, 1, "aborted older flight not counted (documented gap)");
+    const c = appHarness({ autoRespond: false });
+    await c.save(); c.rate(4);
+    const flight = c.manual();
+    c.state.controllers.chest.abort(); delete c.state.controllers.chest; delete c.state.suggestions.chest; // exercise switch / clear
+    assert.equal(await flight, "stale");
+    assert.equal(c.state.suggestions.chest, undefined);
+  });
+
+  test("Browser fix 2: pain on the last set is a stop with one stop reason and no load (illness/very sore unchanged)", () => {
+    const bench = byName("Machine chest press");
+    const entry = { id: "e", exerciseId: bench.id, targetRepRange: [8, 12], plannedSets: 3, trainingFocus: "hypertrophy", targetRir: 2, targetRpe: 8, recommendedWeightKg: 50 };
+    for (const feedback of [undefined, { difficulty: 1 }, { difficulty: 4 }]) {
+      const next = buildDeterministicNextSetSuggestion(bench, { ...entry, sets: [savedSet("p", { weightKg: 50, reps: 10, rir: 3, pain: true, feedback })] }, { id: "r", date: "x", pain: false, sleepQuality: 4, soreness: 2, motivation: 4, stress: 2 });
+      assert.equal(next.stopTraining, true);
+      assert.equal(next.recommendedWeightKg, undefined);
+      assert.match(next.reason, /^Pain was flagged on this set\. Stop this movement for today/);
+      assert.doesNotMatch(next.reason, /reduce load|small load step|easy/);
+    }
+    const assisted = applyPersonalExerciseDefinition(dip, { ...makePersonalExerciseDefinition(dip), assisted: true });
+    const assistedPain = buildDeterministicNextSetSuggestion(assisted, { id: "d", exerciseId: dip.id, loadMode: "assistance", targetRepRange: [3, 8], plannedSets: 2, sets: [savedSet("a", { weightKg: undefined, assistanceKg: 40, pain: true })] });
+    assert.equal(assistedPain.stopTraining, true);
+    assert.equal(assistedPain.recommendedAssistanceKg, undefined, "no assistance load on a pain stop either");
+    assert.match(assistedPain.reason, /^Pain was flagged on this set/);
+  });
+
+  test("Browser fix 4: rest-timer placement at 390x844, 844x390, 1280x900 and with a keyboard", () => {
+    const expanded = 244; // expanded height measured in Grok's browser run
+    const phone = computeRestFloatPlacement({ viewportHeight: 844, navRect: { top: 762, bottom: 832 } });
+    assert.deepEqual(phone, { bottom: 90, maxHeight: 388 });
+    assert.ok(844 - phone.bottom <= 762 - 8 + 8 && 844 - phone.bottom < 762, "timer bottom edge sits above the nav");
+    const landscape = computeRestFloatPlacement({ viewportHeight: 390, navRect: { top: 308, bottom: 378 } });
+    assert.equal(landscape.bottom, 90);
+    assert.ok(landscape.maxHeight < expanded, `capped below the 244 px expanded height: ${landscape.maxHeight}`);
+    const landscapeTop = 390 - landscape.bottom - landscape.maxHeight;
+    assert.ok(landscapeTop >= 72, `at least 72 px of title/form stay visible above it: ${landscapeTop}`);
+    assert.ok(390 - landscape.bottom <= 308, "never on the nav");
+    const desktop = computeRestFloatPlacement({ viewportHeight: 900, navRect: { top: 24, bottom: 68 } });
+    assert.equal(desktop.bottom, 16, "top nav on desktop: timer near the bottom edge");
+    assert.ok(desktop.maxHeight >= expanded, "expanded timer (with Rest alerts) fits: no clipping");
+    assert.ok(900 - desktop.bottom - expanded >= 68 + 72, "and stays clear of the top nav and title");
+    const keyboard = computeRestFloatPlacement({ viewportHeight: 844, navRect: { top: 762, bottom: 832 }, keyboardInset: 336 });
+    assert.equal(keyboard.bottom, 344, "rides just above the keyboard");
+    assert.ok(keyboard.maxHeight <= Math.floor((844 - 336) * 0.46), "uses at most 46% of the visible area");
+    assert.equal(computeRestFloatPlacement({ viewportHeight: 200, navRect: { top: 130, bottom: 190 } }).maxHeight, 56, "tiny screen: the summary row (collapse, time, Skip) always fits");
+    assert.deepEqual(computeRestFloatPlacement({ viewportHeight: 700, navRect: null }), { bottom: 16, maxHeight: 322 });
+  });
+  test("Browser fix 4: placement follows resize/orientation/viewport changes and cleans up; Skip row stays pinned", () => {
+    const listeners = new Map();
+    const on = (type, fn) => listeners.set(type, [...(listeners.get(type) ?? []), fn]);
+    const off = (type, fn) => listeners.set(type, (listeners.get(type) ?? []).filter((item) => item !== fn));
+    const viewport = { addEventListener: (t, f) => on(`vv-${t}`, f), removeEventListener: (t, f) => off(`vv-${t}`, f), height: 844, offsetTop: 0 };
+    const win = { addEventListener: on, removeEventListener: off, innerHeight: 844, visualViewport: viewport };
+    let nav = { top: 762, bottom: 832 };
+    const props = new Map();
+    const target = { style: { setProperty: (k, v) => props.set(k, v), removeProperty: (k) => props.delete(k) } };
+    const cleanup = attachRestFloatPlacement(target, { win, measureNav: () => nav, keyboardInset: () => 0 });
+    assert.equal(props.get("--rest-float-bottom"), "90px");
+    win.innerHeight = 390; nav = { top: 308, bottom: 378 }; listeners.get("orientationchange").forEach((fn) => fn());
+    assert.equal(props.get("--rest-float-max"), "179px");
+    win.innerHeight = 900; nav = { top: 24, bottom: 68 }; listeners.get("resize").forEach((fn) => fn());
+    assert.equal(props.get("--rest-float-bottom"), "16px");
+    cleanup();
+    assert.equal(props.size, 0);
+    assert.equal([...listeners.values()].flat().length, 0);
+    const css = readFileSync(src("components/training/setFeedback.css"), "utf8");
+    assert.match(css, /max-height: min\(var\(--rest-float-max, 46dvh\)/);
+    assert.match(css, /\.training-rest-timer__summary \{ position: sticky; top: -8px;/);
+    assert.match(css, /\.training-rest-float \.training-rest-timer \{ margin: 0; padding: 8px 10px 12px; \}/, "bottom padding: status line not clipped");
+    const screen = readFileSync(src("components/training/GuidedWorkoutScreen.tsx"), "utf8");
+    assert.match(screen, /attachRestFloatPlacement\(float, \{/);
+  });
+
+  test("R3 bonus: an empty load is 'load not set' / 'assistance not set', bodyweight only for bodyweight movements", () => {
+    const empty = draftSet("e", { weightKg: undefined, reps: 6, rir: 2 });
+    assert.match(formatSetSummary(empty), /^load not set x 6/);
+    assert.match(formatSetSummary(empty, "assistance"), /^assistance not set x 6/);
+    assert.match(formatSetSummary(empty, "bodyweight"), /^bodyweight x 6/);
+    assert.match(formatSetSummary(savedSet("w", { weightKg: 50, reps: 5 })), /^50 kg x 5/);
+    const screen = readFileSync(src("components/training/GuidedWorkoutScreen.tsx"), "utf8");
+    assert.match(screen, /formatSetSummary\(set, emptyLoadMeaning\(entry, set, exercise\)\)/);
+  });
+
+  test("Design feedback: rounded-rectangle ratings, shadow instead of dock border, Coach chat inside Tools", () => {
+    const premium = readFileSync(src("components/training/training-premium.css"), "utf8");
+    assert.match(premium, /\.training-premium \.training-set-feedback__segments button \{ border-radius: 12px; \}/);
+    const feedbackCss = readFileSync(src("components/training/setFeedback.css"), "utf8");
+    assert.match(feedbackCss, /\.training-workout-dock \{ border: 0; box-shadow: 0 6px 18px #00000040; \}/);
+    const screen = readFileSync(src("components/training/GuidedWorkoutScreen.tsx"), "utf8");
+    const toolsStart = screen.indexOf('<div className="training-workout-tools__body">');
+    const toolsEnd = screen.indexOf("</details>", screen.indexOf('<dl className="training-workout-timing"'));
+    const chat = screen.indexOf("<CoachChatPanel");
+    assert.ok(toolsStart > 0 && chat > toolsStart && chat < toolsEnd, "CoachChatPanel renders inside the top Tools panel");
+    assert.equal(screen.split("<CoachChatPanel").length - 1, 1, "rendered once (no leftover bottom panel)");
+    // Saved-set feedback lives inside the set editor (Edit), not under the compact saved row.
+    const compactRow = screen.slice(screen.indexOf('className="training-compact-set-row"'), screen.indexOf("if (isCardio) {", screen.indexOf('className="training-compact-set-row"')));
+    assert.doesNotMatch(compactRow, /renderInlineFeedback/);
+    assert.match(screen, /\{set\.completedAt \? renderInlineFeedback\(entry, set, displayLabel\) : null\}/, "still editable inside the open set");
+    // Set options: fluid two-column grid, no fixed minimum widths that overflow the card.
+    assert.match(feedbackCss, /\.training-app \.training-set-options__body \{ grid-template-columns: repeat\(2, minmax\(0, 1fr\)\); \}/);
+    assert.match(feedbackCss, /\.training-set-options__body \.training-set-field--notes,\n\.training-app \.training-set-options__body \.training-delete-set \{ grid-column: 1 \/ -1; \}/);
+  });
+
+  const screen0 = () => readFileSync(src("components/training/GuidedWorkoutScreen.tsx"), "utf8");
+  test("Builder browser: an opened set editor scrolls Save out from under the nav/timer (case seen at 390x844)", () => {
+    // Observed: Save 769-817 under nav 762 with the collapsed timer at 675; a tap hit the nav.
+    const delta = computeRevealScroll({ target: { top: 769, bottom: 817 }, viewportHeight: 844, overlayTops: [762, 675], keepTop: 400 });
+    assert.equal(delta, 150, "Save ends 8 px above the timer");
+    assert.equal(817 - delta <= 675 - 8, true);
+    assert.equal(computeRevealScroll({ target: { top: 300, bottom: 348 }, viewportHeight: 844, overlayTops: [762, 675] }), 0, "already clear");
+    assert.equal(computeRevealScroll({ target: { top: 900, bottom: 948 }, viewportHeight: 844, overlayTops: [762] }), 0, "below the fold: heading focus is not disturbed");
+    // Explicit Edit (seen in the browser): composer top 591, Save 908-956 below the fold, timer at 675.
+    assert.equal(computeRevealScroll({ target: { top: 908, bottom: 956 }, viewportHeight: 844, overlayTops: [762, 675], keepTop: 591, allowBelowFold: true }), 289, "explicit Edit brings Save above the timer");
+    assert.match(screen0(), /revealOpenSetRef\.current = true;/);
+    assert.equal(computeRevealScroll({ target: { top: 769, bottom: 817 }, viewportHeight: 844, overlayTops: [762, 675], keepTop: 120 }), 48, "never pushes the set header above 72 px");
+    const screen = readFileSync(src("components/training/GuidedWorkoutScreen.tsx"), "utf8");
+    assert.match(screen, /computeRevealScroll\(\{ target: save\.getBoundingClientRect\(\)/);
+  });
+  test("Builder browser: a stop card shows no rest advice under 'Rest today'", () => {
+    const { WorkoutNextActions: Actions } = load("components/training/WorkoutNextActions.js");
+    const entry = { id: "b", exerciseId: byName("Machine chest press").id, plannedSets: 3, targetRepRange: [8, 12], sets: [savedSet("a", { pain: true })] };
+    const stop = { stopTraining: true, reason: "Pain was flagged on this set. Stop this movement for today; do not load it again.", restReason: "Isolation/accessory set: shorter rest is enough.", caution: "Swap to a pain-free movement or rest it.", targetReps: 0, targetRir: 4, setType: "working", source: "rules" };
+    const html = renderToStaticMarkup(React.createElement(Actions, { workout: { id: "w", exercises: [entry] }, entry, allWorkDone: false, nextSetState: { contextKey: "k", busy: false, response: stop }, onStartSet() {}, onAddExtraSet() {}, onDuplicate() {}, onRestLast() {}, onStartNextSuperset() {}, onStartNextRound() {}, onMoveNext() {}, onSkip() {}, onSuggestNext() {}, onApplyNext() {}, onPostSession() {} }));
+    assert.match(html, /Rest today/);
+    assert.match(html, /Pain was flagged on this set/);
+    assert.doesNotMatch(html, /shorter rest is enough/);
+    assert.doesNotMatch(html, />Apply</, "no Apply on a stop");
   });
   for (const run of pendingAsync) await run();
 } catch (error) {

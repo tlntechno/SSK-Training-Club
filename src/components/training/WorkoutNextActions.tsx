@@ -19,7 +19,6 @@ export function WorkoutNextActions({
   isCardio,
   restTimer,
   supportContent,
-  extraSetBlockedReason,
   onStartSet,
   onAddExtraSet,
   onDuplicate,
@@ -42,10 +41,12 @@ export function WorkoutNextActions({
   isCardio?: boolean;
   restTimer?: ReactNode;
   supportContent?: ReactNode;
-  /** Set when illness, pain or a stop decision rules out work beyond the planned sets. */
-  extraSetBlockedReason?: string;
   onStartSet: () => void;
-  /** Explicit choice to add an editable draft set after the planned sets are done (never auto-logged). */
+  /**
+   * The user's own choice to add an editable draft set once the planned sets are done (last exercise included).
+   * User decision 2026-11-16: always visible and clickable, with no block or explanation. It never logs a set or
+   * navigates, and it is separate from the AI's next-set answer and its safety decisions.
+   */
   onAddExtraSet: () => void;
   onDuplicate: () => void;
   onRestLast: () => void;
@@ -116,12 +117,11 @@ export function WorkoutNextActions({
           {transitionReady && nextVisibleEntry ? <span className="training-next-exercise-name">{getEntryLabel(nextVisibleEntry)}</span> : null}
 
           {offerExtraSet ? (
-            <button type="button" className="training-ghost-button training-add-extra-set" data-testid={`add-extra-set-${testKey}`} disabled={Boolean(extraSetBlockedReason)} onClick={onAddExtraSet} aria-describedby={extraSetBlockedReason ? `extra-set-blocked-${testKey}` : undefined}>
+            <button type="button" className="training-ghost-button training-add-extra-set" data-testid={`add-extra-set-${testKey}`} onClick={onAddExtraSet}>
               <Plus size={17} />
               Add set
             </button>
           ) : null}
-          {offerExtraSet && extraSetBlockedReason ? <small id={`extra-set-blocked-${testKey}`} className="training-add-extra-set__reason">{extraSetBlockedReason}</small> : null}
         </div> : null}
         {restTimer}
         </div>
@@ -170,7 +170,7 @@ export function WorkoutNextActions({
                   : ""}${nextSet?.targetReps ?? entry.targetRepRange[1]} reps · ${nextSet?.targetRir ?? entry.targetRir ?? 2} RIR`}
             </strong>
             {nextSet?.reason ? <p>{nextSet.reason}</p> : null}
-            {nextSet?.restReason ? <p>{nextSet.restReason}</p> : null}
+            {nextSet?.restReason && !nextSet.stopTraining ? <p>{nextSet.restReason}</p> : null}
             {nextSet?.caution ? <p className="is-warning">{nextSet.caution}</p> : null}
           </div>
           {nextSet && !nextSet.stopTraining ? (

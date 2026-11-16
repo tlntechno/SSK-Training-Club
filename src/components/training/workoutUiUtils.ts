@@ -94,12 +94,16 @@ export function getNextWorkoutGroup(groups: WorkoutEntryGroup[], activeEntryId?:
   return index >= 0 ? groups[index + 1] : undefined;
 }
 
-export function formatSetSummary(set: SetEntry) {
+/**
+ * `emptyLoad` says what a missing kg value means: only a plain bodyweight movement reads as "bodyweight"; for a
+ * loaded or assisted exercise an empty field is not entered yet, never a silent bodyweight set.
+ */
+export function formatSetSummary(set: SetEntry, emptyLoad: "bodyweight" | "load" | "assistance" = "load") {
   const load = typeof set.assistanceKg === "number"
     ? `${set.assistanceKg} kg assist`
     : typeof set.perHandKg === "number"
       ? `${set.perHandKg} kg/hand (${set.weightKg ?? set.perHandKg * 2} kg total)`
-      : typeof set.weightKg === "number" ? `${set.weightKg} kg` : "bodyweight";
+      : typeof set.weightKg === "number" ? `${set.weightKg} kg` : emptyLoad === "bodyweight" ? "bodyweight" : emptyLoad === "assistance" ? "assistance not set" : "load not set";
   const rir = typeof set.rir === "number" ? `${set.rir} RIR` : "RIR not set";
   return `${load} x ${set.reps}${set.perSide ? " per side" : ""} · ${rir}${set.pain ? " · pain flagged" : ""}`;
 }

@@ -234,6 +234,8 @@
 .training-premium .training-compact-set-row { background: transparent; padding-inline: 0; }
 .training-premium .training-set-field small { font-weight: 500; font-size: 11px; text-transform: none; }
 .training-premium .training-set-feedback button { border-radius: 50%; }
+/* Rating and other feedback choices are rounded rectangles (user design feedback 2026-11-16); the clear icon stays round. */
+.training-premium .training-set-feedback__segments button { border-radius: 12px; }
 .training-premium .training-sticky-workout-bar { background: #101211f5; box-shadow: none; backdrop-filter: blur(20px); }
 .training-premium .training-rest-timer { background: #26352d; border-radius: 8px; }
 .training-premium .training-rest-timer button { border-radius: 999px; background: #35493c; }

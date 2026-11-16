@@ -48,9 +48,10 @@ test("saved feedback stays collapsed; lower panel keeps the saved set through na
   await page.getByRole("button", { name: "Save set 1", exact: true }).click();
   const panel = page.getByTestId("after-set-feedback");
   await expect(panel).toHaveAttribute("data-set-id", "cable-set-1");
+  // Saved-set feedback is edited inside the set (Edit), never under the compact saved row (user UX 2026-11-16).
   const inline = page.locator(".training-saved-set-feedback");
-  await expect(inline).not.toHaveAttribute("open", "");
-  await expect(inline.locator(".training-set-feedback__rating")).not.toBeVisible();
+  await expect(inline).toHaveCount(0);
+  await expect(page.getByTestId("compact-set-1").locator(".training-set-feedback__rating")).toHaveCount(0);
   await panel.getByRole("button", { name: /difficulty 4:/ }).click();
   await expect(page.getByTestId("compact-set-1")).toContainText("4/5 Very hard");
   const selectedRating = panel.getByRole("button", { name: /difficulty 4:/ });
@@ -64,13 +65,19 @@ test("saved feedback stays collapsed; lower panel keeps the saved set through na
   await page.getByTestId("sticky-rest-timer").getByRole("button", { name: "Resume", exact: true }).click();
   await page.getByTestId("sticky-rest-timer").getByRole("button", { name: "Skip", exact: true }).click();
   await expect(panel).toHaveAttribute("data-set-id", "cable-set-1");
+  // R4 (user requirement 2026-11-16): the lower panel belongs to the exercise on screen. On Bench press the cable
+  // set's feedback is not shown; back on Cable lateral raise it is, still bound to the same saved set.
   await page.locator(".training-flow-timeline").getByRole("button", { name: /Bench press/ }).click();
   await expect(page.getByTestId("exercise-card-bench-press")).toBeVisible();
+  await expect(panel).toHaveCount(0);
+  await page.locator(".training-flow-timeline").getByRole("button", { name: /Cable lateral raise/ }).click();
   await expect(panel).toHaveAttribute("data-set-id", "cable-set-1");
-  await panel.locator(":scope > summary").click();
+  // Returning to the exercise shows its panel open again (it was minimized on the other exercise's screen).
+  await expect(panel).toHaveJSProperty("open", true);
   await panel.getByRole("button", { name: /difficulty 2:/ }).click();
   expect((await activeDraft(page)).exercises[0].sets[0].feedback.difficulty).toBe(2);
   expect((await activeDraft(page)).exercises[1].sets[0].feedback).toBeUndefined();
+  await page.locator(".training-flow-timeline").getByRole("button", { name: /Bench press/ }).click();
   await page.getByRole("button", { name: /Edit set 1 for Bench press/i }).click();
   const save = page.getByRole("button", { name: "Save set 1", exact: true });
   await save.scrollIntoViewIfNeeded();
@@ -82,6 +89,8 @@ test("saved feedback stays collapsed; lower panel keeps the saved set through na
   await expect(panel).toHaveAttribute("data-set-id", "bench-set-1");
   await expect(panel.getByRole("button", { name: /difficulty 3:/ })).toHaveAttribute("aria-pressed", "true");
   await page.locator(".training-flow-timeline").getByRole("button", { name: /Cable lateral raise/ }).click();
+  await expect(inline).toHaveCount(0);
+  await page.getByRole("button", { name: "Edit set 1 for Cable lateral raise", exact: true }).click();
   await page.locator(".training-saved-set-feedback > summary").click();
   await expect(panel).toHaveCount(0);
   const editor = page.locator(".training-saved-set-feedback");
@@ -90,16 +99,26 @@ test("saved feedback stays collapsed; lower panel keeps the saved set through na
   await editor.getByRole("button", { name: /rep quality: Grindy/ }).click();
   await editor.getByLabel(/preferred focus/).selectOption("recovery");
   await page.reload();
-  await expect(page.getByTestId("compact-set-1")).toContainText("5/5 Extremely hard");
+  // The set stays open in its editor across reload, so the persisted rating is checked there (and in storage).
+  expect((await activeDraft(page)).exercises[0].sets[0].feedback).toMatchObject({ difficulty: 5, repQuality: "grindy", preferredFocus: "recovery" });
   await expect(page.locator(".training-saved-set-feedback .training-set-feedback__rating")).not.toBeVisible();
   await page.locator(".training-saved-set-feedback > summary").click();
+  await expect(editor.getByRole("button", { name: /difficulty 5:/ })).toHaveAttribute("aria-pressed", "true");
   await editor.getByRole("button", { name: /clear feedback/ }).click();
   expect((await activeDraft(page)).exercises[0].sets[0].feedback).toBeUndefined();
   await editor.locator(":scope > summary").click();
-  await page.getByRole("button", { name: /Edit set 1 for/ }).click();
+  // The set is still open in its editor (opened with Edit above and kept across reload), so Set options is reachable directly.
+  await expect(page.getByRole("button", { name: "Save set 1", exact: true })).toBeVisible();
   await page.locator(".training-set-options > summary").click();
+  const deletedId = (await activeDraft(page)).exercises[0].sets[0].id;
   await page.getByRole("button", { name: "Delete set 1", exact: true }).click();
-  expect((await activeDraft(page)).exercises[0].sets).toHaveLength(0);
+  // The saved set is gone and nothing logged remains. R3 then prepares an empty, unsaved Set 1 draft for the
+  // exercise on screen (no completedAt), which must not be mistaken for the deleted set.
+  await expect.poll(async () => (await activeDraft(page)).exercises[0].sets.some((set: { id: string }) => set.id === deletedId)).toBe(false);
+  const remaining = (await activeDraft(page)).exercises[0].sets as { id: string; completedAt?: string; feedback?: unknown }[];
+  expect(remaining.filter((set) => set.completedAt)).toHaveLength(0);
+  expect(remaining.every((set) => set.feedback === undefined)).toBe(true);
+  expect(remaining.length).toBeLessThanOrEqual(1);
   expect((await activeDraft(page)).exercises[1].sets[0].feedback.difficulty).toBe(3);
   await info.attach("set-targets.json", { body: JSON.stringify(await activeDraft(page)), contentType: "application/json" });
 });
@@ -249,15 +268,22 @@ test("multiple More feedback disclosures and rapid set transitions never duplica
   await page.clock.fastForward(300_000);
   await expect(page.getByTestId("sticky-rest-timer")).toHaveCount(0);
   await expect(panel).toHaveAttribute("data-set-id", target);
-  const disclosures = page.locator(".training-saved-set-feedback");
-  await disclosures.nth(0).locator(":scope > summary").click();
-  await disclosures.nth(1).locator(":scope > summary").click();
+  // Saved-set feedback now lives inside the open set editor (Edit), one set at a time (user UX 2026-11-16).
+  const disclosure = page.locator(".training-saved-set-feedback");
+  await expect(disclosure).toHaveCount(0);
+  await page.getByTestId("compact-set-1").getByRole("button", { name: /Edit/ }).click();
+  await expect(disclosure).toHaveCount(1);
+  await disclosure.locator(":scope > summary").click();
   await expect(panel).toHaveCount(0);
-  await disclosures.nth(0).locator(":scope > summary").click();
-  await expect(panel).toHaveCount(0);
-  await disclosures.nth(1).locator(":scope > summary").click();
+  // Switching the editor to set 2 unmounts set 1's open disclosure; the lower panel must not stay hidden or retarget.
+  await page.getByTestId("compact-set-2").getByRole("button", { name: /Edit/ }).click();
+  await expect(disclosure).toHaveCount(1);
   await expect(panel).toHaveAttribute("data-set-id", target);
-  await disclosures.nth(0).locator(":scope > summary").click();
+  await disclosure.locator(":scope > summary").click();
+  await expect(panel).toHaveCount(0);
+  await disclosure.locator(":scope > summary").click();
+  await expect(panel).toHaveAttribute("data-set-id", target);
+  await page.getByRole("button", { name: "Save set 2", exact: true }).scrollIntoViewIfNeeded();
   await page.locator(".training-flow-timeline").getByRole("button", { name: /Bench press/ }).click();
   await page.locator(".training-flow-timeline").getByRole("button", { name: /Cable lateral raise/ }).click();
   await expect(panel).toHaveAttribute("data-set-id", target);
