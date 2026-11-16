@@ -214,3 +214,42 @@
 .training-app .training-set-options__body :is(input, select) { box-sizing: border-box; width: 100%; min-width: 0; }
 .training-app .training-set-options__body .training-set-field--notes,
 .training-app .training-set-options__body .training-delete-set { grid-column: 1 / -1; }
+
+/* Compact floating panel: rest timer + rating of the last saved set + "Skip rating" (separate from "Skip rest"). */
+.training-app .training-rest-float .training-rest-timer { padding: 6px 8px 8px; gap: 5px; }
+.training-app .training-rest-float .training-rest-timer__summary { grid-template-columns: 32px minmax(0, 1fr) auto auto; gap: 6px; padding: 6px 8px 2px; margin: -6px -8px 0; }
+.training-app .training-rest-float .training-rest-timer__toggle { width: 32px; min-height: 32px; }
+.training-app .training-rest-float .training-rest-timer__skip { min-height: 32px; padding: 0 10px; font-size: 13px; }
+.training-app .training-rest-float .training-rest-timer span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.training-app .training-float-rating { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "label skip" "choices choices"; align-items: center; gap: 4px 8px; padding: 6px 8px 8px; border-top: 1px solid #ffffff14; }
+.training-app .training-rest-float > .training-float-rating:first-child { border-top: 0; }
+/* Rating stays pinned at the bottom of the panel; only expanded timer details scroll in a short (landscape) view. */
+.training-app .training-rest-float > .training-float-rating { position: sticky; bottom: 0; z-index: 1; background: #1d2621; }
+.training-app .training-float-rating__label { grid-area: label; overflow: hidden; color: var(--training-muted); font-size: 12px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.training-app .training-float-rating__skip { grid-area: skip; min-height: 32px; border: 0; border-radius: 999px; padding: 0 12px; background: transparent; color: var(--training-text); font-size: 12px; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+.training-app .training-float-rating__choices { grid-area: choices; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
+.training-app .training-float-rating__choices button { transition: none; display: grid; justify-items: center; gap: 0; min-height: 40px; padding: 3px 2px; border: 0; border-radius: 10px; background: #2c3a31; color: var(--training-text); line-height: 1.1; }
+.training-app .training-float-rating__choices button strong { font-size: 14px; }
+.training-app .training-float-rating__choices button small { overflow: hidden; max-width: 100%; color: var(--training-muted); font-size: 9.5px; text-overflow: ellipsis; white-space: nowrap; }
+.training-app .training-float-rating__choices button[aria-pressed="true"] { background: #d9f576; color: #17201a; }
+.training-app .training-float-rating__choices button[aria-pressed="true"] small { color: #17201a; }
+/* Next-set suggestion in the floating panel (replaces the rating once it is asked for): one row with the target and
+   Apply, cautions always visible, the reason collapsed under "Why". */
+.training-app .training-rest-float > .training-float-suggestion { position: sticky; bottom: 0; z-index: 1; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; margin: 0; border: 0; border-top: 1px solid #ffffff14; border-radius: 0; padding: 6px 8px 8px; background: #1d2621; }
+.training-app .training-rest-float > .training-float-suggestion:first-child { border-top: 0; }
+.training-app .training-float-suggestion__row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; }
+.training-app .training-float-suggestion__label { color: var(--training-muted); font-size: 12px; font-weight: 600; }
+.training-app .training-float-suggestion__row strong { margin: 0; overflow: hidden; color: var(--training-text); font-size: 15px; text-overflow: ellipsis; white-space: nowrap; }
+.training-app .training-float-suggestion__row button { min-height: 36px; padding: 0 16px; border: 0; border-radius: 999px; background: #d9f576; color: #17201a; font-size: 14px; font-weight: 700; }
+.training-app .training-float-suggestion__row button:disabled { opacity: 0.5; }
+.training-app .training-float-suggestion p { margin: 0; color: var(--training-muted); font-size: 12px; font-weight: 600; line-height: 1.3; }
+.training-app .training-float-suggestion .is-warning { color: #ffd5d2; }
+.training-app .training-float-suggestion__why > summary { width: fit-content; min-height: 28px; display: flex; align-items: center; color: var(--training-muted); font-size: 12px; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.training-app .training-float-suggestion__why[open] > summary { margin-bottom: 2px; }
+
+/* Short landscape phone: timer and rating/suggestion side by side, so neither hides the other's controls. */
+@media (orientation: landscape) and (max-height: 520px) {
+  .training-app .training-rest-float { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); align-items: start; width: min(760px, calc(100% - 32px)); }
+  .training-app .training-rest-float > :is(.training-float-rating, .training-float-suggestion) { position: static; border-top: 0; border-left: 1px solid #ffffff14; }
+  .training-app .training-rest-float > :is(.training-float-rating, .training-float-suggestion):first-child { border-left: 0; }
+}

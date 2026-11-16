@@ -34,7 +34,7 @@ try {
     },
     files: [
       "components/training/checkInDraft.ts", "components/training/autoNextSet.ts", "components/training/restFloatPlacement.ts",
-      "components/training/workoutDraftFlow.ts", "components/training/nextSetDispatch.ts", "components/training/keyboardInset.ts", "components/training/WorkoutNextActions.tsx", "components/training/WorkoutCheckIn.tsx",
+      "components/training/workoutDraftFlow.ts", "components/training/nextSetDispatch.ts", "components/training/keyboardInset.ts", "components/training/WorkoutNextActions.tsx", "components/training/NextSetSuggestionPanel.tsx", "components/training/WorkoutCheckIn.tsx",
       "features/training/planner.ts", "features/training/exerciseOverrides.ts", "features/training/backupValidation.ts",
       "features/training/aiCoach.ts", "features/training/workoutIntegrity.ts", "features/training/adaptiveCoach.ts", "features/training/personalExerciseSync.ts"
     ].map(src)
@@ -265,12 +265,9 @@ try {
     assert.match(next.reason, /easy|Hold the load/, "and one feedback-aware explanation");
     const pained = buildDeterministicNextSetSuggestion(press, { ...entry, sets: [savedSet("c1", { weightKg: 50, reps: 10, rir: 4, pain: true, feedback: { difficulty: 1 } })] }, { ...sore, muscleSoreness: [] });
     assert.ok((pained.recommendedWeightKg ?? 0) < 50 || pained.stopTraining, "pain guard unchanged");
-    const { WorkoutNextActions: Actions } = load("components/training/WorkoutNextActions.js");
-    const html = renderToStaticMarkup(React.createElement(Actions, {
-      workout: { id: "w", exercises: [entry] }, entry, allWorkDone: false, nextSetState: { contextKey: "k", busy: false, response: { ...next, source: "rules" } },
-      fallbackProgression: "Progress next time: add the smallest jump or 1-2 reps.",
-      onStartSet() {}, onAddExtraSet() {}, onDuplicate() {}, onRestLast() {}, onStartNextSuperset() {}, onStartNextRound() {}, onMoveNext() {}, onSkip() {}, onSuggestNext() {}, onApplyNext() {}, onPostSession() {}
-    }));
+    const { NextSetSuggestionPanel: Panel } = load("components/training/NextSetSuggestionPanel.js");
+    const html = renderToStaticMarkup(React.createElement(Panel, { entry, state: { contextKey: "k", setId: "c1", busy: false, response: { ...next, source: "rules" } }, fallbackProgression: "Progress next time: add the smallest jump or 1-2 reps.", onApply() {} }));
+    assert.match(html, /Keep at least 3 reps in reserve/, "panel renders the suggestion");
     assert.doesNotMatch(html, /Progress next time/);
   });
 
@@ -329,10 +326,10 @@ try {
     assert.match(css, /html:has\(\.training-app\), body:has\(\.training-app\) \{ background: #101211;/);
     assert.match(css, /\.training-app\.training-premium::before \{[^}]*position: fixed;[^}]*height: var\(--training-safe-top\);[^}]*pointer-events: none;/);
     assert.doesNotMatch(css, /(^|\n)\s*(html|body)\s*\{/, "no unscoped html/body rule");
-    assert.match(css, /--training-safe-top: env\(safe-area-inset-top, 0px\);/, "strip and header share the real inset");
+    assert.match(css, /--training-safe-top: calc\(env\(safe-area-inset-top, 0px\) \+ clamp\(0px, env\(safe-area-inset-top, 0px\) \* 1000, 14px\)\);/, "strip, header and navigator share the inset plus a 14 px margin only when an inset exists");
     assert.match(css, /\.training-navigation__top \{ --training-header-row: 96px; box-sizing: border-box;[^}]*height: calc\(var\(--training-header-row\) \+ var\(--training-safe-top\)\); padding-top: var\(--training-safe-top\);/, "header row keeps its full height below the inset");
     assert.match(css, /\.training-app\.training-premium \.training-flow-timeline \{ background: var\(--training-bg\); -webkit-backdrop-filter: none; backdrop-filter: none; \}/, "navigator is opaque, no blur");
-    assert.match(css, /scroll-margin-top: calc\(max\(6px, env\(safe-area-inset-top, 0px\)\) \+ 88px\)/);
+    assert.match(css, /scroll-margin-top: calc\(max\(6px, var\(--training-safe-top\)\) \+ 88px\)/);
   });
 
   // ---------------- R2 assisted / unilateral setup ----------------
@@ -593,7 +590,10 @@ try {
   test("Follow-up 2: product wiring uses the triggers (save = local, rating = auto, button = manual)", () => {
     const app = readFileSync(src("components/training/TrainingApp.tsx"), "utf8");
     const screen = readFileSync(src("components/training/GuidedWorkoutScreen.tsx"), "utf8");
-    assert.match(app, /requestNextSetSuggestion\(entry, workoutForSuggestion, "save"\)/);
+    // Save/rest never requests or shows a suggestion; it only clears (and aborts) the previous one.
+    const startRest = app.slice(app.indexOf("const startRest = "), app.indexOf("const pauseRestTimer"));
+    assert.doesNotMatch(startRest, /requestNextSetSuggestion/);
+    assert.match(startRest, /clearNextSetSuggestion\(entry\.id\);\n  \};/);
     assert.match(app, /dispatchNextSetSuggestion\(\{\s*trigger,/);
     assert.match(app, /if \(result\.configured\)|incrementDailyCount: \(\) => incrementDailyAiRequestCount\(trainingNow\)/);
     assert.match(screen, /liveRef\.current\.request\(entry, "rating"\)/);
@@ -816,10 +816,10 @@ try {
     assert.match(screen, /computeRevealScroll\(\{ target: save\.getBoundingClientRect\(\)/);
   });
   test("Builder browser: a stop card shows no rest advice under 'Rest today'", () => {
-    const { WorkoutNextActions: Actions } = load("components/training/WorkoutNextActions.js");
+    const { NextSetSuggestionPanel: Panel } = load("components/training/NextSetSuggestionPanel.js");
     const entry = { id: "b", exerciseId: byName("Machine chest press").id, plannedSets: 3, targetRepRange: [8, 12], sets: [savedSet("a", { pain: true })] };
     const stop = { stopTraining: true, reason: "Pain was flagged on this set. Stop this movement for today; do not load it again.", restReason: "Isolation/accessory set: shorter rest is enough.", caution: "Swap to a pain-free movement or rest it.", targetReps: 0, targetRir: 4, setType: "working", source: "rules" };
-    const html = renderToStaticMarkup(React.createElement(Actions, { workout: { id: "w", exercises: [entry] }, entry, allWorkDone: false, nextSetState: { contextKey: "k", busy: false, response: stop }, onStartSet() {}, onAddExtraSet() {}, onDuplicate() {}, onRestLast() {}, onStartNextSuperset() {}, onStartNextRound() {}, onMoveNext() {}, onSkip() {}, onSuggestNext() {}, onApplyNext() {}, onPostSession() {} }));
+    const html = renderToStaticMarkup(React.createElement(Panel, { entry, state: { contextKey: "k", setId: "a", busy: false, response: stop }, onApply() {} }));
     assert.match(html, /Rest today/);
     assert.match(html, /Pain was flagged on this set/);
     assert.doesNotMatch(html, /shorter rest is enough/);

@@ -205,17 +205,22 @@ test.describe("Adaptive AI Training Coach", () => {
     await page.clock.install();
     const card = await openExercise(page, "Bench press");
     await logExerciseSet(page, "Bench press", { weightKg: 80, reps: 6, rir: 3 });
+    // Save alone never asks; an explicit Skip rating does (user UX 2026-11-16).
+    expect(pending).toHaveLength(0);
+    await page.getByTestId("rest-float").getByRole("button", { name: /Skip rating/ }).click();
     await expect.poll(() => pending.length).toBe(1);
     await card.getByTestId("compact-set-1").getByRole("button", { name: /Edit/ }).click();
     await card.getByLabel("Set 1 load in kg", { exact: true }).fill("70");
     const request = pending[0].request().postDataJSON().request;
     await pending[0].fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, configured: true, response: { ...request.deterministic, reason: "Obsolete response", source: "ai" } }) }).catch(() => undefined);
-    await expect(card.locator(".training-next-set-panel")).toHaveCount(0);
-    await expect(card).not.toContainText("Obsolete response");
+    await expect(page.locator(".training-next-set-panel")).toHaveCount(0);
+    await expect(page.getByTestId("workout-screen")).not.toContainText("Obsolete response");
     await card.getByRole("button", { name: "Save set 1", exact: true }).click();
+    await page.getByTestId("rest-float").getByRole("button", { name: /difficulty 3:/ }).click();
+    await page.clock.fastForward(1300);
     await expect.poll(() => pending.length).toBe(2);
     await page.clock.fastForward(25000);
-    const suggestion = card.locator(".training-next-set-panel");
+    const suggestion = page.getByTestId("rest-float").locator(".training-next-set-panel");
     await expect(suggestion).toHaveAttribute("data-source", "rules");
     await expect(suggestion).not.toContainText("Checking...");
     await expect(suggestion.getByRole("button", { name: "Apply", exact: true })).toBeVisible();
@@ -681,7 +686,10 @@ test.describe("Adaptive AI Training Coach", () => {
 
     await expect(firstCard.locator(".training-next-set-panel")).toHaveCount(0);
     await expect(firstCard.getByRole("button", { name: "Suggest next set" })).toHaveCount(0);
-    expect(nextSetPayloads).toHaveLength(Math.max(0, plannedSets - 1));
+    // Save alone never asks (only a rating or Skip rating does), and rating the final set asks nothing either.
+    await page.getByTestId("rest-float").getByRole("button", { name: /difficulty 3:/ }).click();
+    await page.waitForTimeout(1600);
+    expect(nextSetPayloads).toHaveLength(0);
     await expect(page.getByTestId("next-exercise-prompt")).toHaveCount(1);
     await expect(page.getByTestId("workout-dock")).toHaveCount(1);
     const actionBox = await page.getByTestId("next-exercise-prompt").boundingBox();
@@ -1510,29 +1518,24 @@ test.describe("Adaptive AI Training Coach", () => {
     await acceptWorkoutDraft(page);
     const card = page.locator(".training-exercise-card--active");
     await openSetComposer(card, 1);
-    const feedback = card.getByTestId("after-set-feedback").locator(".training-set-feedback");
+    const feedback = page.getByTestId("rest-float").getByTestId("after-set-feedback");
     await expect(feedback).toHaveCount(0);
     await card.getByLabel("Set 1 load in kg", { exact: true }).fill("40");
     await card.getByLabel("Set 1 reps", { exact: true }).fill("6");
     await card.getByRole("button", { name: "Save set 1", exact: true }).click();
+    // The compact rating sits in the rest float; Save itself asks for nothing (user UX 2026-11-16).
     await expect(feedback.getByRole("button", { pressed: true })).toHaveCount(0);
     await feedback.getByRole("button", { name: /difficulty 5: Extremely hard/ }).click();
-    await expect(feedback.locator("details")).toHaveJSProperty("open", false);
-    await feedback.locator("summary").click();
-    await feedback.getByRole("button", { name: /rep quality: Grindy/ }).click();
-    await feedback.getByRole("button", { name: /capacity: Less/ }).click();
-    await feedback.getByLabel(/preferred focus/).selectOption("prehab");
     await page.screenshot({ path: testInfo.outputPath("set-feedback.png") });
-    await openDetails(card.locator(".training-workout-tools"));
-    await card.getByRole("button", { name: "Suggest next set", exact: true }).click();
-    await expect.poll(() => (captured?.currentSets as Array<{ feedback?: unknown }> | undefined)?.[0]?.feedback).toEqual({ difficulty: 5, repQuality: "grindy", capacity: "less", preferredFocus: "prehab" });
+    await expect.poll(() => (captured?.currentSets as Array<{ feedback?: unknown }> | undefined)?.[0]?.feedback).toEqual({ difficulty: 5 });
     const sets = captured?.currentSets as Array<Record<string, unknown>>;
-    expect(sets[0].feedback).toEqual({ difficulty: 5, repQuality: "grindy", capacity: "less", preferredFocus: "prehab" });
+    expect(sets[0].feedback).toEqual({ difficulty: 5 });
     const deterministic = captured?.deterministic as Record<string, unknown>;
     expect(deterministic.recommendedWeightKg).toBeLessThanOrEqual(40);
     expect(deterministic.targetRir).toBeGreaterThanOrEqual(4);
-    const suggestion = card.locator(".training-next-set-panel");
+    const suggestion = page.getByTestId("rest-float").locator(".training-next-set-panel");
     await expect(suggestion).toHaveAttribute("data-source", "ai");
+    await expect(feedback).toHaveCount(0);
     await expect(suggestion.getByRole("button", { name: "Apply", exact: true })).toBeEnabled();
     await suggestion.getByRole("button", { name: "Apply", exact: true }).click();
     await expect(card.getByLabel("Set 2 load in kg", { exact: true })).toBeVisible();

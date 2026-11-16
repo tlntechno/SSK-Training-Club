@@ -41,3 +41,11 @@
    (`--training-safe-top`), never taken out of it. On the training route only, the site-wide skip link is hidden
    inside the page until focused (not parked above the document) and `html` scrolling is not smooth. The global
    portfolio rules stay unchanged.
+10. **Next-set suggestion only after rating or Skip rating (user, 2026-11-16).** Save never requests or shows a
+    suggestion. A rating (1200 ms debounce, latest wins) or the explicit "Skip rating" button asks once; "Skip rest"
+    on the timer never skips feedback.
+11. **Suggestion replaces the rating in the floating rest panel (user design feedback, 2026-11-16).** A collapsed
+    card (target + Apply, cautions/stops visible, reason under "Why"), bound to the saved set it came from. The float
+    stays compact; short landscape uses two columns.
+12. **Full-width exercise navigator; mobile only (user, 2026-11-16).** The stuck navigator spans the screen width on
+    phones. Desktop styles are not a target and need no checking.

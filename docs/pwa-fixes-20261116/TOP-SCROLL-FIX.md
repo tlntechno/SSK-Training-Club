@@ -108,3 +108,28 @@ Source state (sha256, first 12 characters):
 - A click on empty app space now focuses `main` (no outline) instead of `body`.
 
 No Git, deploy or settings changes.
+
+## Remote delivery check (branch deploy, read-only, 2026-11-16)
+Commit `6d2098f` on `test`, Netlify deploy `6afb1c8f0420323a426773b3` (branch-deploy; IDs from Root). Checked in my
+own new Orca browser tab on `https://test--pontusthelin.netlify.app/training`, reloaded and then closed. No sign-in,
+no offline mode, no data, no AI.
+
+- **Served CSS** (re-fetched with `cache: "no-store"`; HTML 200, `max-age=0, must-revalidate`) contains:
+  - `--training-safe-top: env(safe-area-inset-top, 0px)`;
+  - header `height: calc(var(--training-header-row) + var(--training-safe-top))`;
+  - strip `height: var(--training-safe-top)`;
+  - `body:has(.training-app) .skip-link:not(:focus)` (hidden) and `:focus` (fixed at inset + 10 px);
+  - `html:has(.training-app) { scroll-behavior: auto }`.
+
+  The global portfolio `.skip-link` rule is intact.
+- **Sign-in view, 390×844 mobile/touch:**
+  - Skip link at document top 0, 1×1, `clip-path: inset(50%)`, no transform. Before this fix it was −52 px.
+  - Page height = viewport (844), scrollY 0, `main` has `tabindex="-1"`.
+  - Rendering is unchanged and correct (`top-scroll-screens/remote-6afb1c8f-login-390x844.png`).
+  - Console 0 entries; all requests 200.
+- **Keyboard:** the first Tab focuses the skip link; Enter moves focus to `#main-content` (URL `#main-content`,
+  scrollY 0); the next Tab reaches the access-code field.
+- **Gap:** the *visible* focused skip link could not be shown on remote. This background tab has
+  `document.hasFocus() === false`, so Chromium does not match `:focus`, and changing OS/window focus was out of
+  scope. That state was verified locally in a focused tab. Physical iPhone Safari/standalone (real inset,
+  rubber-band) is still not proven, and the signed-in remote flow was not exercised.

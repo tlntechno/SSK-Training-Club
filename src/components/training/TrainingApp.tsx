@@ -1774,7 +1774,9 @@ export function TrainingApp() {
     // Suggestions use the same load meaning as logging (assistance setup inverts progression).
     entry = entry.loadMode === resolveEntryLoadMode(entry, exercise) ? entry : { ...entry, loadMode: resolveEntryLoadMode(entry, exercise) };
     const deterministic = buildDeterministicNextSetSuggestion(exercise, { ...entry, sets: entry.sets.filter(setIsLogged) }, todaysReadiness);
-    const publish = (state: { busy: boolean; response: NextSetCoachResponse; message: string }) => setNextSetSuggestions((current) => ({ ...current, [entry.id]: { contextKey, ...state } }));
+    // The suggestion belongs to the latest saved set it was built from; the panel renders under that set only.
+    const basedOnSetId = [...entry.sets].reverse().find((item) => item.completedAt && item.type !== "warmup")?.id;
+    const publish = (state: { busy: boolean; response: NextSetCoachResponse; message: string }) => setNextSetSuggestions((current) => ({ ...current, [entry.id]: { contextKey, setId: basedOnSetId, ...state } }));
     const controller = new AbortController();
     nextSetRequestsRef.current.set(entry.id, controller);
     const contextIsCurrent = (allowAborted = false) => {
@@ -1882,12 +1884,10 @@ export function TrainingApp() {
       startedAt,
       status: "running"
     });
-    if (set.type !== "warmup" && canSuggestNextSetForEntry(workoutForSuggestion, entry)) {
-      // Save shows the local suggestion only; the provider is asked after the rating settles or on manual request.
-      void requestNextSetSuggestion(entry, workoutForSuggestion, "save");
-    } else {
-      clearNextSetSuggestion(entry.id);
-    }
+    // Saving (or restarting rest) shows no suggestion at all, not even the local one: it appears only after the
+    // user rates the set (debounced), skips the rating explicitly, or taps Suggest next set. Clearing also aborts
+    // any request still in flight for the previous set, so nothing can land on the wrong set.
+    clearNextSetSuggestion(entry.id);
   };
 
   const pauseRestTimer = () => {

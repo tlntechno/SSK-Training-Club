@@ -1,7 +1,6 @@
 import { CheckCircle2, Copy, Ellipsis, Plus, Shuffle, SkipForward, TimerReset, Zap } from "lucide-react";
-import type { ExerciseEntry, NextSetCoachResponse, WorkoutSession } from "@/features/training/types";
+import type { ExerciseEntry, WorkoutSession } from "@/features/training/types";
 import type { ReactNode } from "react";
-import type { NextSetSuggestionState } from "./trainingUiTypes";
 import { canSuggestNextSetForEntry, getEntryLabel, getEntryLoggedCount, getEntryWorkingRowCount, getSupersetEntries } from "./workoutUiUtils";
 
 function entryTestKey(entry: ExerciseEntry) {
@@ -15,7 +14,6 @@ export function WorkoutNextActions({
   nextVisibleEntry,
   expandedSetId,
   allWorkDone,
-  nextSetState,
   isCardio,
   restTimer,
   supportContent,
@@ -28,7 +26,6 @@ export function WorkoutNextActions({
   onMoveNext,
   onSkip,
   onSuggestNext,
-  onApplyNext,
   onPostSession
 }: {
   workout: WorkoutSession;
@@ -37,7 +34,6 @@ export function WorkoutNextActions({
   nextVisibleEntry?: ExerciseEntry;
   expandedSetId?: string | null;
   allWorkDone: boolean;
-  nextSetState?: NextSetSuggestionState;
   isCardio?: boolean;
   restTimer?: ReactNode;
   supportContent?: ReactNode;
@@ -55,13 +51,11 @@ export function WorkoutNextActions({
   onMoveNext: () => void;
   onSkip: () => void;
   onSuggestNext: () => void;
-  onApplyNext: (suggestion: NextSetCoachResponse) => void;
   onPostSession: () => void;
 }) {
   const loggedSets = getEntryLoggedCount(entry);
   const hasOpenSet = Boolean(expandedSetId);
   const lastSet = entry.sets.at(-1);
-  const nextSet = nextSetState?.response;
   const canSuggestNextSet = !isCardio && canSuggestNextSetForEntry(workout, entry);
   const nextSupersetLoggedSets = nextSupersetLeg ? getEntryLoggedCount(nextSupersetLeg) : 0;
   const nextSupersetIsBehind = nextSupersetLeg ? loggedSets > nextSupersetLoggedSets && nextSupersetLoggedSets < nextSupersetLeg.plannedSets : false;
@@ -158,28 +152,7 @@ export function WorkoutNextActions({
         </div>
       </details>
 
-      {canSuggestNextSet && nextSetState ? (
-        <div className="training-next-set-panel" data-testid={`next-set-suggestion-${testKey}`} data-source={nextSet?.source ?? "rules"}>
-          <div>
-            <span className="training-label">Next set suggestion</span>
-            <strong>
-              {nextSet?.stopTraining ? "Rest today" : nextSetState.busy ? "Checking..." : `${typeof nextSet?.recommendedAssistanceKg === "number"
-                ? `${nextSet.recommendedAssistanceKg} kg assist · `
-                : nextSet?.recommendedWeightKg
-                  ? `${nextSet.recommendedWeightKg} kg · `
-                  : ""}${nextSet?.targetReps ?? entry.targetRepRange[1]} reps · ${nextSet?.targetRir ?? entry.targetRir ?? 2} RIR`}
-            </strong>
-            {nextSet?.reason ? <p>{nextSet.reason}</p> : null}
-            {nextSet?.restReason && !nextSet.stopTraining ? <p>{nextSet.restReason}</p> : null}
-            {nextSet?.caution ? <p className="is-warning">{nextSet.caution}</p> : null}
-          </div>
-          {nextSet && !nextSet.stopTraining ? (
-            <button type="button" disabled={nextSetState.busy} onClick={() => onApplyNext(nextSet)}>
-              Apply
-            </button>
-          ) : null}
-        </div>
-      ) : null}
+      {/* The next-set suggestion renders under the saved set it was built from (GuidedWorkoutScreen). */}
     </div>
   );
 }

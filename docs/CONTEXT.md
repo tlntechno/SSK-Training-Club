@@ -38,3 +38,14 @@ Top-of-screen fix (after test deploy, local, not yet published): the header row 
 iPhone status-bar inset (`--training-safe-top`). On the training route the global "Skip to content" link is hidden
 inside the page until keyboard focus (no overscroll artifact), scrolling is not smooth, and `<main>` is the
 focusable skip target. Portfolio unchanged. See TOP-SCROLL-FIX.md; physical Safari untested.
+Top fix published: `6d2098f` on `test`, deploy `6afb1c8f0420323a426773b3`. Remote check: CSS fix served, skip link at
+doc top 0 (1×1, hidden), Tab→Enter focuses main, 0 console errors. Visible focus not shown remotely (background tab
+without window focus). Physical Safari unproven.
+
+Compact rest float (local, not yet published): Save never asks for or shows a next-set suggestion. A rating in the
+floating rest panel (1200 ms debounce) or the separate "Skip rating" button asks once; the timer's "Skip rest" never
+skips feedback. The suggestion is a collapsed card with Apply that replaces the rating in the float, bound to the
+saved set it came from (stale replies dropped). The stuck exercise navigator spans the full phone width; the top safe
+zone has up to 14 px extra above the inset. Mobile only. Browser-verified in the Orca webview with stubs (no new
+screenshots: capture denied); 6 untouched-area mobile e2e failures remain. Physical iPhone unverified. See
+pwa-fixes-20261116/COMPACT-REST-RATING.md.

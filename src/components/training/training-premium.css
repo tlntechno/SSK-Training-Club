@@ -1,8 +1,10 @@
 /* Shared visual language for the coach, separate from the club website. */
 .training-app.training-premium {
-  /* Top inset of the iPhone status bar in a black-translucent standalone PWA (0 elsewhere). One variable, so the
-     header and the status strip always agree. */
-  --training-safe-top: env(safe-area-inset-top, 0px);
+  /* Top safe zone: the iPhone status-bar inset (black-translucent standalone PWA) plus 14 px, so iOS's soft blur
+     below the status bar never touches the menu. The extra margin applies only when an inset exists
+     (clamp(0, inset × 1000, 14px) is 0 for a 0 inset), so browsers without one keep 0. One variable for the
+     header, the status strip and the sticky exercise navigator. */
+  --training-safe-top: calc(env(safe-area-inset-top, 0px) + clamp(0px, env(safe-area-inset-top, 0px) * 1000, 14px));
   --training-bg: #101211;
   --training-surface: #181c1a;
   --training-surface-2: #222724;
@@ -329,4 +331,21 @@ body:has(.training-app) .skip-link:focus { position: fixed; top: calc(env(safe-a
 /* The sticky exercise navigator is opaque (no see-through blur of the content scrolling under it), and the
    active exercise heading scrolls into view below the status-bar inset plus the navigator. */
 .training-app.training-premium .training-flow-timeline { background: var(--training-bg); -webkit-backdrop-filter: none; backdrop-filter: none; }
-.training-app.training-premium .training-exercise-card--active h3 { scroll-margin-top: calc(max(6px, env(safe-area-inset-top, 0px)) + 88px); }
+.training-app.training-premium .training-exercise-card--active h3 { scroll-margin-top: calc(max(6px, var(--training-safe-top)) + 88px); }
+/* The sticky exercise navigator stops below the same safe zone as the header. */
+.training-app.training-premium .training-flow-timeline { top: max(6px, var(--training-safe-top)); }
+/* Phone layout: the exercise navigator is a horizontal strip across the whole screen width (edge to edge, buttons
+   keep the page inset). A short landscape phone uses the same strip instead of the tablet sidebar. */
+@media (max-width: 759px), (orientation: landscape) and (max-height: 520px) {
+  .training-app.training-premium .training-flow-timeline { box-sizing: border-box; width: 100vw; max-width: 100vw; margin-inline: calc(50% - 50vw); padding-inline: calc(50vw - 50%); scroll-padding-inline: calc(50vw - 50%); }
+}
+@media (min-width: 760px) and (orientation: landscape) and (max-height: 520px) {
+  .training-app.training-premium .training-flow-shell { grid-template-columns: minmax(0, 1fr); }
+  .training-app.training-premium .training-flow-timeline { display: flex; gap: 6px; overflow-x: auto; }
+  .training-app.training-premium .training-flow-timeline-sentinel { display: block; }
+  .training-app.training-premium .training-flow-timeline button { flex: 0 0 118px; width: auto; grid-template-columns: 24px minmax(0, 1fr); gap: 2px 6px; min-height: 46px; }
+  .training-app.training-premium .training-flow-timeline.is-stuck button { flex-basis: 104px; min-height: 40px; }
+  .training-app.training-premium .training-flow-timeline button > span { grid-row: auto; width: 24px; height: 24px; font-size: 11px; }
+  .training-app.training-premium .training-flow-timeline button strong { font-size: 12px; }
+  .training-app.training-premium .training-flow-timeline button small { display: none; }
+}

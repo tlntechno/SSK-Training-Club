@@ -37,6 +37,8 @@ export type AiProgressState = {
 
 export type NextSetSuggestionState = {
   contextKey?: string;
+  /** Saved set the suggestion was built from; it is shown under that set and nowhere else. */
+  setId?: string;
   busy: boolean;
   response?: NextSetCoachResponse;
   message?: string;
@@ -72,6 +74,8 @@ export type WorkoutFlowState = {
   activeEntryId?: string;
   expandedSetId?: string | null;
   feedbackTarget?: { entryId: string; setId: string };
+  /** The user explicitly skipped rating this saved set (separate from skipping the rest timer). */
+  feedbackSkippedSetId?: string;
   startedAt?: string;
   warmupDone?: boolean;
   lastUpdatedAt?: string;

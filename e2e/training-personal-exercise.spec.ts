@@ -58,24 +58,26 @@ test("saved feedback stays collapsed; lower panel keeps the saved set through na
   expect(await textContrast(selectedRating.locator("small"), selectedRating)).toBeGreaterThanOrEqual(4.5);
   expect(await textContrast(selectedRating.locator("strong"), selectedRating)).toBeGreaterThanOrEqual(4.5);
   await page.screenshot({ path: `artifacts/training-ux-20261109/after-set-${info.project.name}.png` });
-  await panel.locator(":scope > summary").click();
-  await expect(panel.locator(".training-set-feedback__rating")).not.toBeVisible();
+  // The rating lives in the compact rest float (user UX 2026-11-16); there is no collapsible summary any more.
+  await expect(page.getByTestId("rest-float").getByTestId("after-set-feedback")).toBeVisible();
   await page.getByTestId("sticky-rest-timer").getByRole("button", { name: "Show rest controls" }).click();
   await page.getByTestId("sticky-rest-timer").getByRole("button", { name: "Pause", exact: true }).click();
   await page.getByTestId("sticky-rest-timer").getByRole("button", { name: "Resume", exact: true }).click();
-  await page.getByTestId("sticky-rest-timer").getByRole("button", { name: "Skip", exact: true }).click();
-  await expect(panel).toHaveAttribute("data-set-id", "cable-set-1");
+  await page.getByTestId("sticky-rest-timer").getByRole("button", { name: "Skip rest", exact: true }).click();
+  // Skip rest never skips feedback. The rating already asked (1200 ms debounce); the local fallback suggestion
+  // replaces the rating in the float and stays bound to the rated set.
+  const suggestion = page.getByTestId("rest-float").locator(".training-next-set-panel");
+  await expect(suggestion).toHaveAttribute("data-set-id", "cable-set-1");
+  await expect(panel).toHaveCount(0);
   // R4 (user requirement 2026-11-16): the lower panel belongs to the exercise on screen. On Bench press the cable
   // set's feedback is not shown; back on Cable lateral raise it is, still bound to the same saved set.
   await page.locator(".training-flow-timeline").getByRole("button", { name: /Bench press/ }).click();
   await expect(page.getByTestId("exercise-card-bench-press")).toBeVisible();
   await expect(panel).toHaveCount(0);
+  await expect(suggestion).toHaveCount(0);
   await page.locator(".training-flow-timeline").getByRole("button", { name: /Cable lateral raise/ }).click();
-  await expect(panel).toHaveAttribute("data-set-id", "cable-set-1");
-  // Returning to the exercise shows its panel open again (it was minimized on the other exercise's screen).
-  await expect(panel).toHaveJSProperty("open", true);
-  await panel.getByRole("button", { name: /difficulty 2:/ }).click();
-  expect((await activeDraft(page)).exercises[0].sets[0].feedback.difficulty).toBe(2);
+  await expect(suggestion).toHaveAttribute("data-set-id", "cable-set-1");
+  expect((await activeDraft(page)).exercises[0].sets[0].feedback.difficulty).toBe(4);
   expect((await activeDraft(page)).exercises[1].sets[0].feedback).toBeUndefined();
   await page.locator(".training-flow-timeline").getByRole("button", { name: /Bench press/ }).click();
   await page.getByRole("button", { name: /Edit set 1 for Bench press/i }).click();

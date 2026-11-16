@@ -13,7 +13,7 @@ export type NextSetPublish = { busy: boolean; response: NextSetCoachResponse; me
  * Why a suggestion is requested. Saving a set only shows the free local suggestion: the provider is asked once
  * the user rates the set (debounced) or taps "Suggest next set". So Save -> Rate makes one provider request.
  */
-export type NextSetTrigger = "save" | "rating" | "manual";
+export type NextSetTrigger = "save" | "rating" | "skip" | "manual";
 
 export type NextSetDispatchOutcome = "local-only" | "rules-only" | "stop" | "daily-limit" | "shown" | "stale" | "fallback";
 

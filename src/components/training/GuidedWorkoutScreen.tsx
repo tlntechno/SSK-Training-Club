@@ -14,6 +14,7 @@ import type { PersonalExerciseDefinition } from "@/features/training/types";
 import { RestTimer } from "./RestTimer";
 import { WorkoutAiReviewPanel } from "./WorkoutAiReviewPanel";
 import { WorkoutNextActions } from "./WorkoutNextActions";
+import { NextSetSuggestionPanel } from "./NextSetSuggestionPanel";
 import { WorkoutWarmupPlanCard } from "./WorkoutWarmupPlanCard";
 import type { ActiveRestTimer, AiProgressState, CoachChatMessage, ExercisePickerTab, ExercisePreviewState, NextSetSuggestionState, WorkoutFlowState } from "./trainingUiTypes";
 import { clearWorkoutFlow, defaultWorkoutFlow, readWorkoutFlow, writeWorkoutFlow } from "./workoutFlowStorage";
@@ -21,7 +22,7 @@ import { createAutoNextSetScheduler, prunePendingFeedback, withPendingFeedback, 
 import { attachKeyboardInset, computeKeyboardInset } from "./keyboardInset";
 import { attachRestFloatPlacement, computeRevealScroll } from "./restFloatPlacement";
 import { autoDraftKey, resolveOpenSetId, resolveSetLoadBasis, shouldAutoDraftFirstSet } from "./workoutDraftFlow";
-import { formatCardioSummary, formatSetSummary, formatTrainingFocus, getEntryLabel, getEntryLoggedCount, getNextSupersetLeg, getNextWorkoutGroup, getPreferredGroupEntry, getSupersetEntries, getVisibleEntries, getWorkoutGroupProgress, groupWorkoutEntries, newId, selectNumericInput, type WorkoutEntryGroup } from "./workoutUiUtils";
+import { canSuggestNextSetForEntry, formatCardioSummary, formatSetSummary, formatTrainingFocus, getEntryLabel, getEntryLoggedCount, getNextSupersetLeg, getNextWorkoutGroup, getPreferredGroupEntry, getSupersetEntries, getVisibleEntries, getWorkoutGroupProgress, groupWorkoutEntries, newId, selectNumericInput, type WorkoutEntryGroup } from "./workoutUiUtils";
 import "./setFeedback.css";
 import { validLoggedSet } from "@/features/training/workoutIntegrity";
 import { buildSetPrescriptionSnapshot } from "@/features/training/loadPrescription";
@@ -138,7 +139,8 @@ type GuidedWorkoutScreenProps = {
   onSetLoadMode: (entryId: string, mode: NonNullable<ExerciseEntry["loadMode"]>) => void;
   onStartRest: (entry: ExerciseEntry, set: SetEntry, setNumber: number) => void;
   /** "rating": automatic after a settled rating; "manual": the Suggest next set button. */
-  onSuggestNextSet: (entry: ExerciseEntry, trigger?: "rating" | "manual") => void;
+  /** "rating": after a settled rating; "skip": the user skipped rating that set; "manual": Suggest next set. */
+  onSuggestNextSet: (entry: ExerciseEntry, trigger?: "rating" | "skip" | "manual") => void;
   onClearNextSet: (entryId: string) => void;
   onApplyNextSet: (entryId: string, suggestion: NextSetCoachResponse) => string | undefined;
   onPauseRest: () => void;
@@ -243,6 +245,19 @@ export function GuidedWorkoutScreen({
   const feedbackSet = feedbackEntry?.sets.find((set) => set.id === flow.feedbackTarget?.setId && set.completedAt);
   const feedbackNumber = feedbackEntry && feedbackSet ? feedbackEntry.sets.slice(0, feedbackEntry.sets.indexOf(feedbackSet) + 1).filter((set) => feedbackSet.type === "warmup" ? set.type === "warmup" : countsTowardPlannedWork(set)).length : 0;
   const inlineFeedbackVisible = activeEntry?.sets.some((set) => inlineFeedbackIds.has(set.id));
+  // The next-set suggestion lives in the floating panel, bound to the latest saved set it was built from (a newer
+  // save clears it, so a stale suggestion never moves to another set). It replaces that exercise's rating.
+  const activeSuggestion = activeEntry ? nextSetSuggestions[activeEntry.id] : undefined;
+  const latestSavedSetId = activeEntry ? [...activeEntry.sets].reverse().find((set) => set.completedAt && set.type !== "warmup")?.id : undefined;
+  const floatSuggestion = activeEntry && activeSuggestion && flow.phase === "exercise" && exerciseById.get(activeEntry.exerciseId)?.category !== "cardio" && activeSuggestion.setId === latestSavedSetId && canSuggestNextSetForEntry(workout, activeEntry)
+    ? { entry: activeEntry, state: activeSuggestion }
+    : null;
+  // Rating of the last saved set lives in the floating panel with the rest timer. It stays while resting (the
+  // rating can still change) or until the set is rated, and is gone once the user skips rating explicitly or the
+  // suggestion it asked for is shown.
+  const floatRating = feedbackEntry && feedbackSet && floatSuggestion?.entry.id !== feedbackEntry.id && !inlineFeedbackVisible && flow.feedbackSkippedSetId !== feedbackSet.id && exerciseById.get(feedbackEntry.exerciseId)?.category !== "cardio" && (Boolean(activeRestTimer) || !feedbackSet.feedback)
+    ? { entry: feedbackEntry, set: feedbackSet, context: `${getEntryLabel(feedbackEntry)} ${feedbackSet.type === "warmup" ? "warmup" : "set"} ${feedbackNumber}` }
+    : null;
   const activePreviewState = activeExercise ? previewStates[activeExercise.id] : undefined;
   const activeIsCardio = activeExercise?.category === "cardio";
   const activeRest = activeExercise && activeEntry ? getEntryRestRecommendation(activeEntry, activeExercise, activeEntry.plannedSetTypes?.[getPlannedWorkSetCount(activeEntry)] ?? "working") : undefined;
@@ -284,7 +299,7 @@ export function GuidedWorkoutScreen({
     return () => cancelAnimationFrame(frame);
   }, [flow.phase, activeEntry?.id]);
 
-  const liveRef = useRef<AutoNextSetLiveContext & { request: (entry: ExerciseEntry, trigger?: "rating" | "manual") => void }>({ workout, activeEntryId: activeEntry?.id, hasSuggestion: (entryId) => Boolean(nextSetSuggestions[entryId]), request: onSuggestNextSet });
+  const liveRef = useRef<AutoNextSetLiveContext & { request: (entry: ExerciseEntry, trigger?: "rating" | "skip" | "manual") => void }>({ workout, activeEntryId: activeEntry?.id, hasSuggestion: (entryId) => Boolean(nextSetSuggestions[entryId]), request: onSuggestNextSet });
   // Ratings tapped but not yet committed: a Suggest tap in the same event turn must see them.
   const pendingFeedbackRef = useRef(new Map<string, SetFeedback | undefined>());
   useEffect(() => {
@@ -307,9 +322,18 @@ export function GuidedWorkoutScreen({
     else autoNextSet.cancel();
   };
 
+  /** Separate from skipping the rest timer: no rating for this set, ask for the next-set suggestion right away. */
+  const skipRating = (entry: ExerciseEntry, set: SetEntry) => {
+    autoNextSet.cancel();
+    updateFlow({ feedbackSkippedSetId: set.id });
+    if (set.type === "warmup") return;
+    const liveEntry = liveRef.current.workout.exercises.find((item) => item.id === entry.id) ?? entry;
+    onSuggestNextSet(withPendingFeedback(liveEntry, pendingFeedbackRef.current), "skip");
+  };
+
   const screenRef = useRef<HTMLElement | null>(null);
   const restFloatRef = useRef<HTMLDivElement | null>(null);
-  const restFloatVisible = Boolean(activeRestTimer) && flow.phase !== "idle";
+  const restFloatVisible = (Boolean(activeRestTimer) || Boolean(floatRating) || Boolean(floatSuggestion)) && flow.phase !== "idle";
   useEffect(() => {
     // Reserve exactly the floating timer's height (collapsed or expanded) so Save/Apply are never covered.
     const screen = screenRef.current;
@@ -495,7 +519,7 @@ export function GuidedWorkoutScreen({
     const isCardioEntry = exerciseById.get(entry.exerciseId)?.category === "cardio";
 
     onUpdateSet(entry.id, set.id, { completedAt });
-    updateFlow({ activeEntryId: entry.id, expandedSetId: null, ...(!isCardioEntry ? { feedbackTarget: { entryId: entry.id, setId: set.id } } : {}) });
+    updateFlow({ activeEntryId: entry.id, expandedSetId: null, ...(!isCardioEntry ? { feedbackTarget: { entryId: entry.id, setId: set.id }, feedbackSkippedSetId: undefined } : {}) });
 
     onStartRest(nextEntry, completedSet, setNumber);
     if (isCardioEntry) onClearNextSet(entry.id);
@@ -1025,7 +1049,6 @@ export function GuidedWorkoutScreen({
                 nextVisibleEntry={nextVisibleEntry}
                 expandedSetId={openSetId}
                 allWorkDone={allWorkDone}
-                nextSetState={nextSetSuggestions[activeEntry.id]}
                 isCardio={activeIsCardio}
                 supportContent={(
                   <details className="training-exercise-guidance">
@@ -1052,14 +1075,6 @@ export function GuidedWorkoutScreen({
                     </div>
                   </details>
                 )}
-                restTimer={feedbackEntry && feedbackSet && !inlineFeedbackVisible ? (
-                  <>
-                  {feedbackEntry && feedbackSet && !inlineFeedbackVisible ? <details key={feedbackSet.id} open className="training-after-set-feedback" data-testid="after-set-feedback" data-set-id={feedbackSet.id}>
-                    <summary>{getEntryLabel(feedbackEntry)} · {feedbackSet.type === "warmup" ? "warmup" : "set"} {feedbackNumber} feedback <ChevronDown size={16} aria-hidden="true" /></summary>
-                    <SetFeedbackFields feedback={feedbackSet.feedback} context={`${getEntryLabel(feedbackEntry)} ${feedbackSet.type === "warmup" ? "warmup" : "set"} ${feedbackNumber}`} onChange={(feedback) => rateSavedSet(feedbackEntry, feedbackSet, feedback)} />
-                  </details> : null}
-                  </>
-                ) : null}
                 onStartSet={() => startEditableSet(activeEntry)}
                 onAddExtraSet={() => startEditableSet(activeEntry)}
                 onDuplicate={() => duplicateLastSet(activeEntry)}
@@ -1082,7 +1097,6 @@ export function GuidedWorkoutScreen({
                   const liveEntry = liveRef.current.workout.exercises.find((item) => item.id === activeEntry.id) ?? activeEntry;
                   onSuggestNextSet(withPendingFeedback(liveEntry, pendingFeedbackRef.current), "manual");
                 }}
-                onApplyNext={(suggestion) => applyNextSet(activeEntry, suggestion)}
                 onPostSession={() => updateFlow({ phase: "postSession", expandedSetId: null })}
               />
 
@@ -1099,19 +1113,38 @@ export function GuidedWorkoutScreen({
         </div>
       </div>
 
-      {activeRestTimer && flow.phase !== "idle" ? (
-        // Fixed above the bottom navigation, outside the exercise card: it does not scroll, move with feedback,
-        // or remount when the exercise changes, so remaining time and expanded/collapsed state stay put.
+      {restFloatVisible ? (
+        // Fixed above the bottom navigation, outside the exercise card: it does not scroll or remount when the
+        // exercise changes, so remaining time and expanded/collapsed state stay put. One compact panel holds the
+        // rest timer and either the rating of the last saved set or the next-set suggestion that followed it.
         <div ref={restFloatRef} className="training-rest-float" data-testid="rest-float">
-          <RestTimer
-            timer={activeRestTimer}
-            remainingSec={activeRestRemainingSec}
-            alertStatus={restAlertStatus}
-            onPause={onPauseRest}
-            onSkip={onSkipRest}
-            onAddThirty={() => onAddRestTime(30)}
-            onDone={onCompleteRest}
-          />
+          {activeRestTimer ? (
+            <RestTimer
+              timer={activeRestTimer}
+              remainingSec={activeRestRemainingSec}
+              alertStatus={restAlertStatus}
+              onPause={onPauseRest}
+              onSkip={onSkipRest}
+              onAddThirty={() => onAddRestTime(30)}
+              onDone={onCompleteRest}
+            />
+          ) : null}
+          {floatRating ? (
+            <div className="training-float-rating" data-testid="after-set-feedback" data-set-id={floatRating.set.id} role="group" aria-label={`${floatRating.context} difficulty`}>
+              <span className="training-float-rating__label">How hard was {floatRating.context.replace(`${getEntryLabel(floatRating.entry)} `, "")}?</span>
+              <div className="training-float-rating__choices">
+                {difficultyOptions.map(({ value, label }) => (
+                  <button key={value} type="button" title={label} aria-label={`${floatRating.context} difficulty ${value}: ${label}`} aria-pressed={floatRating.set.feedback?.difficulty === value} onClick={() => rateSavedSet(floatRating.entry, floatRating.set, floatRating.set.feedback?.difficulty === value ? undefined : { ...floatRating.set.feedback, difficulty: value })}>
+                    <strong>{value}</strong><small>{value === 5 ? "Extreme" : label}</small>
+                  </button>
+                ))}
+              </div>
+              <button type="button" className="training-float-rating__skip" aria-label={`Skip rating for ${floatRating.context}`} onClick={() => skipRating(floatRating.entry, floatRating.set)}>Skip rating</button>
+            </div>
+          ) : null}
+          {floatSuggestion ? (
+            <NextSetSuggestionPanel key={floatSuggestion.state.setId} entry={floatSuggestion.entry} state={floatSuggestion.state} onApply={(suggestion) => applyNextSet(floatSuggestion.entry, suggestion)} />
+          ) : null}
         </div>
       ) : null}
 

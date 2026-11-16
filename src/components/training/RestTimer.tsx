@@ -32,7 +32,8 @@ export function RestTimer({
         </button>
         <span>{timer.exerciseName} set {timer.setNumber}</span>
         <strong>{formatRestTime(remainingSec)}</strong>
-        <button type="button" className="training-rest-timer__skip" onClick={onSkip}>Skip</button>
+        {/* Skips the rest only; rating the set is separate ("Skip rating"). */}
+        <button type="button" className="training-rest-timer__skip" onClick={onSkip}>Skip rest</button>
       </div>
       <div className="training-rest-timer__bar" aria-hidden="true">
         <i style={{ width: `${progress}%` }} />
