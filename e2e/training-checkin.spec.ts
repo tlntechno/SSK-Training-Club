@@ -53,7 +53,9 @@ test("Today resumes the same warmup before any sets have been saved", async ({ p
   await page.getByTestId("workout-screen").getByRole("button", { name: "Start workout", exact: true }).click();
   await expect(page.getByTestId("guided-warmup")).toBeVisible();
   const flowBefore = await page.evaluate(() => JSON.parse(localStorage.getItem("ssk-training-workout-flow") ?? "null"));
-  await page.getByRole("navigation", { name: "Training app sections" }).getByRole("button", { name: "Today", exact: true }).click();
+  // The tab bar is hidden in a workout; the header's "Today" backs out and keeps the workout.
+  await expect(page.locator(".training-navigation__main")).toBeHidden();
+  await page.getByTestId("leave-workout").click();
   await expect(page.getByTestId("start-workout-journey")).toHaveText("Continue workout");
   await page.reload();
   await page.getByTestId("start-workout-journey").click();

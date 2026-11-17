@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Check, ShieldAlert, Sparkles, X } from "lucide-react";
 import { muscleLabels, type IllnessLevel, type MuscleGroup, type MuscleSorenessSeverity, type ReadinessCheckIn } from "@/features/training/types";
+import { EffortIntentSlider } from "./EffortIntentSlider";
 import { clearCheckInDraft, readCheckInDraft, writeCheckInDraft } from "./checkInDraft";
 
 export const illnessLabels = ["Feeling well", "Coming down with something", "Ill", "Very ill / feverish", "Recovering from illness"] as const;
@@ -100,6 +101,7 @@ export function WorkoutCheckIn({ initial, dayKey, aiEnabled, onClose, onSave }: 
       </section>
       <section id="checkin-step-1" role="tabpanel" aria-labelledby="checkin-tab-1" hidden={step !== 1} className="training-checkin-fields">
         <label className="training-set-field"><small>Time available · minutes</small><input ref={durationInput} type="number" inputMode="numeric" min="15" max="180" required aria-label="Preferred workout duration in minutes" value={value.timeAvailableMin ?? 60} onChange={(event) => setValue((current) => ({ ...current, timeAvailableMin: event.target.value === "" ? 0 : Number(event.target.value) }))} /></label>
+        <EffortIntentSlider value={value.effortIntent} onChange={(effortIntent) => setValue((current) => ({ ...current, effortIntent }))} />
         <label className="training-set-field"><small>Time of day</small><select aria-label="Session slot" value={value.sessionSlot ?? "afternoon"} onChange={(event) => setValue((current) => ({ ...current, sessionSlot: event.target.value as ReadinessCheckIn["sessionSlot"] }))}>{["morning", "midday", "afternoon", "evening"].map((slot) => <option key={slot} value={slot}>{slot[0].toUpperCase() + slot.slice(1)}</option>)}</select></label>
         <label className="training-pain-toggle"><input type="checkbox" aria-label="Pain flag" checked={value.pain} onChange={(event) => setValue((current) => ({ ...current, pain: event.target.checked }))} /><span><ShieldAlert size={18} />I have pain today</span></label>
         <label className="training-checkin-note">Anything else?<textarea aria-label="Optional check-in note" value={value.note ?? ""} onChange={(event) => setValue((current) => ({ ...current, note: event.target.value }))} placeholder="What should your coach know?" /></label>

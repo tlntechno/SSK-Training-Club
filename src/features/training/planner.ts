@@ -743,6 +743,8 @@ export function buildDeterministicNextSetSuggestion(exercise: Exercise, entry: E
   let caution: string | undefined;
   let confidence: NextSetCoachResponse["confidence"] = "medium";
   let protectiveReason: string | undefined;
+  let ceilingAtReps: ((reps: number) => number | undefined) | undefined;
+  let sorenessLimited = false;
 
   if (assistanceMode && typeof lastAssistance === "number") {
     const reserve = lastSet?.rir ?? Math.max(0, Math.round(10 - (lastSet?.rpe ?? 8)));
@@ -824,15 +826,18 @@ export function buildDeterministicNextSetSuggestion(exercise: Exercise, entry: E
         }
       }
       : undefined;
-    const ceiling = getContextualLoadCeiling({
+    const ceilingFor = (targetRepRange: [number, number]) => getContextualLoadCeiling({
       exercise,
       reference,
-      targetRepRange: entry.targetRepRange,
+      targetRepRange,
       targetRir: defaultRir,
       intensityZone: entry.intensityZone ?? (entry.trainingFocus === "strength" ? "heavy" : "moderate"),
       readiness,
       trainingFocus: entry.trainingFocus
     });
+    const ceiling = ceilingFor(entry.targetRepRange);
+    ceilingAtReps = (reps) => ceilingFor([reps, reps]).maxWeightKg;
+    sorenessLimited = ceiling.soreness.multiplier < 1 || ceiling.rirFloor > defaultRir;
     activeLoadCeiling = ceiling.maxWeightKg;
     targetReps = Math.max(targetLow, Math.min(targetHigh, ceiling.targetReps));
     const rirBeforeFloor = targetRir;
@@ -861,6 +866,7 @@ export function buildDeterministicNextSetSuggestion(exercise: Exercise, entry: E
   }
 
   const feedback = normalizeSetFeedback(lastSet.feedback);
+  let feedbackProgression: { increaseKg: number; reason: string; describe?: (kg: number) => string } | undefined;
   // A stop (pain, or pain/very high soreness on the working muscles) is final for this set: feedback may not
   // replace the stop reason or add progression/load text to it.
   if (feedback && !stopTraining) {
@@ -877,12 +883,24 @@ export function buildDeterministicNextSetSuggestion(exercise: Exercise, entry: E
       reason = severe ? "That set felt very hard. Reduce the load and leave at least 4 reps in reserve." : "Your feedback calls for less fatigue. Hold or reduce load and use the lower end of today's rep range.";
       caution = "Keep today's focus. Stop or swap if pain or poor technique persists.";
     } else if (feedback.difficulty <= 2 || feedback.capacity === "same" || feedback.repQuality === "mixed") {
-      const allowSmallProgress = feedback.difficulty <= 2 && reserveAgrees && feedback.capacity !== "same" && feedback.repQuality !== "mixed";
-      if (typeof lastWeight === "number" && typeof recommendedWeightKg === "number") recommendedWeightKg = Math.min(recommendedWeightKg, lastWeight + (allowSmallProgress ? getLoadIncrement(exercise) : 0));
-      if (assistanceMode && typeof lastAssistance === "number") recommendedAssistanceKg = Math.max(recommendedAssistanceKg ?? lastAssistance, lastAssistance - (allowSmallProgress ? 2.5 : 0));
-      const feedbackReason = allowSmallProgress ? "The set felt easy and your logged RIR agrees. Use at most one small load step within today's target." : "Hold the load. An easy feeling alone is not enough to progress without matching logged reserve and clean reps.";
-      // Feedback never hides today's protective limit (soreness floor or lower load ceiling).
-      reason = protectiveReason ? `${protectiveReason} ${feedbackReason}` : feedbackReason;
+      // "Easy" (1) progresses unless the logged set contradicts it; "Moderate" (2) also needs logged reserve to agree.
+      const cleanSet = !highEffort && !missed && !pain && feedback.capacity !== "same" && feedback.repQuality !== "mixed";
+      const allowProgress = cleanSet && !sorenessLimited && (feedback.difficulty === 1 ? (lastSet.rir ?? 2) >= 2 : feedback.difficulty === 2 && reserveAgrees);
+      const step = allowProgress && typeof lastWeight === "number" ? getFeedbackLoadStep(exercise, focus, nextType, feedback.difficulty, lastWeight, reserve) : { increaseKg: 0, reason: "" };
+      if (step.increaseKg > 0) feedbackProgression = step;
+      if (typeof lastWeight === "number" && typeof recommendedWeightKg === "number") {
+        recommendedWeightKg = step.increaseKg > 0 ? Math.max(recommendedWeightKg, lastWeight + step.increaseKg) : Math.min(recommendedWeightKg, lastWeight);
+      }
+      if (assistanceMode && typeof lastAssistance === "number") recommendedAssistanceKg = Math.max(0, lastAssistance - (allowProgress && step.increaseKg > 0 ? feedback.difficulty === 1 && focus === "strength" ? 5 : 2.5 : 0));
+      if (step.increaseKg > 0) {
+        // Same reps at the heavier load; today's ceiling is re-read for that rep target, not the top of the range.
+        targetReps = Math.max(targetLow, Math.min(targetHigh, lastSet.reps));
+        activeLoadCeiling = ceilingAtReps?.(targetReps) ?? activeLoadCeiling;
+      }
+      const feedbackReason = allowProgress ? step.reason : sorenessLimited && feedback.difficulty <= 2 ? "The set felt easy, but today's limits hold the load." : "Hold the load. An easy feeling alone is not enough to progress without matching logged reserve and clean reps.";
+      // Feedback never hides today's protective limit (soreness floor or lower load ceiling); a progression
+      // restates the ceiling itself below when it limits the jump.
+      reason = protectiveReason && !(step.increaseKg > 0) ? `${protectiveReason} ${feedbackReason}` : feedbackReason;
     }
     if (feedback.preferredFocus && feedback.preferredFocus !== focus) {
       caution = [caution, "Focus preference saved as context only; keep this session's planned focus and effort limits."].filter(Boolean).join(" ");
@@ -908,6 +926,13 @@ export function buildDeterministicNextSetSuggestion(exercise: Exercise, entry: E
     const step = perHandMode ? activeLoadCeiling >= 40 ? 2 : 1 : activeLoadCeiling >= 20 ? 2.5 : 1;
     recommendedWeightKg = Math.floor(activeLoadCeiling / step) * step || undefined;
     recommendedPerHandKg = perHandMode && recommendedWeightKg !== undefined ? recommendedWeightKg / 2 : undefined;
+  }
+  // The feedback reason names the jump; restate it when today's ceiling or rounding changed the final load.
+  if (feedbackProgression?.describe && typeof lastWeight === "number" && typeof recommendedWeightKg === "number" && !stopTraining) {
+    const actualKg = Math.round((recommendedWeightKg - lastWeight) * 100) / 100;
+    if (actualKg !== feedbackProgression.increaseKg) {
+      reason = reason.replace(feedbackProgression.reason, actualKg > 0 ? `${feedbackProgression.describe(actualKg)} Today's load ceiling limits the jump.` : "The set felt easy, but today's load ceiling holds the weight.");
+    }
   }
 
   return {
@@ -1606,6 +1631,35 @@ function getPlannedSetCount(exercise: Exercise, option: AdaptivePlanOption, prot
   const reduced = base + weeklyGapBonus - Math.max(timeReduction, optionReduction);
   const minimum = normalMainLift ? 3 : 2;
   return clamp(reduced - contextReduction, minimum, normalMainLift ? 4 : 3);
+}
+
+/**
+ * Load jump after an easy-rated set, by what the set is for: strength moves the most, hypertrophy moderately,
+ * explosive/endurance a single step at most, and prehab/recovery never (they stay light on purpose).
+ * Today's readiness/soreness load ceiling is applied afterwards by the caller.
+ */
+function getFeedbackLoadStep(exercise: Exercise, focus: TrainingFocus | undefined, setType: SetEntry["type"], difficulty: number, weightKg: number, reserve: number) {
+  const unit = getPracticalLoadStep(exercise, weightKg);
+  const easy = difficulty === 1;
+  const extraReserve = Math.max(0, reserve - 3);
+  if (setType === "prehab" || focus === "prehab" || focus === "recovery") {
+    return { increaseKg: 0, reason: "Prehab work stays light on purpose. Keep the load and make every rep smooth." };
+  }
+  if (focus === "explosive" || focus === "endurance") {
+    const describe = (kg: number) => focus === "explosive" ? `Easy and fast: add ${kg} kg, keep every rep crisp.` : `Easy: add ${kg} kg and keep the pace steady.`;
+    return easy
+      ? { increaseKg: unit, reason: describe(unit), describe }
+      : { increaseKg: 0, reason: "Hold the load; this block is about speed and quality, not grinding heavier." };
+  }
+  const strength = focus === "strength" || (!focus && exercise.mainLift);
+  const percent = strength ? (easy ? 0.1 : 0.05) : (easy ? 0.05 : 0.025);
+  const minimumSteps = strength ? (easy ? 2 : 1) : 1;
+  const steps = Math.max(minimumSteps, Math.round((weightKg * (percent + extraReserve * 0.025)) / unit));
+  const increaseKg = steps * unit;
+  const describe = (kg: number) => strength
+    ? easy ? `That set was easy for strength work. Go up ${kg} kg and keep the reps clean.` : `Solid reserve on a strength set. Add ${kg} kg.`
+    : easy ? `Easy for a muscle-building set. Add ${kg} kg and stay in the rep range.` : `Add ${kg} kg and keep the same rep target.`;
+  return { increaseKg, reason: describe(increaseKg), describe };
 }
 
 function getLoadIncrement(exercise: Exercise) {

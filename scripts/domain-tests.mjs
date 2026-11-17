@@ -346,6 +346,18 @@ assert.equal(highDecision.recommendedOptionId, "planned", "80-100 readiness sele
 assert.ok(highDecision.readiness.value >= 80, "High check-in lands in the ready threshold");
 assert.equal(highDecision.options.length, 4, "Adaptive coach exposes planned, easier, short add-on, and recovery options");
 
+const cardioDayPlan = { ...plan, days: [{ ...plan.days[0], type: "cardio", mainGoal: "Optional easy crosstrainer or walk", estimatedDurationMin: 30, fatigueRating: 1 }, ...plan.days.slice(1)] };
+const cardioDayDefault = buildAdaptiveCoachDecision({ ...adaptiveInput, plan: cardioDayPlan });
+assert.equal(cardioDayDefault.options.find((option) => option.id === "planned").sessionType, "cardio", "Without an effort intent a planned cardio day stays cardio");
+const cardioDayHeavy = buildAdaptiveCoachDecision({ ...adaptiveInput, plan: cardioDayPlan, readiness: { ...adaptiveInput.readiness, effortIntent: 5 } });
+const heavyPlanned = cardioDayHeavy.options.find((option) => option.id === "planned");
+assert.equal(cardioDayHeavy.recommendedOptionId, "planned", "Heavy intent keeps the planned option on a ready day");
+assert.notEqual(heavyPlanned.sessionType, "cardio", "Heavy intent turns a planned easy-cardio day into strength work");
+const heavyPainDecision = buildAdaptiveCoachDecision({ ...adaptiveInput, plan: cardioDayPlan, readiness: { ...adaptiveInput.readiness, effortIntent: 5, pain: true } });
+assert.equal(heavyPainDecision.recommendedOptionId, "recovery", "Heavy intent never overrides a pain flag");
+const lightDecision = buildAdaptiveCoachDecision({ ...adaptiveInput, readiness: { ...adaptiveInput.readiness, effortIntent: 1 } });
+assert.equal(lightDecision.recommendedOptionId, "easier", "Very light intent selects the lower-fatigue variant");
+
 const plannedOption = highDecision.options.find((option) => option.id === "planned");
 const easierOption = highDecision.options.find((option) => option.id === "easier");
 const addonOption = highDecision.options.find((option) => option.id === "addon");

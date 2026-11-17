@@ -22,6 +22,7 @@ import type {
   WorkoutPlan
 } from "@/features/training/types";
 import type { AiProgressState } from "./trainingUiTypes";
+import { getEffortIntentOption } from "@/features/training/effortIntent";
 
 interface TrainingCoachDashboardProps {
   data: TrainingBackup;
@@ -46,7 +47,7 @@ interface TrainingCoachDashboardProps {
   onSaveCoachNote: (note: CoachNote) => void;
   onAcceptOption: (option: AdaptivePlanOption, checkIn?: ReadinessCheckIn) => void;
   onAcceptRulesOption: (option: AdaptivePlanOption, checkIn?: ReadinessCheckIn) => void;
-  onRefineWithAi: (checkIn?: ReadinessCheckIn) => void;
+  onRefineWithAi: (checkIn?: ReadinessCheckIn, instructions?: string) => void;
   onCancelAi: () => void;
   onConfigureAi: () => void;
   coachChat?: ReactNode;
@@ -116,7 +117,7 @@ export function TrainingCoachDashboard({
     ? `${decision.readiness.value}/100 · ${decision.readiness.label === "Ready" ? "Ready to train" : `${decision.readiness.label} day`}`
     : "Start check-in";
   const readinessSummary = hasFreshCheckIn
-    ? `${readinessCheckIn.sessionSlot ?? "session"} · energy ${readinessCheckIn.energy ?? 3}/5 · ${readinessCheckIn.timeAvailableMin ?? recommended.estimatedDurationMin} min${readinessCheckIn.illnessLevel ? ` · ${illnessLabels[readinessCheckIn.illnessLevel]}` : ""}`
+    ? `${readinessCheckIn.sessionSlot ?? "session"} · energy ${readinessCheckIn.energy ?? 3}/5 · ${readinessCheckIn.timeAvailableMin ?? recommended.estimatedDurationMin} min${readinessCheckIn.effortIntent ? ` · ${getEffortIntentOption(readinessCheckIn.effortIntent).label.toLowerCase()} intensity` : ""}${readinessCheckIn.illnessLevel ? ` · ${illnessLabels[readinessCheckIn.illnessLevel]}` : ""}`
     : "Update how you feel before choosing today’s plan.";
   const aiPlanReady = aiCoachResponse?.source === "ai" && Boolean(aiCoachResponse.workoutDraft) && !aiCoachResponse.previewOnly && aiCoachResponse.requiresUserOverride !== true;
   const aiPlanOverrideRequired = aiCoachResponse?.source === "ai" && Boolean(aiCoachResponse.workoutDraft) && aiCoachResponse.requiresUserOverride === true;
@@ -222,7 +223,13 @@ export function TrainingCoachDashboard({
                 key={aiCoachResponse?.workoutDraft ? `${aiCoachResponse.workoutDraft.id}-${aiCoachResponse.previewOnly ? "blocked" : aiCoachResponse.requiresUserOverride ? "review" : "ready"}` : aiCoachResponse?.rejectedWorkoutPreview ? `preview-${aiCoachResponse.rejectedWorkoutPreview.title}` : "prebuilt"}
                 response={aiCoachResponse} busy={aiCoachBusy} progress={aiCoachProgress} notice={aiCoachNotice}
                 enabled={aiEnabled} recommended={recommended} prebuilt={prebuiltDraft} alternatives={secondaryOptions} alternativeDrafts={alternativeDrafts}
+                effortIntent={readinessCheckIn.effortIntent}
                 onGenerate={() => onRefineWithAi(checkInForAction())} onCancel={onCancelAi}
+                onAdjust={(effortIntent, instructions) => {
+                  const saved = { ...readinessCheckIn, effortIntent, date: currentDate.toISOString() };
+                  onSaveReadiness(saved);
+                  onRefineWithAi(saved, instructions);
+                }}
                 onConfigureAi={onConfigureAi}
                 onChoose={(option, source) => source === "ai" ? onAcceptOption(option, checkInForAction()) : onAcceptRulesOption(option, checkInForAction())}
               />

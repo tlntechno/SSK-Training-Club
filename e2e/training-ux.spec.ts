@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { acceptWorkoutDraft, finishWorkout, importBackup, mockAiCoachSuccess } from "./helpers/training";
+import { acceptWorkoutDraft, finishWorkout, importBackup, leaveWorkoutIfActive, mockAiCoachSuccess } from "./helpers/training";
 
 test.beforeEach(async ({ page }) => {
   await page.route(/\/api\/training\/(coach|coach-chat|next-set|library-exercise)(?:\?|$)/, (route) => route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ ok: false }) }));
@@ -16,10 +16,11 @@ test("active set has a clear save, feedback follows saving, and completion stays
   await expect(save).toBeInViewport({ ratio: 1 });
   const nav = page.getByRole("navigation", { name: "Training app sections" });
   const saveBox = await save.boundingBox();
-  const navBox = await nav.locator(".training-navigation__main").boundingBox();
-  if (info.project.name === "mobile-chrome") expect(saveBox!.y + saveBox!.height).toBeLessThan(navBox!.y);
+  // Workout focus mode: no tab bar to cover Save; the header's "Today" backs out.
+  await expect(nav.locator(".training-navigation__main")).toBeHidden();
+  expect(saveBox!.y + saveBox!.height).toBeLessThanOrEqual(page.viewportSize()!.height);
   await page.screenshot({ path: info.outputPath("active-set.png") });
-  await nav.getByRole("button", { name: "Today", exact: true }).click();
+  await page.getByTestId("leave-workout").click();
   await page.getByTestId("start-workout-journey").click();
   await expect(card.getByRole("heading")).toBeFocused();
   await expect(save).toBeInViewport({ ratio: 1 });
@@ -92,6 +93,7 @@ test("library selection matches search and muscle levels are explicit and cancel
   await page.keyboard.press("Escape");
   const celebration = page.getByRole("button", { name: "Dismiss celebration" });
   if (await celebration.isVisible()) await celebration.click();
+  await leaveWorkoutIfActive(page);
   await page.getByRole("navigation", { name: "Training app sections" }).getByRole("button", { name: "Library", exact: true }).click();
   for (const width of info.project.name === "mobile-chrome" ? [320, 375, 390] : [1280]) {
     await page.setViewportSize({ width, height: 844 });

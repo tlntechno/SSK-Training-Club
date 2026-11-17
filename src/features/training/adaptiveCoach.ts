@@ -3,6 +3,7 @@ import { buildTrainingDurationPolicy } from "./durationPolicy";
 import { normalizeGamificationState } from "./gamification";
 import { AI_TIMEOUT_DEFAULT_MS, AI_TIMEOUT_MAX_MS, AI_TIMEOUT_MIN_MS, buildIllnessPolicy, normalizeIllnessLevel } from "./types";
 import { normalizeExercisePreferences } from "./exercisePreferences";
+import { normalizeEffortIntent } from "./effortIntent";
 import type {
   AdaptivePlanOption,
   BodyMetric,
@@ -485,8 +486,30 @@ function buildPlanOptions(input: BuildAdaptiveCoachDecisionInput, recommendedOpt
       ? `Use ${plannedDuration} min as the preferred target; keep straight sets and stop when the useful work is covered.`
       : `Fit toward ${plannedDuration} min by trimming optional accessories before pairing compatible work.`
     : "Use planned exercises and sets.";
+  // A hard/heavy request turns a planned easy-cardio day into strength work routed around protected muscles.
+  // Only reached when readiness, pain, illness, re-entry and same-day gates already allow the planned session.
+  const effortIntent = normalizeEffortIntent(input.readiness.effortIntent);
+  const strengthRequested = effortIntent >= 4 && recommendedOptionId === "planned" && !hasSameDaySession && (currentDay?.type === "cardio" || currentDay?.type === "recovery");
   const options: AdaptivePlanOption[] = [
-    {
+    strengthRequested ? {
+      id: "planned",
+      title: effortIntent === 5 ? "Heavy strength session" : "Strength session",
+      summary: "You asked for a harder day, so today’s easy cardio becomes strength work routed around recently loaded muscles.",
+      intensity: input.readiness.stress >= 4 || contextCaution || readinessValue < 80 ? "caution" : "normal",
+      sessionType: "full body",
+      estimatedDurationMin: fitDuration(70, input.readiness.timeAvailableMin),
+      fatigueCost: effortIntent === 5 ? 4 : 3,
+      bestTime: input.readiness.sessionSlot ?? "any",
+      avoidToday,
+      actions: [
+        "Lead with a main lift for muscles that are fresh today.",
+        "Keep recently loaded muscles light or skip them.",
+        input.readiness.stress >= 4 || contextCaution || readinessValue < 80 ? "Keep 2-3 reps in reserve and avoid ego sets." : "Work sets at 1-2 reps in reserve; no failure sets.",
+        "Easy crosstrainer after lifting if you want it.",
+        ...contextActions
+      ],
+      recommended: true
+    } : {
       id: "planned",
       title: `Do planned ${plannedTitle}`,
       summary: currentDay?.mainGoal ?? "Run the planned strength session.",
@@ -596,6 +619,8 @@ export function buildAdaptiveCoachDecision(input: BuildAdaptiveCoachDecisionInpu
   } else if (sameDayWorkouts.length > 0 && recommendedOptionId === "planned") {
     recommendedOptionId = "easier";
   }
+  const effortIntent = normalizeEffortIntent(input.readiness.effortIntent);
+  if (effortIntent <= 2 && recommendedOptionId === "planned") recommendedOptionId = "easier";
   const options = buildPlanOptions(input, recommendedOptionId, sameDayWorkouts.length, readiness.value);
   const selected = options.find((option) => option.id === recommendedOptionId) ?? options[0];
   const recoveryWarnings = input.recovery.filter((session) => isWithinRollingWeek(session.date, now) && session.dizzinessOrHeadache).length;
@@ -615,6 +640,12 @@ export function buildAdaptiveCoachDecision(input: BuildAdaptiveCoachDecisionInpu
     warnings.push(`Protect recently loaded muscles: ${recentProtectedMuscles.slice(0, 5).map(titleCase).join(", ")}.`);
   } else if (recentCautionMuscles.length > 0) {
     explanation.push(`Recent training makes ${recentCautionMuscles.slice(0, 4).map(titleCase).join(", ")} caution zones rather than priority targets.`);
+  }
+
+  if (effortIntent !== 3) {
+    explanation.push(effortIntent >= 4
+      ? recommendedOptionId === "planned" ? `You asked for a ${effortIntent === 5 ? "heavy" : "hard"} session, so strength work leads where recovery allows.` : `You asked for a ${effortIntent === 5 ? "heavy" : "hard"} session, but today's safety signals keep the plan lighter.`
+      : `You asked for a ${effortIntent === 1 ? "very light" : "light"} session, so the plan uses the lower-fatigue variant.`);
   }
 
   if (sameDayWorkouts.length > 0) {

@@ -6,6 +6,7 @@ import { estimateWorkoutDuration } from "./planner";
 import { buildTrainingDurationPolicy } from "./durationPolicy";
 import { buildIllnessPolicy, normalizeIllnessLevel, recentExposureBlocksExercise } from "./trainingContext";
 import { normalizeSetFeedback } from "./types";
+import { getEffortIntentOption, normalizeEffortIntent } from "./effortIntent";
 import type { CoachChatRequest, CoachChatResponse, CoachDraftRequest, CoachDraftResponse, CoachExerciseCatalogItem, CoachProposal, Exercise, ExerciseEntry, NextSetCoachRequest, NextSetCoachResponse, RecentMuscleRecoverySummary, SetEntry, TrainingContext, WorkoutSession } from "./types";
 
 export { getCoachModelForMode } from "./coachModels";
@@ -28,7 +29,7 @@ const SET_FEEDBACK_SCHEMA = {
 
 const feedbackGuidance = [
   "Set feedback describes perceived fatigue, rep quality, capacity, and a preference; it does not replace logged reps, RIR, pain, or illness limits.",
-  "Difficulty 1-2 permits at most conservative progression when logged RIR agrees; difficulty 4 means hold/reduce, and 5 means reduce and leave more reserve.",
+  "Difficulty scale: 1 Breezy, 2 Comfy, 3 Just right (on target: hold), 4 Tough (hold/reduce), 5 Brutal (reduce and leave more reserve). Difficulty 1 progresses by focus: strength a significant jump (about 10%), hypertrophy moderate (about 5%), explosive/endurance one small step, prehab/recovery none. Difficulty 2 moves about half as much and only when logged RIR agrees. Never exceed loadPolicy ceilings, soreness or pain limits.",
   "Keep reps inside today's target range. Preferred focus is context for a later explicit choice, never permission to switch to harder work in this session.",
   "loadMode assistance means assistanceKg is help from a machine or band: less assistance is harder, so progression lowers assistance and never treats it as added load. A set with perSide true logged kg and reps for one side; never halve or double it."
 ];
@@ -345,6 +346,7 @@ export function sanitizeCoachDraftRequest(request: CoachDraftRequest) {
       energy: request.readiness.energy,
       timeAvailableMin: request.readiness.timeAvailableMin,
       sessionSlot: request.readiness.sessionSlot,
+      effortIntent: request.readiness.effortIntent ? { level: normalizeEffortIntent(request.readiness.effortIntent), label: getEffortIntentOption(request.readiness.effortIntent).label, guidance: getEffortIntentOption(request.readiness.effortIntent).guidance } : undefined,
       note: request.readiness.note?.slice(0, 500),
       muscleSoreness: request.readiness.muscleSoreness,
       painAreas: request.readiness.painAreas
@@ -465,7 +467,7 @@ export function sanitizeCoachDraftRequest(request: CoachDraftRequest) {
     })),
     localDecision: request.localDecision,
     deterministicDraft: request.deterministicDraft,
-    userRequest: request.userRequest
+    userRequest: request.userRequest?.slice(0, 1600)
   };
 }
 

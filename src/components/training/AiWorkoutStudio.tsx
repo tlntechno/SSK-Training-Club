@@ -2,12 +2,14 @@
 
 import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
-import { ArrowLeft, ArrowRight, Check, ChevronRight, Clock3, Dumbbell, LoaderCircle, ShieldAlert, ShieldCheck, Sparkles, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, ChevronRight, Clock3, Dumbbell, LoaderCircle, ShieldAlert, ShieldCheck, SlidersHorizontal, Sparkles, X } from "lucide-react";
 import { exerciseById } from "@/features/training/seed";
 import { estimateWorkoutDuration, getEntryRestRecommendation } from "@/features/training/planner";
 import { formatExerciseDose } from "@/features/training/cardio";
 import type { AdaptivePlanOption, CoachDraftResponse, WorkoutSession } from "@/features/training/types";
 import type { AiProgressState } from "./trainingUiTypes";
+import type { EffortIntent } from "@/features/training/effortIntent";
+import { AdjustPlanSheet } from "./EffortIntentSlider";
 
 interface WorkoutChoice {
   id: string;
@@ -25,7 +27,7 @@ function restTarget(entry: WorkoutSession["exercises"][number]) {
   return ` · ${getEntryRestRecommendation(entry, exercise, entry.plannedSetTypes?.[0] ?? "working").seconds}s rest`;
 }
 
-export function AiWorkoutStudio({ response, busy, progress, notice, enabled, recommended, prebuilt, alternatives, alternativeDrafts, onGenerate, onConfigureAi, onCancel, onChoose }: {
+export function AiWorkoutStudio({ response, busy, progress, notice, enabled, recommended, prebuilt, alternatives, alternativeDrafts, effortIntent, onGenerate, onAdjust, onConfigureAi, onCancel, onChoose }: {
   response: CoachDraftResponse | null;
   busy: boolean;
   progress: AiProgressState | null;
@@ -35,7 +37,9 @@ export function AiWorkoutStudio({ response, busy, progress, notice, enabled, rec
   prebuilt: WorkoutSession | null;
   alternatives: AdaptivePlanOption[];
   alternativeDrafts: Partial<Record<AdaptivePlanOption["id"], WorkoutSession>>;
+  effortIntent: EffortIntent | undefined;
   onGenerate: () => void;
+  onAdjust: (intent: EffortIntent, instructions: string) => void;
   onConfigureAi: () => void;
   onCancel: () => void;
   onChoose: (option: AdaptivePlanOption, source: "ai" | "rules") => void;
@@ -50,6 +54,7 @@ export function AiWorkoutStudio({ response, busy, progress, notice, enabled, rec
   ];
   const [selectedIndex, setSelected] = useState(0);
   const selected = Math.min(selectedIndex, choices.length - 1);
+  const [adjustOpen, setAdjustOpen] = useState(false);
   const [deckHeight, setDeckHeight] = useState<number>();
   const deck = useRef<HTMLDivElement>(null);
   const pendingScroll = useRef<number | null>(null);
@@ -132,9 +137,13 @@ export function AiWorkoutStudio({ response, busy, progress, notice, enabled, rec
         {aiPlaceholder ? "Start prebuilt plan" : previewOnly ? "Review only - regenerate to revise" : requiresOverride ? "Use AI plan anyway" : "Choose workout"}<ChevronRight size={18} />
       </button>
       </div> : null}
-      {enabled && hasAiPlan ? <button type="button" data-testid="generate-ai-plan" className="training-ghost-button training-ghost-button--wide training-ai-launch--regenerate" onClick={onGenerate} disabled={busy}>
-        {busy ? <LoaderCircle size={18} className="training-ai-spin" /> : <Sparkles size={18} />}{busy ? "Building your workout" : "Regenerate AI plan"}
-      </button> : null}
+      {enabled && hasAiPlan ? <div className="training-ai-plan-tools">
+        <button type="button" data-testid="adjust-ai-plan" className="training-ghost-button training-ai-launch--regenerate" onClick={() => setAdjustOpen(true)} disabled={busy}><SlidersHorizontal size={18} />Adjust plan</button>
+        <button type="button" data-testid="generate-ai-plan" className="training-ghost-button training-ai-launch--regenerate" onClick={onGenerate} disabled={busy}>
+          {busy ? <LoaderCircle size={18} className="training-ai-spin" /> : <Sparkles size={18} />}{busy ? "Building your workout" : "Regenerate AI plan"}
+        </button>
+      </div> : null}
+      {adjustOpen ? <AdjustPlanSheet initialIntent={effortIntent} busy={busy} onClose={() => setAdjustOpen(false)} onSubmit={(intent, instructions) => { setAdjustOpen(false); onAdjust(intent, instructions); }} /> : null}
       {busy ? <AiWorkoutPreparation progress={progress} onCancel={onCancel} /> : null}
     </div>
   );

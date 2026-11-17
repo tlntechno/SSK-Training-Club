@@ -29,7 +29,14 @@ try {
   const suggest = (feedback, changes = {}, state = readiness, prescription = entry) => buildDeterministicNextSetSuggestion(exercise, { ...prescription, sets: [{ ...set, ...changes, feedback }] }, state);
 
   const easy = suggest({ difficulty: 1, repQuality: "smooth", capacity: "more" });
-  assert.ok(easy.recommendedWeightKg <= 102.5, "Easy feedback only permits a small step, not the normal large high-reserve jump");
+  // User decision 2026-11-17: "Easy" on a strength set is a significant jump; today's load ceiling still caps it.
+  assert.ok(easy.recommendedWeightKg >= 105, `Easy strength feedback gives a significant jump, got ${easy.recommendedWeightKg}`);
+  assert.ok(easy.recommendedWeightKg <= 112.5, `and stays within one bounded jump, got ${easy.recommendedWeightKg}`);
+  const easyHypertrophy = suggest({ difficulty: 1 }, { reps: 10 }, readiness, { ...entry, targetRepRange: [8, 12], trainingFocus: "hypertrophy", intensityZone: "moderate", targetRir: 2 });
+  assert.ok(easyHypertrophy.recommendedWeightKg >= 100 && easyHypertrophy.recommendedWeightKg < easy.recommendedWeightKg, `Hypertrophy moves less than strength, got ${easyHypertrophy.recommendedWeightKg}`);
+  assert.match(easyHypertrophy.reason, /muscle-building|load ceiling/, "the reason names the jump or the ceiling that holds it");
+  const easyPrehab = suggest({ difficulty: 1 }, { type: "prehab", reps: 15, weightKg: 10 }, readiness, { ...entry, targetRepRange: [12, 20], trainingFocus: "prehab", intensityZone: "easy", targetRir: 3, recommendedWeightKg: 10 });
+  assert.equal(easyPrehab.recommendedWeightKg, 10, "Easy prehab keeps the load");
   for (const changes of [{ rir: undefined }, { rir: 0, rpe: 10 }, { pain: true }]) {
     assert.ok((suggest({ difficulty: 1 }, changes).recommendedWeightKg ?? 0) <= 100, "Easy feedback cannot override missing reserve, fatigue or pain");
   }

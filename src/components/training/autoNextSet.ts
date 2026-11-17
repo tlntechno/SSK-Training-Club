@@ -6,6 +6,9 @@ import type { ExerciseEntry, SetEntry, WorkoutSession } from "../../features/tra
  */
 export const AUTO_NEXT_SET_DELAY_MS = 1200;
 
+/** A rating tapped in the floating pane waits this long (with a visible progress bar and Undo) before it is sent. */
+export const FLOAT_RATING_SEND_MS = 5000;
+
 export type AutoNextSetTarget = { workoutId: string; entryId: string; setId: string };
 
 export type AutoNextSetLiveContext = {
@@ -69,10 +72,10 @@ export function createAutoNextSetScheduler({ delayMs = AUTO_NEXT_SET_DELAY_MS, t
 
   return {
     /** Call on every rating change of a saved set; restarts the delay. */
-    schedule(target: AutoNextSetTarget) {
+    schedule(target: AutoNextSetTarget, delayOverrideMs?: number) {
       cancel();
       pending = target;
-      handle = timers.setTimeout(fire, delayMs);
+      handle = timers.setTimeout(fire, delayOverrideMs ?? delayMs);
     },
     /** Exercise/session change, set removed or edited, unmount, or a manual request taking over. */
     cancel,

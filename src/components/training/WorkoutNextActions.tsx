@@ -16,6 +16,7 @@ export function WorkoutNextActions({
   allWorkDone,
   isCardio,
   restTimer,
+  dockInFloat,
   supportContent,
   onStartSet,
   onAddExtraSet,
@@ -36,6 +37,8 @@ export function WorkoutNextActions({
   allWorkDone: boolean;
   isCardio?: boolean;
   restTimer?: ReactNode;
+  /** The primary dock renders inside the floating rest/rating pane instead (GuidedWorkoutScreen). */
+  dockInFloat?: boolean;
   supportContent?: ReactNode;
   onStartSet: () => void;
   /**
@@ -53,23 +56,88 @@ export function WorkoutNextActions({
   onSuggestNext: () => void;
   onPostSession: () => void;
 }) {
-  const loggedSets = getEntryLoggedCount(entry);
   const hasOpenSet = Boolean(expandedSetId);
   const lastSet = entry.sets.at(-1);
   const canSuggestNextSet = !isCardio && canSuggestNextSetForEntry(workout, entry);
+  const { transitionReady } = getDockState(workout, entry, nextSupersetLeg, isCardio);
+  const testKey = entryTestKey(entry);
+
+  return (
+    <div className={`training-flow-actions ${transitionReady ? "is-transition-ready" : ""}`}>
+      {(!hasOpenSet && !dockInFloat) || restTimer ? (
+        <div className={`training-workout-dock ${hasOpenSet ? "training-workout-dock--editing" : ""}`} data-testid="workout-dock">
+        {!hasOpenSet ? <WorkoutDockPrimary workout={workout} entry={entry} nextSupersetLeg={nextSupersetLeg} nextVisibleEntry={nextVisibleEntry} allWorkDone={allWorkDone} isCardio={isCardio} onStartSet={onStartSet} onAddExtraSet={onAddExtraSet} onStartNextSuperset={onStartNextSuperset} onStartNextRound={onStartNextRound} onMoveNext={onMoveNext} onPostSession={onPostSession} /> : null}
+        {restTimer}
+        </div>
+      ) : null}
+
+      <details className="training-workout-tools">
+        <summary><Ellipsis size={18} /> More</summary>
+        <div className="training-workout-more-body">
+          <div className="training-card-actions">
+            {!isCardio ? (
+              <>
+                <button type="button" onClick={onDuplicate} disabled={entry.sets.length === 0}>
+                  <Copy size={17} />
+                  Duplicate last
+                </button>
+                <button type="button" data-testid={`start-rest-${testKey}`} onClick={onRestLast} disabled={!lastSet}>
+                  <TimerReset size={17} />
+                  Rest last
+                </button>
+              </>
+            ) : null}
+            <button type="button" onClick={onSkip}>
+              <SkipForward size={17} />
+              Skip exercise
+            </button>
+            {canSuggestNextSet ? (
+              <button type="button" data-testid={`suggest-next-set-${testKey}`} onClick={onSuggestNext}>
+                <Zap size={17} />
+                Suggest next set
+              </button>
+            ) : null}
+          </div>
+          {supportContent}
+        </div>
+      </details>
+
+      {/* The next-set suggestion renders under the saved set it was built from (GuidedWorkoutScreen). */}
+    </div>
+  );
+}
+
+type DockPrimaryProps = {
+  workout: WorkoutSession;
+  entry: ExerciseEntry;
+  nextSupersetLeg?: ExerciseEntry;
+  nextVisibleEntry?: ExerciseEntry;
+  allWorkDone: boolean;
+  isCardio?: boolean;
+  onStartSet: () => void;
+  onAddExtraSet: () => void;
+  onStartNextSuperset: () => void;
+  onStartNextRound: () => void;
+  onMoveNext: () => void;
+  onPostSession: () => void;
+};
+
+function getDockState(workout: WorkoutSession, entry: ExerciseEntry, nextSupersetLeg: ExerciseEntry | undefined, isCardio: boolean | undefined) {
+  const loggedSets = getEntryLoggedCount(entry);
   const nextSupersetLoggedSets = nextSupersetLeg ? getEntryLoggedCount(nextSupersetLeg) : 0;
   const nextSupersetIsBehind = nextSupersetLeg ? loggedSets > nextSupersetLoggedSets && nextSupersetLoggedSets < nextSupersetLeg.plannedSets : false;
   const firstSupersetLeg = getSupersetEntries(workout, entry)[0];
   const canStartNextRound = Boolean(!nextSupersetLeg && firstSupersetLeg && getEntryLoggedCount(firstSupersetLeg) < firstSupersetLeg.plannedSets && loggedSets > 0);
   const transitionReady = !nextSupersetIsBehind && !canStartNextRound && loggedSets >= entry.plannedSets;
-  const offerExtraSet = transitionReady && !isCardio;
-  const testKey = entryTestKey(entry);
+  return { loggedSets, nextSupersetIsBehind, firstSupersetLeg, canStartNextRound, transitionReady, offerExtraSet: transitionReady && !isCardio };
+}
 
+/** Next step for the exercise on screen: next set, next superset leg, next exercise, or the extra-set choice. */
+export function WorkoutDockPrimary({ workout, entry, nextSupersetLeg, nextVisibleEntry, allWorkDone, isCardio, onStartSet, onAddExtraSet, onStartNextSuperset, onStartNextRound, onMoveNext, onPostSession }: DockPrimaryProps) {
+  const { loggedSets, nextSupersetIsBehind, firstSupersetLeg, canStartNextRound, transitionReady, offerExtraSet } = getDockState(workout, entry, nextSupersetLeg, isCardio);
+  const testKey = entryTestKey(entry);
   return (
-    <div className={`training-flow-actions ${transitionReady ? "is-transition-ready" : ""}`}>
-      {!hasOpenSet || restTimer ? (
-        <div className={`training-workout-dock ${hasOpenSet ? "training-workout-dock--editing" : ""}`} data-testid="workout-dock">
-        {!hasOpenSet ? <div className="training-flow-actions__primary">
+    <div className="training-flow-actions__primary">
           {nextSupersetLeg && nextSupersetIsBehind ? (
             <button type="button" className="training-primary-button" onClick={onStartNextSuperset}>
               <Shuffle size={17} />
@@ -116,43 +184,6 @@ export function WorkoutNextActions({
               Add set
             </button>
           ) : null}
-        </div> : null}
-        {restTimer}
-        </div>
-      ) : null}
-
-      <details className="training-workout-tools">
-        <summary><Ellipsis size={18} /> More</summary>
-        <div className="training-workout-more-body">
-          <div className="training-card-actions">
-            {!isCardio ? (
-              <>
-                <button type="button" onClick={onDuplicate} disabled={entry.sets.length === 0}>
-                  <Copy size={17} />
-                  Duplicate last
-                </button>
-                <button type="button" data-testid={`start-rest-${testKey}`} onClick={onRestLast} disabled={!lastSet}>
-                  <TimerReset size={17} />
-                  Rest last
-                </button>
-              </>
-            ) : null}
-            <button type="button" onClick={onSkip}>
-              <SkipForward size={17} />
-              Skip exercise
-            </button>
-            {canSuggestNextSet ? (
-              <button type="button" data-testid={`suggest-next-set-${testKey}`} onClick={onSuggestNext}>
-                <Zap size={17} />
-                Suggest next set
-              </button>
-            ) : null}
-          </div>
-          {supportContent}
-        </div>
-      </details>
-
-      {/* The next-set suggestion renders under the saved set it was built from (GuidedWorkoutScreen). */}
     </div>
   );
 }

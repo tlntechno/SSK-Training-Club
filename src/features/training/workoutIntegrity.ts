@@ -48,6 +48,10 @@ function stableJson(value: unknown): string {
     : item);
 }
 
+/**
+ * Identity of what a next-set suggestion was built from. Unsaved draft sets are left out: opening or typing in the
+ * next set (Add set, Set N) must not make the suggestion for that same set stale; Apply fills that draft.
+ */
 export function nextSetContextKey(workout: WorkoutSession, entry: ExerciseEntry, readiness: unknown) {
-  return stableJson([workout.id, entry, readiness]);
+  return stableJson([workout.id, { ...entry, sets: entry.sets.filter((set) => set.completedAt) }, readiness]);
 }

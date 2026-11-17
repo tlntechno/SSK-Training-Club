@@ -81,6 +81,12 @@ function resolveDatePlaceholders(value: unknown): unknown {
   return value;
 }
 
+/** The tab bar is hidden during an active workout; "Today" in the workout header backs out (workout stays saved). */
+export async function leaveWorkoutIfActive(page: Page) {
+  const leave = page.getByTestId("leave-workout");
+  if (await leave.isVisible().catch(() => false)) await leave.click();
+}
+
 export async function readTrainingFixture(name: FixtureName): Promise<TrainingFixture> {
   const fixture = resolveDatePlaceholders(JSON.parse(await readFile(fixturePath(name === "demo-strength-ready-user" ? "demo-strength-cut-user" : name), "utf8"))) as TrainingFixture;
   if (name === "demo-strength-ready-user") {
@@ -224,6 +230,7 @@ export async function importBackup(page: Page, fixture: FixtureName | TrainingFi
 
 export async function loadDemoData(page: Page) {
   await clearTrainingData(page);
+  await leaveWorkoutIfActive(page);
   await page.locator('nav[aria-label="Training app sections"]').getByRole("button", { name: "Profile", exact: true }).click();
   page.once("dialog", (dialog) => dialog.accept());
   await openProfileDataTools(page);
@@ -243,6 +250,7 @@ export async function openDetails(details: Locator) {
 }
 
 export async function openDashboardSignals(page: Page) {
+  await leaveWorkoutIfActive(page);
   await page.locator('nav[aria-label="Training app sections"]').getByRole("button", { name: "Progress", exact: true }).click();
   await expect(page.getByTestId("cycle-status")).toBeVisible();
 }
@@ -393,7 +401,8 @@ export async function openExercise(page: Page, exerciseName: string) {
 export async function openSetComposer(card: Locator, setNumber: number) {
   const repsInput = card.getByLabel(`Set ${setNumber} reps`, { exact: true });
   if (!(await repsInput.isVisible().catch(() => false))) {
-    await card.getByRole("button", { name: `Set ${setNumber}` }).click();
+    // The next-set button sits in the floating rest pane while it is up, otherwise in the exercise card.
+    await card.getByRole("button", { name: `Set ${setNumber}` }).or(card.page().getByTestId("rest-float").getByRole("button", { name: `Set ${setNumber}` })).first().click();
   }
   await expect(repsInput).toBeVisible();
 }

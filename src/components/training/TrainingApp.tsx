@@ -38,6 +38,7 @@ import { readinessRemountKey } from "./checkInDraft";
 import { applyLoadSetupToDraftSets } from "./workoutDraftFlow";
 import { clearStaleBusySuggestion, dispatchNextSetSuggestion, type NextSetTrigger } from "./nextSetDispatch";
 import { TrainingNavigation } from "./TrainingNavigation";
+import { EffortLanguageSetting } from "./EffortLanguageSetting";
 import "./training-premium.css";
 import { TrainingHeatmap } from "./TrainingHeatmap";
 import { TrainingPwaRegistrar } from "./TrainingPwaRegistrar";
@@ -50,6 +51,7 @@ import type {
 } from "./trainingUiTypes";
 import {
   canSuggestNextSetForEntry,
+  getOpenDraftAfterLatestSaved,
   getWorkoutLoggedCount,
   newId,
   setIsLogged
@@ -93,6 +95,7 @@ import {
 } from "@/features/training/storage";
 import { buildCustomExerciseId } from "@/features/training/exerciseLibraryAi";
 import { AI_TIMEOUT_DEFAULT_MS, AI_TIMEOUT_MAX_MS, AI_TIMEOUT_MIN_MS, AI_TIMEOUT_TERRA_DEFAULT_MS, formatCardioType, muscleLabels } from "@/features/training/types";
+import { getEffortIntentOption } from "@/features/training/effortIntent";
 import { formatCardioSummary } from "./workoutUiUtils";
 import type {
   AdaptivePlanOption,
@@ -1712,7 +1715,7 @@ export function TrainingApp() {
   };
 
   const addSet = (entryId: string, type: SetType = "working", initial?: Partial<SetEntry>) => {
-    clearNextSetSuggestion(entryId);
+    // Opening the next set keeps a suggestion built from the saved sets; Apply then fills this set.
     const setId = newId("set");
     updateDraftEntry(entryId, (entry) => {
       const exercise = exerciseById.get(entry.exerciseId);
@@ -1749,7 +1752,9 @@ export function TrainingApp() {
   };
 
   const updateSet = (entryId: string, setId: string, patch: Partial<SetEntry>) => {
-    clearNextSetSuggestion(entryId);
+    // Typing in the open next set keeps its suggestion (Apply fills that set); saving or editing logged sets does not.
+    const target = draftWorkout.exercises.find((entry) => entry.id === entryId)?.sets.find((set) => set.id === setId);
+    if (!target || target.completedAt || patch.completedAt) clearNextSetSuggestion(entryId);
     updateDraftEntry(entryId, (entry) => ({
       ...entry,
       sets: entry.sets.map((set) => (set.id === setId ? { ...set, ...patch, ...(patch.completedAt && !set.completedAt ? { prescription: buildSetPrescriptionSnapshot(entry, draftWorkout) } : {}) } : set))
@@ -1821,7 +1826,7 @@ export function TrainingApp() {
       setNotice(suggestion.reason);
       return undefined;
     }
-    const setId = addSet(entryId, suggestion.setType, {
+    const suggestedValues = {
       weightKg: suggestion.recommendedWeightKg,
       perHandKg: suggestion.recommendedPerHandKg,
       assistanceKg: suggestion.recommendedAssistanceKg,
@@ -1836,7 +1841,10 @@ export function TrainingApp() {
       suggestedReps: suggestion.targetReps,
       suggestedRir: suggestion.targetRir,
       suggestedSetType: suggestion.setType
-    });
+    };
+    // A set the user already opened (Add set / Set N) takes the suggestion instead of a second new set.
+    const openDraft = getOpenDraftAfterLatestSaved(entry);
+    const setId = openDraft ? (updateSet(entryId, openDraft.id, { ...suggestedValues, type: suggestion.setType }), openDraft.id) : addSet(entryId, suggestion.setType, suggestedValues);
     setNextSetSuggestions((current) => {
       const next = { ...current };
       delete next[entryId];
@@ -2122,7 +2130,7 @@ export function TrainingApp() {
     setNotice(`${loadedTitle} loaded as an editable workout${aiDraft ? aiDraftSourceCopy : " from the prebuilt plan"}.`);
   };
 
-  const refineRecommendedDraftWithAi = async (readinessOverride?: ReadinessCheckIn) => {
+  const refineRecommendedDraftWithAi = async (readinessOverride?: ReadinessCheckIn, userInstructions?: string) => {
     const requestData = readinessOverride
       ? { ...data, readiness: [{ ...readinessOverride, date: trainingNow.toISOString() }, ...data.readiness] }
       : data;
@@ -2146,6 +2154,9 @@ export function TrainingApp() {
     }
 
     const requestPayload = buildCoachDraftRequest(requestData, requestReadiness, adaptiveDecision, deterministicDraft, trainingNow);
+    const effortGuidance = requestReadiness.effortIntent ? getEffortIntentOption(requestReadiness.effortIntent).guidance : "";
+    const customInstructions = userInstructions?.trim() ? `User adjustments for this plan: "${userInstructions.trim().slice(0, 600)}". Apply them where planningLimits allow; explain any part that safety limits block.` : "";
+    if (effortGuidance || customInstructions) requestPayload.userRequest = [requestPayload.userRequest, effortGuidance, customInstructions].filter(Boolean).join(" ");
     if (aiCoachResponse?.rejectedDraftIssue) {
       requestPayload.userRequest = `${requestPayload.userRequest ?? ""} The previous draft needed revision because of ${aiCoachResponse.rejectedDraftIssue}. Correct that issue using planningLimits; return a complete safe workout rather than repeating the same conflict.`;
     }
@@ -2817,6 +2828,7 @@ export function TrainingApp() {
 
         {activeTab === "workout" ? (
           <GuidedWorkoutScreen
+            onLeaveWorkout={() => { setDashboardPlanOpen(false); setActiveTab("dashboard"); window.scrollTo({ top: 0, behavior: "instant" }); }}
             personalExerciseDefinitions={data.personalExerciseDefinitions}
             onSavePersonalExercise={persistPersonalExerciseDefinition}
             key={draftWorkout.id}
@@ -3572,6 +3584,7 @@ function ProfileScreen({
                 </div>
                 <small>Voice may pause music on iOS. Tones usually mix with it.</small>
               </div>
+              <EffortLanguageSetting />
               <label className="training-device-toggle">
                 <span><Smartphone size={18} /> Keep screen awake</span>
                 <input type="checkbox" checked={devicePreferences.wakeLockEnabled} onChange={(event) => onUpdateDevicePreferences({ wakeLockEnabled: event.target.checked })} />

@@ -43,7 +43,8 @@ test("Save shows no suggestion; rating or Skip rating asks once and shows it in 
   expect(calls).toHaveLength(0);
   await expect(float.getByTestId("sticky-rest-timer")).toBeVisible();
   await expect(rating).toHaveAttribute("data-set-id", set1);
-  expect((await float.boundingBox())!.height).toBeLessThanOrEqual(170);
+  // Timer + rating + the next-step dock (which rides in the float since 2026-11-17).
+  expect((await float.boundingBox())!.height).toBeLessThanOrEqual(240);
 
   // Rating: nothing during the debounce, then exactly one request with that rating.
   await rating.getByRole("button", { name: /difficulty 3:/ }).click();

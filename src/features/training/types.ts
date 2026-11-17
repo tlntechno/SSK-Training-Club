@@ -534,6 +534,8 @@ export interface ReadinessCheckIn {
   energy?: 1 | 2 | 3 | 4 | 5;
   timeAvailableMin?: number;
   sessionSlot?: SessionSlot;
+  /** 1 = very light … 5 = heavy. A preference for the planner; safety limits still win. */
+  effortIntent?: 1 | 2 | 3 | 4 | 5;
   note?: string;
   muscleSoreness?: MuscleSorenessEntry[];
   painAreas?: MuscleGroup[];

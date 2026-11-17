@@ -253,3 +253,37 @@
   .training-app .training-rest-float > :is(.training-float-rating, .training-float-suggestion) { position: static; border-top: 0; border-left: 1px solid #ffffff14; }
   .training-app .training-rest-float > :is(.training-float-rating, .training-float-suggestion):first-child { border-left: 0; }
 }
+/* Next-step dock rides inside the floating pane while the timer/rating/suggestion is up (user design feedback
+   2026-11-17): primary action and "Add set" on one row, the next exercise name under it. */
+.training-app .training-rest-float > .training-float-dock { position: sticky; bottom: 0; z-index: 2; display: block; width: auto; margin: 0; padding: 6px 8px 8px; border: 0; border-top: 1px solid #ffffff14; border-radius: 0; background: #1d2621; box-shadow: none; backdrop-filter: none; }
+.training-app .training-rest-float > .training-float-dock:first-child { border-top: 0; }
+.training-app .training-rest-float:has(> .training-float-dock) > :is(.training-float-rating, .training-float-suggestion) { position: static; }
+.training-app .training-float-dock .training-flow-actions__primary { grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 8px; }
+.training-app .training-float-dock .training-flow-actions__primary > .training-primary-button { grid-column: 1; grid-row: 1; min-height: 40px; }
+.training-app .training-float-dock .training-add-extra-set { grid-column: 2; grid-row: 1; width: auto; min-height: 40px; padding: 0 14px; }
+.training-app .training-float-dock :is(.training-next-exercise-name, .training-flow-next) { grid-column: 1 / -1; font-size: 11px; }
+/* Workout Tools: compact rounded-rectangle actions in two columns; chat, cardio and timing span the row
+   (user design feedback 2026-11-17: the pill buttons were far too large). */
+.training-app .training-workout-heading .training-workout-tools__body { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.training-app .training-workout-heading .training-workout-tools__body > :is(.training-workout-cardio, .training-coach-chat, .training-workout-timing) { grid-column: 1 / -1; }
+.training-app .training-workout-heading .training-workout-tools__body > .training-ghost-button { min-height: 44px; padding: 8px 12px; border-radius: 10px; justify-content: flex-start; gap: 8px; font-size: 14px; line-height: 1.2; text-align: left; }
+/* Rating "why" caption and the 5 s send countdown with Undo (user design feedback 2026-11-17). */
+.training-app .training-float-rating__label { display: grid; gap: 1px; }
+.training-app .training-float-rating__label small { overflow: hidden; color: var(--training-muted); font-size: 10.5px; font-weight: 500; opacity: 0.8; text-overflow: ellipsis; }
+.training-app .training-float-rating__sending { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 8px; }
+.training-app .training-float-rating__sending > span { overflow: hidden; color: #d9f576; font-size: 12px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.training-app .training-float-rating__sending > button { min-height: 32px; padding: 0 14px; border: 0; border-radius: 10px; background: #2c3a31; color: var(--training-text); font-size: 12px; font-weight: 700; }
+.training-app .training-float-rating__track { grid-column: 1 / -1; display: block; height: 4px; overflow: hidden; border-radius: 2px; background: #ffffff1f; }
+.training-app .training-float-rating__track > i { display: block; height: 100%; background: #d9f576; transform-origin: left center; animation: training-rating-send linear forwards; }
+@keyframes training-rating-send { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+@media (prefers-reduced-motion: reduce) { .training-app .training-float-rating__track > i { animation: none; opacity: 0.6; } }
+/* Workout focus mode: the tab bar steps aside during an active workout; "Today" in the header backs out and the
+   workout stays saved (user design feedback 2026-11-17). */
+.training-app[data-workout-active="true"] .training-navigation__main { display: none; }
+.training-app[data-workout-active="true"] .training-screen[data-testid="workout-screen"] { padding-bottom: calc(24px + env(safe-area-inset-bottom)); }
+.training-app[data-workout-active="true"] .training-rest-float { bottom: calc(var(--rest-float-bottom, 8px) + env(safe-area-inset-bottom)); }
+.training-app .training-workout-topbar { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 4px -6px; }
+.training-app .training-workout-leave { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--training-text); }
+.training-app .training-save-indicator { display: inline-flex; align-items: center; gap: 5px; min-height: 20px; color: var(--training-muted); font-size: 12px; font-weight: 500; transition: opacity 300ms ease; }
+.training-app .training-save-indicator[data-state="idle"] { opacity: 0; }
+.training-app .training-save-indicator[data-state="saved"] svg { color: #b9efce; }

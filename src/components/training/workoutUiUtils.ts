@@ -1,3 +1,4 @@
+import { formatReserve, type EffortLanguage } from "./effortLanguage";
 import { exerciseById } from "@/features/training/seed";
 import type { ExerciseEntry, SetEntry, WorkoutSession } from "@/features/training/types";
 import { countsTowardPlannedWork, getCompletedPlannedWorkSetCount } from "@/features/training/setSemantics";
@@ -98,14 +99,15 @@ export function getNextWorkoutGroup(groups: WorkoutEntryGroup[], activeEntryId?:
  * `emptyLoad` says what a missing kg value means: only a plain bodyweight movement reads as "bodyweight"; for a
  * loaded or assisted exercise an empty field is not entered yet, never a silent bodyweight set.
  */
-export function formatSetSummary(set: SetEntry, emptyLoad: "bodyweight" | "load" | "assistance" = "load") {
+export function formatSetSummary(set: SetEntry, emptyLoad: "bodyweight" | "load" | "assistance" = "load", effortLanguage: EffortLanguage = "technical") {
   const load = typeof set.assistanceKg === "number"
     ? `${set.assistanceKg} kg assist`
     : typeof set.perHandKg === "number"
       ? `${set.perHandKg} kg/hand (${set.weightKg ?? set.perHandKg * 2} kg total)`
       : typeof set.weightKg === "number" ? `${set.weightKg} kg` : emptyLoad === "bodyweight" ? "bodyweight" : emptyLoad === "assistance" ? "assistance not set" : "load not set";
-  const rir = typeof set.rir === "number" ? `${set.rir} RIR` : "RIR not set";
-  return `${load} x ${set.reps}${set.perSide ? " per side" : ""} · ${rir}${set.pain ? " · pain flagged" : ""}`;
+  // Rating-only mode keeps reps left out of the set log (the rating line shows how it felt).
+  const rir = effortLanguage === "ratingOnly" ? "" : ` · ${typeof set.rir === "number" ? formatReserve(set.rir, effortLanguage) : effortLanguage === "technical" ? "RIR not set" : "reps left not set"}`;
+  return `${load} x ${set.reps}${set.perSide ? " per side" : ""}${rir}${set.pain ? " · pain flagged" : ""}`;
 }
 
 export function formatCardioSummary(set: SetEntry) {
@@ -148,6 +150,14 @@ export function getNextSupersetLeg(workout: WorkoutSession, entry: ExerciseEntry
   return group[index + 1];
 }
 
+/** An unsaved working draft after the latest saved set: the set the user is about to do next. */
+export function getOpenDraftAfterLatestSaved(entry: ExerciseEntry) {
+  let latestSavedIndex = -1;
+  entry.sets.forEach((set, index) => { if (set.completedAt && set.type !== "warmup") latestSavedIndex = index; });
+  if (latestSavedIndex < 0) return undefined;
+  return entry.sets.slice(latestSavedIndex + 1).find((set) => !set.completedAt && set.type !== "warmup");
+}
+
 export function canSuggestNextSetForEntry(workout: WorkoutSession, entry: ExerciseEntry) {
   const exercise = exerciseById.get(entry.exerciseId);
   if (!exercise || exercise.category === "cardio" || exercise.category === "recovery" || entry.skipped) {
@@ -156,7 +166,8 @@ export function canSuggestNextSetForEntry(workout: WorkoutSession, entry: Exerci
 
   const loggedSets = getEntryLoggedCount(entry);
   if (loggedSets >= entry.plannedSets) {
-    return false;
+    // Past the plan only when the user explicitly opened an extra set ("Add set"): suggest that one.
+    return Boolean(getOpenDraftAfterLatestSaved(entry));
   }
 
   const nextSupersetLeg = getNextSupersetLeg(workout, entry);

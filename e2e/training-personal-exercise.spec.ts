@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { expect, test, type Page, type Locator } from "@playwright/test";
-import { acceptWorkoutDraft, importBackup, openProfileDataTools, readTrainingFixture } from "./helpers/training";
+import { acceptWorkoutDraft, importBackup, leaveWorkoutIfActive, openProfileDataTools, readTrainingFixture } from "./helpers/training";
 
 async function setup(page: Page) {
   await page.route(/\/api\/training\/(coach|coach-chat|next-set|library-exercise|exercise-preview)(?:\?|$)/, (route) => route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ ok: false }) }));
@@ -53,7 +53,7 @@ test("saved feedback stays collapsed; lower panel keeps the saved set through na
   await expect(inline).toHaveCount(0);
   await expect(page.getByTestId("compact-set-1").locator(".training-set-feedback__rating")).toHaveCount(0);
   await panel.getByRole("button", { name: /difficulty 4:/ }).click();
-  await expect(page.getByTestId("compact-set-1")).toContainText("4/5 Very hard");
+  await expect(page.getByTestId("compact-set-1")).toContainText("4/5 Tough");
   const selectedRating = panel.getByRole("button", { name: /difficulty 4:/ });
   expect(await textContrast(selectedRating.locator("small"), selectedRating)).toBeGreaterThanOrEqual(4.5);
   expect(await textContrast(selectedRating.locator("strong"), selectedRating)).toBeGreaterThanOrEqual(4.5);
@@ -182,6 +182,7 @@ test("Options sits below all title badges; personal definition saves, cancels, r
   await card.getByRole("button", { name: "Edit exercise", exact: true }).click();
   await card.getByRole("textbox", { name: "Exercise name", exact: true }).fill(name);
   await card.getByRole("button", { name: "Save exercise", exact: true }).click();
+  await leaveWorkoutIfActive(page);
   await page.getByRole("navigation", { name: "Training app sections" }).getByRole("button", { name: "Profile", exact: true }).click();
   await openProfileDataTools(page);
   const downloaded = page.waitForEvent("download");
@@ -216,6 +217,7 @@ test("Options sits below all title badges; personal definition saves, cancels, r
   await expect.poll(() => posted).toBeTruthy();
   expect((posted!.personalExerciseDefinitions as { name: string }[])[0].name).toBe(name);
   remote = { updatedAt: new Date().toISOString(), backup: { ...posted, personalExerciseDefinitionsRevision: "other-device-revision", personalExerciseDefinitions: [{ ...backup.personalExerciseDefinitions[0], name: "Exercise name from my other device" }] } };
+  await leaveWorkoutIfActive(page);
   await page.getByRole("navigation", { name: "Training app sections" }).getByRole("button", { name: "Profile", exact: true }).click();
   await openProfileDataTools(page);
   page.once("dialog", (dialog) => dialog.accept());

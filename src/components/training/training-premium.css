@@ -349,3 +349,14 @@ body:has(.training-app) .skip-link:focus { position: fixed; top: calc(env(safe-a
   .training-app.training-premium .training-flow-timeline button strong { font-size: 12px; }
   .training-app.training-premium .training-flow-timeline button small { display: none; }
 }
+
+/* Effort intent and plan adjustment. */
+.training-premium .training-workout-choice__meta { margin-bottom: 18px; }
+.training-premium .training-effort-intent__caption { margin: 2px 0 0; color: #b9efce; font-size: 15px; font-style: italic; font-weight: 500; }
+.training-premium .training-effort-intent[data-level="1"] .training-effort-intent__caption,
+.training-premium .training-effort-intent[data-level="2"] .training-effort-intent__caption { color: #9ccaff; }
+.training-premium .training-effort-intent[data-level="5"] .training-effort-intent__caption { color: #f5d9a7; }
+.training-premium .training-ai-plan-tools { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 24px; }
+.training-premium .training-ai-plan-tools > button { min-height: 44px; }
+.training-premium .training-adjust-plan__ideas { display: flex; flex-wrap: wrap; gap: 8px; }
+.training-premium .training-adjust-plan__ideas button { min-height: 40px; padding: 8px 14px; border-radius: 999px; background: #28332c; color: #d3f6df; font-size: 12px; font-weight: 500; }

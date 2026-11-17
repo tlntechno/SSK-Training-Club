@@ -41,7 +41,6 @@ export function CoachChatPanel({
     <details className="training-coach-chat" data-testid="coach-chat-panel" open={visibleMessages.length > 0 ? true : undefined}>
       <summary className="training-coach-chat__heading">
         <div>
-          <span className="training-label">Coach chat</span>
           <strong>{title}</strong>
           <p>{subtitle}</p>
         </div>

@@ -246,8 +246,8 @@ try {
     const entry = { id: "chest", exerciseId: press.id, targetRepRange: [8, 12], plannedSets: 3, trainingFocus: "hypertrophy", intensityZone: "moderate", targetRir: 2, targetRpe: 8, recommendedWeightKg: 50, sets: [savedSet("c1", { weightKg: 50, reps: 8, rir: 4, rpe: 6, feedback: { difficulty: 1 } })] };
     const readiness = { id: "r", date: "2026-11-16T10:00:00Z", pain: false, sleepQuality: 4, energy: 4, soreness: 2, motivation: 4, stress: 2 };
     const next = buildDeterministicNextSetSuggestion(press, entry, readiness);
-    // At most one small load step; the readiness load ceiling may trade load for reps inside the rep range.
-    assert.ok(next.recommendedWeightKg <= 52.5, `got ${next.recommendedWeightKg}`);
+    // Hypertrophy + Easy: a moderate jump (user decision 2026-11-17); the readiness load ceiling still caps it.
+    assert.ok(next.recommendedWeightKg > 50 && next.recommendedWeightKg <= 55, `got ${next.recommendedWeightKg}`);
     assert.ok(next.targetReps >= 8 && next.targetReps <= 12);
     assert.ok(next.targetRir >= 2, "target RIR never drops below the planned floor");
     const ill = buildDeterministicNextSetSuggestion(press, entry, { ...readiness, illnessLevel: 2 });
@@ -309,7 +309,8 @@ try {
     assert.doesNotMatch(html, /no extra sets|extra-set-blocked/);
     const screen = readFileSync(src("components/training/GuidedWorkoutScreen.tsx"), "utf8");
     assert.doesNotMatch(screen, /getExtraSetBlockReason|extraSetBlockedReason/, "no readiness/soreness/illness gate on the manual button");
-    assert.match(screen, /onAddExtraSet=\{\(\) => startEditableSet\(activeEntry\)\}/, "click only adds an editable draft in the same exercise");
+    // 2026-11-17: Add set also asks for a suggestion for that set when the last saved set is rated (no gate).
+    assert.match(screen, /onAddExtraSet=\{\(\) => startUserSet\(activeEntry\)\}/, "click adds an editable draft in the same exercise");
   });
   test("R6: the dock no longer carries the rest timer (it floats separately)", () => {
     const source = readFileSync(src("components/training/GuidedWorkoutScreen.tsx"), "utf8");
@@ -777,7 +778,7 @@ try {
     assert.match(formatSetSummary(empty, "bodyweight"), /^bodyweight x 6/);
     assert.match(formatSetSummary(savedSet("w", { weightKg: 50, reps: 5 })), /^50 kg x 5/);
     const screen = readFileSync(src("components/training/GuidedWorkoutScreen.tsx"), "utf8");
-    assert.match(screen, /formatSetSummary\(set, emptyLoadMeaning\(entry, set, exercise\)\)/);
+    assert.match(screen, /formatSetSummary\(set, emptyLoadMeaning\(entry, set, exercise\), effortLanguage\)/);
   });
 
   test("Design feedback: rounded-rectangle ratings, shadow instead of dock border, Coach chat inside Tools", () => {

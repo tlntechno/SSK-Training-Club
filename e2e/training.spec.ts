@@ -24,8 +24,14 @@ import {
   prebuiltWorkoutPreview,
   readAiFixture,
   readTrainingFixture,
+  leaveWorkoutIfActive,
   skipActiveRest
 } from "./helpers/training";
+
+async function gotoTab(page: import("@playwright/test").Page, name: string) {
+  await leaveWorkoutIfActive(page);
+  await bottomNav(page, name).click();
+}
 
 function bottomNav(page: import("@playwright/test").Page, name: string) {
   return page.locator('nav[aria-label="Training app sections"]').getByRole("button", { name: name === "Dashboard" ? "Today" : name, exact: true });
@@ -56,7 +62,7 @@ test.describe("Adaptive AI Training Coach", () => {
   test("Start workout leads through check-in to an explicitly chosen AI session", async ({ page }, testInfo) => {
     await mockAiCoachSuccess(page);
     await importBackup(page, "demo-strength-ready-user");
-    await bottomNav(page, "Dashboard").click();
+    await gotoTab(page, "Dashboard");
     const start = page.getByTestId("start-workout-journey");
     await expect(start).toHaveText("Start workout");
     await expect(page.getByTestId("generate-ai-plan")).toHaveCount(0);
@@ -143,11 +149,11 @@ test.describe("Adaptive AI Training Coach", () => {
       const db = await new Promise<IDBDatabase>((resolve) => { const request = indexedDB.open("ssk-training-companion", 4); request.onsuccess = () => resolve(request.result); });
       const rows = await new Promise<number>((resolve) => { const request = db.transaction("workouts").objectStore("workouts").count(); request.onsuccess = () => resolve(request.result); }); db.close(); return rows;
     });
-    await bottomNav(page, "Profile").click();
+    await gotoTab(page, "Profile");
     await openProfileDataTools(page);
     await page.locator('input[type="file"]').setInputFiles({ name: "broken-backup.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify({ version: 3, profile: {}, workouts: null })) });
     await expect(page.getByText(/not a valid training backup/).first()).toBeVisible();
-    await bottomNav(page, "Progress").click();
+    await gotoTab(page, "Progress");
     await expect(page.getByText(`${before} local workout logs`, { exact: false })).toBeVisible();
   });
 
@@ -163,14 +169,14 @@ test.describe("Adaptive AI Training Coach", () => {
         return key === undefined ? put.call(this, value) : put.call(this, value, key);
       };
     });
-    await bottomNav(page, "Profile").click();
+    await gotoTab(page, "Profile");
     await openProfileDataTools(page);
     await page.locator('input[type="file"]').setInputFiles({ name: "valid-backup.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(replacement)) });
     await expect(page.getByText(/Backup import failed/)).toBeVisible();
     await page.reload();
-    await bottomNav(page, "Progress").click();
+    await gotoTab(page, "Progress");
     await expect(page.getByText("2 local workout logs", { exact: false })).toBeVisible();
-    await bottomNav(page, "Profile").click();
+    await gotoTab(page, "Profile");
     await page.locator(".training-profile-steps").getByRole("button", { name: "Profile", exact: true }).click();
     expect(await storedProfileName(page)).toBe("E2E Strength Cut");
   });
@@ -191,7 +197,7 @@ test.describe("Adaptive AI Training Coach", () => {
     await expect(page.locator(".training-status")).toContainText("neither has been overwritten");
     await page.clock.fastForward(3000);
     expect(pushes).toBe(0);
-    await bottomNav(page, "Profile").click();
+    await gotoTab(page, "Profile");
     expect(await storedProfileName(page)).toBe("E2E Strength Cut");
     await openProfileDataTools(page);
     await expect(page.getByRole("button", { name: "Use server copy", exact: true })).toBeVisible();
@@ -248,7 +254,7 @@ test.describe("Adaptive AI Training Coach", () => {
     const celebration = page.getByRole("button", { name: "Dismiss celebration" });
     if (await celebration.isVisible()) await celebration.click();
     await ai.screenshot({ path: testInfo.outputPath("dark-ai-card.png") });
-    await bottomNav(page, "Library").click();
+    await gotoTab(page, "Library");
     await page.locator(".training-library-filter-disclosure > summary").click();
     await page.getByLabel("Filter exercise category").selectOption("mobility");
     await expect(page.locator(".training-library-list")).toContainText("Ankle rocks");
@@ -260,17 +266,17 @@ test.describe("Adaptive AI Training Coach", () => {
     await detail.getByRole("button", { name: "Love", exact: true }).click();
     await expect(detail.getByRole("button", { name: "Love", exact: true })).toHaveAttribute("aria-pressed", "true");
     await page.reload();
-    await bottomNav(page, "Library").click();
+    await gotoTab(page, "Library");
     await page.getByLabel("Search exercise library").fill("Ankle rocks");
     await page.locator(".training-library-list").getByRole("button", { name: /Ankle rocks/ }).click();
     await expect(page.locator(".training-library-detail").getByRole("button", { name: "Love", exact: true })).toHaveAttribute("aria-pressed", "true");
-    await bottomNav(page, "Profile").click();
+    await gotoTab(page, "Profile");
     await page.locator(".training-profile-steps").getByRole("button", { name: "Training", exact: true }).click();
     await expect(page.getByLabel("Exercise variety")).toHaveValue("20");
     await page.getByLabel("Exercise variety").fill("40");
     await page.getByRole("button", { name: "Save profile", exact: true }).click();
     await page.reload();
-    await bottomNav(page, "Profile").click();
+    await gotoTab(page, "Profile");
     await page.locator(".training-profile-steps").getByRole("button", { name: "Training", exact: true }).click();
     await expect(page.getByLabel("Exercise variety")).toHaveValue("40");
   });
@@ -302,7 +308,7 @@ test.describe("Adaptive AI Training Coach", () => {
     await page.getByLabel("Workout cardio watts").fill("100");
     await page.locator(".training-workout-cardio").getByRole("button", { name: "Log cardio", exact: true }).click();
     await expect(page.locator(".training-workout-heading")).toContainText("Row and reset");
-    await bottomNav(page, "Progress").click();
+    await gotoTab(page, "Progress");
     await expect(page.getByLabel("Cardio history")).toContainText("SkiErg");
     await expect(page.getByLabel("Cardio history")).toContainText("100 W");
   });
@@ -333,7 +339,7 @@ test.describe("Adaptive AI Training Coach", () => {
     await expect(page.getByText("0 local workout logs")).toBeVisible();
     await expect(page.getByText("No sets logged yet")).toHaveCount(0);
 
-    await bottomNav(page, "Profile").click();
+    await gotoTab(page, "Profile");
     await expect(page.getByRole("button", { name: "Profile", exact: true }).last()).toBeVisible();
     await expect(page.getByRole("button", { name: "Training", exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Tools", exact: true })).toBeVisible();
@@ -354,7 +360,7 @@ test.describe("Adaptive AI Training Coach", () => {
       await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(completed) });
     });
     await importBackup(page, "demo-strength-ready-user");
-    await bottomNav(page, "Profile").click();
+    await gotoTab(page, "Profile");
     await page.getByRole("button", { name: "Tools", exact: true }).click();
     await openDetails(page.locator(".training-provider-panel"));
     const model = page.getByLabel("AI model", { exact: true });
@@ -372,11 +378,11 @@ test.describe("Adaptive AI Training Coach", () => {
     await page.getByRole("button", { name: "Save coach engine", exact: true }).click();
     await costs.screenshot({ path: testInfo.outputPath("ai-model-cost-settings.png") });
     await page.reload();
-    await bottomNav(page, "Profile").click();
+    await gotoTab(page, "Profile");
     await page.getByRole("button", { name: "Tools", exact: true }).click();
     await openDetails(page.locator(".training-provider-panel"));
     await expect(model).toHaveValue("aiAssistSol");
-    await bottomNav(page, "Dashboard").click();
+    await gotoTab(page, "Dashboard");
     await openTodayPlan(page);
     await page.getByTestId("generate-ai-plan").click();
     await expect(page.getByRole("tab", { name: "AI workout", exact: true })).toBeVisible();
@@ -399,7 +405,7 @@ test.describe("Adaptive AI Training Coach", () => {
 
     await page.reload();
     await expect(page.locator(".momentum-today")).toContainText("25 points");
-    await bottomNav(page, "Progress").click();
+    await gotoTab(page, "Progress");
     await page.getByRole("button", { name: "Rewards", exact: true }).click();
     await expect(page.getByTestId("momentum-rewards")).toContainText("Reward vault");
     await expect(page.getByTestId("momentum-rewards")).toContainText("Gaming night, guilt-free");
@@ -421,7 +427,7 @@ test.describe("Adaptive AI Training Coach", () => {
       preferences: { celebrationSound: false }
     };
     await importBackup(page, backup);
-    await bottomNav(page, "Progress").click();
+    await gotoTab(page, "Progress");
     await page.getByRole("button", { name: "Rewards", exact: true }).click();
     const rewards = page.getByTestId("momentum-rewards");
     await expect(rewards).toContainText("160 XP · 160 spendable points");
@@ -433,7 +439,7 @@ test.describe("Adaptive AI Training Coach", () => {
 
   test("library includes the added cable and core favorites", async ({ page }) => {
     await clearTrainingData(page);
-    await bottomNav(page, "Library").click();
+    await gotoTab(page, "Library");
     const search = page.getByPlaceholder("Search exercise, muscle, equipment");
     const libraryList = page.locator(".training-library-list");
 
@@ -471,7 +477,7 @@ test.describe("Adaptive AI Training Coach", () => {
     await expect(page.getByText(/local workout logs/)).toBeVisible();
 
     await page.reload();
-    await bottomNav(page, "Dashboard").click();
+    await gotoTab(page, "Dashboard");
     await openTodayPlan(page);
     await expect(page.getByTestId("adaptive-coach")).toBeVisible();
     await openDashboardSignals(page);
@@ -557,7 +563,7 @@ test.describe("Adaptive AI Training Coach", () => {
     await completeReadinessCheckIn(page, { sleep: 5, soreness: 1, focus: 5, stress: 1, pain: false, note: "Morning check before work." });
     await completeReadinessCheckIn(page, { sleep: 3, soreness: 4, focus: 2, stress: 4, pain: false, note: "Afternoon check after work." });
 
-    await bottomNav(page, "Progress").click();
+    await gotoTab(page, "Progress");
     await page.getByRole("button", { name: "Check-ins" }).click();
     await expect(page.getByRole("heading", { name: /saved check-ins/i })).toContainText("3 saved check-ins");
     const checkInRows = page.locator(".training-history-item");
@@ -692,9 +698,11 @@ test.describe("Adaptive AI Training Coach", () => {
     expect(nextSetPayloads).toHaveLength(0);
     await expect(page.getByTestId("next-exercise-prompt")).toHaveCount(1);
     await expect(page.getByTestId("workout-dock")).toHaveCount(1);
+    // The next action rides in the floating pane under the rest timer (user design feedback 2026-11-17).
+    await expect(page.getByTestId("rest-float").getByTestId("next-exercise-prompt")).toBeVisible();
     const actionBox = await page.getByTestId("next-exercise-prompt").boundingBox();
     const timerBox = await page.getByTestId("sticky-rest-timer").boundingBox();
-    expect(actionBox?.y ?? 0).toBeLessThan(timerBox?.y ?? 0);
+    expect(actionBox?.y ?? 0).toBeGreaterThan(timerBox?.y ?? 0);
     await page.getByTestId("next-exercise-prompt").click();
     await expect(page.getByTestId("sticky-rest-timer")).toBeVisible();
     await skipActiveRest(page);
@@ -741,7 +749,7 @@ test.describe("Adaptive AI Training Coach", () => {
     expect(preserved.find((entry: { exerciseId: string }) => entry.exerciseId === firstExerciseId).sets.filter((set: { completedAt?: string }) => set.completedAt)).toHaveLength(2);
 
     await finishWorkout(page);
-    await bottomNav(page, "Dashboard").click();
+    await gotoTab(page, "Dashboard");
     await openTodayPlan(page);
     await openDashboardSignals(page);
     await expect(page.getByText(/local workout logs/)).toBeVisible();
@@ -755,7 +763,7 @@ test.describe("Adaptive AI Training Coach", () => {
     });
 
     await test.step("import demo profile", async () => {
-      await bottomNav(page, "Profile").click();
+      await gotoTab(page, "Profile");
       page.once("dialog", (dialog) => dialog.accept());
       await openProfileDataTools(page);
       await page.getByTestId("load-demo-data").click();
@@ -764,7 +772,7 @@ test.describe("Adaptive AI Training Coach", () => {
     });
 
     await test.step("complete readiness check-in and see recommendation", async () => {
-      await bottomNav(page, "Dashboard").click();
+      await gotoTab(page, "Dashboard");
     await openTodayPlan(page);
       await completeReadinessCheckIn(page, { sleep: 5, soreness: 1, focus: 5, stress: 1, pain: false, note: "Good sleep, ready to push." });
       await expect(page.getByText("Ready to train")).toBeVisible();
@@ -817,18 +825,18 @@ test.describe("Adaptive AI Training Coach", () => {
 
     await test.step("finish workout and see heatmap plus next recommendation update", async () => {
       await finishWorkout(page);
-      await bottomNav(page, "Dashboard").click();
+      await gotoTab(page, "Dashboard");
     await openTodayPlan(page);
       await openDashboardSignals(page);
       await expect(page.getByText("3 local workout logs")).toBeVisible();
 
-      await bottomNav(page, "Dashboard").click();
+      await gotoTab(page, "Dashboard");
     await openTodayPlan(page);
       await openPlanDetails(page);
       const nextDraftText = await prebuiltWorkoutPreview(page).innerText();
       expect(nextDraftText).not.toBe(initialDraftText);
 
-      await bottomNav(page, "Heatmap").click();
+      await gotoTab(page, "Heatmap");
       await expectMuscleHeatmapRegion(page, "lats", "productive");
     });
 
@@ -836,12 +844,12 @@ test.describe("Adaptive AI Training Coach", () => {
       await page.reload();
       await expect(bottomNav(page, "Heatmap")).toHaveAttribute("aria-current", "page");
       await expectMuscleHeatmapRegion(page, "lats", "productive");
-      await bottomNav(page, "Dashboard").click();
+      await gotoTab(page, "Dashboard");
     await openTodayPlan(page);
       await expect(page.getByTestId("adaptive-coach")).toBeVisible();
       await openDashboardSignals(page);
       await expect(page.getByText("3 local workout logs")).toBeVisible();
-      await bottomNav(page, "Heatmap").click();
+      await gotoTab(page, "Heatmap");
       await expectMuscleHeatmapRegion(page, "lats", "productive");
     });
   });
@@ -869,7 +877,7 @@ test.describe("Adaptive AI Training Coach", () => {
     await expect(page.locator(".training-progress-recovery")).toContainText("Cold");
     await expect(page.locator(".training-progress-recovery")).not.toContainText("Hydrate");
     await expect(page.locator('summary[aria-label="How cycle dates are calculated"]')).toBeVisible();
-    await bottomNav(page, "Dashboard").click();
+    await gotoTab(page, "Dashboard");
     await openTodayPlan(page);
     await openPlanDetails(page);
     const more = page.locator(".training-inner-disclosure").filter({ hasText: "More" });
@@ -968,11 +976,11 @@ test.describe("Adaptive AI Training Coach", () => {
     await expect(firstRow.locator(".training-set-number small")).toHaveText("Set");
     await expect(firstRow.locator(".training-set-field--load small")).toHaveText("Total load · kg");
     await expect(firstRow.locator(".training-set-field--reps small")).toHaveText("Reps");
-    await expect(firstRow.locator(".training-set-field--rir small")).toHaveText("RIR");
-    const effortHelp = firstRow.locator('summary[aria-label="What RIR and RPE mean"]');
+    await expect(firstRow.locator(".training-set-field--rir small")).toHaveText("In the tank");
+    const effortHelp = firstRow.locator('summary[aria-label="What the effort target means"]');
     await expect(effortHelp).toBeVisible();
     await effortHelp.click();
-    await expect(firstRow.getByText(/how many clean reps you had left/i)).toBeVisible();
+    await expect(firstRow.getByText(/how many more clean reps you could have done/i)).toBeVisible();
     await openDetails(firstRow.locator(".training-set-options"));
     await expect(firstRow.locator(".training-set-field--type small")).toHaveText("Type");
     await expect(firstRow.getByText("No pain")).toBeVisible();
@@ -1118,7 +1126,7 @@ test.describe("Adaptive AI Training Coach", () => {
     await page.reload();
     await skipActiveRest(page);
     const restoredCard = page.getByTestId("exercise-card-pull-up");
-    await restoredCard.getByRole("button", { name: "Set 2" }).click();
+    await openSetComposer(restoredCard, 2);
     await expect(restoredCard.getByRole("button", { name: "Assist", exact: true })).toHaveAttribute("aria-pressed", "true");
     await expect(restoredCard.getByLabel("Set 2 assistance in kg")).toHaveValue("35");
   });
@@ -1137,7 +1145,7 @@ test.describe("Adaptive AI Training Coach", () => {
     await firstCard.getByRole("button", { name: "Save set 1" }).click();
     await finishWorkout(page);
 
-    await bottomNav(page, "Dashboard").click();
+    await gotoTab(page, "Dashboard");
     await openTodayPlan(page);
     await expect(page.locator(".training-recommendation-main")).toContainText("Low-interference strength");
     await openPlanDetails(page);
@@ -1189,7 +1197,7 @@ test.describe("Adaptive AI Training Coach", () => {
       });
       Object.defineProperty(window, "__restVoiceLines", { value: voiceLines, configurable: true });
     });
-    await bottomNav(page, "Profile").click();
+    await gotoTab(page, "Profile");
     await page.getByRole("button", { name: "Training", exact: true }).click();
     const deviceSettings = page.locator("details").filter({ hasText: "Alerts and screen" });
     await openDetails(deviceSettings);
@@ -1207,7 +1215,7 @@ test.describe("Adaptive AI Training Coach", () => {
     await deviceSettings.getByRole("button", { name: "Test alerts" }).click();
     await expect.poll(() => page.evaluate(() => (window as typeof window & { __restVoiceLines?: string[] }).__restVoiceLines ?? [])).toContain("10 seconds remaining");
     await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("ssk-training-device-preferences") ?? "{}") as { restAlertStyle?: string })).toMatchObject({ restAlertStyle: "voice" });
-    await bottomNav(page, "Dashboard").click();
+    await gotoTab(page, "Dashboard");
     await openTodayPlan(page);
     await completeReadinessCheckIn(page, { sleep: 5, soreness: 1, focus: 5, stress: 1, pain: false });
     await acceptWorkoutDraft(page);
@@ -1252,7 +1260,7 @@ test.describe("Adaptive AI Training Coach", () => {
       ]
     })));
     await page.reload();
-    await bottomNav(page, "Workout").click();
+    await gotoTab(page, "Workout");
     await expect(page.locator(".training-workout-heading")).toContainText(/2 exercises.*estimated \d+ min/);
     await expect(page.locator(".training-workout-heading")).not.toContainText("999");
     await openDetails(page.locator("header.training-workout-heading > .training-workout-tools"));
@@ -1343,10 +1351,10 @@ test.describe("Adaptive AI Training Coach", () => {
     await logSaunaCold(page);
     await expect(page.getByText("Hydrate after sauna")).toHaveCount(0);
 
-    await bottomNav(page, "Heatmap").click();
+    await gotoTab(page, "Heatmap");
     await expectMuscleHeatmapRegion(page, "chest", "undertrained");
 
-    await bottomNav(page, "Dashboard").click();
+    await gotoTab(page, "Dashboard");
     await openTodayPlan(page);
     const todayLog = page.getByTestId("completed-today");
     await expect(todayLog).toBeVisible();
@@ -1413,7 +1421,7 @@ test.describe("Adaptive AI Training Coach", () => {
     await page.getByRole("button", { name: "Muscles", exact: true }).click();
     await expect(page.getByText("Protected today")).toBeVisible();
     await expect(page.getByRole("heading", { name: "Reduce fatigue here" })).toBeVisible();
-    await bottomNav(page, "Heatmap").click();
+    await gotoTab(page, "Heatmap");
     const selector = page.locator(".training-heatmap__control-disclosure");
     await expect(selector).toBeVisible();
     await expect(selector).toHaveJSProperty("open", false);
@@ -1452,7 +1460,7 @@ test.describe("Adaptive AI Training Coach", () => {
     await page.unroute("**/api/training/coach");
     await mockAiCoachFailure(page);
     await page.reload();
-    await bottomNav(page, "Dashboard").click();
+    await gotoTab(page, "Dashboard");
     await openTodayPlan(page);
     await expect(page.getByTestId("adaptive-coach")).toBeVisible();
     await openPlanDetails(page);
@@ -1525,7 +1533,7 @@ test.describe("Adaptive AI Training Coach", () => {
     await card.getByRole("button", { name: "Save set 1", exact: true }).click();
     // The compact rating sits in the rest float; Save itself asks for nothing (user UX 2026-11-16).
     await expect(feedback.getByRole("button", { pressed: true })).toHaveCount(0);
-    await feedback.getByRole("button", { name: /difficulty 5: Extremely hard/ }).click();
+    await feedback.getByRole("button", { name: /difficulty 5: Brutal/ }).click();
     await page.screenshot({ path: testInfo.outputPath("set-feedback.png") });
     await expect.poll(() => (captured?.currentSets as Array<{ feedback?: unknown }> | undefined)?.[0]?.feedback).toEqual({ difficulty: 5 });
     const sets = captured?.currentSets as Array<Record<string, unknown>>;
@@ -1542,10 +1550,10 @@ test.describe("Adaptive AI Training Coach", () => {
     const active = await page.evaluate(() => JSON.parse(localStorage.getItem("ssk-training-active-workout") ?? "{}"));
     expect(active.exercises.flatMap((entry: { sets: { completedAt?: string }[] }) => entry.sets).filter((set: { completedAt?: string }) => set.completedAt)).toHaveLength(1);
     await page.reload();
-    await expect(card.getByTestId("compact-set-1")).toContainText("5/5 Extremely hard");
+    await expect(card.getByTestId("compact-set-1")).toContainText("5/5 Brutal");
     await card.getByTestId("compact-set-1").getByRole("button", { name: /Edit/ }).click();
     await card.locator(".training-saved-set-feedback > summary").click();
-    await expect(card.locator(".training-saved-set-feedback").getByRole("button", { name: /difficulty 5: Extremely hard/ })).toHaveAttribute("aria-pressed", "true");
+    await expect(card.locator(".training-saved-set-feedback").getByRole("button", { name: /difficulty 5: Brutal/ })).toHaveAttribute("aria-pressed", "true");
   });
 
   test("sickness check-in persists and reaches AI with calm non-cardio fallback", async ({ page }) => {
@@ -1830,7 +1838,7 @@ test.describe("Adaptive AI Training Coach", () => {
     });
 
     await importBackup(page, "demo-strength-ready-user");
-    await bottomNav(page, "Library").click();
+    await gotoTab(page, "Library");
     const panel = page.getByTestId("library-ai-panel");
     await expect(panel).toBeVisible();
     await openDetails(panel);
@@ -1852,7 +1860,7 @@ test.describe("Adaptive AI Training Coach", () => {
 
     await page.reload();
     await expect(page.getByTestId("library-ai-panel")).toBeVisible();
-    await bottomNav(page, "Library").click();
+    await gotoTab(page, "Library");
     await page.locator(".training-search").fill("Low-to-high single-arm cable fly");
     await expect(page.locator(".training-library-list").getByRole("button", { name: /Low-to-high single-arm cable fly/ })).toBeVisible();
   });
