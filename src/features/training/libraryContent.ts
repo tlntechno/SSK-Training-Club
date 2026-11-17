@@ -3,7 +3,7 @@ import type { Exercise, ExerciseCategory, ExerciseGuidance, MovementPattern, Mus
 type Movement = [name: string, category: ExerciseCategory, pattern: MovementPattern, muscles: MuscleGroup[], equipment: string, cue: string];
 
 const movements: Movement[] = [
-  ["Goblet squat", "squat/quad dominant", "squat", ["quads", "glutes"], "dumbbell", "Hold the bell at your chest; sit between your hips while keeping the whole foot planted."],
+  ["Goblet squat", "squat/quad dominant", "squat", ["quads", "glutes"], "dumbbell, kettlebell", "Hold the bell at your chest; sit between your hips while keeping the whole foot planted."],
   ["Box squat", "squat/quad dominant", "squat", ["quads", "glutes"], "barbell, rack, box", "Set a box at a controllable depth; touch down gently without rocking before standing."],
   ["Belt squat", "squat/quad dominant", "squat", ["quads", "glutes"], "belt squat machine", "Secure the belt over your hips; descend between the handles without hanging from them."],
   ["Bodyweight squat", "squat/quad dominant", "squat", ["quads", "glutes"], "bodyweight", "Reach forward for balance; lower only as far as your heels can stay down."],

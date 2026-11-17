@@ -409,6 +409,28 @@ export interface WorkoutPlan {
   days: WorkoutPlanDay[];
 }
 
+/**
+ * "As many rounds as possible" in a time cap. Each exercise entry is one station of the circuit: targetRepRange
+ * holds the reps per round and recommendedWeightKg the bell. Timing is stored as timestamps so the clock survives
+ * reloads and leaving the screen.
+ */
+export interface AmrapFormat {
+  kind: "amrap";
+  durationMin: number;
+  startedAt?: string;
+  /** Set while paused; paused time is excluded from the clock. */
+  pausedAt?: string;
+  pausedMs?: number;
+  /** Station the user is on in the current round (0-based). */
+  cursor?: number;
+  /** Elapsed workout time (ms, excluding pauses) at which each round was completed. */
+  roundTimes?: number[];
+  /** Set when finished early (before the time cap). */
+  endedAt?: string;
+  /** Final result, written when the workout is saved. */
+  result?: { rounds: number; extraReps: number; difficulty?: 1 | 2 | 3 | 4 | 5 };
+}
+
 export interface WorkoutSession {
   id: string;
   date: string;
@@ -417,6 +439,10 @@ export interface WorkoutSession {
   blockId: TrainingBlockId;
   exercises: ExerciseEntry[];
   completed: boolean;
+  /** Workout format; absent means classic sets and reps. */
+  format?: AmrapFormat;
+  /** "user": put together in the workout builder rather than planned by the coach. */
+  builtBy?: "user";
   illnessLevel?: IllnessLevel;
   illnessSymptomsSevere?: boolean;
   durationMin?: number;

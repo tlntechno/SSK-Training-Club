@@ -48,6 +48,7 @@ const tsc = spawnSync(
     join(rootDir, "src", "features", "training", "planner.ts"),
     join(rootDir, "src", "features", "training", "substitutions.ts"),
     join(rootDir, "src", "features", "training", "adaptiveCoach.ts"),
+    join(rootDir, "src", "features", "training", "customWorkout.ts"),
     join(rootDir, "src", "features", "training", "aiCoach.ts"),
     join(rootDir, "src", "features", "training", "aiCosts.ts"),
     join(rootDir, "src", "features", "training", "storage.ts")
@@ -2169,3 +2170,62 @@ const historyContext = { readiness: readiness({}), recentWorkouts: [{ ...integri
 assert.equal(validateCoachDraftResponse(contextualPayload, freshDraft, exercises, undefined, undefined, historyContext), null, "Recovery/high-rep AI cannot reuse the historical strength load unchanged");
 assert.ok(validateCoachDraftResponse({ ...contextualPayload, workoutDraft: { ...contextualDraft, exercises: [{ ...contextualDraft.exercises[0], recommendedWeightKg: 35 }] } }, { ...freshDraft, exercises: freshDraft.exercises.filter((entry) => entry.exerciseId !== "bench-press") }, exercises, undefined, undefined, historyContext), "Conservative historical loads are valid even for an exercise absent from the fallback");
 console.log("Training domain tests passed: scoring, adaptations, history integrity, backup validation, contextual AI, cardio, library and preferences.");
+
+// ---------- Workout builder and kettlebell AMRAP (user request 2026-11-17) ----------
+{
+  const custom = require(join(buildDir, "customWorkout.js"));
+  const { isHardSet } = require(join(buildDir, "scoring.js"));
+  let counter = 0;
+  const newId = (prefix) => `${prefix}-${++counter}`;
+  const template = custom.BUILT_IN_TEMPLATES.find((item) => item.id === "kb-amrap-20-beginner");
+  assert.ok(template, "The 20-min kettlebell AMRAP template exists");
+  for (const item of template.items) assert.ok(exerciseById.get(item.exerciseId), `Template exercise ${item.exerciseId} is in the catalog`);
+  assert.ok(template.items.every((item) => custom.isKettlebellExercise(item.exerciseId)), "Every station in the kettlebell AMRAP uses a kettlebell");
+  const t0 = Date.parse("2026-11-17T18:00:00Z");
+  const amrap = custom.buildCustomWorkout(custom.draftFromTemplate(template), { blockId: "cutRecomp", now: new Date(t0), newId });
+  assert.equal(amrap.format.kind, "amrap");
+  assert.equal(amrap.format.durationMin, 20);
+  assert.equal(amrap.builtBy, "user");
+  assert.equal(amrap.exercises.length, 7);
+  assert.ok(amrap.exercises.every((entry) => entry.sets.length === 0 && entry.recommendedWeightKg === 20 && entry.targetRepRange[0] === 10), "Built workouts start with nothing logged");
+  assert.equal(amrap.exercises[5].notes, "5/side");
+  assert.equal(custom.defaultCustomTitle({ kind: "amrap", durationMin: 12, items: template.items }), "12-min kettlebell AMRAP");
+
+  let format = custom.startAmrap(amrap.format, t0);
+  assert.equal(custom.amrapRemainingMs(format, t0 + 60000), 19 * 60000);
+  format = custom.toggleAmrapPause(format, t0 + 60000);
+  assert.equal(custom.amrapRemainingMs(format, t0 + 120000), 19 * 60000, "Paused time does not count");
+  format = custom.toggleAmrapPause(format, t0 + 120000);
+  assert.equal(custom.amrapRemainingMs(format, t0 + 180000), 18 * 60000);
+  for (let station = 0; station < 7; station += 1) format = custom.advanceAmrap(format, 7, t0 + 180000);
+  assert.equal(format.roundTimes.length, 1, "Finishing the last station completes a round");
+  assert.equal(format.cursor, 0);
+  format = custom.advanceAmrap(format, 7, t0 + 200000);
+  format = custom.undoAmrap(format, 7);
+  format = custom.undoAmrap(format, 7);
+  assert.equal(format.roundTimes.length, 0, "Undo steps back into the previous round");
+  assert.equal(format.cursor, 6);
+  assert.equal(custom.amrapIsOver(format, t0 + 22 * 60000), true, "The clock ends at the time cap (plus paused time)");
+  const early = custom.finishAmrapEarly(format, t0 + 300000);
+  assert.equal(custom.amrapIsOver(early, t0 + 300001), true);
+  assert.equal(custom.amrapElapsedMs(early, t0 + 900000), custom.amrapElapsedMs(early, t0 + 300000), "Finishing early freezes the clock");
+
+  const logged = custom.buildAmrapLog({ ...amrap, format }, { rounds: 3, extraReps: 25, difficulty: 3, completedAt: new Date(t0 + 20 * 60000), newId });
+  assert.deepEqual(logged.exercises.map((entry) => entry.sets.length), [4, 4, 4, 3, 3, 3, 3], "Extra reps fill the next round's stations in order");
+  assert.deepEqual(logged.exercises[2].sets.map((set) => set.reps), [10, 10, 10, 5]);
+  assert.ok(logged.exercises.every((entry) => entry.sets.every((set) => set.completedAt && set.weightKg === 20)));
+  assert.equal(logged.exercises[0].sets.some(isHardSet), false, "A 'just right' AMRAP does not count every round as a hard set");
+  const brutal = custom.buildAmrapLog({ ...amrap, format }, { rounds: 3, extraReps: 0, difficulty: 5, completedAt: new Date(t0 + 20 * 60000), newId });
+  assert.equal(brutal.exercises[0].sets.every(isHardSet), true, "A brutal AMRAP counts its rounds as hard sets");
+  assert.equal(custom.formatAmrapResult(logged.format), "3 rounds + 25 reps in 20 min");
+  assert.equal(logged.postSession.sessionRpe, 7);
+
+  const setsWorkout = custom.buildCustomWorkout({ title: "", kind: "sets", durationMin: 0, items: [{ exerciseId: "kettlebell-crush-press", sets: 3, reps: 12 }, { exerciseId: "kettlebell-bent-over-row", sets: 4, reps: 10, weightKg: 24 }] }, { blockId: "cutRecomp", now: new Date(t0), newId });
+  assert.equal(setsWorkout.format, undefined);
+  assert.equal(setsWorkout.title, "My workout");
+  assert.equal(setsWorkout.sessionType, "upper strength");
+  assert.deepEqual(setsWorkout.exercises.map((entry) => entry.plannedSets), [3, 4]);
+  assert.equal(setsWorkout.exercises[1].recommendedWeightKg, 24);
+  assert.ok(setsWorkout.estimatedDurationMin > 0);
+  console.log("Workout builder and AMRAP domain tests passed.");
+}

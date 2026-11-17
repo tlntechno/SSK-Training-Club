@@ -1,0 +1,275 @@
+import { buildSetPrescriptionSnapshot } from "./loadPrescription";
+import { estimateWorkoutDuration } from "./planner";
+import { exerciseById } from "./seed";
+import type { AmrapFormat, ExerciseEntry, MovementPattern, SessionType, SetEntry, TrainingBlockId, TrainingFocus, WorkoutSession } from "./types";
+
+/** Standard competition/cast kettlebell sizes, shown as quick picks in the builder. */
+export const KETTLEBELL_WEIGHTS = [8, 12, 16, 20, 24, 28, 32] as const;
+
+export type CustomWorkoutKind = "sets" | "amrap";
+
+/** One exercise in the builder. For AMRAP, sets is ignored and reps means reps per round. */
+export interface CustomWorkoutItem {
+  exerciseId: string;
+  sets: number;
+  reps: number;
+  weightKg?: number;
+  /** Short qualifier shown with the reps, e.g. "5/side" or "each direction". */
+  note?: string;
+}
+
+export interface CustomWorkoutDraft {
+  title: string;
+  kind: CustomWorkoutKind;
+  /** AMRAP time cap in minutes. */
+  durationMin: number;
+  items: CustomWorkoutItem[];
+}
+
+export interface CustomWorkoutTemplate extends CustomWorkoutDraft {
+  id: string;
+  /** Short line under the name in the template list. */
+  summary: string;
+  /** Plain guidance shown with the template (e.g. bell weight by level). */
+  guidance?: string[];
+}
+
+export const BUILT_IN_TEMPLATES: CustomWorkoutTemplate[] = [
+  {
+    id: "kb-amrap-20-beginner",
+    title: "20-min kettlebell AMRAP",
+    summary: "7 stations · one bell · beginner friendly",
+    kind: "amrap",
+    durationMin: 20,
+    guidance: ["Beginner bell: 8–12 kg", "Intermediate bell: 16–20 kg", "One bell for every station"],
+    items: [
+      { exerciseId: "kettlebell-bent-over-row", sets: 1, reps: 10, weightKg: 20 },
+      { exerciseId: "kettlebell-clean", sets: 1, reps: 10, weightKg: 20 },
+      { exerciseId: "kettlebell-crush-press", sets: 1, reps: 10, weightKg: 20 },
+      { exerciseId: "kettlebell-swing", sets: 1, reps: 10, weightKg: 20 },
+      { exerciseId: "kettlebell-around-the-world", sets: 1, reps: 10, weightKg: 20, note: "each direction" },
+      { exerciseId: "kettlebell-reverse-lunge", sets: 1, reps: 10, weightKg: 20, note: "5/side" },
+      { exerciseId: "kettlebell-horn-push-up", sets: 1, reps: 10, weightKg: 20 }
+    ]
+  },
+  {
+    id: "kb-amrap-12-swing-squat",
+    title: "12-min swing & squat AMRAP",
+    summary: "3 stations · short and sweaty",
+    kind: "amrap",
+    durationMin: 12,
+    items: [
+      { exerciseId: "kettlebell-swing", sets: 1, reps: 15, weightKg: 20 },
+      { exerciseId: "goblet-squat", sets: 1, reps: 10, weightKg: 20 },
+      { exerciseId: "kettlebell-horn-push-up", sets: 1, reps: 8, weightKg: 20 }
+    ]
+  }
+];
+
+const upperPatterns = new Set<MovementPattern>(["horizontalPush", "verticalPush", "horizontalPull", "verticalPull", "armIsolation", "shoulderIsolation"]);
+const lowerPatterns = new Set<MovementPattern>(["squat", "hinge", "singleLeg", "calf"]);
+
+function sessionTypeFor(items: CustomWorkoutItem[], kind: CustomWorkoutKind): SessionType {
+  if (kind === "amrap") return "full body";
+  const patterns = items.map((item) => exerciseById.get(item.exerciseId)?.movementPattern).filter((pattern): pattern is MovementPattern => Boolean(pattern));
+  if (patterns.length && patterns.every((pattern) => pattern === "cardio")) return "cardio";
+  const upper = patterns.filter((pattern) => upperPatterns.has(pattern)).length;
+  const lower = patterns.filter((pattern) => lowerPatterns.has(pattern)).length;
+  if (upper > 0 && lower === 0) return "upper strength";
+  if (lower > 0 && upper === 0) return "lower strength";
+  return "full body";
+}
+
+function focusFor(exerciseId: string, kind: CustomWorkoutKind): TrainingFocus {
+  if (kind === "amrap") return "endurance";
+  const goals = exerciseById.get(exerciseId)?.goals ?? [];
+  return goals.includes("strength") ? "strength" : goals.includes("hypertrophy") ? "hypertrophy" : goals[0] ?? "strength";
+}
+
+export function isKettlebellExercise(exerciseId: string) {
+  return (exerciseById.get(exerciseId)?.equipment ?? []).some((item) => /kettlebell/i.test(item));
+}
+
+/** Title used when the user leaves the name empty. */
+export function defaultCustomTitle(draft: Pick<CustomWorkoutDraft, "kind" | "durationMin" | "items">) {
+  if (draft.kind !== "amrap") return "My workout";
+  const allKettlebell = draft.items.length > 0 && draft.items.every((item) => isKettlebellExercise(item.exerciseId));
+  return `${draft.durationMin}-min ${allKettlebell ? "kettlebell " : ""}AMRAP`;
+}
+
+/**
+ * A workout from the builder. Sets & reps run in the normal guided flow (with the next-set coach); AMRAP runs in the
+ * AMRAP screen. Nothing is logged here: every set array starts empty.
+ */
+export function buildCustomWorkout(draft: CustomWorkoutDraft, { blockId, now = new Date(), newId }: { blockId: TrainingBlockId; now?: Date; newId: (prefix: string) => string }): WorkoutSession {
+  const amrap = draft.kind === "amrap";
+  const exercises: ExerciseEntry[] = draft.items.filter((item) => exerciseById.has(item.exerciseId)).map((item) => {
+    const exercise = exerciseById.get(item.exerciseId)!;
+    const reps = Math.max(1, Math.round(item.reps));
+    const sets = amrap ? 1 : Math.max(1, Math.min(10, Math.round(item.sets)));
+    const weight = typeof item.weightKg === "number" && item.weightKg > 0 ? item.weightKg : undefined;
+    return {
+      id: newId("entry"),
+      exerciseId: item.exerciseId,
+      plannedSets: sets,
+      targetRepRange: [reps, reps],
+      sets: [],
+      recommendedWeightKg: weight,
+      targetRir: amrap ? undefined : 2,
+      targetRpe: amrap ? undefined : 8,
+      intensityZone: "moderate",
+      trainingFocus: focusFor(item.exerciseId, draft.kind),
+      restSeconds: amrap ? 0 : exercise.suggestedRestSeconds[0] || undefined,
+      notes: item.note,
+      whyIncluded: amrap ? "Station in your AMRAP circuit." : "You picked this in the workout builder.",
+      weightReason: weight ? "The weight you chose in the builder." : undefined
+    };
+  });
+  const title = draft.title.trim() || defaultCustomTitle(draft);
+  const durationMin = Math.max(1, Math.min(60, Math.round(draft.durationMin)));
+  const workout: WorkoutSession = {
+    id: newId("workout"),
+    date: now.toISOString(),
+    title,
+    sessionType: sessionTypeFor(draft.items, draft.kind),
+    blockId,
+    exercises,
+    completed: false,
+    builtBy: "user",
+    sessionIntent: amrap ? "mixed" : "strength",
+    ...(amrap ? { format: { kind: "amrap" as const, durationMin, cursor: 0, roundTimes: [], pausedMs: 0 } } : {})
+  };
+  const estimatedDurationMin = amrap ? durationMin : estimateWorkoutDuration(workout);
+  return { ...workout, estimatedDurationMin, durationMin: estimatedDurationMin };
+}
+
+/** The builder form for an existing template or saved workout. */
+export function draftFromTemplate(template: CustomWorkoutDraft): CustomWorkoutDraft {
+  return { title: template.title, kind: template.kind, durationMin: template.durationMin, items: template.items.map((item) => ({ ...item })) };
+}
+
+// ---------- AMRAP clock and progress ----------
+
+/** Working time so far (ms), excluding pauses; frozen once finished early. */
+export function amrapElapsedMs(format: AmrapFormat, now: number) {
+  if (!format.startedAt) return 0;
+  const end = format.endedAt ? Date.parse(format.endedAt) : now;
+  const pausedNow = format.pausedAt ? Math.max(0, end - Date.parse(format.pausedAt)) : 0;
+  return Math.max(0, Math.min(format.durationMin * 60000, end - Date.parse(format.startedAt) - (format.pausedMs ?? 0) - pausedNow));
+}
+
+export function amrapRemainingMs(format: AmrapFormat, now: number) {
+  return Math.max(0, format.durationMin * 60000 - amrapElapsedMs(format, now));
+}
+
+export function amrapIsOver(format: AmrapFormat, now: number) {
+  return Boolean(format.endedAt) || (Boolean(format.startedAt) && amrapRemainingMs(format, now) <= 0);
+}
+
+export function startAmrap(format: AmrapFormat, now: number): AmrapFormat {
+  return { ...format, startedAt: new Date(now).toISOString(), pausedAt: undefined, pausedMs: 0, cursor: 0, roundTimes: [], endedAt: undefined, result: undefined };
+}
+
+export function toggleAmrapPause(format: AmrapFormat, now: number): AmrapFormat {
+  if (!format.startedAt || format.endedAt) return format;
+  if (format.pausedAt) return { ...format, pausedAt: undefined, pausedMs: (format.pausedMs ?? 0) + Math.max(0, now - Date.parse(format.pausedAt)) };
+  return { ...format, pausedAt: new Date(now).toISOString() };
+}
+
+/** Station done: move to the next one; finishing the last station completes a round. */
+export function advanceAmrap(format: AmrapFormat, stations: number, now: number): AmrapFormat {
+  if (!format.startedAt || stations <= 0 || amrapIsOver(format, now) || format.pausedAt) return format;
+  const cursor = (format.cursor ?? 0) + 1;
+  if (cursor < stations) return { ...format, cursor };
+  return { ...format, cursor: 0, roundTimes: [...(format.roundTimes ?? []), amrapElapsedMs(format, now)] };
+}
+
+/** Undo the last station (stepping back into the previous round when needed). */
+export function undoAmrap(format: AmrapFormat, stations: number): AmrapFormat {
+  const cursor = format.cursor ?? 0;
+  if (cursor > 0) return { ...format, cursor: cursor - 1 };
+  const rounds = format.roundTimes ?? [];
+  if (!rounds.length || stations <= 0) return format;
+  return { ...format, cursor: stations - 1, roundTimes: rounds.slice(0, -1) };
+}
+
+export function finishAmrapEarly(format: AmrapFormat, now: number): AmrapFormat {
+  if (!format.startedAt || format.endedAt) return format;
+  const paused = format.pausedAt ? { pausedAt: undefined, pausedMs: (format.pausedMs ?? 0) + Math.max(0, now - Date.parse(format.pausedAt)) } : {};
+  return { ...format, ...paused, endedAt: new Date(now).toISOString() };
+}
+
+/** Reps already done in the unfinished round (the stations before the cursor). */
+export function amrapPartialReps(workout: WorkoutSession) {
+  const cursor = workout.format?.cursor ?? 0;
+  return workout.exercises.slice(0, cursor).reduce((total, entry) => total + entry.targetRepRange[0], 0);
+}
+
+/** Average round time and the rounds the current pace projects for the full time cap. */
+export function amrapPace(format: AmrapFormat, now: number) {
+  const rounds = format.roundTimes ?? [];
+  if (!rounds.length) return undefined;
+  const averageMs = rounds[rounds.length - 1] / rounds.length;
+  const remaining = amrapRemainingMs(format, now);
+  return { averageMs, projectedRounds: Math.floor(rounds.length + remaining / averageMs) };
+}
+
+export function formatAmrapResult(format: AmrapFormat | undefined) {
+  if (!format?.result) return undefined;
+  const { rounds, extraReps } = format.result;
+  return `${rounds} round${rounds === 1 ? "" : "s"}${extraReps ? ` + ${extraReps} rep${extraReps === 1 ? "" : "s"}` : ""} in ${format.durationMin} min`;
+}
+
+const reserveForDifficulty: Record<1 | 2 | 3 | 4 | 5, number> = { 1: 5, 2: 4, 3: 4, 4: 3, 5: 2 };
+const sessionRpeForDifficulty: Record<1 | 2 | 3 | 4 | 5, 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10> = { 1: 4, 2: 5, 3: 7, 4: 8, 5: 10 };
+
+/**
+ * The finished AMRAP as logged sets: every station gets one set per completed round (the bell and reps per round),
+ * and the extra reps fill the next round's stations in order. Rounds are rarely near-failure on their own, so reserve
+ * comes from the overall effort: only Tough/Brutal sessions count the rounds as hard sets. Nothing beyond what the
+ * user reported is created.
+ */
+export function buildAmrapLog(workout: WorkoutSession, { rounds, extraReps, difficulty, note, completedAt, newId }: {
+  rounds: number;
+  extraReps: number;
+  difficulty?: 1 | 2 | 3 | 4 | 5;
+  note?: string;
+  completedAt: Date;
+  newId: (prefix: string) => string;
+}): WorkoutSession {
+  if (workout.format?.kind !== "amrap") return workout;
+  const safeRounds = Math.max(0, Math.min(200, Math.floor(rounds)));
+  let remaining = Math.max(0, Math.floor(extraReps));
+  const rir = difficulty ? reserveForDifficulty[difficulty] : 4;
+  const at = completedAt.toISOString();
+  const exercises = workout.exercises.map((entry) => {
+    const target = entry.targetRepRange[0];
+    const prescription = buildSetPrescriptionSnapshot(entry, workout);
+    const set = (reps: number, label: string): SetEntry => ({
+      id: newId("set"),
+      type: "working",
+      weightKg: entry.recommendedWeightKg,
+      reps,
+      rir,
+      rpe: 10 - rir,
+      restSeconds: 0,
+      pain: false,
+      completedAt: at,
+      notes: label,
+      prescription
+    });
+    const sets = Array.from({ length: safeRounds }, (_, index) => set(target, `AMRAP round ${index + 1}`));
+    const partial = Math.min(remaining, target);
+    if (partial > 0) {
+      sets.push(set(partial, `AMRAP round ${safeRounds + 1} (partial)`));
+      remaining -= partial;
+    }
+    return { ...entry, plannedSets: Math.max(1, sets.length), sets };
+  });
+  return {
+    ...workout,
+    exercises,
+    format: { ...workout.format, result: { rounds: safeRounds, extraReps: Math.max(0, Math.floor(extraReps)), difficulty } },
+    postSession: { ...workout.postSession, ...(difficulty ? { sessionRpe: sessionRpeForDifficulty[difficulty] } : {}), ...(note?.trim() ? { note: note.trim().slice(0, 500) } : {}) }
+  };
+}
