@@ -165,3 +165,16 @@
 .training-app.training-glass .training-workout-tools__body > .training-workout-cardio[open] { padding-bottom: 14px; }
 /* Delete set: a quiet danger row with the icon beside the label. */
 .training-app.training-glass .training-delete-set { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 16px; border-radius: var(--g-r-control); background: #ff8a7a1f; color: #ffb4a8; font-weight: 600; box-shadow: none; }
+
+/* Airier floating pane: the tab bar is hidden during a workout, so the pane can breathe (user feedback 2026-11-17). */
+.training-app.training-glass .training-rest-float { --float-pad: 12px; }
+.training-app.training-glass .training-rest-float .training-rest-timer { padding: 12px 14px 12px; gap: 10px; }
+.training-app.training-glass .training-rest-float .training-rest-timer__summary { margin: 0; padding: 0; gap: 10px; grid-template-columns: 40px minmax(0, 1fr) auto auto; }
+.training-app.training-glass .training-rest-float .training-rest-timer__toggle { width: 40px; min-height: 40px; }
+.training-app.training-glass .training-rest-float .training-rest-timer__skip { min-height: 40px; padding: 0 14px; }
+.training-app.training-glass .training-rest-float > :is(.training-float-rating, .training-float-suggestion, .training-float-dock) { padding: 12px 14px 14px; }
+.training-app.training-glass .training-rest-float .training-float-rating { gap: 8px 10px; }
+.training-app.training-glass .training-rest-float .training-float-rating__choices { gap: 6px; }
+.training-app.training-glass .training-rest-float .training-float-rating__choices button { min-height: 48px; }
+.training-app.training-glass .training-rest-float :is(.training-primary-button, .training-ghost-button) { min-height: 52px; }
+.training-app.training-glass[data-workout-active="true"] .training-rest-float { bottom: calc(var(--rest-float-bottom, 8px) + env(safe-area-inset-bottom) + 8px); }
