@@ -4,8 +4,9 @@ import { useState, type ReactNode } from "react";
 import Image from "next/image";
 import { WorkoutCheckIn, illnessLabels } from "./WorkoutCheckIn";
 import { readCheckInDraft } from "./checkInDraft";
-import { Activity, AlertTriangle, ArrowLeft, ArrowUpRight, CheckCircle2, ChevronRight, Dumbbell, Flame, Play, Save, Sparkles, Zap } from "lucide-react";
+import { Activity, AlertTriangle, ArrowLeft, ArrowUpRight, CheckCircle2, ChevronRight, ClipboardCheck, Dumbbell, Flame, Play, Save, Sparkles, Zap } from "lucide-react";
 import { AiWorkoutStudio } from "./AiWorkoutStudio";
+import "./today-hero.css";
 import { exerciseById } from "@/features/training/seed";
 import { formatCardioType, muscleLabels } from "@/features/training/types";
 import { formatCardioMeasurements } from "@/features/training/cardio";
@@ -171,29 +172,27 @@ export function TrainingCoachDashboard({
         <CheckCircle2 size={25} /><div><span className="training-label">Completed today</span>{sameDayWorkouts.map((session) => <p key={session.id}><strong>{session.title || session.sessionType.replace(/([a-z])([A-Z])/g, "$1 $2")}</strong><small>{session.durationMin ? `${session.durationMin} min · ` : ""}Workout and post-session check saved</small></p>)}</div>
       </section> : null}
       {!showPlan ? (
-        <>
-          <header className="training-home-heading">
+        // Today: one full-bleed section with the gym behind it. One primary action, clear secondary actions.
+        <section className="training-today-hero" aria-label="Today's training">
+          <Image src="/images/hero-gym.png" alt="" fill sizes="100vw" priority className="training-today-hero__bg" />
+          <div className="training-today-hero__content">
             <span className="training-label">{currentDate.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" })}</span>
-            <h1>Your training.<br /><span>Your pace.</span></h1>
-          </header>
-          <section className="training-start-scene" aria-label="Today's training">
-            <Image src="/images/hero-gym.png" alt="The strength floor and training track" fill sizes="(max-width: 760px) 100vw, 1040px" priority />
-            <div className="training-start-scene__content">
-              <span className="training-start-scene__eyebrow"><Sparkles size={16} /> Your personal AI coach</span>
-              <h2>{activeWorkoutTitle ? "Pick up where you left off." : sameDayWorkouts.length ? "You showed up today." : "A session that meets you where you are."}</h2>
-              <p>{activeWorkoutTitle ?? "Check in. Find your rhythm. Make it yours."}</p>
-              <button type="button" className="training-start-workout" data-testid="start-workout-journey" onClick={(event) => { event.currentTarget.focus(); if (activeWorkoutTitle) onContinueWorkout(); else setCheckInOpen(true); }}>
-                <Play size={20} fill="currentColor" /><span>{activeWorkoutTitle ? "Continue workout" : sameDayWorkouts.length ? "Plan another session" : "Start workout"}</span><ArrowUpRight size={23} />
-              </button>
+            <h1>{activeWorkoutTitle ? <>Pick up where<br />you left off.</> : sameDayWorkouts.length ? <>You showed up.<br /><span>Go again?</span></> : <>Your training.<br /><span>Your pace.</span></>}</h1>
+            <p>{activeWorkoutTitle ?? (hasFreshCheckIn ? "Your plan is ready. Review it or start right away." : "Check in. Get a plan built around how you feel today.")}</p>
+            <div className="training-today-hero__stats">
+              <span><strong>{recentWorkouts.length}</strong>sessions this week</span>
+              <span><strong>{readinessCheckIn.timeAvailableMin ?? 60}</strong>min for you</span>
+              {hasFreshCheckIn ? <span><strong>{decision.readiness.value}</strong>readiness</span> : null}
             </div>
-          </section>
-          <div className="training-home-pulse">
-            <div><strong>{recentWorkouts.length}</strong><span>sessions this week</span></div>
-            <div><strong>{readinessCheckIn.timeAvailableMin ?? 60}<small> min</small></strong><span>time for you</span></div>
-            <button type="button" className="training-text-action" onClick={() => setCheckInOpen(true)}>{hasFreshCheckIn ? "Update check-in" : "Check in"}<ChevronRight size={17} /></button>
+            <button type="button" className="training-start-workout" data-testid="start-workout-journey" onClick={(event) => { event.currentTarget.focus(); if (activeWorkoutTitle) onContinueWorkout(); else setCheckInOpen(true); }}>
+              <Play size={20} fill="currentColor" /><span>{activeWorkoutTitle ? "Continue workout" : sameDayWorkouts.length ? "Plan another session" : "Start workout"}</span><ArrowUpRight size={22} />
+            </button>
+            <div className="training-today-hero__secondary">
+              {hasFreshCheckIn ? <button type="button" onClick={() => onPlanOpen(true)}><Sparkles size={17} />Review today&apos;s plan</button> : null}
+              <button type="button" onClick={() => setCheckInOpen(true)}><ClipboardCheck size={17} />{hasFreshCheckIn ? "Update check-in" : "Check in"}</button>
+            </div>
           </div>
-          {hasFreshCheckIn ? <button type="button" className="training-home-plan-link" onClick={() => onPlanOpen(true)}><Sparkles size={19} /><span>Review today&apos;s plan</span><ArrowUpRight size={19} /></button> : null}
-        </>
+        </section>
       ) : (
         <header className="training-plan-heading">
           <button type="button" className="training-round-action" aria-label="Back to Today" title="Back to Today" onClick={() => onPlanOpen(false)}><ArrowLeft size={21} /></button>

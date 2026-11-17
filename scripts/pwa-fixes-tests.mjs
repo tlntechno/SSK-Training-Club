@@ -778,7 +778,7 @@ try {
     assert.match(formatSetSummary(empty, "bodyweight"), /^bodyweight x 6/);
     assert.match(formatSetSummary(savedSet("w", { weightKg: 50, reps: 5 })), /^50 kg x 5/);
     const screen = readFileSync(src("components/training/GuidedWorkoutScreen.tsx"), "utf8");
-    assert.match(screen, /formatSetSummary\(set, emptyLoadMeaning\(entry, set, exercise\), effortLanguage\)/);
+    assert.match(screen, /formatSetParts\(set, emptyLoadMeaning\(entry, set, exercise\), effortLanguage\)/);
   });
 
   test("Design feedback: rounded-rectangle ratings, shadow instead of dock border, Coach chat inside Tools", () => {

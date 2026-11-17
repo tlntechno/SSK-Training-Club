@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type TouchEvent as ReactTouchEvent } from "react";
 import { formatEffortTarget, reserveFromRating, useEffortLanguage } from "./effortLanguage";
-import { AlertTriangle, ArrowLeft, Check, LoaderCircle, ChevronDown, Brain, CheckCircle2, CircleHelp, Ellipsis, Eye, EyeOff, Plus, PlayCircle, RotateCcw, ShieldAlert, Shuffle, Trash2, Unlink } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Check, LoaderCircle, ChevronDown, Gauge, Brain, CheckCircle2, CircleHelp, Ellipsis, Eye, EyeOff, Plus, PlayCircle, RotateCcw, ShieldAlert, Shuffle, Trash2, Unlink } from "lucide-react";
 import { buildWorkoutTiming, buildWorkoutWarmupPlan, estimateWorkoutDuration, getEntryRestRecommendation, logsPerSide, resolveEntryLoadMode, supportsAssistanceLogging, supportsPerHandLogging } from "@/features/training/planner";
 import { countsTowardPlannedWork, getPlannedWorkSetCount } from "@/features/training/setSemantics";
 import { exerciseById } from "@/features/training/seed";
@@ -24,7 +24,7 @@ import { createAutoNextSetScheduler, FLOAT_RATING_SEND_MS, prunePendingFeedback,
 import { attachKeyboardInset, computeKeyboardInset } from "./keyboardInset";
 import { attachRestFloatPlacement, computeRevealScroll } from "./restFloatPlacement";
 import { autoDraftKey, resolveOpenSetId, resolveSetLoadBasis, shouldAutoDraftFirstSet } from "./workoutDraftFlow";
-import { canSuggestNextSetForEntry, formatCardioSummary, formatSetSummary, formatTrainingFocus, getEntryLabel, getEntryLoggedCount, getNextSupersetLeg, getNextWorkoutGroup, getPreferredGroupEntry, getSupersetEntries, getVisibleEntries, getWorkoutGroupProgress, groupWorkoutEntries, newId, selectNumericInput, type WorkoutEntryGroup } from "./workoutUiUtils";
+import { canSuggestNextSetForEntry, formatCardioSummary, formatSetParts, formatTrainingFocus, getEntryLabel, getEntryLoggedCount, getNextSupersetLeg, getNextWorkoutGroup, getPreferredGroupEntry, getSupersetEntries, getVisibleEntries, getWorkoutGroupProgress, groupWorkoutEntries, newId, selectNumericInput, type WorkoutEntryGroup } from "./workoutUiUtils";
 import "./setFeedback.css";
 import { validLoggedSet } from "@/features/training/workoutIntegrity";
 import { buildSetPrescriptionSnapshot } from "@/features/training/loadPrescription";
@@ -733,7 +733,21 @@ export function GuidedWorkoutScreen({
       return (
         <div key={set.id} className="training-saved-set"><div className="training-compact-set-row" data-testid={`compact-set-${index + 1}`}>
           <span>{set.completedAt ? isCardio ? "Cardio" : displayLabel : "Draft"}</span>
-          <strong>{isCardio ? formatCardioSummary(set) : formatSetSummary(set, emptyLoadMeaning(entry, set, exercise), effortLanguage)}{set.feedback ? ` · ${set.feedback.difficulty}/5 ${difficultyOptions.find((option) => option.value === set.feedback?.difficulty)?.label ?? ""}` : ""}</strong>
+          {isCardio ? <strong>{formatCardioSummary(set)}</strong> : (() => {
+            const parts = formatSetParts(set, emptyLoadMeaning(entry, set, exercise), effortLanguage);
+            const rating = set.feedback ? difficultyOptions.find((option) => option.value === set.feedback?.difficulty) : undefined;
+            return <div className="training-set-line">
+              <strong>{parts.main}</strong>
+              {parts.reserve || parts.pain || rating ? <div className="training-set-line__meta">
+                {parts.reserve ? <span className="training-set-badge"><Gauge size={12} aria-hidden="true" />{parts.reserve}</span> : null}
+                {parts.pain ? <span className="training-set-badge is-pain"><ShieldAlert size={12} aria-hidden="true" />Pain flagged</span> : null}
+                {rating ? <span className="training-set-rating" data-level={rating.value} title={`${rating.label}: ${rating.hint}`}>
+                  <span className="training-set-rating__bars" aria-hidden="true">{[1, 2, 3, 4, 5].map((bar) => <i key={bar} data-on={bar <= rating.value} />)}</span>
+                  <span className="training-sr-only">{rating.value}/5 </span>{rating.label}
+                </span> : null}
+              </div> : null}
+            </div>;
+          })()}
           <button type="button" aria-label={`Edit ${isCardio ? `cardio log ${index + 1}` : displayLabel.toLowerCase()} for ${getEntryLabel(entry)}`} onClick={() => editSet(entry.id, set.id)}>
             Edit
           </button>

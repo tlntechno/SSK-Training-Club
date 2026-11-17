@@ -1,0 +1,79 @@
+/*
+ * Today hero: one full-bleed section with the gym photo behind it (not a card), running up behind the top menu row
+ * and fading into the page. Date, headline, a short line, stat chips, one primary action (flat mint) and clear
+ * secondary actions on translucent fills.
+ */
+.training-app .training-today-hero {
+  --hero-pull: calc(96px + var(--training-safe-top, 0px));
+  position: relative;
+  isolation: isolate;
+  box-sizing: border-box;
+  display: flex;
+  align-items: flex-end;
+  width: 100vw;
+  min-height: min(84svh, 740px);
+  margin-inline: calc(50% - 50vw);
+  padding: calc(var(--hero-pull) + 24px) max(20px, calc(50vw - 520px)) 34px;
+  overflow: hidden;
+}
+/* Pull up behind the top menu row only when the hero opens the screen. */
+.training-app .training-coach-dashboard > .training-today-hero:first-child { margin-top: calc(-1 * var(--hero-pull)); }
+.training-app .training-today-hero__bg { z-index: -2; object-fit: cover; object-position: center 42%; }
+.training-app .training-today-hero::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background:
+    linear-gradient(180deg, #0a0b0bd9 0%, #0a0b0b33 26%, #0a0b0b26 46%, #0a0b0bb3 74%, #0a0b0b 100%),
+    radial-gradient(120% 80% at 50% 100%, #0a0b0b00 40%, #0a0b0b80 100%);
+}
+.training-app .training-today-hero__content { display: grid; gap: 14px; width: min(560px, 100%); }
+.training-app .training-today-hero__content .training-label { color: #c9cecb; }
+.training-app .training-today-hero h1 { margin: 0; font-size: clamp(40px, 11vw, 60px); font-weight: 500; line-height: 1.02; letter-spacing: -0.035em; color: #fff; text-wrap: balance; }
+.training-app .training-today-hero h1 span { color: #a9b0ac; }
+.training-app .training-today-hero p { margin: 0; max-width: 34ch; color: #d3d8d5; font-size: 15px; line-height: 1.45; }
+.training-app .training-today-hero__stats { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.training-app .training-today-hero__stats span {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: #0c0e0e73;
+  box-shadow: inset 0 1px 0 #ffffff1f;
+  -webkit-backdrop-filter: blur(16px) saturate(150%);
+  backdrop-filter: blur(16px) saturate(150%);
+  color: #c9cecb;
+  font-size: 12px;
+}
+.training-app .training-today-hero__stats strong { color: #fff; font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.training-app .training-today-hero .training-start-workout { margin-top: 8px; min-height: 60px; border-radius: 18px; font-size: 17px; }
+.training-app .training-today-hero__secondary { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; }
+.training-app .training-today-hero__secondary button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 50px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 16px;
+  background: #0c0e0e80;
+  box-shadow: inset 0 1px 0 #ffffff24;
+  -webkit-backdrop-filter: blur(16px) saturate(150%);
+  backdrop-filter: blur(16px) saturate(150%);
+  color: #f4f5f4;
+  font-size: 14px;
+  font-weight: 600;
+}
+.training-app .training-today-hero__secondary button:hover { background: #1a1d1db3; }
+.training-app .training-today-hero__secondary svg { color: #b9efce; }
+@media (min-width: 760px) { .training-app .training-today-hero { min-height: 600px; } }
+/* Stats: one row of three equal tiles, number over label. Secondary actions stay on one line. */
+.training-app .training-today-hero__stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); }
+.training-app .training-today-hero__stats span { display: grid; gap: 2px; padding: 10px 12px; font-size: 11.5px; line-height: 1.2; }
+.training-app .training-today-hero__stats strong { font-size: 22px; line-height: 1.05; }
+.training-app .training-today-hero__secondary button { white-space: nowrap; font-size: 13.5px; padding: 0 12px; }
+/* Dev-only time panel stays clickable above the hero that slides up behind the top rows. */
+.training-app .training-dev-time { position: relative; z-index: 5; }

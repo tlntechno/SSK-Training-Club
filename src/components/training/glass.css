@@ -184,3 +184,34 @@
 .training-app.training-glass .training-rest-float .training-rest-timer__toggle { display: grid; place-items: center; width: 34px; height: 34px; min-height: 34px; padding: 0; border-radius: 50%; background: #ffffff0f; box-shadow: none; color: var(--g-muted); }
 .training-app.training-glass .training-rest-float .training-rest-timer__toggle:hover { background: #ffffff1a; color: var(--g-text); }
 .training-app.training-glass .training-rest-float .training-rest-timer__toggle svg { width: 16px; height: 16px; }
+
+/* Logged set row: weight x reps on top; reps left, pain and a five-bar rating meter as small badges underneath. */
+.training-app .training-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.training-app.training-glass .training-compact-set-row { align-items: center; }
+.training-app.training-glass .training-set-line { display: grid; gap: 6px; min-width: 0; }
+.training-app.training-glass .training-set-line > strong { font-size: 16px; font-weight: 600; letter-spacing: -0.01em; }
+.training-app.training-glass .training-set-line__meta { display: flex; flex-wrap: wrap; gap: 6px; }
+.training-app.training-glass :is(.training-set-badge, .training-set-rating) { display: inline-flex; align-items: center; gap: 6px; min-height: 24px; padding: 2px 9px; border-radius: 8px; background: #ffffff0f; color: #c9cecb; font-size: 12px; font-weight: 500; white-space: nowrap; }
+.training-app.training-glass .training-set-badge svg { color: #a7aca9; }
+.training-app.training-glass .training-set-badge.is-pain { background: #ff8a7a26; color: #ffc2b9; }
+.training-app.training-glass .training-set-badge.is-pain svg { color: currentColor; }
+.training-app.training-glass .training-set-rating { --rating: #b9efce; color: var(--rating); }
+.training-app.training-glass .training-set-rating[data-level="1"] { --rating: #9ccaff; }
+.training-app.training-glass .training-set-rating[data-level="4"] { --rating: #e9c58b; }
+.training-app.training-glass .training-set-rating[data-level="5"] { --rating: #ff9d91; }
+.training-app.training-glass .training-set-rating__bars { display: inline-flex; align-items: flex-end; gap: 2px; height: 12px; }
+.training-app.training-glass .training-set-rating__bars i { display: block; width: 3px; border-radius: 1px; background: #ffffff2e; }
+.training-app.training-glass .training-set-rating__bars i:nth-child(1) { height: 4px; }
+.training-app.training-glass .training-set-rating__bars i:nth-child(2) { height: 6px; }
+.training-app.training-glass .training-set-rating__bars i:nth-child(3) { height: 8px; }
+.training-app.training-glass .training-set-rating__bars i:nth-child(4) { height: 10px; }
+.training-app.training-glass .training-set-rating__bars i:nth-child(5) { height: 12px; }
+.training-app.training-glass .training-set-rating__bars i[data-on="true"] { background: var(--rating); }
+/* Badges inside the set row must not inherit the row's uppercase "SET 1" label style. */
+.training-app.training-glass .training-compact-set-row .training-set-line span { text-transform: none; letter-spacing: 0; font-weight: 500; }
+.training-app.training-glass .training-compact-set-row .training-set-badge { color: #c9cecb; }
+/* Rating chips: number and label centred with equal top/bottom padding. */
+.training-app.training-glass .training-rest-float .training-float-rating__choices button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-height: 52px; padding: 8px 2px; line-height: 1; }
+.training-app.training-glass .training-rest-float .training-float-rating__choices button :is(strong, small) { display: block; line-height: 1; }
+.training-app.training-glass .training-rest-float .training-float-rating__choices button small { line-height: 1.3; padding-bottom: 1px; }
+.training-app.training-glass .training-rest-float .training-float-rating__choices button strong { line-height: 1.15; }

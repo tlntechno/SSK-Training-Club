@@ -110,6 +110,16 @@ export function formatSetSummary(set: SetEntry, emptyLoad: "bodyweight" | "load"
   return `${load} x ${set.reps}${set.perSide ? " per side" : ""}${rir}${set.pain ? " · pain flagged" : ""}`;
 }
 
+/** The parts of a logged strength set for the two-line set row: "40 kg x 6" plus reps left and the pain flag. */
+export function formatSetParts(set: SetEntry, emptyLoad: "bodyweight" | "load" | "assistance" = "load", effortLanguage: EffortLanguage = "technical") {
+  const summary = formatSetSummary(set, emptyLoad, "ratingOnly").replace(" · pain flagged", "");
+  return {
+    main: summary,
+    reserve: effortLanguage === "ratingOnly" ? undefined : typeof set.rir === "number" ? formatReserve(set.rir, effortLanguage) : undefined,
+    pain: Boolean(set.pain)
+  };
+}
+
 export function formatCardioSummary(set: SetEntry) {
   const duration = set.durationMin ?? (set.distanceMeters ? 0 : set.reps);
   const effort = set.effort ?? set.rpe ?? 5;
