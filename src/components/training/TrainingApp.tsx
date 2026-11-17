@@ -6,7 +6,6 @@ import type { PersonalExerciseDefinition } from "@/features/training/types";
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-  AlertTriangle,
   BellRing,
   CircleHelp,
   Cloud,
@@ -41,6 +40,7 @@ import { TrainingNavigation } from "./TrainingNavigation";
 import { EffortLanguageSetting } from "./EffortLanguageSetting";
 import { DecimalInput } from "./DecimalInput";
 import { WorkoutBuilder } from "./WorkoutBuilder";
+import { SignInScreen } from "./SignInScreen";
 import { AmrapWorkoutScreen } from "./AmrapWorkoutScreen";
 import { amrapElapsedMs, buildCustomWorkout, formatAmrapResult, type CustomWorkoutDraft } from "@/features/training/customWorkout";
 import { computeSuggestionBias, describeSuggestionBias } from "./suggestionCalibration";
@@ -3388,66 +3388,18 @@ function AuthScreen({
   onSignIn: (code: string) => Promise<void>;
   onContinueOffline: () => void;
 }) {
-  const [code, setCode] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState(authState.message ?? syncState.message);
-
+  // Today's sign-in (one private access code) in the new sign-in design; accounts for friends come later.
   return (
-    <main id="main-content" tabIndex={-1} className="training-app training-auth-screen">
+    <>
       <TrainingPwaRegistrar />
-      <section className="training-auth-card">
-        <div>
-          <span className="training-label">Private training app</span>
-          <h1>Sign in to sync and use AI</h1>
-          <p>Local training data stays on this device first. Signing in unlocks server sync and protects the OpenAI route from unauthorized use.</p>
-        </div>
-        {authState.status === "unconfigured" ? (
-          <div className="training-auth-warning">
-            <AlertTriangle size={18} />
-            <span>Add `TRAINING_ACCESS_CODE` and `TRAINING_AUTH_SECRET` to the server environment, then redeploy.</span>
-          </div>
-        ) : (
-          <form
-            className="training-auth-form"
-            onSubmit={async (event) => {
-              event.preventDefault();
-              setBusy(true);
-              setMessage("Checking access...");
-              try {
-                await onSignIn(code);
-              } catch (error) {
-                setMessage(error instanceof Error ? error.message : "Sign-in failed.");
-              } finally {
-                setBusy(false);
-              }
-            }}
-          >
-            <label>
-              Training access code
-              <input
-                value={code}
-                onChange={(event) => setCode(event.target.value)}
-                type="password"
-                autoComplete="current-password"
-                inputMode="text"
-                placeholder="Enter private code"
-              />
-            </label>
-            <button type="submit" className="training-primary-button" disabled={busy || !code.trim()}>
-              <KeyRound size={18} />
-              {busy ? "Signing in..." : "Sign in"}
-            </button>
-          </form>
-        )}
-        <div className="training-card-actions training-card-actions--wide">
-          <button type="button" className="training-ghost-button" onClick={onContinueOffline}>
-            <WifiOff size={17} />
-            Continue offline
-          </button>
-        </div>
-        {message ? <p className="training-auth-message">{message}</p> : null}
-      </section>
-    </main>
+      <SignInScreen
+        variant="accessCode"
+        unconfigured={authState.status === "unconfigured"}
+        message={authState.message ?? (syncState.status === "idle" ? undefined : syncState.message)}
+        onAccessCode={onSignIn}
+        onContinueOffline={onContinueOffline}
+      />
+    </>
   );
 }
 
