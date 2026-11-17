@@ -181,7 +181,7 @@ function AiWorkoutPreparation({ progress, thinking, onCancel }: { progress: AiPr
   }, []);
   useEffect(() => {
     if (thinking.length < 2) return;
-    const timer = window.setInterval(() => setThought((value) => value + 1), 2400);
+    const timer = window.setInterval(() => setThought((value) => value + 1), 1500);
     return () => window.clearInterval(timer);
   }, [thinking.length]);
   const elapsed = Math.max(progress?.elapsedSec ?? 0, seconds);
@@ -194,12 +194,13 @@ function AiWorkoutPreparation({ progress, thinking, onCancel }: { progress: AiPr
     element?.showModal();
     return () => element?.close();
   }, []);
-  const stages = [
-    { id: "queued", title: "Your starting point", detail: "Readiness, sore areas, and recent sessions" },
-    { id: "generating", title: "Building your session", detail: "Exercises, working sets, and load targets" },
-    { id: "validating", title: "Checking the fit", detail: "Recovery limits, effort, and available time" }
-  ];
-  const current = stage === "queued" ? 0 : stage === "generating" ? 1 : 2;
+  // One live status line, driven by what the provider actually reports (queued, in progress) and by the local
+  // check of the answer; no fixed step list that can look stuck.
+  const status = stage === "queued"
+    ? { word: "Queued", text: "Sending your check-in and training history" }
+    : stage === "generating"
+      ? { word: "Writing", text: "Your coach is writing the session" }
+      : { word: "Checking", text: "Checking it against your limits" };
   return <dialog ref={dialog} className="training-ai-preparation" data-stage={stage} aria-label="Building your AI workout" onCancel={(event) => { event.preventDefault(); onCancel(); }}>
     <div className="training-ai-prep__aurora" aria-hidden="true"><i /><i /><i /></div>
     <button type="button" className="training-ai-preparation__close" aria-label="Cancel AI generation" title="Cancel AI generation" onClick={onCancel}><X size={18} /></button>
@@ -210,8 +211,13 @@ function AiWorkoutPreparation({ progress, thinking, onCancel }: { progress: AiPr
     <span className="training-label">Your AI coach</span>
     <h2>Building around <span className="training-ai-prep__shine">you</span>.</h2>
     <p>A session for how you feel today.</p>
-    <div className="training-ai-progress" role="status" aria-live="polite"><span>{stage === "queued" ? "Queued" : stage === "generating" ? "Generating" : "Validating"}</span><small>{elapsed}s</small><progress className="training-sr-only" aria-label="AI plan generation in progress" /><i className="training-ai-prep__bar" aria-hidden="true" /></div>
-    <ol className="training-ai-preparation__stages">{stages.map((item, index) => <li key={item.id} style={{ "--i": index } as React.CSSProperties} data-state={index < current ? "done" : index === current ? "active" : "waiting"}><span>{index < current ? <Check size={17} /> : index === current ? <LoaderCircle size={18} className="training-ai-spin" /> : index + 1}</span><div><strong>{item.title}</strong><small>{item.detail}</small></div></li>)}</ol>
+    <div className="training-ai-progress" role="status" aria-live="polite">
+      <LoaderCircle size={18} className="training-ai-spin" aria-hidden="true" />
+      <span key={status.word} className="training-ai-status"><strong>{status.text}</strong><em>{status.word}</em></span>
+      <small>{elapsed}s</small>
+      <progress className="training-sr-only" aria-label="AI plan generation in progress" />
+      <i className="training-ai-prep__bar" aria-hidden="true" />
+    </div>
     {shown.length ? <div className="training-ai-thinking" aria-label="What the coach is looking at">
       <span className="training-ai-thinking__label">Taking into account</span>
       <ol>{shown.map(({ tick, line }, index) => <li key={tick} data-current={index === shown.length - 1}>{line}</li>)}</ol>
