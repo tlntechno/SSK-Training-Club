@@ -40,6 +40,8 @@ import { clearStaleBusySuggestion, dispatchNextSetSuggestion, type NextSetTrigge
 import { TrainingNavigation } from "./TrainingNavigation";
 import { EffortLanguageSetting } from "./EffortLanguageSetting";
 import "./training-premium.css";
+// Liquid-glass layer (branch liquid-glass); imported after the workout screen styles so it wins ties.
+import "./glass.css";
 import { TrainingHeatmap } from "./TrainingHeatmap";
 import { TrainingPwaRegistrar } from "./TrainingPwaRegistrar";
 import type {
@@ -2756,7 +2758,7 @@ export function TrainingApp() {
           : "";
 
   return (
-    <main id="main-content" tabIndex={-1} className="training-app training-premium">
+    <main id="main-content" tabIndex={-1} className="training-app training-premium training-glass">
       <TrainingPwaRegistrar />
       <TrainingNavigation active={activeTab} onNavigate={(tab) => {
         if (tab === "dashboard") setDashboardPlanOpen(false);
