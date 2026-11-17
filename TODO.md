@@ -34,7 +34,3 @@
 
 - Post-MVP: se över den återkommande förmånstexten i det stora förmånskortet, särskilt formuleringen "Premiumkänslan sitter i att varje besök blir enkelt, personligt och redo från första minuten." Den duger för MVP men bör få mer specifik copy per förmån.
 - Post-MVP: lägg till karta i kontaktsektionens desktop-yta, gärna i anslutning till kontaktkortet för Genetaleden 1 / Scaniarinken.
-
-## Training app
-
-- Backlog (user design feedback 2026-11-17): add a running workout timer to the workout header (`header.training-workout-heading`, next to "Today's workout … sets logged") and an estimated finish time based on the current pace and the work left (remaining sets, rest and changeovers from `buildWorkoutTiming`). Not started.

@@ -134,7 +134,7 @@ function getDockState(workout: WorkoutSession, entry: ExerciseEntry, nextSuperse
 
 /** Next step for the exercise on screen: next set, next superset leg, next exercise, or the extra-set choice. */
 export function WorkoutDockPrimary({ workout, entry, nextSupersetLeg, nextVisibleEntry, allWorkDone, isCardio, onStartSet, onAddExtraSet, onStartNextSuperset, onStartNextRound, onMoveNext, onPostSession }: DockPrimaryProps) {
-  const { loggedSets, nextSupersetIsBehind, firstSupersetLeg, canStartNextRound, transitionReady, offerExtraSet } = getDockState(workout, entry, nextSupersetLeg, isCardio);
+  const { loggedSets, nextSupersetIsBehind, firstSupersetLeg, canStartNextRound, offerExtraSet } = getDockState(workout, entry, nextSupersetLeg, isCardio);
   const testKey = entryTestKey(entry);
   return (
     <div className="training-flow-actions__primary">
@@ -160,7 +160,7 @@ export function WorkoutDockPrimary({ workout, entry, nextSupersetLeg, nextVisibl
             </button>
           ) : (
             <button type="button" className="training-primary-button training-next-exercise-button" data-testid="next-exercise-prompt" onClick={onMoveNext}>
-              Next exercise
+              <span><small>Next exercise</small>{nextVisibleEntry ? <strong>{getEntryLabel(nextVisibleEntry)}</strong> : null}</span>
             </button>
           )}
 
@@ -176,7 +176,6 @@ export function WorkoutDockPrimary({ workout, entry, nextSupersetLeg, nextVisibl
             </div>
           ) : null}
 
-          {transitionReady && nextVisibleEntry ? <span className="training-next-exercise-name">{getEntryLabel(nextVisibleEntry)}</span> : null}
 
           {offerExtraSet ? (
             <button type="button" className="training-ghost-button training-add-extra-set" data-testid={`add-extra-set-${testKey}`} onClick={onAddExtraSet}>

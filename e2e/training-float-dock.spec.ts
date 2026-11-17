@@ -45,6 +45,14 @@ test("dock floats with the rest pane; Apply fills the opened set and Add set ask
   await expect(float.getByRole("button", { name: "Set 2", exact: true })).toBeVisible();
   await expect(card.getByTestId("workout-dock")).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath("float-dock.png") });
+  // Workout clock: running time, time left and estimated finish; save state stays visible.
+  await expect(page.getByTestId("workout-clock")).toContainText(/\d+:\d{2}/);
+  await expect(page.getByTestId("workout-clock")).toContainText(/min left · done ≈/);
+  await expect(page.locator(".training-save-indicator")).toContainText("Saved");
+  await page.evaluate(() => window.scrollBy(0, 600));
+  await expect(page.locator(".training-flow-timeline.is-stuck")).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("stuck-strip.png") });
+  await page.evaluate(() => window.scrollTo(0, 0));
 
   // A tapped rating waits 5 s with a progress bar; Undo cancels it and returns to the choices.
   await expect(rating).toContainText("Tunes your next set");

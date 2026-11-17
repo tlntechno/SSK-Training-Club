@@ -80,7 +80,7 @@ test("saved feedback stays collapsed; lower panel keeps the saved set through na
   expect((await activeDraft(page)).exercises[0].sets[0].feedback.difficulty).toBe(4);
   expect((await activeDraft(page)).exercises[1].sets[0].feedback).toBeUndefined();
   await page.locator(".training-flow-timeline").getByRole("button", { name: /Bench press/ }).click();
-  await page.getByRole("button", { name: /Edit set 1 for Bench press/i }).click();
+  // Bench set 1 is an unsaved draft: switching back reopens it (user design feedback 2026-11-17).
   const save = page.getByRole("button", { name: "Save set 1", exact: true });
   await save.scrollIntoViewIfNeeded();
   expect(await exposed(page, '[aria-label="Save set 1"]')).toBe(true);

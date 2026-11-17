@@ -15,6 +15,7 @@ import type { PersonalExerciseDefinition } from "@/features/training/types";
 import { RestTimer } from "./RestTimer";
 import { WorkoutAiReviewPanel } from "./WorkoutAiReviewPanel";
 import { WorkoutDockPrimary, WorkoutNextActions } from "./WorkoutNextActions";
+import { WorkoutClock } from "./WorkoutClock";
 import { NextSetSuggestionPanel } from "./NextSetSuggestionPanel";
 import { WorkoutWarmupPlanCard } from "./WorkoutWarmupPlanCard";
 import type { ActiveRestTimer, AiProgressState, CoachChatMessage, ExercisePickerTab, ExercisePreviewState, NextSetSuggestionState, WorkoutFlowState } from "./trainingUiTypes";
@@ -297,9 +298,13 @@ export function GuidedWorkoutScreen({
   }, [flow.phase]);
 
   useEffect(() => {
-    const activeButton = timelineRef.current?.querySelector<HTMLElement>("button.is-active");
-    activeButton?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth", block: "nearest", inline: "center" });
-  }, [flow.activeEntryId]);
+    // Center the active exercise in the strip (horizontal only, so the page itself never jumps).
+    const timeline = timelineRef.current;
+    const activeButton = timeline?.querySelector<HTMLElement>("button.is-active");
+    if (!timeline || !activeButton || timeline.scrollWidth <= timeline.clientWidth) return;
+    const left = activeButton.offsetLeft - (timeline.clientWidth - activeButton.offsetWidth) / 2;
+    timeline.scrollTo({ left: Math.max(0, left), behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+  }, [flow.activeEntryId, timelineStuck]);
 
   useEffect(() => {
     if (flow.phase !== "exercise") return;
@@ -364,9 +369,10 @@ export function GuidedWorkoutScreen({
 
   const screenRef = useRef<HTMLElement | null>(null);
   const restFloatRef = useRef<HTMLDivElement | null>(null);
-  const restFloatVisible = (Boolean(activeRestTimer) || Boolean(floatRating) || Boolean(floatSuggestion)) && flow.phase !== "idle";
-  // While the floating pane is up, the next-step dock rides along with it so the next action stays in reach.
-  const dockInFloat = restFloatVisible && flow.phase === "exercise" && Boolean(activeEntry) && !openSetId;
+  // The next-step dock always floats on an exercise (no set open), with or without timer, rating or suggestion,
+  // so skipping the rating or the rest never drops it back into the page.
+  const dockInFloat = flow.phase === "exercise" && Boolean(activeEntry) && !openSetId;
+  const restFloatVisible = (Boolean(activeRestTimer) || Boolean(floatRating) || Boolean(floatSuggestion) || dockInFloat) && flow.phase !== "idle";
   useEffect(() => {
     // Reserve exactly the floating timer's height (collapsed or expanded) so Save/Apply are never covered.
     const screen = screenRef.current;
@@ -414,14 +420,15 @@ export function GuidedWorkoutScreen({
 
   // Docs-style save indicator: each workout change is persisted locally right away; show it briefly.
   const [indicatedWorkout, setIndicatedWorkout] = useState(workout);
-  const [saveState, setSaveState] = useState<"idle" | "saving" | "saved">("idle");
+  const [saveState, setSaveState] = useState<"saving" | "saved">("saved");
   if (indicatedWorkout !== workout) {
     setIndicatedWorkout(workout);
     setSaveState("saving");
   }
+  // Deliberately unhurried, then "Saved" stays put.
   useEffect(() => {
-    if (saveState === "idle") return;
-    const timer = window.setTimeout(() => setSaveState(saveState === "saving" ? "saved" : "idle"), saveState === "saving" ? 600 : 2000);
+    if (saveState !== "saving") return;
+    const timer = window.setTimeout(() => setSaveState("saved"), 1400);
     return () => window.clearTimeout(timer);
   }, [saveState, indicatedWorkout]);
 
@@ -504,7 +511,9 @@ export function GuidedWorkoutScreen({
 
   const startEntry = (entryId: string) => {
     const entry = workout.exercises.find((item) => item.id === entryId);
-    const setId = entry && entry.sets.length === 0 ? addEditableSet(entry) : undefined;
+    // An unsaved draft left on this exercise reopens; an untouched exercise gets its first draft.
+    const existingDraft = entry?.sets.find((set) => !set.completedAt);
+    const setId = existingDraft?.id ?? (entry && entry.sets.length === 0 ? addEditableSet(entry) : undefined);
     updateFlow({
       phase: "exercise",
       activeEntryId: entryId,
@@ -688,6 +697,8 @@ export function GuidedWorkoutScreen({
     }
   };
 
+  // Reset replaces the whole workout (logged sets, AI plan, suggestions), so it always asks first.
+  const [confirmReset, setConfirmReset] = useState(false);
   const resetWorkout = () => {
     clearWorkoutFlow();
     setFlow(defaultWorkoutFlow(workout.id));
@@ -898,12 +909,13 @@ export function GuidedWorkoutScreen({
       <header className="training-workout-heading">
         {inWorkout && onLeaveWorkout ? <div className="training-workout-topbar">
           <button type="button" className="training-workout-leave" data-testid="leave-workout" aria-label="Back to Today. Your workout is saved and you can continue later." title="Back to Today" onClick={onLeaveWorkout}><ArrowLeft size={20} /></button>
-          <span className="training-save-indicator" data-state={saveState} role="status" aria-live="polite">{saveState === "saving" ? <><LoaderCircle size={13} className="training-ai-spin" />Saving…</> : saveState === "saved" ? <><Check size={13} />Saved</> : null}</span>
+          <span className="training-save-indicator" data-state={saveState} role="status" aria-live="polite">{saveState === "saving" ? <><LoaderCircle size={13} className="training-ai-spin" />Saving…</> : <><Check size={13} />Saved</>}</span>
         </div> : null}
         <div>
           <span className="training-label">Today&apos;s workout</span>
           <h2>{workout.title?.trim() || workout.sessionType.replace(/([a-z])([A-Z])/g, "$1 $2")}</h2>
           <p>{workout.sessionType} · {visibleEntries.length} exercise{visibleEntries.length === 1 ? "" : "s"} · estimated {timing.durationMin} min</p>
+          {inWorkout && flow.startedAt ? <WorkoutClock workout={workout} startedAt={flow.startedAt} warmupDone={Boolean(flow.warmupDone) || flow.phase !== "warmup"} /> : null}
           <div className="training-session-progress" aria-label="Workout progress">
             <progress max={Math.max(1, visibleEntries.reduce((total, entry) => total + entry.plannedSets, 0))} value={visibleEntries.reduce((total, entry) => total + Math.min(entry.plannedSets, getEntryLoggedCount(entry)), 0)} />
             <small>{visibleEntries.reduce((total, entry) => total + getEntryLoggedCount(entry), 0)} sets logged</small>
@@ -940,10 +952,20 @@ export function GuidedWorkoutScreen({
               onAsk={(question) => onAskCoachChat(question, workout, activeExercise?.id)}
               onCancel={onCancelCoachChat}
             />
-            <button type="button" className="training-ghost-button" onClick={resetWorkout}>
-              <RotateCcw size={17} />
-              Reset
-            </button>
+            {confirmReset ? (
+              <div className="training-reset-confirm" role="alertdialog" aria-labelledby="reset-confirm-title" data-testid="reset-confirm">
+                <p id="reset-confirm-title"><strong>Start over?</strong> This clears {totalLoggedSets > 0 ? `${totalLoggedSets} logged set${totalLoggedSets === 1 ? "" : "s"}, ` : ""}the AI plan and suggestions, and loads a fresh plan.</p>
+                <div>
+                  <button type="button" className="training-ghost-button" onClick={() => setConfirmReset(false)}>Keep workout</button>
+                  <button type="button" className="training-ghost-button training-reset-confirm__danger" data-testid="confirm-reset" onClick={() => { setConfirmReset(false); resetWorkout(); }}><RotateCcw size={17} />Reset workout</button>
+                </div>
+              </div>
+            ) : (
+              <button type="button" className="training-ghost-button" data-testid="reset-workout" onClick={() => setConfirmReset(true)}>
+                <RotateCcw size={17} />
+                Reset
+              </button>
+            )}
             <dl className="training-workout-timing" aria-label="Planned time breakdown">
               {[["Warmup", timing.warmupSeconds], ["Sets / cardio", timing.workSeconds], ["Recovery", timing.restSeconds], ["Changeovers", timing.transitionSeconds]].map(([label, seconds]) => <div key={label}><dt>{label}</dt><dd>{Math.floor(Number(seconds) / 60)}m {Math.round(Number(seconds) % 60)}s</dd></div>)}
             </dl>
@@ -1037,11 +1059,10 @@ export function GuidedWorkoutScreen({
                   <div className="training-focus-row">
                     <span>{formatTrainingFocus(activeEntry.trainingFocus)}</span>
                     {activeEntry.supersetGroupId ? <span>paired work</span> : null}
-                    <span>{activeUnitIndex + 1}/{flowUnits.length}</span>
                   </div>
                 </div>
               </div>
-                <details key={activeEntry.id} className="training-exercise-help"><summary><span>Options</span><ChevronDown size={20} aria-hidden="true" /></summary><div className="training-exercise-card__tools">
+                <details key={activeEntry.id} className="training-exercise-help"><summary><span>Exercise tools</span><ChevronDown size={20} aria-hidden="true" /></summary><div className="training-exercise-card__tools">
                   <button type="button" className="training-swap-button" data-testid={`preview-${activeExercise.id}`} onClick={() => loadPreview(activeExercise)} aria-label={`${activePreviewState ? "Hide" : "Show"} preview for ${activeExercise.name}`}>
                     {activePreviewState ? <EyeOff size={18} /> : <Eye size={18} />}
                     <span>{activePreviewState ? "Hide preview" : "Preview"}</span>
@@ -1053,7 +1074,7 @@ export function GuidedWorkoutScreen({
                 </div><ExercisePreferenceControl exerciseId={activeExercise.id} value={exercisePreferences?.[activeExercise.id]} onChange={onExercisePreference} />
                   <PersonalExerciseEditor key={activeExercise.id} exercise={activeExercise} definition={personalDefinition} onSave={onSavePersonalExercise} />
                   {activePreviewState ? <ExercisePreviewPanel state={activePreviewState} fallbackExercise={activeExercise} /> : null}
-                  <div className="training-personal-instructions"><h4>Technique</h4><ul>{activeExercise.techniqueCues.map((cue, index) => <li key={index}>{cue}</li>)}</ul>{activeExercise.guidance ? <><p>{activeExercise.guidance.setup}</p><ol>{activeExercise.guidance.execution.map((step, index) => <li key={index}>{step}</li>)}</ol><p>{activeExercise.guidance.breathing}</p><h4>Common mistakes</h4><ul>{activeExercise.guidance.mistakes.map((step, index) => <li key={index}>{step}</li>)}</ul><h4>Tips</h4><ul>{activeExercise.guidance.tips.map((step, index) => <li key={index}>{step}</li>)}</ul></> : null}{activeExercise.warnings.map((warning, index) => <p key={index}>{warning}</p>)}</div>
+                  <details className="training-personal-instructions"><summary><span>Technique</span><ChevronDown size={18} aria-hidden="true" /></summary><ul>{activeExercise.techniqueCues.map((cue, index) => <li key={index}>{cue}</li>)}</ul>{activeExercise.guidance ? <><p>{activeExercise.guidance.setup}</p><ol>{activeExercise.guidance.execution.map((step, index) => <li key={index}>{step}</li>)}</ol><p>{activeExercise.guidance.breathing}</p><h4>Common mistakes</h4><ul>{activeExercise.guidance.mistakes.map((step, index) => <li key={index}>{step}</li>)}</ul><h4>Tips</h4><ul>{activeExercise.guidance.tips.map((step, index) => <li key={index}>{step}</li>)}</ul></> : null}{activeExercise.warnings.map((warning, index) => <p key={index}>{warning}</p>)}</details>
                 </details>
               {personalDefinition?.loggingNotes ? <p className="training-personal-logging">How I log this: {personalDefinition.loggingNotes}</p> : null}
 
@@ -1102,7 +1123,7 @@ export function GuidedWorkoutScreen({
                           : "Choose by feel"} · ${activeEntry.targetRepRange[0]}-${activeEntry.targetRepRange[1]} reps${logsPerSide(activeExercise) ? " per side" : ""}`}
                   </strong>
                   <small>
-                    {activeExercise.primaryMuscles.map((muscle) => muscleLabels[muscle]).slice(0, 3).join(" / ") || "General conditioning"} · {activeEntry.intensityZone ?? "moderate"}
+                    {activeExercise.primaryMuscles.map((muscle) => muscleLabels[muscle]).slice(0, 3).join(" / ") || "General conditioning"} · {(activeEntry.intensityZone ?? "moderate").replace(/^./, (letter) => letter.toUpperCase())}
                     {activeIsCardio ? "" : ` · ${formatEffortTarget(activeEntry.targetRir ?? 2, activeEntry.targetRpe ?? 8, effortLanguage)}`}
                   </small>
                 </div>

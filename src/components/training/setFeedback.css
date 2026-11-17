@@ -287,3 +287,43 @@
 .training-app .training-save-indicator { display: inline-flex; align-items: center; gap: 5px; min-height: 20px; color: var(--training-muted); font-size: 12px; font-weight: 500; transition: opacity 300ms ease; }
 .training-app .training-save-indicator[data-state="idle"] { opacity: 0; }
 .training-app .training-save-indicator[data-state="saved"] svg { color: #b9efce; }
+/* Workout clock under the heading: running time, time left at your pace, estimated finish. */
+.training-app .training-workout-clock { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 4px 0 0; color: var(--training-muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.training-app .training-workout-clock strong { color: var(--training-text); font-size: 15px; font-weight: 600; }
+.training-app .training-workout-clock svg { color: #b9efce; }
+/* Save state stays visible; "Saving…" lingers a little for effect. */
+.training-app .training-save-indicator[data-state="saving"] { color: var(--training-text); }
+/* Technique is its own collapsed section inside Exercise tools. */
+.training-app details.training-personal-instructions > summary { display: flex; align-items: center; justify-content: space-between; min-height: 44px; cursor: pointer; font-weight: 600; list-style: none; }
+.training-app details.training-personal-instructions > summary::-webkit-details-marker { display: none; }
+.training-app details.training-personal-instructions[open] > summary svg { transform: rotate(180deg); }
+/* Phone exercise strip: the sticky strip covers the status-bar gap above it (no content peeking through), casts a
+   shadow on what scrolls under it, and the active exercise is a little wider. */
+@media (max-width: 759px), (orientation: landscape) and (max-height: 520px) {
+  /* A solid band painted upward (spread shadow, not clipped by the strip's horizontal scroll) fills the gap
+     between the screen edge / status bar and the sticky strip, so content never shows through it. */
+  .training-app.training-premium .training-flow-timeline.is-stuck { box-shadow: 0 -60px 0 14px var(--training-bg), 0 10px 18px -4px #000000b3; }
+  /* The active pill grows to fit its own name (not a fixed width that leaves short names floating). */
+  .training-app.training-premium .training-flow-timeline button.is-active,
+  .training-app.training-premium .training-flow-timeline.is-stuck button.is-active { flex: 0 0 auto; min-width: 118px; max-width: 220px; }
+  .training-app.training-premium .training-flow-timeline { scrollbar-width: none; }
+  /* Same geometry stuck or not: tapping an exercise scrolls the page and toggles stuck, and a size change there
+     made the pills resize while the strip re-centered (visible fighting). */
+  .training-app.training-premium .training-flow-timeline.is-stuck { margin-block: 0; padding-block: 10px; }
+  .training-app.training-premium .training-flow-timeline.is-stuck button:not(.is-active) { flex-basis: 118px; }
+  .training-app.training-premium .training-flow-timeline.is-stuck button { min-height: 46px; padding-block: 10px; }
+  .training-app.training-premium .training-flow-timeline::-webkit-scrollbar { display: none; }
+  .training-app.training-premium .training-flow-timeline button.is-active strong { font-size: 13px; }
+}
+/* Sentence case for the effort target ("stop with ~2 left in the tank"); labels are capitalized in code. */
+.training-app .training-exercise-recommendation small { text-transform: none; }
+/* Reset asks first (user design feedback 2026-11-17). */
+.training-app .training-workout-heading .training-workout-tools__body > .training-reset-confirm { grid-column: 1 / -1; display: grid; gap: 8px; padding: 12px; border-radius: 10px; background: #3a2422; }
+.training-app .training-reset-confirm p { margin: 0; font-size: 13px; line-height: 1.4; }
+.training-app .training-reset-confirm > div { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.training-app .training-reset-confirm .training-ghost-button { min-height: 44px; border-radius: 10px; justify-content: center; font-size: 14px; }
+.training-app .training-reset-confirm__danger { background: #ffb4a8 !important; color: #3a1410 !important; }
+/* "Next exercise" carries the exercise name inside the button: small label over the name. */
+.training-app .training-next-exercise-button > span { display: grid; justify-items: center; gap: 1px; min-width: 0; line-height: 1.15; }
+.training-app .training-next-exercise-button > span small { font-size: 11px; font-weight: 600; opacity: 0.75; }
+.training-app .training-next-exercise-button > span strong { max-width: 100%; overflow: hidden; font-size: 15px; text-overflow: ellipsis; white-space: nowrap; }
