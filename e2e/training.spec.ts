@@ -249,9 +249,9 @@ test.describe("Adaptive AI Training Coach", () => {
     await importBackup(page, "demo-strength-ready-user");
     await completeReadinessCheckIn(page, { sleep: 5, soreness: 1, focus: 5, stress: 1, pain: false, time: 60 });
     const ai = page.locator('.training-workout-choice[data-choice-id="ai"]');
-    // Glass theme: the AI card is a dark, cyan-tinted translucent gradient over the dark base (not a flat colour).
-    const background = await ai.evaluate((element) => getComputedStyle(element).backgroundImage);
-    expect(background).toContain("linear-gradient");
+    // Glass theme: in-page cards are flat; the AI card is a dark, slightly blue-tinted surface.
+    const background = await ai.evaluate((element) => getComputedStyle(element).backgroundColor);
+    expect(background).toBe("rgb(18, 24, 32)");
     const celebration = page.getByRole("button", { name: "Dismiss celebration" });
     if (await celebration.isVisible()) await celebration.click();
     await ai.screenshot({ path: testInfo.outputPath("dark-ai-card.png") });
