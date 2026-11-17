@@ -1,12 +1,12 @@
 import type { Metadata, Viewport } from "next";
 
 export const metadata: Metadata = {
-  title: "Training Companion",
+  title: "Spark",
   description: "Local-first Adaptive Coach for strength, cardio, recovery and habit tracking.",
   manifest: "/training-manifest.webmanifest",
   appleWebApp: {
     capable: true,
-    title: "Training Companion",
+    title: "Spark",
     statusBarStyle: "black-translucent"
   },
   icons: {

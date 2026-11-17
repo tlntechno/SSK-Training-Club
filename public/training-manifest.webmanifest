@@ -1,6 +1,6 @@
 {
-  "name": "Training Companion",
-  "short_name": "Training",
+  "name": "Spark",
+  "short_name": "Spark",
   "description": "Local-first strength, cardio, heatmap, recovery and habit tracking.",
   "start_url": "/training",
   "scope": "/training",

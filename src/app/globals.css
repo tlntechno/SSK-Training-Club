@@ -23,7 +23,7 @@
 	--screen-section-pad: clamp(42px, 5.6vh, 68px);
 }
 
-/* Training Companion PWA */
+/* Spark training PWA */
 .training-app {
 	--training-bg: #090d10;
 	--training-surface: #12181d;

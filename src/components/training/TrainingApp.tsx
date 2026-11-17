@@ -1425,7 +1425,7 @@ export function TrainingApp() {
         <TrainingPwaRegistrar />
         <div className="training-loading">
           <Dumbbell size={34} />
-          <h1>Training Companion</h1>
+          <h1>Spark</h1>
           <p>{notice}</p>
         </div>
       </main>
@@ -1508,7 +1508,7 @@ export function TrainingApp() {
         <TrainingPwaRegistrar />
         <div className="training-loading">
           <KeyRound size={34} />
-          <h1>Training Companion</h1>
+          <h1>Spark</h1>
           <p>Checking training access...</p>
         </div>
       </main>

@@ -109,9 +109,9 @@ const resetScript = `
       await Promise.all(keys.filter((key) => key.startsWith("training-companion-")).map((key) => caches.delete(key)));
     }
 
-    setStatus("Training data reset. Opening Training Companion...");
+    setStatus("Training data reset. Opening Spark...");
   } catch {
-    setStatus("Reset attempted. Opening Training Companion...");
+    setStatus("Reset attempted. Opening Spark...");
   }
 
   window.setTimeout(() => {
@@ -124,8 +124,8 @@ export default function TrainingResetPage() {
   return (
     <main id="main-content" className="training-app training-app--loading">
       <div className="training-loading">
-        <h1>Training Companion</h1>
-        <p id="training-reset-status">Resetting Training Companion data and cache...</p>
+        <h1>Spark</h1>
+        <p id="training-reset-status">Resetting Spark data and cache...</p>
       </div>
       <Script id="training-reset-script" strategy="afterInteractive" dangerouslySetInnerHTML={{ __html: resetScript }} />
     </main>
