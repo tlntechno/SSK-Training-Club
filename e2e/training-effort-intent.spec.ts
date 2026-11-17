@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { importBackup, mockAiCoachSuccess, openReadiness, readAiFixture } from "./helpers/training";
+import { closeAiReview, importBackup, mockAiCoachSuccess, openReadiness, readAiFixture } from "./helpers/training";
 
 test.beforeEach(async ({ page }) => {
   await page.route(/\/api\/training\/(coach|coach-chat|next-set|library-exercise)(?:\?|$)/, (route) => route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ ok: false }) }));
@@ -30,6 +30,7 @@ test("check-in intensity slider and Adjust plan send the user's intent to the AI
     await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(response) });
   });
   await page.getByTestId("generate-ai-plan").click();
+  await closeAiReview(page);
   await expect(page.getByTestId("adjust-ai-plan")).toBeVisible();
   expect(requests.at(-1)?.request.readiness.effortIntent).toBe(5);
   expect(requests.at(-1)?.request.userRequest).toContain("heavy strength session");

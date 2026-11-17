@@ -1,11 +1,12 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import Image from "next/image";
 import { WorkoutCheckIn, illnessLabels } from "./WorkoutCheckIn";
 import { readCheckInDraft } from "./checkInDraft";
 import { Activity, AlertTriangle, ArrowLeft, ArrowUpRight, CheckCircle2, ChevronRight, ClipboardCheck, Dumbbell, Flame, Play, Save, Sparkles, Zap } from "lucide-react";
 import { AiWorkoutStudio } from "./AiWorkoutStudio";
+import { AiWorkoutPreparation } from "./AiWorkoutPreparation";
 import "./today-hero.css";
 import { buildAiThinkingLines } from "./aiThinking";
 import { useEffortLanguage } from "./effortLanguage";
@@ -99,6 +100,28 @@ export function TrainingCoachDashboard({
   const [checkInOpen, setCheckInOpen] = useState(() => Boolean(readCheckInDraft(localDateKey(currentDate))));
   const [noteBody, setNoteBody] = useState(coachNote.body);
   const effortLanguage = useEffortLanguage();
+  // AI preparation lives here (the plan studio remounts when a plan arrives): working while busy, then a short
+  // "done" moment for a usable plan, then the plan card is revealed.
+  // A plan that can be started as is gets the "done" moment and the full-screen review; review-only or
+  // override drafts, fallbacks and cancels just close.
+  const aiPlanReady = aiCoachResponse?.source === "ai" && Boolean(aiCoachResponse.workoutDraft) && !aiCoachResponse.previewOnly && aiCoachResponse.requiresUserOverride !== true;
+  const [prepPhase, setPrepPhase] = useState<"idle" | "working" | "done" | "review">(aiCoachBusy ? "working" : "idle");
+  const [prepRun, setPrepRun] = useState(0);
+  const [seenBusy, setSeenBusy] = useState(aiCoachBusy);
+  const [revealTick, setRevealTick] = useState(0);
+  const [studioChoice, setStudioChoice] = useState({ tick: 0, index: 0 });
+  if (seenBusy !== aiCoachBusy) {
+    setSeenBusy(aiCoachBusy);
+    if (aiCoachBusy) setPrepRun((value) => value + 1);
+    setPrepPhase(aiCoachBusy ? "working" : aiPlanReady ? "done" : "idle");
+  }
+  useEffect(() => {
+    if (prepPhase !== "done") return;
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const timer = window.setTimeout(() => setPrepPhase("review"), reduced ? 500 : 1500);
+    return () => window.clearTimeout(timer);
+  }, [prepPhase]);
+  const closeReview = () => { setPrepPhase("idle"); setRevealTick((value) => value + 1); };
   const nextDay = plan.days[1];
   const recommended = decision.options.find((option) => option.id === decision.recommendedOptionId) ?? decision.options[0];
   const trainingContext = decision.trainingContext;
@@ -123,7 +146,6 @@ export function TrainingCoachDashboard({
   const readinessSummary = hasFreshCheckIn
     ? `${readinessCheckIn.sessionSlot ?? "session"} · energy ${readinessCheckIn.energy ?? 3}/5 · ${readinessCheckIn.timeAvailableMin ?? recommended.estimatedDurationMin} min${readinessCheckIn.effortIntent ? ` · ${getEffortIntentOption(readinessCheckIn.effortIntent).label.toLowerCase()} intensity` : ""}${readinessCheckIn.illnessLevel ? ` · ${illnessLabels[readinessCheckIn.illnessLevel]}` : ""}`
     : "Update how you feel before choosing today’s plan.";
-  const aiPlanReady = aiCoachResponse?.source === "ai" && Boolean(aiCoachResponse.workoutDraft) && !aiCoachResponse.previewOnly && aiCoachResponse.requiresUserOverride !== true;
   const aiPlanOverrideRequired = aiCoachResponse?.source === "ai" && Boolean(aiCoachResponse.workoutDraft) && aiCoachResponse.requiresUserOverride === true;
   const aiPlanFallback = aiCoachResponse?.source === "rules" && aiCoachResponse.fallback === true;
   const showPrebuiltFallback = aiPlanReady || aiPlanOverrideRequired;
@@ -207,6 +229,27 @@ export function TrainingCoachDashboard({
         <span className="training-checkin-summary__score">{decision.readiness.value}<small>/100</small></span>
         <span><strong>{readinessHeading}</strong><small>{readinessSummary}</small></span><ChevronRight size={19} />
       </button> : null}
+      {prepPhase !== "idle" ? <AiWorkoutPreparation
+        key={prepRun}
+        phase={prepPhase}
+        progress={aiCoachProgress}
+        thinking={buildAiThinkingLines({ checkIn: readinessCheckIn, decision, workouts: data.workouts, effortLanguage, now: currentDate })}
+        review={aiPlanReady && aiCoachResponse?.workoutDraft ? {
+          workout: aiCoachResponse.workoutDraft,
+          summary: aiCoachResponse.proposal?.summary,
+          effortIntent: readinessCheckIn.effortIntent,
+          onStart: () => { setPrepPhase("idle"); onAcceptOption(recommended, readinessCheckIn); },
+          onPickPrebuilt: () => { setPrepPhase("idle"); setStudioChoice((current) => ({ tick: current.tick + 1, index: 1 })); },
+          onRegenerate: () => onRefineWithAi(readinessCheckIn),
+          onAdjust: (effortIntent, instructions) => {
+            const saved = { ...readinessCheckIn, effortIntent, date: currentDate.toISOString() };
+            onSaveReadiness(saved);
+            onRefineWithAi(saved, instructions);
+          },
+          onClose: closeReview
+        } : undefined}
+        onCancel={onCancelAi}
+      /> : null}
       {checkInOpen ? <WorkoutCheckIn initial={readinessCheckIn} dayKey={currentDateKey} aiEnabled={aiEnabled} onClose={() => setCheckInOpen(false)} onSave={saveCheckIn} /> : null}
 
       <section className="training-recommendation-panel training-recommendation-panel--workflow" data-plan-state={hasFreshCheckIn ? "ready" : "waiting"} hidden={!showPlan}>
@@ -222,12 +265,13 @@ export function TrainingCoachDashboard({
                 </div>
               ) : null}
               <AiWorkoutStudio
-                key={aiCoachResponse?.workoutDraft ? `${aiCoachResponse.workoutDraft.id}-${aiCoachResponse.previewOnly ? "blocked" : aiCoachResponse.requiresUserOverride ? "review" : "ready"}` : aiCoachResponse?.rejectedWorkoutPreview ? `preview-${aiCoachResponse.rejectedWorkoutPreview.title}` : "prebuilt"}
-                response={aiCoachResponse} busy={aiCoachBusy} progress={aiCoachProgress} notice={aiCoachNotice}
+                key={`${aiCoachResponse?.workoutDraft ? `${aiCoachResponse.workoutDraft.id}-${aiCoachResponse.previewOnly ? "blocked" : aiCoachResponse.requiresUserOverride ? "review" : "ready"}` : aiCoachResponse?.rejectedWorkoutPreview ? `preview-${aiCoachResponse.rejectedWorkoutPreview.title}` : "prebuilt"}-${studioChoice.tick}`}
+                initialChoice={studioChoice.index}
+                response={aiCoachResponse} busy={aiCoachBusy} notice={aiCoachNotice}
                 enabled={aiEnabled} recommended={recommended} prebuilt={prebuiltDraft} alternatives={secondaryOptions} alternativeDrafts={alternativeDrafts}
                 effortIntent={readinessCheckIn.effortIntent}
-                thinking={buildAiThinkingLines({ checkIn: readinessCheckIn, decision, workouts: data.workouts, effortLanguage, now: currentDate })}
-                onGenerate={() => onRefineWithAi(checkInForAction())} onCancel={onCancelAi}
+                reveal={revealTick}
+                onGenerate={() => onRefineWithAi(checkInForAction())}
                 onAdjust={(effortIntent, instructions) => {
                   const saved = { ...readinessCheckIn, effortIntent, date: currentDate.toISOString() };
                   onSaveReadiness(saved);

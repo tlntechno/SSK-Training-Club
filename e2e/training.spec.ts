@@ -19,6 +19,7 @@ import {
   openPlanDetails,
   openReadiness,
   openTodayPlan,
+  closeAiReview,
   openProfileDataTools,
   openSetComposer,
   prebuiltWorkoutPreview,
@@ -1444,7 +1445,10 @@ test.describe("Adaptive AI Training Coach", () => {
 
     await openPlanDetails(page);
     await generateButton.click();
-    await expect(page.getByText("AI plan is ready; review it below, then start.")).toBeVisible();
+    // A ready plan opens the full-screen review; close it to read the plan card and the details.
+    await expect(page.getByTestId("ai-review")).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator("dialog.training-ai-preparation[open]")).toContainText("AI Upper Strength");
+    await closeAiReview(page);
     await expect(page.getByText(/AI plan · high confidence/)).toBeVisible();
     await expect(page.locator(".training-workout-choice--ai").getByRole("heading", { name: "AI Upper Strength" })).toBeVisible();
     await expect(page.locator(".training-recommendation-main")).toContainText("Use a tighter upper-strength draft");
@@ -1498,6 +1502,9 @@ test.describe("Adaptive AI Training Coach", () => {
     await expect(preparation.locator(".training-ai-preparation__mark")).toHaveCSS("animation-name", "none");
     await page.screenshot({ path: testInfo.outputPath("ai-preparation.png") });
     finishGeneration?.();
+    // Reduced motion: a brief "done", then the full-screen review; closing it shows the page.
+    await expect(page.getByTestId("ai-review")).toBeVisible({ timeout: 10_000 });
+    await closeAiReview(page);
     await expect(preparation).toBeHidden();
     const aiTab = page.getByRole("tab", { name: "AI workout", exact: true });
     await expect(aiTab).toHaveAttribute("aria-selected", "true");
@@ -1580,6 +1587,7 @@ test.describe("Adaptive AI Training Coach", () => {
     await importBackup(page, "demo-strength-ready-user");
     await page.getByTestId("generate-ai-plan").click();
     await expect(page.getByRole("tab", { name: "AI workout", exact: true })).toBeVisible();
+    await closeAiReview(page);
     await openReadiness(page);
     await page.getByRole("tab", { name: "Body signals", exact: true }).click();
     const illness = page.getByTestId("readiness-illness");
@@ -1612,7 +1620,7 @@ test.describe("Adaptive AI Training Coach", () => {
     await openPlanDetails(page);
     await page.getByTestId("generate-ai-plan").click();
     await expect(page.locator(".training-ai-progress").first()).toContainText("Queued");
-    await expect(page.getByText("AI plan is ready; review it below, then start.")).toBeVisible({ timeout: 8000 });
+    await expect(page.getByTestId("ai-review")).toBeVisible({ timeout: 10_000 });
     expect(polls).toBe(1);
   });
 

@@ -260,7 +260,23 @@ export async function openPlanDetails(page: Page) {
   await openDetails(page.locator(".training-inner-disclosure:not(.training-note-disclosure)").filter({ hasText: "More" }).first());
 }
 
+/**
+ * A ready AI plan opens a full-screen review (after a short "done" moment). Wait until the AI screen has either closed
+ * (fallback, review-only, cancel) or reached the review, then close the review to see the page.
+ */
+export async function closeAiReview(page: Page) {
+  const preparation = page.locator("dialog.training-ai-preparation[open]");
+  if (!(await preparation.count())) return;
+  const close = page.getByTestId("ai-review-close");
+  await expect.poll(async () => (await preparation.count()) === 0 || (await close.isVisible()), { timeout: 10_000 }).toBe(true);
+  if (await close.isVisible()) {
+    await close.click();
+    await expect(preparation).toHaveCount(0);
+  }
+}
+
 export async function openTodayPlan(page: Page) {
+  await closeAiReview(page);
   await expect(page.getByTestId("adaptive-coach")).toBeVisible();
   const review = page.getByRole("button", { name: "Review today's plan", exact: true });
   if (await review.isVisible()) await review.click();

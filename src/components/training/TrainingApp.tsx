@@ -2193,9 +2193,10 @@ export function TrainingApp() {
           : result.response.workoutDraft
           ? result.response.requiresUserOverride
             ? result.response.message ?? "AI draft failed local coach checks. Review it carefully before choosing it anyway."
-            : "AI plan is ready; review it below, then start."
+            : ""
           : result.response.message ?? "AI returned guidance only, so the prebuilt plan stayed active.";
-        setAiCoachNotice(draftMessage);
+        // A ready plan speaks for itself (the AI review screen shows it); only caveats get a notice.
+        setAiCoachNotice(draftMessage || null);
         setNotice(result.response.previewOnly ? "AI draft is visible for review; safety limits prevent starting it." : result.response.workoutDraft ? (result.response.requiresUserOverride ? "AI draft is available as a manual override." : "AI tailored workout is ready to review.") : "Prebuilt workout stayed active.");
       } else if (result.configured === false) {
         setAiCoachNotice("AI is not configured yet, so the prebuilt plan stayed active.");

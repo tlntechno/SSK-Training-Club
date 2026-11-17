@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { acceptWorkoutDraft, finishWorkout, importBackup, leaveWorkoutIfActive, mockAiCoachSuccess } from "./helpers/training";
+import { acceptWorkoutDraft, closeAiReview, finishWorkout, importBackup, leaveWorkoutIfActive, mockAiCoachSuccess } from "./helpers/training";
 
 test.beforeEach(async ({ page }) => {
   await page.route(/\/api\/training\/(coach|coach-chat|next-set|library-exercise)(?:\?|$)/, (route) => route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ ok: false }) }));
@@ -116,6 +116,7 @@ test("AI review offers choice above details and exercise picker scrolls with fil
   await importBackup(page, "demo-strength-ready-user");
   await page.getByTestId("generate-ai-plan").click();
   await expect(page.locator(".training-workout-choice--ai h3")).toHaveText("AI Upper Strength");
+  await closeAiReview(page);
   const choose = page.getByTestId("choose-workout");
   await expect(choose).toBeInViewport({ ratio: 1 });
   await expect(page.locator(".training-workout-choice--ai .training-workout-choice__visual")).toHaveCount(0);
