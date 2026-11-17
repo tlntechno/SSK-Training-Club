@@ -227,3 +227,24 @@
 .training-app.training-glass .training-plan-row > em { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 9px; background: #ffffff0f; color: #a7aca9; font-size: 11px; font-style: normal; font-weight: 600; }
 .training-app.training-glass .training-plan-row__name { color: #f4f5f4; font-size: 15px; font-weight: 600; }
 .training-app.training-glass .training-plan-row .training-set-badge { color: #c9cecb; }
+
+/* Suggestion actions: Apply (flat mint) with a quiet Skip under it. */
+.training-app.training-glass .training-float-suggestion__row > .training-float-suggestion__actions { grid-area: apply; display: grid; gap: 6px; justify-items: stretch; }
+.training-app.training-glass .training-float-suggestion__actions > button { min-height: 44px; padding: 0 20px; border: 0; border-radius: 14px; background: var(--g-mint); color: var(--g-on-mint); font-weight: 650; box-shadow: none; }
+.training-app.training-glass .training-float-suggestion__actions > .training-float-suggestion__skip { min-height: 36px; background: #ffffff12; color: var(--g-text); font-weight: 600; }
+/* Thumbs survey after Apply/Skip: one quiet row in the floating pane. */
+.training-app.training-glass .training-rest-float > .training-suggestion-survey { position: relative; z-index: 2; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px 12px; padding: 12px 14px; border-top: 1px solid #ffffff14; }
+.training-app.training-glass .training-suggestion-survey > span { color: var(--g-text); font-size: 14px; font-weight: 600; }
+.training-app.training-glass .training-suggestion-survey > div { display: flex; gap: 6px; }
+.training-app.training-glass .training-suggestion-survey button { display: inline-grid; place-items: center; min-width: 44px; min-height: 40px; padding: 0 12px; border: 0; border-radius: 12px; background: #ffffff14; color: var(--g-text); font-size: 13px; font-weight: 600; }
+.training-app.training-glass .training-suggestion-survey button:hover { background: #ffffff21; }
+.training-app.training-glass .training-suggestion-survey button.is-quiet { background: transparent; color: var(--g-muted); }
+.training-app.training-glass .training-suggestion-survey__thanks { grid-column: 1 / -1; display: inline-flex; align-items: center; gap: 8px; margin: 0; color: var(--g-mint); font-size: 14px; font-weight: 600; animation: training-prep-stage-in 360ms ease both; }
+
+/* Full-screen sheets (check-in, Adjust plan, AI screen): keep the top row clear of iOS's blur under the status bar
+   (phone feedback 2026-11-17: text and buttons were blurred). Uses the app's safe zone (inset + 14 px) plus margin. */
+@media (max-width: 759px) {
+  .training-app.training-glass .training-checkin-dialog { padding-top: max(20px, calc(var(--training-safe-top, env(safe-area-inset-top, 0px)) + 16px)); }
+}
+.training-app .training-ai-preparation__close { top: max(16px, calc(var(--training-safe-top, env(safe-area-inset-top, 0px)) + 10px)); }
+.training-app .training-ai-preparation[open] { padding-top: max(56px, calc(var(--training-safe-top, env(safe-area-inset-top, 0px)) + 60px)); }

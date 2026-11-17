@@ -1194,6 +1194,7 @@ export function validateCoachAdviceResponse(value: unknown, availableExerciseCat
 export function sanitizeNextSetCoachRequest(request: NextSetCoachRequest) {
   return {
     feedbackGuidance,
+    userCalibration: request.userCalibration ? { bias: Math.max(-3, Math.min(3, Math.round(request.userCalibration.bias))), note: request.userCalibration.note.slice(0, 200) } : undefined,
     exercise: request.exercise,
     trainingFocus: request.trainingFocus,
     intensityZone: request.intensityZone,

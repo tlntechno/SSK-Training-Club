@@ -39,6 +39,8 @@ import { applyLoadSetupToDraftSets } from "./workoutDraftFlow";
 import { clearStaleBusySuggestion, dispatchNextSetSuggestion, type NextSetTrigger } from "./nextSetDispatch";
 import { TrainingNavigation } from "./TrainingNavigation";
 import { EffortLanguageSetting } from "./EffortLanguageSetting";
+import { DecimalInput } from "./DecimalInput";
+import { computeSuggestionBias, describeSuggestionBias } from "./suggestionCalibration";
 import "./training-premium.css";
 // Liquid-glass layer (branch liquid-glass); imported after the workout screen styles so it wins ties.
 import "./glass.css";
@@ -1780,7 +1782,9 @@ export function TrainingApp() {
     const contextKey = nextSetContextKey(workoutForSuggestion, entry, [todaysReadiness, data.profile]);
     // Suggestions use the same load meaning as logging (assistance setup inverts progression).
     entry = entry.loadMode === resolveEntryLoadMode(entry, exercise) ? entry : { ...entry, loadMode: resolveEntryLoadMode(entry, exercise) };
-    const deterministic = buildDeterministicNextSetSuggestion(exercise, { ...entry, sets: entry.sets.filter(setIsLogged) }, todaysReadiness);
+    // The user's thumbs feedback on past suggestions (this device) scales progression; safety limits are untouched.
+    const calibrationBias = computeSuggestionBias();
+    const deterministic = buildDeterministicNextSetSuggestion(exercise, { ...entry, sets: entry.sets.filter(setIsLogged) }, todaysReadiness, { bias: calibrationBias });
     // The suggestion belongs to the latest saved set it was built from; the panel renders under that set only.
     const basedOnSetId = [...entry.sets].reverse().find((item) => item.completedAt && item.type !== "warmup")?.id;
     const publish = (state: { busy: boolean; response: NextSetCoachResponse; message: string }) => setNextSetSuggestions((current) => ({ ...current, [entry.id]: { contextKey, setId: basedOnSetId, ...state } }));
@@ -1805,7 +1809,7 @@ export function TrainingApp() {
         incrementDailyCount: () => incrementDailyAiRequestCount(trainingNow),
         post: (body, signal) => fetch("/api/training/next-set", { method: "POST", headers: { "Content-Type": "application/json" }, body, signal }),
         signal: controller.signal,
-        buildRequest: () => buildNextSetCoachRequest(data, todaysReadiness, exercise, suggestionEntry, deterministic),
+        buildRequest: () => ({ ...buildNextSetCoachRequest(data, todaysReadiness, exercise, suggestionEntry, deterministic), userCalibration: { bias: calibrationBias, note: describeSuggestionBias(calibrationBias) } }),
         validate: validateNextSetCoachResponse,
         isCurrent: contextIsCurrent,
         publish
@@ -2861,6 +2865,7 @@ export function TrainingApp() {
             onSuggestNextSet={(entry, trigger = "manual") => void requestNextSetSuggestion(entry, draftWorkout, trigger)}
             onClearNextSet={clearNextSetSuggestion}
             onApplyNextSet={applyNextSetSuggestion}
+            onDismissNextSet={clearNextSetSuggestion}
             onPauseRest={pauseRestTimer}
             onSkipRest={clearActiveRest}
             onAddRestTime={addRestTime}
@@ -3497,7 +3502,7 @@ function ProfileScreen({
               </label>
               <label>
                 Body weight
-                <input inputMode="decimal" value={draft.weightKg || ""} onChange={(event) => setDraft({ ...draft, weightKg: Number(event.target.value) || 0 })} />
+                <DecimalInput value={draft.weightKg || undefined} onValue={(weightKg) => setDraft({ ...draft, weightKg: weightKg || 0 })} />
               </label>
               <label>
                 Body fat range
@@ -3854,14 +3859,14 @@ function QuickLogPanel({
               Body weight
               <small>kg</small>
             </span>
-            <input inputMode="decimal" value={metricWeight || ""} onChange={(event) => setMetricWeight(Number(event.target.value) || 0)} aria-label="Body weight in kilograms" placeholder="e.g. 112" />
+            <DecimalInput value={metricWeight || undefined} onValue={(weight) => setMetricWeight(weight || 0)} aria-label="Body weight in kilograms" placeholder="e.g. 112" />
           </label>
           <label className="training-quick-log__field">
             <span className="training-quick-log__field-label">
               Waist
               <small>cm</small>
             </span>
-            <input inputMode="decimal" value={metricWaist || ""} onChange={(event) => setMetricWaist(Number(event.target.value) || 0)} aria-label="Waist in centimeters" placeholder="e.g. 101" />
+            <DecimalInput value={metricWaist || undefined} onValue={(waist) => setMetricWaist(waist || 0)} aria-label="Waist in centimeters" placeholder="e.g. 101" />
           </label>
           <button
             type="button"

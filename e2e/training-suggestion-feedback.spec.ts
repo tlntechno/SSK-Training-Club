@@ -1,0 +1,38 @@
+import { expect, test } from "@playwright/test";
+import { acceptWorkoutDraft, importBackup, openSetComposer } from "./helpers/training";
+
+// Phone feedback 2026-11-17: decimals with a comma, an easy high-reserve set moves up, and suggestions can be skipped
+// and rated (thumbs up/down, then too light/too heavy), which calibrates later suggestions on this device.
+test("comma decimals, easy sets progress, Skip and thumbs feedback on suggestions", async ({ page }) => {
+  await page.route(/\/api\/training\/(coach|coach-chat|next-set|library-exercise)(?:\?|$)/, (route) => route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ ok: false }) }));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await importBackup(page, "demo-strength-ready-user");
+  await acceptWorkoutDraft(page);
+  const card = page.locator(".training-exercise-card--active");
+  await openSetComposer(card, 1);
+  await card.getByLabel("Set 1 load in kg", { exact: true }).fill("37,5");
+  await card.getByLabel("Set 1 reps", { exact: true }).fill("6");
+  await card.getByLabel("Set 1 reps in reserve").fill("5");
+  await card.getByRole("button", { name: "Save set 1", exact: true }).click();
+  await expect(card.getByTestId("compact-set-1")).toContainText("37.5 kg");
+  // Plain wording hides RPE: it follows reps left so the two never contradict.
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("ssk-training-active-workout") ?? "{}").exercises.flatMap((entry: { sets: { completedAt?: string; rir?: number; rpe?: number }[] }) => entry.sets).find((set: { completedAt?: string }) => set.completedAt));
+  expect(saved.rpe).toBe(10 - saved.rir);
+
+  await page.getByTestId("after-set-feedback").getByRole("button", { name: /difficulty 1:/ }).click();
+  const suggestion = page.locator(".training-float-suggestion");
+  await expect(suggestion).toBeVisible({ timeout: 10_000 });
+  const weight = Number((await suggestion.locator(".training-float-suggestion__row strong").innerText()).match(/([\d.]+) kg/)?.[1]);
+  expect(weight).toBeGreaterThan(37.5);
+
+  await page.getByTestId("next-set-skip").click();
+  await expect(suggestion).toHaveCount(0);
+  const survey = page.getByTestId("suggestion-survey");
+  await expect(survey).toContainText("Was the suggestion right?");
+  await survey.getByRole("button", { name: "Not a good suggestion" }).click();
+  await survey.getByRole("button", { name: "Too light", exact: true }).click();
+  await expect(survey).toContainText("Thanks");
+  const votes = await page.evaluate(() => JSON.parse(localStorage.getItem("ssk-training-suggestion-feedback") ?? "[]"));
+  expect(votes.at(-1)).toMatchObject({ action: "skipped", verdict: "tooLight" });
+  await expect(survey).toHaveCount(0, { timeout: 4000 });
+});

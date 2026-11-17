@@ -37,7 +37,8 @@ try {
   assert.match(easyHypertrophy.reason, /muscle-building|load ceiling/, "the reason names the jump or the ceiling that holds it");
   const easyPrehab = suggest({ difficulty: 1 }, { type: "prehab", reps: 15, weightKg: 10 }, readiness, { ...entry, targetRepRange: [12, 20], trainingFocus: "prehab", intensityZone: "easy", targetRir: 3, recommendedWeightKg: 10 });
   assert.equal(easyPrehab.recommendedWeightKg, 10, "Easy prehab keeps the load");
-  for (const changes of [{ rir: undefined }, { rir: 0, rpe: 10 }, { pain: true }]) {
+  // Truly missing reserve (no RIR and no RPE), an all-out set, or pain: easy feedback cannot add load.
+  for (const changes of [{ rir: undefined, rpe: undefined }, { rir: 0, rpe: 10 }, { pain: true }]) {
     assert.ok((suggest({ difficulty: 1 }, changes).recommendedWeightKg ?? 0) <= 100, "Easy feedback cannot override missing reserve, fatigue or pain");
   }
   for (const feedback of [{ difficulty: 4 }, { difficulty: 3, capacity: "less" }, { difficulty: 2, repQuality: "grindy" }]) {
@@ -46,6 +47,17 @@ try {
     assert.ok(next.targetRir >= 3);
     assert.ok(next.targetReps >= 4 && next.targetReps <= 6);
   }
+  // Phone feedback 2026-11-17: an easy, high-reserve set must never get a lighter suggestion (the plate-step rounding
+  // of the load ceiling did that: 39 kg x 12 at 6 in reserve -> 37.5 kg); an easy rating with 2+ extra reps in reserve
+  // earns at least one step, and thumbs feedback that suggestions felt too light allows two.
+  const row = exercises.find((item) => item.id === "seated-machine-row");
+  const rowEntry = { id: "row", exerciseId: row.id, targetRepRange: [12, 12], plannedSets: 2, trainingFocus: "hypertrophy", intensityZone: "easy", targetRir: 4, targetRpe: 6, recommendedWeightKg: 30, sets: [{ id: "r1", type: "working", weightKg: 39, reps: 12, rir: 6, rpe: 4, completedAt: "x", feedback: { difficulty: 1 } }] };
+  const rowNext = buildDeterministicNextSetSuggestion(row, rowEntry, readiness);
+  assert.ok(rowNext.recommendedWeightKg > 39, `easy high-reserve row goes up, got ${rowNext.recommendedWeightKg}`);
+  const rowEager = buildDeterministicNextSetSuggestion(row, rowEntry, readiness, { bias: 2 });
+  assert.ok(rowEager.recommendedWeightKg > rowNext.recommendedWeightKg, `too-light feedback allows a bigger jump, got ${rowEager.recommendedWeightKg}`);
+  const rowJustRight = buildDeterministicNextSetSuggestion(row, { ...rowEntry, sets: [{ ...rowEntry.sets[0], rir: 4, rpe: 6, feedback: { difficulty: 3 } }] }, readiness);
+  assert.ok(rowJustRight.recommendedWeightKg >= 39, `an on-target set is never cut below the load just lifted, got ${rowJustRight.recommendedWeightKg}`);
   const hard = suggest({ difficulty: 5, preferredFocus: "explosive" });
   assert.ok(hard.recommendedWeightKg <= 90);
   assert.ok(hard.targetRir >= 4);

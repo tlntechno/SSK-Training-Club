@@ -874,6 +874,8 @@ export interface NextSetCoachRequest {
   previousSets: ExerciseHistorySample[];
   readiness: Pick<ReadinessCheckIn, "sleepQuality" | "soreness" | "motivation" | "stress" | "pain" | "energy" | "timeAvailableMin" | "muscleSoreness" | "painAreas" | "illnessLevel" | "illnessSymptomsSevere">;
   deterministic: NextSetCoachResponse;
+  /** The user's thumbs feedback on recent suggestions: bias -3..3 (> 0 felt too light) and a plain sentence. */
+  userCalibration?: { bias: number; note: string };
 }
 
 export interface ExerciseHistorySample {

@@ -7,10 +7,12 @@ import { formatCardioType, type CardioIntensity, type CardioSession, type Cardio
 
 export type CardioValues = { type: CardioType; durationMin?: number; distanceMeters?: number; watts?: number; calories?: number; rpe: number; intensity: CardioIntensity; intervals: boolean; notes?: string };
 
+import { DecimalInput } from "./DecimalInput";
+
 export function CardioFields({ value, onChange, context = "Cardio", fixedType = false }: { value: CardioValues; onChange: (patch: Partial<CardioValues>) => void; context?: string; fixedType?: boolean }) {
   const erg = value.type === "rowing" || value.type === "skiErg";
   const distance = erg || ["running", "walking", "cycling"].includes(value.type);
-  const numeric = (key: "durationMin" | "distanceMeters" | "watts" | "calories", label: string, aria: string, factor = 1) => <label><span>{label}</span><input type="number" min="0" step="any" inputMode="decimal" aria-label={aria} value={value[key] ? value[key]! / factor : ""} onChange={(event) => onChange({ [key]: Number(event.target.value) > 0 ? Number(event.target.value) * factor : undefined })} /></label>;
+  const numeric = (key: "durationMin" | "distanceMeters" | "watts" | "calories", label: string, aria: string, factor = 1) => <label><span>{label}</span><DecimalInput aria-label={aria} value={value[key] ? value[key]! / factor : undefined} onValue={(next) => onChange({ [key]: next && next > 0 ? next * factor : undefined })} /></label>;
   return <div className="training-cardio-fields">
     {!fixedType ? <label><span>Type</span><select aria-label={`${context} type`} value={value.type} onChange={(event) => onChange({ type: event.target.value as CardioType, distanceMeters: undefined, durationMin: undefined, watts: undefined, calories: undefined })}>{cardioTypes.map((type) => <option key={type} value={type}>{formatCardioType(type)}</option>)}</select></label> : null}
     {erg ? numeric("distanceMeters", "Distance · meters", `${context === "Cardio" ? formatCardioType(value.type) : context} distance in meters`) : null}

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type TouchEvent as ReactTouchEvent } from "react";
 import { formatEffortTarget, reserveFromRating, useEffortLanguage } from "./effortLanguage";
-import { AlertTriangle, ArrowLeft, Check, LoaderCircle, ChevronDown, Gauge, Brain, CheckCircle2, CircleHelp, Ellipsis, Eye, EyeOff, Plus, PlayCircle, RotateCcw, ShieldAlert, Shuffle, Trash2, Unlink } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Check, LoaderCircle, ChevronDown, Gauge, ThumbsDown, ThumbsUp, Brain, CheckCircle2, CircleHelp, Ellipsis, Eye, EyeOff, Plus, PlayCircle, RotateCcw, ShieldAlert, Shuffle, Trash2, Unlink } from "lucide-react";
 import { buildWorkoutTiming, buildWorkoutWarmupPlan, estimateWorkoutDuration, getEntryRestRecommendation, logsPerSide, resolveEntryLoadMode, supportsAssistanceLogging, supportsPerHandLogging } from "@/features/training/planner";
 import { countsTowardPlannedWork, getPlannedWorkSetCount } from "@/features/training/setSemantics";
 import { exerciseById } from "@/features/training/seed";
@@ -13,6 +13,8 @@ import { ExercisePreviewPanel } from "./ExercisePreviewPanel";
 import { PersonalExerciseEditor } from "./PersonalExerciseEditor";
 import type { PersonalExerciseDefinition } from "@/features/training/types";
 import { RestIsland } from "./RestIsland";
+import { DecimalInput } from "./DecimalInput";
+import { recordSuggestionVote, type SuggestionVerdict } from "./suggestionCalibration";
 import { WorkoutAiReviewPanel } from "./WorkoutAiReviewPanel";
 import { WorkoutDockPrimary, WorkoutNextActions } from "./WorkoutNextActions";
 import { WorkoutClock } from "./WorkoutClock";
@@ -146,6 +148,8 @@ type GuidedWorkoutScreenProps = {
   onSuggestNextSet: (entry: ExerciseEntry, trigger?: "rating" | "skip" | "manual") => void;
   onClearNextSet: (entryId: string) => void;
   onApplyNextSet: (entryId: string, suggestion: NextSetCoachResponse) => string | undefined;
+  /** Drop the current next-set suggestion for an exercise without applying it. */
+  onDismissNextSet?: (entryId: string) => void;
   onPauseRest: () => void;
   onSkipRest: () => void;
   onAddRestTime: (seconds: number) => void;
@@ -194,6 +198,7 @@ export function GuidedWorkoutScreen({
   onSuggestNextSet,
   onClearNextSet,
   onApplyNextSet,
+  onDismissNextSet,
   onPauseRest,
   onSkipRest,
   onAddRestTime,
@@ -254,6 +259,8 @@ export function GuidedWorkoutScreen({
   const effortLanguage = useEffortLanguage();
   const [ratingSend, setRatingSend] = useState<{ setId: string; startedAt: number } | null>(null);
   const ratingSendSeq = useRef(0);
+  // Thumbs feedback on a suggestion after Apply or Skip (see vote()).
+  const [survey, setSurvey] = useState<{ entryId: string; exerciseId: string; action: "applied" | "skipped"; step: "ask" | "direction" | "thanks" } | null>(null);
   // The next-set suggestion lives in the floating panel, bound to the latest saved set it was built from (a newer
   // save clears it, so a stale suggestion never moves to another set). It replaces that exercise's rating.
   const activeSuggestion = activeEntry ? nextSetSuggestions[activeEntry.id] : undefined;
@@ -334,7 +341,10 @@ export function GuidedWorkoutScreen({
   const rateSavedSet = (entry: ExerciseEntry, set: SetEntry, feedback: SetFeedback | undefined) => {
     pendingFeedbackRef.current.set(set.id, feedback);
     // Rating-only mode has no reps-left field: the rating supplies it so progression still has a reserve to read.
-    onUpdateSet(entry.id, set.id, effortLanguage === "ratingOnly" && feedback ? { feedback, rir: reserveFromRating(feedback.difficulty, entry.targetRir ?? 2) } : { feedback });
+    if (effortLanguage === "ratingOnly" && feedback) {
+      const rir = reserveFromRating(feedback.difficulty, entry.targetRir ?? 2);
+      onUpdateSet(entry.id, set.id, { feedback, rir, rpe: Math.max(1, Math.min(10, 10 - rir)) });
+    } else onUpdateSet(entry.id, set.id, { feedback });
     if (feedback && set.completedAt && set.type !== "warmup" && exerciseById.get(entry.exerciseId)?.category !== "cardio") autoNextSet.schedule({ workoutId: workout.id, entryId: entry.id, setId: set.id });
     else autoNextSet.cancel();
   };
@@ -372,7 +382,8 @@ export function GuidedWorkoutScreen({
   // The next-step dock always floats on an exercise (no set open), with or without timer, rating or suggestion,
   // so skipping the rating or the rest never drops it back into the page.
   const dockInFloat = flow.phase === "exercise" && Boolean(activeEntry) && !openSetId;
-  const restFloatVisible = (Boolean(floatRating) || Boolean(floatSuggestion) || dockInFloat) && flow.phase !== "idle";
+  const surveyVisible = Boolean(survey && survey.entryId === activeEntry?.id && flow.phase === "exercise");
+  const restFloatVisible = (Boolean(floatRating) || Boolean(floatSuggestion) || dockInFloat || surveyVisible) && flow.phase !== "idle";
   useEffect(() => {
     // Reserve exactly the floating timer's height (collapsed or expanded) so Save/Apply are never covered.
     const screen = screenRef.current;
@@ -618,8 +629,29 @@ export function GuidedWorkoutScreen({
       revealOpenSetRef.current = true;
       // The suggestion is used: the rating it was built from is done.
       updateFlow({ phase: "exercise", activeEntryId: entry.id, expandedSetId: setId, ...(ratedSetId ? { feedbackSkippedSetId: ratedSetId } : {}) });
+      setSurvey({ entryId: entry.id, exerciseId: entry.exerciseId, action: "applied", step: "ask" });
     }
   };
+
+  /** Skip: drop the suggestion without using it, then ask how it was. */
+  const skipNextSet = (entry: ExerciseEntry) => {
+    const ratedSetId = nextSetSuggestions[entry.id]?.setId;
+    onDismissNextSet?.(entry.id);
+    if (ratedSetId) updateFlow({ feedbackSkippedSetId: ratedSetId });
+    setSurvey({ entryId: entry.id, exerciseId: entry.exerciseId, action: "skipped", step: "ask" });
+  };
+
+  // Thumbs feedback on a suggestion after Apply or Skip. Votes calibrate future suggestions (this device).
+  const vote = (verdict: SuggestionVerdict) => {
+    if (!survey) return;
+    recordSuggestionVote({ exerciseId: survey.exerciseId, action: survey.action, verdict });
+    setSurvey({ ...survey, step: "thanks" });
+  };
+  useEffect(() => {
+    if (survey?.step !== "thanks") return;
+    const timer = window.setTimeout(() => setSurvey(null), 1600);
+    return () => window.clearTimeout(timer);
+  }, [survey]);
 
   const startNextSuperset = (entry: ExerciseEntry) => {
     const next = getNextSupersetLeg(workout, entry);
@@ -794,14 +826,13 @@ export function GuidedWorkoutScreen({
         <div className="training-set-composer__inputs">
           <label className="training-set-field training-set-field--load">
             <small>{loadMode === "assistance" ? `Assistance${sideSuffix} · kg` : loadMode === "perHand" ? "Per hand · kg" : perSide ? "Load per side · kg" : "Total load · kg"}</small>
-            <input
-              inputMode="decimal"
+            <DecimalInput
               aria-label={loadMode === "assistance" ? `Set ${index + 1} assistance${sideSuffix} in kg` : loadMode === "perHand" ? `Set ${index + 1} load per hand in kg` : `Set ${index + 1} load${sideSuffix} in kg`}
-              value={loadMode === "assistance" ? set.assistanceKg ?? "" : loadMode === "perHand" ? set.perHandKg ?? "" : set.weightKg ?? ""}
+              value={loadMode === "assistance" ? set.assistanceKg : loadMode === "perHand" ? set.perHandKg : set.weightKg}
               onFocus={selectNumericInput}
               onClick={selectNumericInput}
-              onChange={(event) => {
-                const value = Number(event.target.value) || undefined;
+              onValue={(raw) => {
+                const value = raw || undefined;
                 const sideMarker = perSide ? { perSide: true } : {};
                 onUpdateSet(
                   entry.id,
@@ -821,7 +852,7 @@ export function GuidedWorkoutScreen({
           </label>
           {effortLanguage === "ratingOnly" ? null : <label className="training-set-field training-set-field--rir">
             <small>{effortLanguage === "technical" ? "RIR" : "In the tank"}</small>
-            <input inputMode="numeric" aria-label={`Set ${index + 1} reps in reserve`} value={set.rir ?? ""} onFocus={selectNumericInput} onClick={selectNumericInput} onChange={(event) => onUpdateSet(entry.id, set.id, { rir: Number(event.target.value) })} />
+            <input inputMode="numeric" aria-label={`Set ${index + 1} reps in reserve`} value={set.rir ?? ""} onFocus={selectNumericInput} onClick={selectNumericInput} onChange={(event) => { const rir = Number(event.target.value); onUpdateSet(entry.id, set.id, effortLanguage === "technical" ? { rir } : { rir, rpe: Math.max(1, Math.min(10, 10 - rir)) }); }} />
           </label>}
         </div>
         {(assistanceCapable || perHandCapable) && !set.completedAt ? (
@@ -864,7 +895,7 @@ export function GuidedWorkoutScreen({
             </label>
             {effortLanguage === "technical" ? <label className="training-set-field">
               <small>RPE</small>
-              <input inputMode="decimal" aria-label={`Set ${index + 1} effort RPE`} value={set.rpe ?? ""} onFocus={selectNumericInput} onClick={selectNumericInput} onChange={(event) => onUpdateSet(entry.id, set.id, { rpe: Number(event.target.value) || undefined })} />
+              <DecimalInput aria-label={`Set ${index + 1} effort RPE`} value={set.rpe} onFocus={selectNumericInput} onClick={selectNumericInput} onValue={(rpe) => onUpdateSet(entry.id, set.id, { rpe: rpe || undefined })} />
             </label> : null}
             <label className="training-set-field training-set-field--notes">
               <small>Note</small>
@@ -1261,7 +1292,26 @@ export function GuidedWorkoutScreen({
             </div>
           ) : null}
           {floatSuggestion ? (
-            <NextSetSuggestionPanel key={floatSuggestion.state.setId} entry={floatSuggestion.entry} state={floatSuggestion.state} onApply={(suggestion) => applyNextSet(floatSuggestion.entry, suggestion)} />
+            <NextSetSuggestionPanel key={floatSuggestion.state.setId} entry={floatSuggestion.entry} state={floatSuggestion.state} onApply={(suggestion) => applyNextSet(floatSuggestion.entry, suggestion)} onSkip={() => skipNextSet(floatSuggestion.entry)} />
+          ) : null}
+          {surveyVisible && survey ? (
+            <div className="training-suggestion-survey" data-testid="suggestion-survey" role="group" aria-label="Feedback on the set suggestion">
+              {survey.step === "thanks" ? <p className="training-suggestion-survey__thanks" role="status"><Check size={16} />Thanks, noted for next time</p> : survey.step === "direction" ? <>
+                <span>What was off?</span>
+                <div>
+                  <button type="button" onClick={() => vote("tooLight")}>Too light</button>
+                  <button type="button" onClick={() => vote("tooHeavy")}>Too heavy</button>
+                  <button type="button" className="is-quiet" onClick={() => setSurvey(null)}>Skip</button>
+                </div>
+              </> : <>
+                <span>Was the suggestion right?</span>
+                <div>
+                  <button type="button" aria-label="Good suggestion" onClick={() => vote("good")}><ThumbsUp size={18} /></button>
+                  <button type="button" aria-label="Not a good suggestion" onClick={() => setSurvey({ ...survey, step: "direction" })}><ThumbsDown size={18} /></button>
+                  <button type="button" className="is-quiet" onClick={() => setSurvey(null)}>Skip</button>
+                </div>
+              </>}
+            </div>
           ) : null}
           {dockInFloat && activeEntry ? (
             <div className="training-workout-dock training-float-dock" data-testid="workout-dock">

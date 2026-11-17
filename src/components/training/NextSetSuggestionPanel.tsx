@@ -10,10 +10,12 @@ import { Gauge } from "lucide-react";
  * Apply are always visible, the reason is collapsed under "Why", and cautions/stop advice are never hidden. Apply
  * creates an editable draft; nothing is saved automatically.
  */
-export function NextSetSuggestionPanel({ entry, state, onApply }: {
+export function NextSetSuggestionPanel({ entry, state, onApply, onSkip }: {
   entry: ExerciseEntry;
   state: NextSetSuggestionState;
   onApply: (suggestion: NextSetCoachResponse) => void;
+  /** Dismiss the suggestion without using it (then the user is asked how it was). */
+  onSkip?: () => void;
 }) {
   const nextSet = state.response;
   const effortLanguage = useEffortLanguage();
@@ -35,7 +37,10 @@ export function NextSetSuggestionPanel({ entry, state, onApply }: {
           {reserve ? <div className="training-set-line__meta"><span className="training-set-badge"><Gauge size={12} aria-hidden="true" />{reserve}</span></div> : null}
         </div>
         {nextSet && !nextSet.stopTraining ? (
-          <button type="button" disabled={state.busy} onClick={() => onApply(nextSet)}>Apply</button>
+          <div className="training-float-suggestion__actions">
+            <button type="button" disabled={state.busy} onClick={() => onApply(nextSet)}>Apply</button>
+            {onSkip ? <button type="button" className="training-float-suggestion__skip" data-testid="next-set-skip" onClick={onSkip}>Skip</button> : null}
+          </div>
         ) : null}
       </div>
       {nextSet?.stopTraining ? <p className="is-warning">{nextSet.reason}</p> : null}

@@ -667,7 +667,14 @@ export function recommendProgression(exercise: Exercise, entry: ExerciseEntry) {
 
 const PAIN_STOP_REASON = "Pain was flagged on this set. Stop this movement for today; do not load it again.";
 
-export function buildDeterministicNextSetSuggestion(exercise: Exercise, entry: ExerciseEntry, readiness?: ReadinessCheckIn): NextSetCoachResponse {
+/**
+ * Calibration from the user's thumbs feedback on past suggestions: bias > 0 means suggestions have felt too light
+ * (progress a bit more), < 0 too heavy (progress less). Range -3..3. Safety limits are never relaxed by it.
+ */
+export interface NextSetCalibration { bias: number }
+
+export function buildDeterministicNextSetSuggestion(exercise: Exercise, entry: ExerciseEntry, readiness?: ReadinessCheckIn, calibration?: NextSetCalibration): NextSetCoachResponse {
+  const bias = Math.max(-3, Math.min(3, calibration?.bias ?? 0));
   const illness = buildIllnessPolicy(readiness ?? {});
   if (illness.active) {
     const stopTraining = illness.restOnly || readiness?.pain === true || entry.sets.some((set) => set.pain) ||
@@ -886,7 +893,7 @@ export function buildDeterministicNextSetSuggestion(exercise: Exercise, entry: E
       // "Easy" (1) progresses unless the logged set contradicts it; "Moderate" (2) also needs logged reserve to agree.
       const cleanSet = !highEffort && !missed && !pain && feedback.capacity !== "same" && feedback.repQuality !== "mixed";
       const allowProgress = cleanSet && !sorenessLimited && (feedback.difficulty === 1 ? (lastSet.rir ?? 2) >= 2 : feedback.difficulty === 2 && reserveAgrees);
-      const step = allowProgress && typeof lastWeight === "number" ? getFeedbackLoadStep(exercise, focus, nextType, feedback.difficulty, lastWeight, reserve) : { increaseKg: 0, reason: "" };
+      const step = allowProgress && typeof lastWeight === "number" ? getFeedbackLoadStep(exercise, focus, nextType, feedback.difficulty, lastWeight, reserve, bias) : { increaseKg: 0, reason: "" };
       if (step.increaseKg > 0) feedbackProgression = step;
       if (typeof lastWeight === "number" && typeof recommendedWeightKg === "number") {
         recommendedWeightKg = step.increaseKg > 0 ? Math.max(recommendedWeightKg, lastWeight + step.increaseKg) : Math.min(recommendedWeightKg, lastWeight);
@@ -924,7 +931,15 @@ export function buildDeterministicNextSetSuggestion(exercise: Exercise, entry: E
   }
   if (typeof activeLoadCeiling === "number" && typeof recommendedWeightKg === "number" && recommendedWeightKg > activeLoadCeiling) {
     const step = perHandMode ? activeLoadCeiling >= 40 ? 2 : 1 : activeLoadCeiling >= 20 ? 2.5 : 1;
-    recommendedWeightKg = Math.floor(activeLoadCeiling / step) * step || undefined;
+    // A load just lifted cleanly with at least today's reserve is proven, not over the ceiling: rounding down to a
+    // plate step must never suggest less than that (39 kg x 12 at 6 in reserve must not become 37.5 kg).
+    // Soreness limits are the exception: they lower the load on purpose.
+    const proven = !sorenessLimited && !pain && !missed && !highEffort && typeof lastWeight === "number" && reserve >= targetRir ? lastWeight : 0;
+    // An easy rating confirmed by at least 2 extra reps in reserve earns at least one plate step over the proven load
+    // (two when thumbs feedback says suggestions have been too light), even when the model's estimate is cautious.
+    const easyConfirmed = proven > 0 && Boolean(feedbackProgression) && reserve >= targetRir + 2;
+    const provenNext = easyConfirmed && typeof lastWeight === "number" ? lastWeight + getPracticalLoadStep(exercise, lastWeight) * (bias > 0 ? 2 : 1) : proven;
+    recommendedWeightKg = Math.min(recommendedWeightKg, Math.max(Math.floor(activeLoadCeiling / step) * step, provenNext)) || undefined;
     recommendedPerHandKg = perHandMode && recommendedWeightKg !== undefined ? recommendedWeightKg / 2 : undefined;
   }
   // The feedback reason names the jump; restate it when today's ceiling or rounding changed the final load.
@@ -1638,7 +1653,7 @@ function getPlannedSetCount(exercise: Exercise, option: AdaptivePlanOption, prot
  * explosive/endurance a single step at most, and prehab/recovery never (they stay light on purpose).
  * Today's readiness/soreness load ceiling is applied afterwards by the caller.
  */
-function getFeedbackLoadStep(exercise: Exercise, focus: TrainingFocus | undefined, setType: SetEntry["type"], difficulty: number, weightKg: number, reserve: number) {
+function getFeedbackLoadStep(exercise: Exercise, focus: TrainingFocus | undefined, setType: SetEntry["type"], difficulty: number, weightKg: number, reserve: number, bias = 0) {
   const unit = getPracticalLoadStep(exercise, weightKg);
   const easy = difficulty === 1;
   const extraReserve = Math.max(0, reserve - 3);
@@ -1652,7 +1667,8 @@ function getFeedbackLoadStep(exercise: Exercise, focus: TrainingFocus | undefine
       : { increaseKg: 0, reason: "Hold the load; this block is about speed and quality, not grinding heavier." };
   }
   const strength = focus === "strength" || (!focus && exercise.mainLift);
-  const percent = strength ? (easy ? 0.1 : 0.05) : (easy ? 0.05 : 0.025);
+  // Thumbs feedback scales the jump (bias -3..3 -> x0.55..x1.45); the minimum steps and safety limits still apply.
+  const percent = (strength ? (easy ? 0.1 : 0.05) : (easy ? 0.05 : 0.025)) * (1 + bias * 0.15);
   const minimumSteps = strength ? (easy ? 2 : 1) : 1;
   const steps = Math.max(minimumSteps, Math.round((weightKg * (percent + extraReserve * 0.025)) / unit));
   const increaseKg = steps * unit;
