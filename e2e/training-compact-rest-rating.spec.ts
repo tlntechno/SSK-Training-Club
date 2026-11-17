@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { acceptWorkoutDraft, importBackup, openSetComposer } from "./helpers/training";
+import { acceptWorkoutDraft, importBackup, openSetComposer, skipActiveRest } from "./helpers/training";
 
 // Save shows no next-set suggestion; a rating (after 1200 ms) or an explicit "Skip rating" asks once, and the
 // suggestion replaces the rating in the compact floating panel with the rest timer, bound to that saved set; "Skip rest" never skips the rating. The AI route is fulfilled locally (no provider).
@@ -41,7 +41,8 @@ test("Save shows no suggestion; rating or Skip rating asks once and shows it in 
   await page.waitForTimeout(1600);
   await expect(panel).toHaveCount(0);
   expect(calls).toHaveLength(0);
-  await expect(float.getByTestId("sticky-rest-timer")).toBeVisible();
+  // The rest timer floats at the top as its own island; the bottom pane holds the rating.
+  await expect(page.getByTestId("sticky-rest-timer")).toBeVisible();
   await expect(rating).toHaveAttribute("data-set-id", set1);
   // Timer + rating + the next-step dock (which rides in the float since 2026-11-17), with the airier glass spacing.
   expect((await float.boundingBox())!.height).toBeLessThanOrEqual(300);
@@ -65,7 +66,7 @@ test("Save shows no suggestion; rating or Skip rating asks once and shows it in 
   await card.getByRole("button", { name: "Save set 2", exact: true }).click();
   const set2 = (await savedSetIds(page)).at(-1)!;
   await expect(panel).toHaveCount(0);
-  await float.getByRole("button", { name: "Skip rest", exact: true }).click();
+  await skipActiveRest(page);
   await expect(page.getByTestId("sticky-rest-timer")).toHaveCount(0);
   await expect(rating).toHaveAttribute("data-set-id", set2);
   await page.waitForTimeout(1600);

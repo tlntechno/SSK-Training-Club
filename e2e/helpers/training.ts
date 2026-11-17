@@ -439,18 +439,18 @@ export async function logExerciseSet(
   await expect(card.getByTestId(`compact-set-${setNumber}`)).toBeVisible();
 }
 
+/** The rest timer floats at the top as a collapsed island; Skip rest lives inside it once opened. */
 export async function skipActiveRest(scope: Locator | Page) {
-  const skipRest = scope.locator(".training-rest-timer").getByRole("button", { name: "Skip" }).first();
-  if (await skipRest.isVisible().catch(() => false)) {
-    await skipRest.click();
-  }
+  const page = "page" in scope && typeof scope.page === "function" ? scope.page() : scope as Page;
+  const island = page.getByTestId("sticky-rest-timer");
+  if (!(await island.isVisible().catch(() => false))) return;
+  const toggle = island.getByRole("button", { name: /Show rest controls/ });
+  if (await toggle.isVisible().catch(() => false)) await toggle.click();
+  await island.getByRole("button", { name: "Skip rest", exact: true }).click();
 }
 
 export async function finishWorkout(page: Page) {
-  const stickyRest = page.getByTestId("sticky-rest-timer");
-  if (await stickyRest.isVisible().catch(() => false)) {
-    await stickyRest.getByRole("button", { name: "Skip" }).click();
-  }
+  await skipActiveRest(page);
   const finishButton = page.getByRole("button", { name: "Finish session" });
   if (!(await finishButton.isVisible())) {
     for (let step = 0; step < 20; step += 1) {

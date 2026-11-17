@@ -1,0 +1,113 @@
+/*
+ * Floating rest timer ("island"): liquid glass capsule at the top that springs open into a control card.
+ * Position (top) comes from RestIsland.tsx so it never covers the top menu / back row and hangs under the sticky
+ * exercise strip. Coloured states are flat fills (done = mint); the glass body uses the same recipe as the other
+ * floating layers: translucent graphite + diagonal sheen + backdrop blur + specular gradient rim + soft shadow.
+ */
+.training-app .training-rest-island {
+  --island-w: 196px;
+  --island-r: 26px;
+  --island-spring: cubic-bezier(0.34, 1.32, 0.64, 1);
+  --island-mint: #b9efce;
+  --island-lime: #d9f576;
+  scroll-margin-top: var(--training-safe-top, env(safe-area-inset-top, 0px));
+  position: fixed;
+  left: 50%;
+  z-index: 80;
+  box-sizing: border-box;
+  width: var(--island-w);
+  border-radius: var(--island-r);
+  color: #f4f5f4;
+  background: linear-gradient(155deg, #ffffff24 0%, #ffffff0a 38%, #ffffff03 62%, #ffffff0f 100%), #101212b8;
+  box-shadow: inset 0 1px 1px #ffffff38, inset 0 -12px 24px #00000038, 0 18px 40px #0000008c, 0 3px 10px #00000066;
+  -webkit-backdrop-filter: blur(24px) saturate(160%);
+  backdrop-filter: blur(24px) saturate(160%);
+  transform: translateX(-50%);
+  transition: width 460ms var(--island-spring), border-radius 460ms var(--island-spring), background-color 300ms ease, box-shadow 300ms ease;
+  animation: training-island-in 560ms var(--island-spring) both;
+}
+.training-app .training-rest-island::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  padding: 1px;
+  border-radius: inherit;
+  pointer-events: none;
+  background: linear-gradient(150deg, #ffffffa6 0%, #ffffff26 22%, #ffffff00 46%, #ffffff00 70%, #ffffff1f 88%, #ffffff4d 100%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+}
+@keyframes training-island-in {
+  0% { opacity: 0; transform: translateX(-50%) translateY(-18px) scale(0.6); filter: blur(6px); }
+  60% { opacity: 1; filter: blur(0); }
+  100% { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); filter: blur(0); }
+}
+
+/* Head: ring + time + set. Collapsed it is a compact two-line capsule; expanded it grows into a header. */
+.training-app .training-rest-island__head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas: "ring time chevron" "ring label chevron";
+  align-items: center;
+  column-gap: 10px;
+  width: 100%;
+  min-height: 52px;
+  padding: 8px 14px 8px 10px;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.training-app .training-rest-island__ring { grid-area: ring; display: block; transition: width 460ms var(--island-spring), height 460ms var(--island-spring); }
+.training-app .training-rest-island__ring-track { fill: none; stroke: #ffffff1f; }
+.training-app .training-rest-island__ring-fill { fill: none; stroke: var(--island-mint); stroke-linecap: round; transition: stroke-dashoffset 1s linear, stroke 300ms ease; }
+.training-app .training-rest-island__ring-check { fill: none; stroke: #0c2116; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
+.training-app .training-rest-island__time { grid-area: time; font-size: 19px; font-weight: 650; line-height: 1.05; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; transition: font-size 460ms var(--island-spring); }
+.training-app .training-rest-island__label { grid-area: label; overflow: hidden; color: #a7aca9; font-size: 11px; font-weight: 500; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; }
+.training-app .training-rest-island__chevron { grid-area: chevron; color: #a7aca9; opacity: 0; transform: rotate(180deg) scale(0.6); transition: opacity 260ms ease, transform 460ms var(--island-spring); }
+
+/* Body: opens with a spring (grid rows 0fr -> 1fr). */
+.training-app .training-rest-island__body { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 460ms var(--island-spring); }
+.training-app .training-rest-island__body-inner { min-height: 0; overflow: hidden; opacity: 0; transform: translateY(-6px); transition: opacity 220ms ease, transform 460ms var(--island-spring); }
+
+.training-app .training-rest-island.is-expanded { --island-w: min(380px, calc(100vw - 24px)); --island-r: 30px; }
+.training-app .training-rest-island.is-expanded .training-rest-island__head { min-height: 76px; padding: 12px 16px 6px 12px; column-gap: 14px; }
+.training-app .training-rest-island.is-expanded .training-rest-island__time { font-size: 34px; }
+.training-app .training-rest-island.is-expanded .training-rest-island__label { font-size: 13px; }
+.training-app .training-rest-island.is-expanded .training-rest-island__chevron { opacity: 1; transform: rotate(0deg) scale(1); }
+.training-app .training-rest-island.is-expanded .training-rest-island__body { grid-template-rows: 1fr; }
+.training-app .training-rest-island.is-expanded .training-rest-island__body-inner { opacity: 1; transform: none; transition-delay: 80ms, 0ms; }
+
+.training-app .training-rest-island__reason { margin: 4px 18px 10px; color: #a7aca9; font-size: 12.5px; line-height: 1.45; }
+.training-app .training-rest-island__actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 0 12px 12px; }
+.training-app .training-rest-island__actions button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 46px; border: 0; border-radius: 18px; background: #ffffff14; box-shadow: none; color: #f4f5f4; font-size: 14px; font-weight: 600; }
+.training-app .training-rest-island__actions button:hover { background: #ffffff1f; }
+.training-app .training-rest-island__actions button.is-primary { background: var(--island-mint); color: #0c2116; }
+.training-app .training-rest-island__status { display: block; padding: 0 18px 14px; color: #7c827f; font-size: 11px; }
+
+/* Last ten seconds: lime ring with a soft breathing glow. */
+.training-app .training-rest-island.is-urgent .training-rest-island__ring-fill { stroke: var(--island-lime); }
+.training-app .training-rest-island.is-urgent { animation: training-island-in 560ms var(--island-spring) both, training-island-breathe 1.2s ease-in-out infinite 600ms; }
+@keyframes training-island-breathe {
+  0%, 100% { box-shadow: inset 0 1px 1px #ffffff38, inset 0 -12px 24px #00000038, 0 18px 40px #0000008c, 0 0 0 0 #d9f57600; }
+  50% { box-shadow: inset 0 1px 1px #ffffff38, inset 0 -12px 24px #00000038, 0 18px 40px #0000008c, 0 0 0 6px #d9f57629; }
+}
+/* Rest done: flat mint, "Go". */
+.training-app .training-rest-island.is-done { background: var(--island-mint); color: #0c2116; box-shadow: 0 18px 40px #00000073; animation: training-island-in 560ms var(--island-spring) both, training-island-done 520ms var(--island-spring); }
+.training-app .training-rest-island.is-done::before { opacity: 0.35; }
+.training-app .training-rest-island.is-done :is(.training-rest-island__label, .training-rest-island__chevron) { color: #1d3a2a; }
+.training-app .training-rest-island.is-done .training-rest-island__ring-track { stroke: #0c211633; }
+.training-app .training-rest-island.is-done .training-rest-island__ring-fill { stroke: #0c2116; }
+.training-app .training-rest-island.is-done .training-rest-island__actions button { background: #0c21161a; color: #0c2116; }
+.training-app .training-rest-island.is-done .training-rest-island__actions button.is-primary { background: #0c2116; color: var(--island-mint); }
+@keyframes training-island-done { 0% { scale: 1; } 40% { scale: 1.08; } 100% { scale: 1; } }
+.training-app .training-rest-island.is-paused .training-rest-island__time { opacity: 0.6; }
+
+@media (prefers-reduced-motion: reduce) {
+  .training-app .training-rest-island,
+  .training-app .training-rest-island * { animation: none !important; transition: none !important; }
+}

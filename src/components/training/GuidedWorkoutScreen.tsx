@@ -12,7 +12,7 @@ import { CoachChatPanel } from "./CoachChatPanel";
 import { ExercisePreviewPanel } from "./ExercisePreviewPanel";
 import { PersonalExerciseEditor } from "./PersonalExerciseEditor";
 import type { PersonalExerciseDefinition } from "@/features/training/types";
-import { RestTimer } from "./RestTimer";
+import { RestIsland } from "./RestIsland";
 import { WorkoutAiReviewPanel } from "./WorkoutAiReviewPanel";
 import { WorkoutDockPrimary, WorkoutNextActions } from "./WorkoutNextActions";
 import { WorkoutClock } from "./WorkoutClock";
@@ -372,7 +372,7 @@ export function GuidedWorkoutScreen({
   // The next-step dock always floats on an exercise (no set open), with or without timer, rating or suggestion,
   // so skipping the rating or the rest never drops it back into the page.
   const dockInFloat = flow.phase === "exercise" && Boolean(activeEntry) && !openSetId;
-  const restFloatVisible = (Boolean(activeRestTimer) || Boolean(floatRating) || Boolean(floatSuggestion) || dockInFloat) && flow.phase !== "idle";
+  const restFloatVisible = (Boolean(floatRating) || Boolean(floatSuggestion) || dockInFloat) && flow.phase !== "idle";
   useEffect(() => {
     // Reserve exactly the floating timer's height (collapsed or expanded) so Save/Apply are never covered.
     const screen = screenRef.current;
@@ -1207,22 +1207,24 @@ export function GuidedWorkoutScreen({
         </div>
       </div>
 
+      {activeRestTimer && flow.phase !== "idle" ? (
+        // The rest timer floats at the top as its own glass island (outside the exercise card, so it never remounts
+        // when the exercise changes). It stays clear of the top menu/back row and hangs under the exercise strip.
+        <RestIsland
+          timer={activeRestTimer}
+          remainingSec={activeRestRemainingSec}
+          alertStatus={restAlertStatus}
+          onPause={onPauseRest}
+          onSkip={onSkipRest}
+          onAddThirty={() => onAddRestTime(30)}
+          onDone={onCompleteRest}
+        />
+      ) : null}
+
       {restFloatVisible ? (
-        // Fixed above the bottom navigation, outside the exercise card: it does not scroll or remount when the
-        // exercise changes, so remaining time and expanded/collapsed state stay put. One compact panel holds the
-        // rest timer and either the rating of the last saved set or the next-set suggestion that followed it.
+        // Fixed at the bottom, outside the exercise card: the rating of the last saved set or the next-set suggestion
+        // that followed it, plus the next-step dock.
         <div ref={restFloatRef} className="training-rest-float" data-testid="rest-float">
-          {activeRestTimer ? (
-            <RestTimer
-              timer={activeRestTimer}
-              remainingSec={activeRestRemainingSec}
-              alertStatus={restAlertStatus}
-              onPause={onPauseRest}
-              onSkip={onSkipRest}
-              onAddThirty={() => onAddRestTime(30)}
-              onDone={onCompleteRest}
-            />
-          ) : null}
           {floatRating ? (
             <div className="training-float-rating" data-testid="after-set-feedback" data-set-id={floatRating.set.id} role="group" aria-label={`${floatRating.context} difficulty`}>
               <span className="training-float-rating__label">How hard was {floatRating.context.replace(`${getEntryLabel(floatRating.entry)} `, "")}?<small>Tunes your next set</small></span>

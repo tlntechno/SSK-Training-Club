@@ -730,7 +730,7 @@ test.describe("Adaptive AI Training Coach", () => {
     await firstCard.getByRole("button", { name: "Save set 2" }).click();
 
     await expect(page.getByTestId("sticky-rest-timer")).toContainText(`${firstExerciseName} set 2`);
-    await page.getByTestId("sticky-rest-timer").getByRole("button", { name: "Skip" }).click();
+    await skipActiveRest(page);
 
     await firstCard.locator(".training-exercise-help > summary").click();
     await firstCard.getByTestId(`machine-taken-${firstExerciseId}`).click();
@@ -803,10 +803,7 @@ test.describe("Adaptive AI Training Coach", () => {
       await skipActiveRest(page);
       await expect(rowCard.locator(".training-compact-set-row")).toHaveCount(2);
 
-      const restTimer = page.getByTestId("sticky-rest-timer");
-      if (await restTimer.isVisible().catch(() => false)) {
-        await restTimer.getByRole("button", { name: "Skip" }).click();
-      }
+      await skipActiveRest(page);
 
       await rowCard.locator(".training-exercise-help > summary").click();
       await rowCard.getByTestId("machine-taken-kneeling-high-pulley-row").click();
@@ -1242,7 +1239,7 @@ test.describe("Adaptive AI Training Coach", () => {
     expect(Date.parse(String(schedules[2].dueAt))).toBeGreaterThan(Date.parse(String(schedules[1].dueAt)));
 
     await expect(page.getByTestId("sticky-rest-timer")).toBeVisible();
-    await page.getByTestId("sticky-rest-timer").getByRole("button", { name: "Skip" }).click();
+    await skipActiveRest(page);
     await expect(page.getByTestId("sticky-rest-timer")).toHaveCount(0);
     await expect(benchCard.locator(".training-compact-set-row")).toHaveCount(1);
   });
