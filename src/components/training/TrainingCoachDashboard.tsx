@@ -7,6 +7,8 @@ import { readCheckInDraft } from "./checkInDraft";
 import { Activity, AlertTriangle, ArrowLeft, ArrowUpRight, CheckCircle2, ChevronRight, ClipboardCheck, Dumbbell, Flame, Play, Save, Sparkles, Zap } from "lucide-react";
 import { AiWorkoutStudio } from "./AiWorkoutStudio";
 import "./today-hero.css";
+import { buildAiThinkingLines } from "./aiThinking";
+import { useEffortLanguage } from "./effortLanguage";
 import { exerciseById } from "@/features/training/seed";
 import { formatCardioType, muscleLabels } from "@/features/training/types";
 import { formatCardioMeasurements } from "@/features/training/cardio";
@@ -96,6 +98,7 @@ export function TrainingCoachDashboard({
   // An unsaved check-in draft from today (for example after a reload) reopens the dialog until it is saved or closed.
   const [checkInOpen, setCheckInOpen] = useState(() => Boolean(readCheckInDraft(localDateKey(currentDate))));
   const [noteBody, setNoteBody] = useState(coachNote.body);
+  const effortLanguage = useEffortLanguage();
   const nextDay = plan.days[1];
   const recommended = decision.options.find((option) => option.id === decision.recommendedOptionId) ?? decision.options[0];
   const trainingContext = decision.trainingContext;
@@ -223,6 +226,7 @@ export function TrainingCoachDashboard({
                 response={aiCoachResponse} busy={aiCoachBusy} progress={aiCoachProgress} notice={aiCoachNotice}
                 enabled={aiEnabled} recommended={recommended} prebuilt={prebuiltDraft} alternatives={secondaryOptions} alternativeDrafts={alternativeDrafts}
                 effortIntent={readinessCheckIn.effortIntent}
+                thinking={buildAiThinkingLines({ checkIn: readinessCheckIn, decision, workouts: data.workouts, effortLanguage, now: currentDate })}
                 onGenerate={() => onRefineWithAi(checkInForAction())} onCancel={onCancelAi}
                 onAdjust={(effortIntent, instructions) => {
                   const saved = { ...readinessCheckIn, effortIntent, date: currentDate.toISOString() };

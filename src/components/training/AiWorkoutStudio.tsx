@@ -47,7 +47,7 @@ function PlanPreviewRow({ entry, index }: { entry: WorkoutSession["exercises"][n
   </li>;
 }
 
-export function AiWorkoutStudio({ response, busy, progress, notice, enabled, recommended, prebuilt, alternatives, alternativeDrafts, effortIntent, onGenerate, onAdjust, onConfigureAi, onCancel, onChoose }: {
+export function AiWorkoutStudio({ response, busy, progress, notice, enabled, recommended, prebuilt, alternatives, alternativeDrafts, effortIntent, thinking, onGenerate, onAdjust, onConfigureAi, onCancel, onChoose }: {
   response: CoachDraftResponse | null;
   busy: boolean;
   progress: AiProgressState | null;
@@ -58,6 +58,8 @@ export function AiWorkoutStudio({ response, busy, progress, notice, enabled, rec
   alternatives: AdaptivePlanOption[];
   alternativeDrafts: Partial<Record<AdaptivePlanOption["id"], WorkoutSession>>;
   effortIntent: EffortIntent | undefined;
+  /** True lines about the inputs the plan request carries, shown while the AI works. */
+  thinking?: string[];
   onGenerate: () => void;
   onAdjust: (intent: EffortIntent, instructions: string) => void;
   onConfigureAi: () => void;
@@ -164,12 +166,27 @@ export function AiWorkoutStudio({ response, busy, progress, notice, enabled, rec
         </button>
       </div> : null}
       {adjustOpen ? <AdjustPlanSheet initialIntent={effortIntent} busy={busy} onClose={() => setAdjustOpen(false)} onSubmit={(intent, instructions) => { setAdjustOpen(false); onAdjust(intent, instructions); }} /> : null}
-      {busy ? <AiWorkoutPreparation progress={progress} onCancel={onCancel} /> : null}
+      {busy ? <AiWorkoutPreparation progress={progress} thinking={thinking ?? []} onCancel={onCancel} /> : null}
     </div>
   );
 }
 
-function AiWorkoutPreparation({ progress, onCancel }: { progress: AiProgressState | null; onCancel: () => void }) {
+function AiWorkoutPreparation({ progress, thinking, onCancel }: { progress: AiProgressState | null; thinking: string[]; onCancel: () => void }) {
+  // Own clock: progress only carries elapsed time when the server reports it (background jobs), so count locally too.
+  const [seconds, setSeconds] = useState(0);
+  const [thought, setThought] = useState(0);
+  useEffect(() => {
+    const timer = window.setInterval(() => setSeconds((value) => value + 1), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  useEffect(() => {
+    if (thinking.length < 2) return;
+    const timer = window.setInterval(() => setThought((value) => value + 1), 2400);
+    return () => window.clearInterval(timer);
+  }, [thinking.length]);
+  const elapsed = Math.max(progress?.elapsedSec ?? 0, seconds);
+  // The last three lines, newest at the bottom; keys follow an ever-increasing tick so only the new line animates in.
+  const shown = thinking.length ? [2, 1, 0].map((back) => thought - back).filter((tick) => tick >= 0).map((tick) => ({ tick, line: thinking[tick % thinking.length] })) : [];
   const dialog = useRef<HTMLDialogElement>(null);
   const stage = progress?.stage ?? "queued";
   useEffect(() => {
@@ -188,16 +205,17 @@ function AiWorkoutPreparation({ progress, onCancel }: { progress: AiProgressStat
     <button type="button" className="training-ai-preparation__close" aria-label="Cancel AI generation" title="Cancel AI generation" onClick={onCancel}><X size={18} /></button>
     <div className="training-ai-orb" aria-hidden="true">
       <span className="training-ai-orb__ring" />
-      <span className="training-ai-orb__ring training-ai-orb__ring--slow" />
-      {[0, 1, 2, 3, 4, 5].map((index) => <i key={index} className="training-ai-orb__spark" style={{ "--i": index } as React.CSSProperties} />)}
       <span className="training-ai-preparation__mark"><Sparkles size={34} /></span>
     </div>
     <span className="training-label">Your AI coach</span>
     <h2>Building around <span className="training-ai-prep__shine">you</span>.</h2>
     <p>A session for how you feel today.</p>
-    <div className="training-ai-progress" role="status" aria-live="polite"><span>{stage === "queued" ? "Queued" : stage === "generating" ? "Generating" : "Validating"}</span><small>{progress?.elapsedSec ?? 0}s</small><progress className="training-sr-only" aria-label="AI plan generation in progress" /><i className="training-ai-prep__bar" aria-hidden="true" /></div>
+    <div className="training-ai-progress" role="status" aria-live="polite"><span>{stage === "queued" ? "Queued" : stage === "generating" ? "Generating" : "Validating"}</span><small>{elapsed}s</small><progress className="training-sr-only" aria-label="AI plan generation in progress" /><i className="training-ai-prep__bar" aria-hidden="true" /></div>
     <ol className="training-ai-preparation__stages">{stages.map((item, index) => <li key={item.id} style={{ "--i": index } as React.CSSProperties} data-state={index < current ? "done" : index === current ? "active" : "waiting"}><span>{index < current ? <Check size={17} /> : index === current ? <LoaderCircle size={18} className="training-ai-spin" /> : index + 1}</span><div><strong>{item.title}</strong><small>{item.detail}</small></div></li>)}</ol>
-    <div className="training-ai-preparation__skeleton" aria-hidden="true">{[0, 1, 2].map((item) => <i key={item} style={{ "--i": item } as React.CSSProperties}><span /><span /></i>)}</div>
+    {shown.length ? <div className="training-ai-thinking" aria-label="What the coach is looking at">
+      <span className="training-ai-thinking__label">Taking into account</span>
+      <ol>{shown.map(({ tick, line }, index) => <li key={tick} data-current={index === shown.length - 1}>{line}</li>)}</ol>
+    </div> : null}
     <button type="button" className="training-ghost-button training-ghost-button--wide training-ai-prep__cancel" onClick={onCancel}>Cancel</button>
   </dialog>;
 }
