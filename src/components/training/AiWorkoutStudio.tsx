@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
-import { ArrowLeft, ArrowRight, Check, ChevronRight, Clock3, Dumbbell, LoaderCircle, ShieldAlert, ShieldCheck, SlidersHorizontal, Sparkles, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, ChevronRight, Clock3, Dumbbell, Gauge, LoaderCircle, Repeat, ShieldAlert, ShieldCheck, SlidersHorizontal, Sparkles, Timer, X } from "lucide-react";
 import { exerciseById } from "@/features/training/seed";
 import { estimateWorkoutDuration, getEntryRestRecommendation } from "@/features/training/planner";
 import { formatExerciseDose } from "@/features/training/cardio";
@@ -10,6 +10,8 @@ import type { AdaptivePlanOption, CoachDraftResponse, WorkoutSession } from "@/f
 import type { AiProgressState } from "./trainingUiTypes";
 import type { EffortIntent } from "@/features/training/effortIntent";
 import { AdjustPlanSheet } from "./EffortIntentSlider";
+import { formatReserve, useEffortLanguage } from "./effortLanguage";
+import "./ai-preparation.css";
 
 interface WorkoutChoice {
   id: string;
@@ -21,10 +23,28 @@ interface WorkoutChoice {
   preview?: CoachDraftResponse["rejectedWorkoutPreview"];
 }
 
-function restTarget(entry: WorkoutSession["exercises"][number]) {
+function restSeconds(entry: WorkoutSession["exercises"][number]) {
   const exercise = exerciseById.get(entry.exerciseId);
-  if (!exercise || exercise.category === "cardio") return "";
-  return ` · ${getEntryRestRecommendation(entry, exercise, entry.plannedSetTypes?.[0] ?? "working").seconds}s rest`;
+  if (!exercise || exercise.category === "cardio") return undefined;
+  return getEntryRestRecommendation(entry, exercise, entry.plannedSetTypes?.[0] ?? "working").seconds;
+}
+
+/** One planned exercise as a row card, like a logged set: name on top, prescription as badges underneath. */
+function PlanPreviewRow({ entry, index }: { entry: WorkoutSession["exercises"][number]; index: number }) {
+  const effortLanguage = useEffortLanguage();
+  const exercise = exerciseById.get(entry.exerciseId);
+  const rest = restSeconds(entry);
+  return <li className="training-plan-row">
+    <em>{String(index + 1).padStart(2, "0")}</em>
+    <div className="training-set-line">
+      <span className="training-plan-row__name">{exercise?.name ?? "Exercise"}</span>
+      <div className="training-set-line__meta">
+        <span className="training-set-badge"><Repeat size={12} aria-hidden="true" />{entry.plannedSets} x {formatExerciseDose(entry, exercise)}</span>
+        {entry.targetRir != null ? <span className="training-set-badge"><Gauge size={12} aria-hidden="true" />{formatReserve(entry.targetRir, effortLanguage)}</span> : entry.targetRpe != null ? <span className="training-set-badge"><Gauge size={12} aria-hidden="true" />effort {entry.targetRpe}/10</span> : null}
+        {rest ? <span className="training-set-badge"><Timer size={12} aria-hidden="true" />{rest}s rest</span> : null}
+      </div>
+    </div>
+  </li>;
 }
 
 export function AiWorkoutStudio({ response, busy, progress, notice, enabled, recommended, prebuilt, alternatives, alternativeDrafts, effortIntent, onGenerate, onAdjust, onConfigureAi, onCancel, onChoose }: {
@@ -115,7 +135,7 @@ export function AiWorkoutStudio({ response, busy, progress, notice, enabled, rec
               </button>
             </div>
             {choice.preview ? <div className="training-session-preview"><strong>Rejected AI draft preview</strong><ol>{choice.preview.exercises.map((entry, entryIndex) => <li key={entryIndex}><span>{entry.name}</span><small>{entry.prescription}</small></li>)}</ol></div> : null}
-            {choice.workout ? <div className="training-session-preview"><strong>{choice.source === "ai" ? response?.rejectedDraftIssue ? "Rejected AI draft preview" : "AI plan preview" : "Prebuilt plan preview"}</strong><ol>{choice.workout.exercises.map((entry, entryIndex) => <li key={`${entry.id}-${entryIndex}`}><span><em>{String(entryIndex + 1).padStart(2, "0")}</em>{exerciseById.get(entry.exerciseId)?.name ?? "Exercise"}</span><small>{entry.plannedSets} x {formatExerciseDose(entry, exerciseById.get(entry.exerciseId))}{entry.targetRir != null ? ` · ${entry.targetRir} reps in reserve` : entry.targetRpe != null ? ` · effort ${entry.targetRpe}/10` : ""}{restTarget(entry)}</small></li>)}</ol></div> : choice.preview ? null : <ul className="training-workout-choice__actions">{choice.option.actions.slice(0, 3).map((action) => <li key={action}><Check size={15} />{action}</li>)}</ul>}
+            {choice.workout ? <div className="training-session-preview"><strong>{choice.source === "ai" ? response?.rejectedDraftIssue ? "Rejected AI draft preview" : "AI plan preview" : "Prebuilt plan preview"}</strong><ol>{choice.workout.exercises.map((entry, entryIndex) => <PlanPreviewRow key={`${entry.id}-${entryIndex}`} entry={entry} index={entryIndex} />)}</ol></div> : choice.preview ? null : <ul className="training-workout-choice__actions">{choice.option.actions.slice(0, 3).map((action) => <li key={action}><Check size={15} />{action}</li>)}</ul>}
           </>}
         </article>)}
       </div>
@@ -163,15 +183,21 @@ function AiWorkoutPreparation({ progress, onCancel }: { progress: AiProgressStat
     { id: "validating", title: "Checking the fit", detail: "Recovery limits, effort, and available time" }
   ];
   const current = stage === "queued" ? 0 : stage === "generating" ? 1 : 2;
-  return <dialog ref={dialog} className="training-ai-preparation" aria-label="Building your AI workout" onCancel={(event) => { event.preventDefault(); onCancel(); }}>
-    <button type="button" className="training-ai-preparation__close" aria-label="Cancel AI generation" title="Cancel AI generation" onClick={onCancel}><X size={21} /></button>
-    <div className="training-ai-preparation__mark"><Sparkles size={40} /></div>
+  return <dialog ref={dialog} className="training-ai-preparation" data-stage={stage} aria-label="Building your AI workout" onCancel={(event) => { event.preventDefault(); onCancel(); }}>
+    <div className="training-ai-prep__aurora" aria-hidden="true"><i /><i /><i /></div>
+    <button type="button" className="training-ai-preparation__close" aria-label="Cancel AI generation" title="Cancel AI generation" onClick={onCancel}><X size={18} /></button>
+    <div className="training-ai-orb" aria-hidden="true">
+      <span className="training-ai-orb__ring" />
+      <span className="training-ai-orb__ring training-ai-orb__ring--slow" />
+      {[0, 1, 2, 3, 4, 5].map((index) => <i key={index} className="training-ai-orb__spark" style={{ "--i": index } as React.CSSProperties} />)}
+      <span className="training-ai-preparation__mark"><Sparkles size={34} /></span>
+    </div>
     <span className="training-label">Your AI coach</span>
-    <h2>Building around you.</h2>
+    <h2>Building around <span className="training-ai-prep__shine">you</span>.</h2>
     <p>A session for how you feel today.</p>
-    <div className="training-ai-progress" role="status" aria-live="polite"><span>{stage === "queued" ? "Queued" : stage === "generating" ? "Generating" : "Validating"}</span><small>{progress?.elapsedSec ?? 0}s</small><progress aria-label="AI plan generation in progress" /></div>
-    <ol className="training-ai-preparation__stages">{stages.map((item, index) => <li key={item.id} data-state={index < current ? "done" : index === current ? "active" : "waiting"}><span>{index < current ? <Check size={17} /> : index === current ? <LoaderCircle size={18} className="training-ai-spin" /> : index + 1}</span><div><strong>{item.title}</strong><small>{item.detail}</small></div></li>)}</ol>
-    <div className="training-ai-preparation__skeleton" aria-hidden="true">{[0, 1, 2].map((item) => <i key={item}><span /><span /></i>)}</div>
-    <button type="button" className="training-ghost-button training-ghost-button--wide" onClick={onCancel}>Cancel</button>
+    <div className="training-ai-progress" role="status" aria-live="polite"><span>{stage === "queued" ? "Queued" : stage === "generating" ? "Generating" : "Validating"}</span><small>{progress?.elapsedSec ?? 0}s</small><progress className="training-sr-only" aria-label="AI plan generation in progress" /><i className="training-ai-prep__bar" aria-hidden="true" /></div>
+    <ol className="training-ai-preparation__stages">{stages.map((item, index) => <li key={item.id} style={{ "--i": index } as React.CSSProperties} data-state={index < current ? "done" : index === current ? "active" : "waiting"}><span>{index < current ? <Check size={17} /> : index === current ? <LoaderCircle size={18} className="training-ai-spin" /> : index + 1}</span><div><strong>{item.title}</strong><small>{item.detail}</small></div></li>)}</ol>
+    <div className="training-ai-preparation__skeleton" aria-hidden="true">{[0, 1, 2].map((item) => <i key={item} style={{ "--i": item } as React.CSSProperties}><span /><span /></i>)}</div>
+    <button type="button" className="training-ghost-button training-ghost-button--wide training-ai-prep__cancel" onClick={onCancel}>Cancel</button>
   </dialog>;
 }

@@ -119,7 +119,7 @@ test("AI review offers choice above details and exercise picker scrolls with fil
   const choose = page.getByTestId("choose-workout");
   await expect(choose).toBeInViewport({ ratio: 1 });
   await expect(page.locator(".training-workout-choice--ai .training-workout-choice__visual")).toHaveCount(0);
-  await expect(page.locator(".training-workout-choice--ai .training-session-preview")).toContainText("reps in reserve");
+  await expect(page.locator(".training-workout-choice--ai .training-session-preview")).toContainText("left in the tank"); // plain effort wording (default) applies to plan previews too
   await expect(page.locator(".training-workout-choice--ai .training-session-preview")).toContainText("s rest");
   await page.screenshot({ path: info.outputPath("ai-review.png"), animations: "disabled" });
   await acceptWorkoutDraft(page);

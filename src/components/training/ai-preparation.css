@@ -1,0 +1,133 @@
+/*
+ * "Building your AI workout": full-screen on phones, a floating card on wide screens. A drifting aurora (mint, cyan,
+ * lime) behind a glass orb with counter-rotating light rings and orbiting sparks; the headline's "you" shimmers; a
+ * sweeping light bar shows activity; stages slide in, the active one glows, done ones pop a mint check; skeleton
+ * rows shimmer. Everything stops under prefers-reduced-motion.
+ */
+.training-app .training-ai-preparation[open] {
+  --prep-mint: #b9efce;
+  --prep-cyan: #9ccaff;
+  --prep-lime: #d9f576;
+  position: fixed;
+  inset: 0;
+  isolation: isolate;
+  box-sizing: border-box;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 12px;
+  width: 100vw;
+  max-width: 100vw;
+  height: 100dvh;
+  max-height: 100dvh;
+  margin: 0;
+  padding: max(56px, calc(env(safe-area-inset-top) + 48px)) 24px max(28px, calc(env(safe-area-inset-bottom) + 20px));
+  overflow: hidden auto;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: #050607 !important;
+  box-shadow: none !important;
+  color: #f4f5f4;
+  text-align: center;
+  animation: training-prep-in 520ms cubic-bezier(0.2, 0.9, 0.25, 1) both;
+}
+.training-app .training-ai-preparation[open]::before { display: none; }
+.training-app .training-ai-preparation::backdrop { background: #000000cc; -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
+@media (min-width: 760px) {
+  .training-app .training-ai-preparation[open] { inset: 50% auto auto 50%; width: 460px; height: auto; max-height: min(760px, calc(100dvh - 48px)); padding: 48px 32px 28px; border-radius: 32px !important; transform: translate(-50%, -50%); box-shadow: inset 0 1px 1px #ffffff33, 0 30px 80px #000000b3 !important; }
+}
+@keyframes training-prep-in { from { opacity: 0; scale: 0.96; } to { opacity: 1; scale: 1; } }
+
+/* Aurora */
+.training-app .training-ai-prep__aurora { position: absolute; inset: -30%; z-index: -1; pointer-events: none; filter: blur(48px) saturate(140%); opacity: 0.6; transition: opacity 600ms ease; }
+.training-app .training-ai-prep__aurora i { position: absolute; width: 60%; height: 50%; border-radius: 50%; mix-blend-mode: screen; animation: training-prep-drift 14s ease-in-out infinite alternate; }
+.training-app .training-ai-prep__aurora i:nth-child(1) { top: 18%; left: 12%; background: radial-gradient(circle, #2f9e6b 0%, #2f9e6b00 70%); }
+.training-app .training-ai-prep__aurora i:nth-child(2) { top: 30%; right: 8%; background: radial-gradient(circle, #2c6fae 0%, #2c6fae00 70%); animation-duration: 18s; animation-delay: -6s; }
+.training-app .training-ai-prep__aurora i:nth-child(3) { bottom: 14%; left: 30%; background: radial-gradient(circle, #8fb63a 0%, #8fb63a00 70%); animation-duration: 22s; animation-delay: -11s; opacity: 0.7; }
+.training-app .training-ai-preparation[data-stage="validating"] .training-ai-prep__aurora { opacity: 0.8; }
+@keyframes training-prep-drift {
+  0% { transform: translate(0, 0) scale(1) rotate(0deg); }
+  50% { transform: translate(14%, -10%) scale(1.25) rotate(40deg); }
+  100% { transform: translate(-12%, 12%) scale(0.9) rotate(-30deg); }
+}
+
+/* Close: quiet round glass button. */
+.training-app .training-ai-preparation__close { position: absolute; top: max(16px, calc(env(safe-area-inset-top) + 8px)); right: 16px; display: grid; place-items: center; width: 40px; height: 40px; min-height: 40px; padding: 0; border: 0 !important; border-radius: 50%; background: #ffffff14; box-shadow: inset 0 1px 1px #ffffff26; color: #c9cecb; -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); }
+.training-app .training-ai-preparation__close:hover { background: #ffffff24; color: #fff; }
+
+/* Orb */
+.training-app .training-ai-orb { position: relative; display: grid; place-items: center; width: 152px; height: 152px; margin-bottom: 10px; }
+.training-app .training-ai-preparation__mark {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 92px;
+  height: 92px;
+  margin: 0;
+  border: 0 !important;
+  border-radius: 50%;
+  background: radial-gradient(circle at 32% 28%, #ffffff40 0%, #ffffff0f 32%, #ffffff05 60%), #10161ab3;
+  box-shadow: inset 0 1px 1px #ffffff59, inset 0 -10px 22px #0000004d, 0 0 40px #9ccaff40, 0 0 90px #b9efce26;
+  color: #e6f4ff;
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  animation: training-orb-float 3.2s ease-in-out infinite;
+}
+.training-app .training-ai-preparation__mark svg { filter: drop-shadow(0 0 10px #9ccaff99); animation: training-orb-twinkle 2.4s ease-in-out infinite; }
+.training-app .training-ai-orb__ring { position: absolute; inset: 0; border-radius: 50%; background: conic-gradient(from 0deg, #b9efce00 0deg, #b9efce 70deg, #9ccaff 140deg, #9ccaff00 200deg, #9ccaff00 360deg); -webkit-mask: radial-gradient(circle, #0000 calc(50% - 3px), #000 calc(50% - 2px)); mask: radial-gradient(circle, #0000 calc(50% - 3px), #000 calc(50% - 2px)); animation: training-orb-spin 2.2s linear infinite; }
+.training-app .training-ai-orb__ring--slow { inset: 14px; opacity: 0.6; background: conic-gradient(from 180deg, #d9f57600 0deg, #d9f576 60deg, #d9f57600 140deg, #d9f57600 360deg); animation-duration: 3.6s; animation-direction: reverse; }
+.training-app .training-ai-orb__spark { position: absolute; top: 50%; left: 50%; width: 5px; height: 5px; margin: -2.5px; border-radius: 50%; background: #fff; box-shadow: 0 0 10px #b9efce, 0 0 18px #9ccaff; animation: training-orb-orbit calc(5s + var(--i) * 0.7s) linear infinite; animation-delay: calc(var(--i) * -0.9s); opacity: 0.85; }
+.training-app .training-ai-orb__spark:nth-child(even) { width: 3px; height: 3px; margin: -1.5px; }
+@keyframes training-orb-spin { to { transform: rotate(360deg); } }
+@keyframes training-orb-float { 0%, 100% { transform: translateY(0) scale(1); } 50% { transform: translateY(-6px) scale(1.03); } }
+@keyframes training-orb-twinkle { 0%, 100% { transform: rotate(0deg) scale(1); opacity: 1; } 50% { transform: rotate(12deg) scale(1.12); opacity: 0.85; } }
+@keyframes training-orb-orbit {
+  from { transform: rotate(calc(var(--i) * 60deg)) translateX(calc(64px + var(--i) * 3px)) rotate(0deg); }
+  to { transform: rotate(calc(var(--i) * 60deg + 360deg)) translateX(calc(64px + var(--i) * 3px)) rotate(-360deg); }
+}
+
+/* Copy */
+.training-app .training-ai-preparation .training-label { color: #a7aca9; letter-spacing: 0.14em; }
+.training-app .training-ai-preparation h2 { margin: 0; font-size: 34px; font-weight: 500; letter-spacing: -0.03em; line-height: 1.1; }
+.training-app .training-ai-prep__shine { background: linear-gradient(90deg, var(--prep-mint) 0%, #fff 30%, var(--prep-cyan) 60%, var(--prep-mint) 100%); background-size: 220% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: training-prep-shine 3s linear infinite; }
+@keyframes training-prep-shine { to { background-position: -220% 0; } }
+.training-app .training-ai-preparation > p { margin: 0 0 8px; color: #a7aca9; font-size: 15px; }
+
+/* Activity: status, seconds and a sweeping light bar. */
+.training-app .training-ai-preparation .training-ai-progress { position: relative; display: grid; grid-template-columns: 1fr auto; gap: 8px; width: min(340px, 100%); padding: 0; border: 0; background: transparent; font-size: 12px; color: #c9cecb; text-align: left; }
+.training-app .training-ai-preparation .training-ai-progress small { color: #7c827f; font-variant-numeric: tabular-nums; }
+.training-app .training-ai-prep__bar { grid-column: 1 / -1; position: relative; display: block; height: 3px; overflow: hidden; border-radius: 2px; background: #ffffff14; }
+.training-app .training-ai-prep__bar::after { content: ""; position: absolute; inset: 0 auto 0 0; width: 40%; border-radius: inherit; background: linear-gradient(90deg, #b9efce00, var(--prep-mint), var(--prep-cyan), #9ccaff00); animation: training-prep-sweep 1.4s cubic-bezier(0.45, 0, 0.25, 1) infinite; }
+@keyframes training-prep-sweep { from { transform: translateX(-110%); } to { transform: translateX(260%); } }
+
+/* Stages */
+.training-app .training-ai-preparation__stages { display: grid; gap: 6px; width: min(340px, 100%); margin: 6px 0 0; padding: 0; list-style: none; text-align: left; }
+.training-app .training-ai-preparation__stages li { display: grid; grid-template-columns: 32px 1fr; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 16px; transition: background-color 300ms ease, opacity 300ms ease; animation: training-prep-stage-in 520ms cubic-bezier(0.2, 0.9, 0.25, 1) both; animation-delay: calc(180ms + var(--i) * 120ms); }
+.training-app .training-ai-preparation__stages li > span { display: grid; place-items: center; width: 32px; height: 32px; border: 0 !important; border-radius: 50%; background: #ffffff0f; color: #7c827f; font-size: 12px; font-weight: 600; }
+.training-app .training-ai-preparation__stages li strong { display: block; font-size: 14px; font-weight: 600; color: #e6e9e7; }
+.training-app .training-ai-preparation__stages li small { display: block; margin-top: 2px; font-size: 12px; color: #7c827f; }
+.training-app .training-ai-preparation__stages li[data-state="waiting"] { opacity: 0.55; }
+.training-app .training-ai-preparation__stages li[data-state="active"] { background: #ffffff0d; box-shadow: inset 0 1px 1px #ffffff1f; }
+.training-app .training-ai-preparation__stages li[data-state="active"] > span { background: #9ccaff26; color: var(--prep-cyan); box-shadow: 0 0 18px #9ccaff40; }
+.training-app .training-ai-preparation__stages li[data-state="active"] strong { background: linear-gradient(90deg, #e6e9e7 0%, #fff 40%, var(--prep-cyan) 55%, #e6e9e7 75%); background-size: 240% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: training-prep-shine 2.2s linear infinite; }
+.training-app .training-ai-preparation__stages li[data-state="done"] > span { background: var(--prep-mint); color: #0c2116; animation: training-prep-pop 420ms cubic-bezier(0.34, 1.56, 0.64, 1); }
+@keyframes training-prep-stage-in { from { opacity: 0; transform: translateY(10px); } }
+@keyframes training-prep-pop { 0% { transform: scale(0.4); } 100% { transform: scale(1); } }
+
+/* Skeleton rows: a preview of the workout taking shape. */
+.training-app .training-ai-preparation__skeleton { display: grid !important; gap: 8px; width: min(340px, 100%); margin-top: 4px; }
+.training-app .training-ai-preparation__skeleton i { display: grid; gap: 6px; padding: 12px 14px; border-radius: 14px; background: #ffffff08; animation: training-prep-stage-in 520ms cubic-bezier(0.2, 0.9, 0.25, 1) both; animation-delay: calc(560ms + var(--i) * 140ms); }
+.training-app .training-ai-preparation__skeleton span { display: block; height: 8px; border-radius: 4px; background: linear-gradient(90deg, #ffffff0d 0%, #ffffff26 40%, #ffffff0d 80%); background-size: 240% 100%; animation: training-prep-shimmer 1.6s ease-in-out infinite; animation-delay: calc(var(--i) * 0.2s); }
+.training-app .training-ai-preparation__skeleton span:first-child { width: 58%; }
+.training-app .training-ai-preparation__skeleton span:last-child { width: 82%; height: 6px; opacity: 0.7; }
+@keyframes training-prep-shimmer { from { background-position: 120% 0; } to { background-position: -120% 0; } }
+
+.training-app .training-ai-prep__cancel { width: min(340px, 100%); margin-top: 10px; border-radius: 16px !important; background: #ffffff12 !important; color: #f4f5f4; }
+
+@media (prefers-reduced-motion: reduce) {
+  .training-app .training-ai-preparation[open],
+  .training-app .training-ai-preparation[open] *,
+  .training-app .training-ai-preparation[open] *::after { animation: none !important; transition: none !important; }
+}
+.training-app .training-ai-preparation__skeleton span { justify-self: start; }

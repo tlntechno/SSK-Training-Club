@@ -215,3 +215,15 @@
 .training-app.training-glass .training-rest-float .training-float-rating__choices button :is(strong, small) { display: block; line-height: 1; }
 .training-app.training-glass .training-rest-float .training-float-rating__choices button small { line-height: 1.3; padding-bottom: 1px; }
 .training-app.training-glass .training-rest-float .training-float-rating__choices button strong { line-height: 1.15; }
+
+/* Next-set suggestion laid out like a logged set: label, "75 kg x 6", reps-left badge; Apply on the right. */
+.training-app.training-glass .training-float-suggestion__row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "label apply" "line apply"; align-items: center; row-gap: 4px; }
+.training-app.training-glass .training-float-suggestion__label { grid-area: label; color: var(--g-muted); font-size: 11px; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; }
+.training-app.training-glass .training-float-suggestion__row > .training-set-line { grid-area: line; }
+.training-app.training-glass .training-float-suggestion__row > .training-set-line > strong { font-size: 17px; }
+.training-app.training-glass .training-float-suggestion__row > button { grid-area: apply; min-height: 48px; padding: 0 20px; border: 0; border-radius: 16px; background: var(--g-mint); color: var(--g-on-mint); font-weight: 650; box-shadow: none; }
+/* Plan preview rows (Today's AI/prebuilt plan): number, name, prescription badges. */
+.training-app.training-glass .training-workout-choice .training-session-preview li.training-plan-row { display: grid; grid-template-columns: 28px minmax(0, 1fr); align-items: start; gap: 10px; margin-top: 6px; padding: 12px 14px 12px 10px; border: 0; border-radius: 16px; background: #ffffff0a; }
+.training-app.training-glass .training-plan-row > em { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 9px; background: #ffffff0f; color: #a7aca9; font-size: 11px; font-style: normal; font-weight: 600; }
+.training-app.training-glass .training-plan-row__name { color: #f4f5f4; font-size: 15px; font-weight: 600; }
+.training-app.training-glass .training-plan-row .training-set-badge { color: #c9cecb; }
