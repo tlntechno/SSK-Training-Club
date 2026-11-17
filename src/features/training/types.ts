@@ -226,6 +226,12 @@ export interface Exercise {
   doseUnit?: "reps" | "seconds" | "minutes" | "meters";
   guidance?: ExerciseGuidance;
   legacyOnly?: boolean;
+  /**
+   * Built for kettlebell circuits/AMRAPs: the automatic prebuilt plan never picks it on its own, so adding circuit
+   * moves to the library does not reshape the regular gym plan. It stays in the library, the workout builder,
+   * substitutions and the AI coach's catalog.
+   */
+  circuitOnly?: boolean;
   gentleWhenIll?: boolean;
   /** The user's own setup for this exercise, from their personal definition. Never set by the catalog. */
   personalLoadSetup?: PersonalLoadSetup;

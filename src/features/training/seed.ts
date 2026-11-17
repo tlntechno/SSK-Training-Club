@@ -43,6 +43,7 @@ type ExerciseSeed = {
   cues?: string[];
   warnings?: string[];
   risk?: RiskLevel;
+  circuitOnly?: boolean;
 };
 
 const slug = (value: string) =>
@@ -69,7 +70,8 @@ const exercise = (seed: ExerciseSeed): Exercise => ({
   substitutions: seed.substitutions?.map(slug) ?? [],
   techniqueCues: seed.cues ?? ["Control the eccentric", "Keep two reps in reserve unless planned"],
   warnings: seed.warnings ?? [],
-  riskLevel: seed.risk ?? "medium"
+  riskLevel: seed.risk ?? "medium",
+  ...(seed.circuitOnly ? { circuitOnly: true } : {})
 });
 
 export const trainingBlocks: TrainingBlock[] = [
@@ -751,7 +753,7 @@ export const exercises: Exercise[] = [
     risk: "low"
   }),
   // Kettlebell set (user request 2026-11-17: a beginner-friendly 20-min kettlebell AMRAP). Swing lives in the
-  // expanded library; these are the rest of that circuit.
+  // expanded library; these are the rest of that circuit. circuitOnly: the automatic gym plan does not pick them.
   exercise({
     name: "Kettlebell bent-over row",
     category: "horizontal pull",
@@ -764,7 +766,8 @@ export const exercises: Exercise[] = [
     rest: [45, 90],
     substitutions: ["seated machine row", "kettlebell clean"],
     cues: ["Hinge to about 45 degrees with a flat back and soft knees, bell hanging under the shoulders", "Row the bell to the lower ribs with the elbows close", "Lower under control without letting the back round"],
-    risk: "low"
+    risk: "low",
+    circuitOnly: true
   }),
   exercise({
     name: "Kettlebell clean",
@@ -780,7 +783,8 @@ export const exercises: Exercise[] = [
     substitutions: ["kettlebell swing", "kettlebell bent-over row"],
     cues: ["Hike the bell back like a swing, then drive the hips", "Keep the bell close and let the hand slip around it so it lands softly in the rack", "Rack with a straight wrist and the elbow tucked to the ribs"],
     warnings: ["If the bell bangs the forearm, go lighter and keep the path closer to the body."],
-    risk: "medium"
+    risk: "medium",
+    circuitOnly: true
   }),
   exercise({
     name: "Kettlebell crush press",
@@ -794,7 +798,8 @@ export const exercises: Exercise[] = [
     rest: [45, 90],
     substitutions: ["kettlebell horn push-up", "push-up"],
     cues: ["Squeeze the bell by the horns at chest height", "Press straight forward until the arms are long, squeezing the whole time", "Bring it back to the chest without leaning back"],
-    risk: "low"
+    risk: "low",
+    circuitOnly: true
   }),
   exercise({
     name: "Kettlebell around the world",
@@ -808,7 +813,8 @@ export const exercises: Exercise[] = [
     rest: [30, 60],
     substitutions: ["kettlebell crush press"],
     cues: ["Stand tall and brace, then pass the bell around your waist from hand to hand", "Keep the hips still: the bell travels, the torso does not", "Do the reps one direction, then switch direction"],
-    risk: "low"
+    risk: "low",
+    circuitOnly: true
   }),
   exercise({
     name: "Kettlebell reverse lunge",
@@ -822,7 +828,8 @@ export const exercises: Exercise[] = [
     rest: [45, 90],
     substitutions: ["reverse lunge", "goblet squat"],
     cues: ["Hold the bell at your chest by the horns or in the rack", "Step back and lower the back knee toward the floor", "Drive through the front foot to stand tall, then switch legs"],
-    risk: "low"
+    risk: "low",
+    circuitOnly: true
   }),
   exercise({
     name: "Kettlebell horn push-up",
@@ -837,7 +844,8 @@ export const exercises: Exercise[] = [
     substitutions: ["push-up", "kettlebell crush press"],
     cues: ["Stand a flat-based bell on a non-slip floor and grip the horns", "Keep the body in one line and lower the chest to the handle", "Press away while keeping the bell still"],
     warnings: ["Switch to floor push-ups if the bell rocks or the floor is slippery."],
-    risk: "medium"
+    risk: "medium",
+    circuitOnly: true
   }),
   exercise({
     name: "Farmer's walk",

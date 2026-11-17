@@ -1949,7 +1949,7 @@ function pickPersonalizedExercises(input: BuildPersonalizedWorkoutDraftInput) {
   const selected: Exercise[] = [];
   const usedPatterns = new Map<string, number>();
   const candidates = exercises
-    .filter((exercise) => !exercise.legacyOnly && exercise.category !== "cardio" && exercise.category !== "recovery" && exercise.category !== "mobility" && input.profile.exercisePreferences?.[exercise.id] !== "avoid")
+    .filter((exercise) => !exercise.legacyOnly && !exercise.circuitOnly && exercise.category !== "cardio" && exercise.category !== "recovery" && exercise.category !== "mobility" && input.profile.exercisePreferences?.[exercise.id] !== "avoid")
     .filter((exercise) => optionAllowsExercise(input.option, exercise, input.option.id === "easier" || input.readiness.pain))
     .filter((exercise) => contextAllowsExercise(input.trainingContext, exercise))
     .map((exercise) => ({ exercise, score: rankExercise(exercise, input, gapSet, protectedSet) }))

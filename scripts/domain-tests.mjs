@@ -64,7 +64,7 @@ if (tsc.status !== 0) {
 
 const require = createRequire(import.meta.url);
 const { freeExerciseDbExerciseIdByLocalId, getFreeExerciseDbExerciseId, hasTrustedExternalExerciseNameMatch } = require(join(buildDir, "exercisePreview.js"));
-const { exercises, exerciseById, mergeCustomExercises } = require(join(buildDir, "seed.js"));
+const { exercises, exerciseById, mergeCustomExercises, trainingBlocks } = require(join(buildDir, "seed.js"));
 const { LIBRARY_EXERCISE_RESPONSE_SCHEMA, buildCustomExerciseId, validateLibraryExerciseAiResponse } = require(join(buildDir, "exerciseLibraryAi.js"));
 const { buildRecentMuscleRecovery, calculateVolumeLoad, getSetTargetDeviationPct, scoreMuscleStimulus, summarizeWeeklyCardio } = require(join(buildDir, "scoring.js"));
 const { countsTowardPerformance, countsTowardPlannedWork, getCompletedPlannedWorkSetCount } = require(join(buildDir, "setSemantics.js"));
@@ -2227,5 +2227,17 @@ console.log("Training domain tests passed: scoring, adaptations, history integri
   assert.deepEqual(setsWorkout.exercises.map((entry) => entry.plannedSets), [3, 4]);
   assert.equal(setsWorkout.exercises[1].recommendedWeightKg, 24);
   assert.ok(setsWorkout.estimatedDurationMin > 0);
+
+  // The circuit moves stay out of the automatic gym plan (they reshaped the prebuilt plan when first added).
+  const circuitIds = ["kettlebell-bent-over-row", "kettlebell-clean", "kettlebell-crush-press", "kettlebell-around-the-world", "kettlebell-reverse-lunge", "kettlebell-horn-push-up"];
+  assert.ok(circuitIds.every((id) => exerciseById.get(id)?.circuitOnly === true), "Kettlebell circuit moves are marked circuitOnly");
+  for (const blockId of trainingBlocks.map((block) => block.id)) {
+    for (const sessionType of ["full body", "upper strength", "lower strength", "upper volume", "lower volume"]) {
+      for (const option of [plannedOption, easierOption, addonOption]) {
+        const draft = buildPersonalizedWorkoutDraft({ ...adaptiveInput, blockId, option: { ...option, sessionType }, readinessScore: highDecision.readiness });
+        assert.equal(draft.exercises.some((entry) => circuitIds.includes(entry.exerciseId)), false, `The ${blockId}/${sessionType}/${option.id} plan never auto-picks a circuit-only move`);
+      }
+    }
+  }
   console.log("Workout builder and AMRAP domain tests passed.");
 }
