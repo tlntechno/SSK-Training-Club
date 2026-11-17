@@ -388,6 +388,9 @@ export function sanitizeCoachDraftRequest(request: CoachDraftRequest) {
       sessionType: session.sessionType,
       completed: session.completed,
       durationMin: session.durationMin,
+      // AMRAPs and the user's own built workouts: context for planning (rounds = conditioning output).
+      ...(session.format?.kind === "amrap" ? { format: { kind: "amrap", durationMin: session.format.durationMin, rounds: session.format.result?.rounds, extraReps: session.format.result?.extraReps } } : {}),
+      ...(session.builtBy ? { builtBy: session.builtBy } : {}),
       exercises: session.exercises.slice(0, 8).map((entry) => ({
         exerciseId: entry.exerciseId,
         plannedSets: entry.plannedSets,

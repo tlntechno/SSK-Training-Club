@@ -1,0 +1,102 @@
+import { expect, test, type Page } from "@playwright/test";
+import { importBackup } from "./helpers/training";
+
+// User request 2026-11-17: build your own workout (sets & reps or AMRAP), with a kettlebell focus. The 20-min
+// beginner kettlebell AMRAP is the first built-in template.
+const noAi = (page: Page) => page.route(/\/api\/training\/(coach|coach-chat|next-set|library-exercise)(?:\?|$)/, (route) => route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ ok: false }) }));
+const storedWorkouts = (page: Page) => page.evaluate(async () => {
+  const request = indexedDB.open("ssk-training-companion");
+  const db: IDBDatabase = await new Promise((resolve, reject) => { request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error); });
+  const store = db.transaction("workouts", "readonly").objectStore("workouts");
+  const rows: unknown[] = await new Promise((resolve, reject) => { const all = store.getAll(); all.onsuccess = () => resolve(all.result); all.onerror = () => reject(all.error); });
+  db.close();
+  return rows as { title?: string; completed: boolean; builtBy?: string; format?: { kind: string; result?: { rounds: number; extraReps: number; difficulty?: number } }; exercises: { exerciseId: string; sets: { reps: number; weightKg?: number }[] }[] }[];
+});
+
+test.beforeEach(async ({ page }) => {
+  await noAi(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await importBackup(page, "demo-strength-ready-user");
+  await page.locator('nav[aria-label="Training app sections"]').getByRole("button", { name: "Today", exact: true }).click();
+});
+
+test("kettlebell AMRAP: template, Done through the circuit, pause, finish, save with the result", async ({ page }) => {
+  await page.getByTestId("build-workout").click();
+  const builder = page.getByTestId("workout-builder");
+  await builder.getByTestId("builder-template-kb-amrap-20-beginner").click();
+  await expect(builder.locator(".training-builder-row")).toHaveCount(7);
+  await expect(builder).toContainText("Beginner bell: 8–12 kg");
+  await expect(builder.getByTestId("builder-start")).toHaveText(/Start 20-min AMRAP/);
+  await builder.getByTestId("builder-start").click();
+
+  const screen = page.getByTestId("amrap-screen");
+  await expect(screen).toHaveAttribute("data-state", "ready");
+  await expect(screen.locator(".training-amrap__circuit li")).toHaveCount(7);
+  await expect(screen).toContainText("5/side");
+  await page.getByTestId("amrap-start").click();
+  await expect(screen).toHaveAttribute("data-state", "running", { timeout: 6000 });
+  await expect(page.locator(".training-navigation__main")).toBeHidden();
+
+  for (let station = 0; station < 9; station += 1) await page.getByTestId("amrap-done").click();
+  await expect(page.getByTestId("amrap-round")).toHaveText("Round 2");
+  await expect(screen.locator(".training-amrap__now")).toContainText("Kettlebell crush press");
+  await page.getByTestId("amrap-undo").click();
+  await expect(screen.locator(".training-amrap__now")).toContainText("Kettlebell clean");
+  await page.getByTestId("amrap-done").click();
+
+  await page.getByTestId("amrap-pause").click();
+  await expect(screen).toHaveAttribute("data-state", "paused");
+  await expect(page.getByTestId("amrap-done")).toBeDisabled();
+  await page.getByTestId("amrap-pause").click();
+  await expect(screen).toHaveAttribute("data-state", "running");
+
+  // The clock survives a reload.
+  await page.reload();
+  await expect(page.getByTestId("amrap-round")).toHaveText("Round 2");
+  await expect(page.getByTestId("amrap-screen").locator(".training-amrap__now")).toContainText("Kettlebell crush press");
+
+  await page.getByTestId("amrap-finish-early").click();
+  const finish = page.getByTestId("amrap-finish");
+  await expect(finish).toBeVisible();
+  await expect(page.getByTestId("amrap-rounds")).toHaveText("1");
+  await expect(finish.getByLabel("Extra reps in the last round")).toHaveValue("20");
+  await finish.getByRole("button", { name: "More full rounds" }).click();
+  await finish.getByRole("button", { name: /Tough/ }).click();
+  await page.getByTestId("amrap-save").click();
+
+  await expect(page.getByTestId("workout-completion-receipt")).toContainText("2 rounds + 20 reps in 20 min");
+  const saved = (await storedWorkouts(page)).find((workout) => workout.format?.kind === "amrap");
+  expect(saved?.completed).toBe(true);
+  expect(saved?.builtBy).toBe("user");
+  expect(saved?.format?.result).toMatchObject({ rounds: 2, extraReps: 20, difficulty: 4 });
+  expect(saved?.exercises.map((entry) => entry.sets.length)).toEqual([3, 3, 2, 2, 2, 2, 2]);
+  expect(saved?.exercises[0].sets.every((set) => set.reps === 10 && set.weightKg === 20)).toBe(true);
+});
+
+test("sets & reps: search, adjust, start in the guided workout, and save for later", async ({ page }) => {
+  await page.getByTestId("build-workout").click();
+  const builder = page.getByTestId("workout-builder");
+  await builder.getByTestId("builder-add-exercise").click();
+  await builder.getByTestId("builder-search").fill("crush");
+  await builder.getByRole("button", { name: "Add Kettlebell crush press" }).click();
+  await builder.getByTestId("builder-search").fill("bent-over");
+  await builder.getByRole("button", { name: "Add Kettlebell bent-over row" }).click();
+  await builder.getByRole("button", { name: /^Done/ }).click();
+  const row = builder.getByTestId("builder-row-kettlebell-bent-over-row");
+  await row.getByRole("button", { name: "More sets for Kettlebell bent-over row" }).click();
+  await row.getByRole("button", { name: "24", exact: true }).click();
+  await builder.getByLabel("Workout name").fill("Bell pull & push");
+  await builder.getByTestId("builder-save").click();
+  await expect(builder).toContainText('Saved "Bell pull & push" for later.');
+  await builder.getByTestId("builder-start").click();
+
+  const workout = page.getByTestId("workout-screen");
+  await expect(workout).toBeVisible();
+  await expect(page.locator(".training-workout-heading")).toContainText("Bell pull & push");
+  await expect(page.locator(".training-flow-timeline").getByRole("button", { name: /Kettlebell bent-over row/ })).toBeVisible();
+
+  // Saved workouts come back as templates in the builder.
+  await page.locator('nav[aria-label="Training app sections"]').getByRole("button", { name: "Today", exact: true }).click();
+  await page.getByTestId("build-workout").click();
+  await expect(page.getByTestId("workout-builder").getByRole("button", { name: /^Bell pull & push/ })).toBeVisible();
+});

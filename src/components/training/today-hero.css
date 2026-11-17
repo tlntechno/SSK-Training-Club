@@ -77,3 +77,8 @@
 .training-app .training-today-hero__secondary button { white-space: nowrap; font-size: 13.5px; padding: 0 12px; }
 /* Dev-only time panel stays clickable above the hero that slides up behind the top rows. */
 .training-app .training-dev-time { position: relative; z-index: 5; }
+/* "Build your own workout": a quiet text link under the main actions. */
+.training-app .training-today-hero__build { display: inline-flex; align-items: center; justify-self: center; gap: 8px; min-height: 44px; padding: 0 6px; border: 0; background: transparent; color: #d3d8d5; font-size: 14px; font-weight: 600; }
+.training-app .training-today-hero__build svg { color: #b9efce; }
+.training-app .training-today-hero__build span { color: #b9efce; transition: transform 200ms ease; }
+.training-app .training-today-hero__build:hover span { transform: translateX(3px); }

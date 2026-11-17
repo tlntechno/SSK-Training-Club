@@ -4,12 +4,13 @@ import { useEffect, useState, type ReactNode } from "react";
 import Image from "next/image";
 import { WorkoutCheckIn, illnessLabels } from "./WorkoutCheckIn";
 import { readCheckInDraft } from "./checkInDraft";
-import { Activity, AlertTriangle, ArrowLeft, ArrowUpRight, CheckCircle2, ChevronRight, ClipboardCheck, Dumbbell, Flame, Play, Save, Sparkles, Zap } from "lucide-react";
+import { Activity, AlertTriangle, ArrowLeft, ArrowUpRight, CheckCircle2, ChevronRight, ClipboardCheck, Dumbbell, Flame, Hammer, Play, Save, Sparkles, Zap } from "lucide-react";
 import { AiWorkoutStudio } from "./AiWorkoutStudio";
 import { AiWorkoutPreparation } from "./AiWorkoutPreparation";
 import "./today-hero.css";
 import { buildAiThinkingLines } from "./aiThinking";
 import { useEffortLanguage } from "./effortLanguage";
+import { formatAmrapResult } from "@/features/training/customWorkout";
 import { exerciseById } from "@/features/training/seed";
 import { formatCardioType, muscleLabels } from "@/features/training/types";
 import { formatCardioMeasurements } from "@/features/training/cardio";
@@ -54,6 +55,8 @@ interface TrainingCoachDashboardProps {
   onRefineWithAi: (checkIn?: ReadinessCheckIn, instructions?: string) => void;
   onCancelAi: () => void;
   onConfigureAi: () => void;
+  /** Open the workout builder (sets & reps or AMRAP). */
+  onBuildWorkout?: () => void;
   coachChat?: ReactNode;
   momentumPanel: ReactNode;
   quickLog: ReactNode;
@@ -92,6 +95,7 @@ export function TrainingCoachDashboard({
   onRefineWithAi,
   onCancelAi,
   onConfigureAi,
+  onBuildWorkout,
   coachChat,
   momentumPanel,
   quickLog
@@ -194,7 +198,7 @@ export function TrainingCoachDashboard({
   return (
     <section className="training-screen training-dashboard training-coach-dashboard" data-testid="adaptive-coach">
       {sameDayWorkouts.length > 0 ? <section className="training-completion-receipt" tabIndex={-1} aria-label="Workout completed" data-testid="workout-completion-receipt">
-        <CheckCircle2 size={25} /><div><span className="training-label">Completed today</span>{sameDayWorkouts.map((session) => <p key={session.id}><strong>{session.title || session.sessionType.replace(/([a-z])([A-Z])/g, "$1 $2")}</strong><small>{session.durationMin ? `${session.durationMin} min · ` : ""}Workout and post-session check saved</small></p>)}</div>
+        <CheckCircle2 size={25} /><div><span className="training-label">Completed today</span>{sameDayWorkouts.map((session) => <p key={session.id}><strong>{session.title || session.sessionType.replace(/([a-z])([A-Z])/g, "$1 $2")}</strong><small>{session.format?.result ? `${formatAmrapResult(session.format)} · ` : session.durationMin ? `${session.durationMin} min · ` : ""}Workout and post-session check saved</small></p>)}</div>
       </section> : null}
       {!showPlan ? (
         // Today: one full-bleed section with the gym behind it. One primary action, clear secondary actions.
@@ -216,6 +220,7 @@ export function TrainingCoachDashboard({
               {hasFreshCheckIn ? <button type="button" onClick={() => onPlanOpen(true)}><Sparkles size={17} />Review today&apos;s plan</button> : null}
               <button type="button" onClick={() => setCheckInOpen(true)}><ClipboardCheck size={17} />{hasFreshCheckIn ? "Update check-in" : "Check in"}</button>
             </div>
+            {onBuildWorkout ? <button type="button" className="training-today-hero__build" data-testid="build-workout" onClick={onBuildWorkout}><Hammer size={16} />Build your own workout<span aria-hidden="true">→</span></button> : null}
           </div>
         </section>
       ) : (
@@ -246,7 +251,8 @@ export function TrainingCoachDashboard({
             onSaveReadiness(saved);
             onRefineWithAi(saved, instructions);
           },
-          onClose: closeReview
+          onClose: closeReview,
+          onBuild: onBuildWorkout ? () => { setPrepPhase("idle"); onBuildWorkout(); } : undefined
         } : undefined}
         onCancel={onCancelAi}
       /> : null}

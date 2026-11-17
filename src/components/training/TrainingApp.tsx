@@ -40,6 +40,9 @@ import { clearStaleBusySuggestion, dispatchNextSetSuggestion, type NextSetTrigge
 import { TrainingNavigation } from "./TrainingNavigation";
 import { EffortLanguageSetting } from "./EffortLanguageSetting";
 import { DecimalInput } from "./DecimalInput";
+import { WorkoutBuilder } from "./WorkoutBuilder";
+import { AmrapWorkoutScreen } from "./AmrapWorkoutScreen";
+import { amrapElapsedMs, buildCustomWorkout, formatAmrapResult, type CustomWorkoutDraft } from "@/features/training/customWorkout";
 import { computeSuggestionBias, describeSuggestionBias } from "./suggestionCalibration";
 import "./training-premium.css";
 // Liquid-glass layer (branch liquid-glass); imported after the workout screen styles so it wins ties.
@@ -651,6 +654,8 @@ export function TrainingApp() {
   const [aiCoachBusy, setAiCoachBusy] = useState(false);
   const [aiCoachNotice, setAiCoachNotice] = useState<string | null>(null);
   const [aiCoachProgress, setAiCoachProgress] = useState<AiProgressState | null>(null);
+  // Workout builder sheet: null = closed; initial pre-fills it (e.g. a template).
+  const [builderState, setBuilderState] = useState<{ initial?: CustomWorkoutDraft } | null>(null);
   const [workoutAiResponse, setWorkoutAiResponse] = useState<CoachDraftResponse | null>(null);
   const [workoutAiBusy, setWorkoutAiBusy] = useState(false);
   const [workoutAiNotice, setWorkoutAiNotice] = useState<string | null>(null);
@@ -1541,17 +1546,21 @@ export function TrainingApp() {
     return { state: next, awarded };
   };
 
-  const persistWorkout = async (postSession?: WorkoutSession["postSession"], startedAt?: string) => {
+  /** Saves the workout in progress, or `finished` when given (the AMRAP screen hands over its logged workout). */
+  const persistWorkout = async (postSession?: WorkoutSession["postSession"], startedAt?: string, finished?: WorkoutSession) => {
+    const source = finished ?? draftWorkout;
     const now = devTrainingNow ?? new Date();
     const parsedStartedAt = startedAt ? new Date(startedAt) : undefined;
     const elapsedMinutes = parsedStartedAt && !Number.isNaN(parsedStartedAt.getTime()) ? Math.round((now.getTime() - parsedStartedAt.getTime()) / 60000) : undefined;
-    const elapsedDurationMin = typeof elapsedMinutes === "number" && elapsedMinutes >= 1 && elapsedMinutes <= 240 ? elapsedMinutes : undefined;
-    const estimatedDurationMin = estimateWorkoutDuration(draftWorkout, exercises);
-    const entries = completedWorkoutEntries(draftWorkout);
-    if (entries.length === 0) { setNotice("Save at least one set or cardio log before finishing. Rest days do not need a workout log."); return; }
-    const fullyLogged = hasCompleteWorkoutLog({ ...draftWorkout, postSession });
+    // An AMRAP's duration is its working time (pauses excluded), not wall-clock time since the start.
+    const amrapMinutes = source.format?.kind === "amrap" ? Math.max(1, Math.round(amrapElapsedMs(source.format, now.getTime()) / 60000)) : undefined;
+    const elapsedDurationMin = amrapMinutes ?? (typeof elapsedMinutes === "number" && elapsedMinutes >= 1 && elapsedMinutes <= 240 ? elapsedMinutes : undefined);
+    const estimatedDurationMin = source.format?.kind === "amrap" ? source.format.durationMin : estimateWorkoutDuration(source, exercises);
+    const entries = completedWorkoutEntries(source);
+    if (entries.length === 0) { setNotice(source.format?.kind === "amrap" ? "Log at least one round or some reps before saving the AMRAP." : "Save at least one set or cardio log before finishing. Rest days do not need a workout log."); return; }
+    const fullyLogged = hasCompleteWorkoutLog({ ...source, postSession });
     const workout = {
-      ...draftWorkout,
+      ...source,
       exercises: entries,
       date: now.toISOString(),
       blockId: activeBlockId,
@@ -1560,9 +1569,9 @@ export function TrainingApp() {
       estimatedDurationMin,
       startedAt: parsedStartedAt?.toISOString(),
       completedAt: now.toISOString(),
-      sessionSlot: draftWorkout.sessionSlot ?? todaysReadiness.sessionSlot ?? inferSessionSlot(now),
-      sessionIntent: draftWorkout.sessionIntent ?? "strength",
-      sameDaySequence: draftWorkout.sameDaySequence ?? countSameDaySessions(data, now) + 1,
+      sessionSlot: source.sessionSlot ?? todaysReadiness.sessionSlot ?? inferSessionSlot(now),
+      sessionIntent: source.sessionIntent ?? "strength",
+      sameDaySequence: source.sameDaySequence ?? countSameDaySessions(data, now) + 1,
       postSession
     };
 
@@ -2134,6 +2143,31 @@ export function TrainingApp() {
     setActiveTab("workout");
     const loadedTitle = aiDraft?.title?.trim() || option.title;
     setNotice(`${loadedTitle} loaded as an editable workout${aiDraft ? aiDraftSourceCopy : " from the prebuilt plan"}.`);
+  };
+
+  /** Workout builder: load the built workout (sets & reps or AMRAP) and open it. Replaces the current draft. */
+  const startCustomWorkout = (draft: CustomWorkoutDraft) => {
+    const workout = buildCustomWorkout(draft, { blockId: activeBlockId, now: trainingNow, newId });
+    setDraftWorkout({ ...workout, sessionSlot: todaysReadiness.sessionSlot ?? inferSessionSlot(trainingNow) });
+    if (activeRestTimer) void cancelRestNotification(activeRestTimer);
+    setActiveRestTimer(null);
+    setWorkoutAiResponse(null);
+    setWorkoutAiNotice(null);
+    setNextSetSuggestions({});
+    clearWorkoutFlow();
+    setBuilderState(null);
+    setActiveTab("workout");
+    window.scrollTo({ top: 0, behavior: "instant" });
+    setNotice(`${workout.title ?? "Your workout"} is ready.`);
+  };
+
+  const resetDraftToPlan = () => {
+    clearWorkoutFlow();
+    setDraftWorkout(createPersonalizedDraftFromData(data, activeBlockId));
+    setWorkoutAiResponse(null);
+    setWorkoutAiNotice(null);
+    setNextSetSuggestions({});
+    setExercisePicker(null);
   };
 
   const refineRecommendedDraftWithAi = async (readinessOverride?: ReadinessCheckIn, userInstructions?: string) => {
@@ -2808,7 +2842,8 @@ export function TrainingApp() {
             coachNote={todaysCoachNote}
             planOpen={dashboardPlanOpen}
             onPlanOpen={setDashboardPlanOpen}
-            activeWorkoutTitle={getWorkoutLoggedCount(draftWorkout) > 0 || readWorkoutFlow(draftWorkout.id).startedAt ? draftWorkout.title ?? "Today's workout" : undefined}
+            activeWorkoutTitle={getWorkoutLoggedCount(draftWorkout) > 0 || readWorkoutFlow(draftWorkout.id).startedAt || draftWorkout.format?.startedAt ? draftWorkout.title ?? "Today's workout" : undefined}
+            onBuildWorkout={() => setBuilderState({})}
             onContinueWorkout={() => setActiveTab("workout")}
             onSaveReadiness={(checkIn) => { setDashboardPlanOpen(true); void persistReadiness(checkIn); }}
             onSaveCoachNote={persistCoachNote}
@@ -2833,7 +2868,16 @@ export function TrainingApp() {
           />
         ) : null}
 
-        {activeTab === "workout" ? (
+        {activeTab === "workout" && draftWorkout.format?.kind === "amrap" ? (
+          <AmrapWorkoutScreen
+            key={draftWorkout.id}
+            workout={draftWorkout}
+            onUpdateFormat={(format) => setDraftWorkout((current) => (current.format?.kind === "amrap" ? { ...current, format } : current))}
+            onLeave={() => { setDashboardPlanOpen(false); setActiveTab("dashboard"); window.scrollTo({ top: 0, behavior: "instant" }); }}
+            onSave={(logged) => void persistWorkout(logged.postSession, logged.format?.startedAt, logged)}
+            onDiscard={() => { resetDraftToPlan(); setActiveTab("dashboard"); }}
+          />
+        ) : activeTab === "workout" ? (
           <GuidedWorkoutScreen
             onLeaveWorkout={() => { setDashboardPlanOpen(false); setActiveTab("dashboard"); window.scrollTo({ top: 0, behavior: "instant" }); }}
             personalExerciseDefinitions={data.personalExerciseDefinitions}
@@ -2883,14 +2927,7 @@ export function TrainingApp() {
               clearNextSetSuggestion(entryId);
             }}
             onFinish={persistWorkout}
-            onReset={() => {
-              clearWorkoutFlow();
-              setDraftWorkout(createPersonalizedDraftFromData(data, activeBlockId));
-              setWorkoutAiResponse(null);
-              setWorkoutAiNotice(null);
-              setNextSetSuggestions({});
-              setExercisePicker(null);
-            }}
+            onReset={resetDraftToPlan}
           />
         ) : null}
 
@@ -2945,6 +2982,13 @@ export function TrainingApp() {
           onSelect={handleExercisePickerSelect}
         />
       ) : null}
+      {builderState ? <WorkoutBuilder
+        initial={builderState.initial}
+        readiness={todaysReadiness}
+        replacingLoggedSets={getWorkoutLoggedCount(draftWorkout)}
+        onClose={() => setBuilderState(null)}
+        onStart={startCustomWorkout}
+      /> : null}
       {momentumCelebration ? <MomentumCelebration {...momentumCelebration} onDismiss={() => setMomentumCelebration(null)} /> : null}
     </main>
   );
@@ -3285,6 +3329,7 @@ function WorkoutHistory({ workouts }: { workouts: WorkoutSession[] }) {
                 <div className="training-chip-row">
                   <span>{workout.sessionSlot ?? "session"}</span>
                   <span>{countLoggedSets(workout)} logged sets</span>
+                  {workout.format?.kind === "amrap" && workout.format.result ? <span>AMRAP · {formatAmrapResult(workout.format)}</span> : null}
                   {workout.postSession?.sessionRpe ? <span>RPE {workout.postSession.sessionRpe}/10</span> : null}
                   {workout.postSession?.energyAfter ? <span>energy after {workout.postSession.energyAfter}/5</span> : null}
                   {workout.postSession?.pain ? <span data-tone="warning">pain flagged</span> : null}
