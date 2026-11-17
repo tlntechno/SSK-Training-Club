@@ -178,3 +178,9 @@
 .training-app.training-glass .training-rest-float .training-float-rating__choices button { min-height: 48px; }
 .training-app.training-glass .training-rest-float :is(.training-primary-button, .training-ghost-button) { min-height: 52px; }
 .training-app.training-glass[data-workout-active="true"] .training-rest-float { bottom: calc(var(--rest-float-bottom, 8px) + env(safe-area-inset-bottom) + 8px); }
+
+/* Rest controls toggle: a small round, quiet icon button (not a dark tile). */
+.training-app.training-glass .training-rest-float .training-rest-timer__summary { grid-template-columns: 34px minmax(0, 1fr) auto auto; }
+.training-app.training-glass .training-rest-float .training-rest-timer__toggle { display: grid; place-items: center; width: 34px; height: 34px; min-height: 34px; padding: 0; border-radius: 50%; background: #ffffff0f; box-shadow: none; color: var(--g-muted); }
+.training-app.training-glass .training-rest-float .training-rest-timer__toggle:hover { background: #ffffff1a; color: var(--g-text); }
+.training-app.training-glass .training-rest-float .training-rest-timer__toggle svg { width: 16px; height: 16px; }
