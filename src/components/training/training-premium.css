@@ -73,10 +73,7 @@
 /* The header row keeps its full height below the status-bar inset (border-box: height = inset + row). Before, the
    inset was taken out of a fixed 82/96 px, squeezing the 44 px controls up under the status bar. */
 .training-premium .training-navigation__top { --training-header-row: 96px; box-sizing: border-box; width: min(1040px, calc(100% - 48px)); height: calc(var(--training-header-row) + var(--training-safe-top)); padding-top: var(--training-safe-top); margin: 0 auto; display: flex; align-items: center; justify-content: space-between; }
-.training-premium .training-wordmark { display: flex; align-items: baseline; gap: 9px; padding: 0; background: transparent; }
-.training-premium .training-wordmark > span { display: flex; align-items: center; font-size: 28px; font-weight: 750; line-height: 1; }
-.training-premium .training-wordmark svg { color: var(--sp-accent); }
-.training-premium .training-wordmark small { color: var(--training-muted); font-size: 10px; font-weight: 500; }
+.training-premium .training-wordmark { display: flex; align-items: center; min-height: 44px; padding: 0; background: transparent; }
 .training-premium .training-navigation__utilities { display: flex; gap: 10px; }
 .training-premium .training-navigation__utilities button { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: var(--sp-surface-2); color: #d2c8c2; padding: 0; }
 .training-premium .training-navigation__utilities button[aria-current="page"] { background: var(--sp-accent); color: var(--sp-accent-deep); }

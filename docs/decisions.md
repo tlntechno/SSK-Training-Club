@@ -1,5 +1,21 @@
 # Decision log
 
+## 2026-11-18 · Spark identity proposal
+
+- User requested a powerful, masculine, clean premium identity with a BAM icon, tied to Spark as a kick.
+- Proposed direction: **Controlled Impact**, a compact angular impact mark and heavy SPARK wordmark using the app's
+  current Carbon/Chalk/Ember palette. See `brand/spark-impact-20261118/IDENTITY.md` and the generated board there.
+- Follow-up: user approved the visual direction (”Snyggt!”) and requested vector originals replacing everything in
+  `public/brand/spark`. Delivered outlined symbol/wordmark/logo SVGs, app icons and PNG/favicons; prior 153 files archived
+  under the brand documentation, removed from the public folder. Canonical geometry is maintained in
+  `scripts/brand/generate-spark-impact.mjs`. No app wiring or deployment requested or performed.
+- Alignment correction after user screenshot: lower the symbol by 20.56 vector units in all combined logos,
+  centring its visible bounds on the wordmark. Expand viewBox height to 272 for balanced margins. Symbol shape,
+  lettering and standalone assets are unchanged; refreshed preview checked on light and dark backgrounds.
+- User then requested app implementation. Use the aligned chalk lockup as one image in navigation, sign-in and
+  loading states; Carbon app icon for installation and notifications, Ember favicon for tabs. Use PNG for Apple.
+  Worker cache v4 warms the brand assets. Local browser and focused checks passed; no deployment or physical iPhone proof.
+
 ## 2026-11-16 · PWA fix batch R1–R7 (Claude builder)
 
 1. **Auto next-set delay: 1200 ms.** No earlier delay existed. A rating on the latest saved set requests one

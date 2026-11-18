@@ -1,5 +1,18 @@
 # Training Club PWA — context
 
+Brand identity 2026-11-18: user liked Controlled Impact and authorized vector originals replacing all previous
+`public/brand/spark` contents. The folder now contains outlined SVG symbol, wordmark and logo in Carbon/Chalk/Ember,
+square app icons and PNG/favicon exports; see its README. Canonical geometry: `scripts/brand/generate-spark-impact.mjs`.
+Generated identity board, prompts, visually checked vector-preview.png and archived previous experiments live in
+`docs/brand/spark-impact-20261118/`. The older `generate-spark-brand.mjs` recreates retired experiments; do not run it.
+Brand implemented locally after user request: shared `SparkLogo` uses the aligned chalk vector in navigation,
+sign-in and both loading states. Training metadata/manifest now reference Spark favicon and Carbon app icons;
+Apple uses the 180px PNG. Legacy `/training/icon.svg` matches Carbon. Worker v4 precaches the new assets and
+uses them for notification icon/badge. No deployment. See `docs/brand/spark-impact-20261118/IMPLEMENTATION.md`.
+Logo alignment follow-up: user found the symbol too high. All three `spark-logo-*.svg` variants now centre the
+symbol vertically on the letter bounds (lowered 20.56 vector units); viewBox height is 272 to retain padding.
+Generator and vector-preview.png updated; light/dark renders visually checked.
+
 Updated2026-11-16. Owner: Jarvis after builder checkpoint. Read AGENTS, this file,
 relevant topic files; docs/DESIGN.md is missing. Decisions: docs/decisions.md.
 

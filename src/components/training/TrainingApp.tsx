@@ -38,6 +38,7 @@ import { readinessRemountKey } from "./checkInDraft";
 import { applyLoadSetupToDraftSets } from "./workoutDraftFlow";
 import { clearStaleBusySuggestion, dispatchNextSetSuggestion, type NextSetTrigger } from "./nextSetDispatch";
 import { TrainingNavigation } from "./TrainingNavigation";
+import { SparkLogo } from "./SparkLogo";
 import { EffortLanguageSetting } from "./EffortLanguageSetting";
 import { DecimalInput } from "./DecimalInput";
 import { WorkoutBuilder } from "./WorkoutBuilder";
@@ -1442,8 +1443,7 @@ export function TrainingApp() {
       <main id="main-content" tabIndex={-1} className="training-app training-app--loading">
         <TrainingPwaRegistrar />
         <div className="training-loading">
-          <Dumbbell size={34} />
-          <h1>Spark</h1>
+          <h1><SparkLogo /></h1>
           <p>{notice}</p>
         </div>
       </main>
@@ -1525,8 +1525,7 @@ export function TrainingApp() {
       <main id="main-content" tabIndex={-1} className="training-app training-app--loading">
         <TrainingPwaRegistrar />
         <div className="training-loading">
-          <KeyRound size={34} />
-          <h1>Spark</h1>
+          <h1><SparkLogo /></h1>
           <p>Checking training access...</p>
         </div>
       </main>

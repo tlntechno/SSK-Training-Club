@@ -1,8 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="title desc">
-  <title id="title">Spark icon</title>
-  <desc id="desc">Dark app icon with a green strength pulse and barbell.</desc>
-  <rect width="512" height="512" rx="96" fill="#090d10"/>
-  <path d="M112 274h288" fill="none" stroke="#ecfdf5" stroke-width="34" stroke-linecap="round"/>
-  <path d="M76 218v112M436 218v112M126 236v76M386 236v76" fill="none" stroke="#31f58a" stroke-width="34" stroke-linecap="round"/>
-  <path d="M162 258h48l28-58 42 126 28-68h42" fill="none" stroke="#77d7ff" stroke-width="24" stroke-linecap="round" stroke-linejoin="round"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img" aria-labelledby="title"><title id="title">Spark — carbon app icon</title><path fill="#110F0D" d="M0 0H1024V1024H0Z"/><g fill="#F2ECE4" transform="translate(208 256) scale(.72)"><path d="M80 90 584 291 563 481 0 681 230 364 77 269Z"/>
+<path d="m743 0 90 104-216 201-33-74Z"/>
+<path d="m646 398 199-93-27 153-193 35Z"/>
+<path d="m570 549 173 25-25 135-183-107Z"/></g></svg>

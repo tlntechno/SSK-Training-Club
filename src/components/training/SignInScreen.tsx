@@ -2,7 +2,8 @@
 
 import { useState, type FormEvent, type ReactNode } from "react";
 import Image from "next/image";
-import { AlertTriangle, ArrowRight, Eye, EyeOff, KeyRound, Sparkles, WifiOff } from "lucide-react";
+import { AlertTriangle, ArrowRight, Eye, EyeOff, KeyRound, WifiOff } from "lucide-react";
+import { SparkLogo } from "./SparkLogo";
 // The app's base styles first, so the preview route (/training/sign-in) looks exactly like the in-app screen.
 import "./palette.css";
 import "./training-premium.css";
@@ -61,7 +62,7 @@ export function SignInScreen({ variant, preview = false, unconfigured = false, m
       <Image src="/images/hero-gym.png" alt="" fill sizes="100vw" priority />
     </div>
     <header className="training-signin__top">
-      <span className="training-signin__wordmark" aria-label="Spark">spark<Sparkles size={18} aria-hidden="true" /></span>
+      <SparkLogo />
       {preview ? <span className="training-signin__badge">Preview · accounts not connected</span> : null}
     </header>
 

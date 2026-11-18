@@ -1,0 +1,7 @@
+.training-brand {
+  display: block;
+  width: 151px;
+  height: auto;
+  max-width: 100%;
+  flex-shrink: 0;
+}

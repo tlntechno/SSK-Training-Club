@@ -1,7 +1,7 @@
 import type { Metadata, Viewport } from "next";
 
 export const metadata: Metadata = {
-  title: "Spark",
+  title: { absolute: "Spark" },
   description: "Local-first Adaptive Coach for strength, cardio, recovery and habit tracking.",
   manifest: "/training-manifest.webmanifest",
   appleWebApp: {
@@ -10,8 +10,12 @@ export const metadata: Metadata = {
     statusBarStyle: "black-translucent"
   },
   icons: {
-    icon: [{ url: "/training/icon.svg", type: "image/svg+xml" }],
-    apple: [{ url: "/training/icon.svg", type: "image/svg+xml" }]
+    icon: [
+      { url: "/brand/spark/spark-favicon.svg", type: "image/svg+xml", sizes: "any" },
+      { url: "/brand/spark/spark-favicon-32.png", type: "image/png", sizes: "32x32" }
+    ],
+    shortcut: "/brand/spark/spark-favicon.svg",
+    apple: [{ url: "/brand/spark/spark-app-icon-carbon-180.png", type: "image/png", sizes: "180x180" }]
   }
 };
 

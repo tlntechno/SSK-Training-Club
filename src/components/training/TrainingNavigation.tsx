@@ -1,6 +1,7 @@
 "use client";
 
-import { Activity, ChartNoAxesCombined, Dumbbell, House, Library, Sparkles, UserRound } from "lucide-react";
+import { Activity, ChartNoAxesCombined, Dumbbell, House, Library, UserRound } from "lucide-react";
+import { SparkLogo } from "./SparkLogo";
 
 type Section = "dashboard" | "workout" | "library" | "heatmap" | "progress" | "profile";
 const primary = [
@@ -13,7 +14,7 @@ const primary = [
 export function TrainingNavigation({ active, onNavigate }: { active: Section; onNavigate: (section: Section) => void }) {
   return <nav className="training-navigation" aria-label="Training app sections">
     <div className="training-navigation__top">
-      <button type="button" className="training-wordmark" aria-label="Spark home" onClick={() => onNavigate("dashboard")}><span>spark<Sparkles size={18} aria-hidden="true" /></span></button>
+      <button type="button" className="training-wordmark" aria-label="Spark home" onClick={() => onNavigate("dashboard")}><SparkLogo decorative /></button>
       <div className="training-navigation__utilities">
         <button type="button" aria-label="Heatmap" title="Muscle recovery" aria-current={active === "heatmap" ? "page" : undefined} onClick={() => onNavigate("heatmap")}><Activity size={21} /></button>
         <button type="button" aria-label="Profile" title="Profile and settings" aria-current={active === "profile" ? "page" : undefined} onClick={() => onNavigate("profile")}><UserRound size={21} /></button>
