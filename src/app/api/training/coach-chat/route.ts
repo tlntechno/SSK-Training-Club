@@ -1,7 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { COACH_MODEL_LUNA, isBackgroundCoachMode } from "@/features/training/coachModels";
 import { buildRulesCoachChatResponse, COACH_CHAT_RESPONSE_SCHEMA, getCoachModelForMode, sanitizeCoachChatRequest, validateCoachChatResponse } from "@/features/training/aiCoach";
-import { authNotConfiguredResponse, isTrainingSessionValid, trainingAuthConfigured, unauthorizedTrainingResponse } from "@/features/training/serverAuth";
+import { authNotConfiguredResponse, getTrainingUser, trainingAuthConfigured, unauthorizedTrainingResponse } from "@/features/training/serverAuth";
+import { aiQuotaExceededResponse, consumeAiQuota } from "@/features/training/aiQuota";
 import { AI_TIMEOUT_DEFAULT_MS, AI_TIMEOUT_MAX_MS, AI_TIMEOUT_MIN_MS, type CoachChatRequest, type CoachProviderMode } from "@/features/training/types";
 
 export const runtime = "nodejs";
@@ -138,7 +139,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ ok: false, message: "Invalid coach chat request JSON." }, { status: 400 });
   }
 
-  if ((body.jobId || body.cancelJobId) && !isTrainingSessionValid(request)) {
+  if ((body.jobId || body.cancelJobId) && !(await getTrainingUser(request))) {
     return unauthorizedTrainingResponse("Sign in to continue the AI coach job.");
   }
 
@@ -162,9 +163,14 @@ export async function POST(request: NextRequest) {
     return authNotConfiguredResponse();
   }
 
-  if (!isTrainingSessionValid(request)) {
+  const trainingUser = await getTrainingUser(request);
+  if (!trainingUser) {
     logCoachChatEvent("warn", "unauthorized", { requestId });
     return unauthorizedTrainingResponse("Sign in to use AI coach chat.");
+  }
+  if (!body.jobId && !body.cancelJobId) {
+    const quota = await consumeAiQuota(trainingUser);
+    if (!quota.ok) return aiQuotaExceededResponse(quota.limit);
   }
 
   const controller = new AbortController();

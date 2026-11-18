@@ -1,10 +1,10 @@
 import { NextResponse } from "next/server";
-import { createTrainingSessionCookie, setTrainingSessionCookie, trainingAuthConfigured, verifyTrainingAccessCode } from "@/features/training/serverAuth";
+import { createTrainingSessionCookie, setTrainingSessionCookie, accessCodeConfigured, verifyTrainingAccessCode } from "@/features/training/serverAuth";
 
 export const runtime = "nodejs";
 
 export async function POST(request: Request) {
-  if (!trainingAuthConfigured()) {
+  if (!accessCodeConfigured()) {
     return NextResponse.json({ ok: false, configured: false, authenticated: false, message: "Training auth is not configured on the server." }, { status: 503 });
   }
 

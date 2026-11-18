@@ -1,38 +1,38 @@
 import { PersonalExerciseSyncConflict } from "@/features/training/personalExerciseSync";
 import { NextResponse, type NextRequest } from "next/server";
-import { authNotConfiguredResponse, isTrainingSessionValid, trainingAuthConfigured, unauthorizedTrainingResponse } from "@/features/training/serverAuth";
+import { authNotConfiguredResponse, getTrainingUser, trainingAuthConfigured, trainingStoreKey, unauthorizedTrainingResponse } from "@/features/training/serverAuth";
 import { readTrainingSyncRecord, writeTrainingSyncRecord } from "@/features/training/serverSyncStore";
 import type { TrainingBackup } from "@/features/training/types";
 import { assertTrainingBackup } from "@/features/training/backupValidation";
 
 export const runtime = "nodejs";
 
-function requireSyncAuth(request: NextRequest) {
+/** Each account syncs its own record; the owner keeps the original one. */
+async function requireSyncUser(request: NextRequest) {
   if (!trainingAuthConfigured()) {
-    return authNotConfiguredResponse();
+    return { error: authNotConfiguredResponse() };
   }
-
-  if (!isTrainingSessionValid(request)) {
-    return unauthorizedTrainingResponse("Sign in to sync training data.");
+  const user = await getTrainingUser(request);
+  if (!user) {
+    return { error: unauthorizedTrainingResponse("Sign in to sync training data.") };
   }
-
-  return null;
+  return { key: trainingStoreKey(user) };
 }
 
 export async function GET(request: NextRequest) {
-  const authError = requireSyncAuth(request);
-  if (authError) {
-    return authError;
+  const auth = await requireSyncUser(request);
+  if ("error" in auth) {
+    return auth.error;
   }
 
-  const record = await readTrainingSyncRecord();
+  const record = await readTrainingSyncRecord(auth.key);
   return NextResponse.json({ ok: true, authenticated: true, record });
 }
 
 export async function POST(request: NextRequest) {
-  const authError = requireSyncAuth(request);
-  if (authError) {
-    return authError;
+  const auth = await requireSyncUser(request);
+  if ("error" in auth) {
+    return auth.error;
   }
 
   let body: { backup?: unknown };
@@ -50,7 +50,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ ok: false, message: "Invalid training backup. The server copy was not changed." }, { status: 400 });
   }
   try {
-    const record = await writeTrainingSyncRecord(body.backup as TrainingBackup);
+    const record = await writeTrainingSyncRecord(body.backup as TrainingBackup, auth.key);
     return NextResponse.json({ ok: true, authenticated: true, record });
   } catch (error) {
     if (error instanceof PersonalExerciseSyncConflict) return NextResponse.json({ ok: false, message: error.message }, { status: 409 });

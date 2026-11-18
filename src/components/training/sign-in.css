@@ -88,3 +88,17 @@
 @media (prefers-reduced-motion: reduce) {
   .training-app.training-premium.training-glass.training-signin * { animation: none !important; transition: none !important; }
 }
+
+/* Accounts (2026-11-18): Google button, email link, "check your inbox", and the owner's access code as an option. */
+.training-app.training-premium.training-glass.training-signin .training-signin__google { display: inline-flex; align-items: center; justify-content: center; gap: 12px; min-height: 54px; border: 0 !important; border-radius: 16px; background: #ffffff !important; color: #1f1f1f; font-size: 16px; font-weight: 650; box-shadow: none; }
+.training-app.training-premium.training-glass.training-signin .training-signin__google:hover:not(:disabled) { background: #f1f1f1 !important; }
+.training-app.training-premium.training-glass.training-signin .training-signin__google:disabled { opacity: 0.6; }
+.training-app.training-premium.training-glass.training-signin .training-signin__secondary { display: inline-flex; align-items: center; justify-content: center; gap: 10px; min-height: 50px; border: 0 !important; border-radius: 16px; background: rgb(var(--sp-ink-rgb) / 0.1) !important; color: var(--sp-ink); font-size: 15px; font-weight: 650; }
+.training-app.training-premium.training-glass.training-signin .training-signin__code-toggle { justify-self: center; margin-top: 2px; }
+.training-app.training-premium.training-glass.training-signin .training-signin__code { padding-top: 6px; border-top: 1px solid rgb(var(--sp-ink-rgb) / 0.08); }
+.training-app.training-premium.training-glass.training-signin .training-signin__sent { display: grid; justify-items: center; gap: 10px; padding: 8px 4px; text-align: center; }
+.training-app.training-premium.training-glass.training-signin .training-signin__sent svg { color: var(--sp-accent); }
+.training-app.training-premium.training-glass.training-signin .training-signin__sent h2 { margin: 0; }
+.training-app.training-premium.training-glass.training-signin .training-signin__sent p { margin: 0; color: var(--sp-muted); font-size: 14px; line-height: 1.5; }
+.training-app.training-premium.training-glass.training-signin .training-signin__sent strong { color: var(--sp-ink); }
+.training-app.training-premium.training-glass.training-signin .training-signin__sent .training-signin__link { justify-self: center; margin: 0; }
