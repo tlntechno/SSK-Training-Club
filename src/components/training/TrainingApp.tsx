@@ -1280,7 +1280,7 @@ export function TrainingApp() {
     // Only the finish transition moves focus; later Today updates keep the user's position.
     completionFocusPending.current = false;
     receipt.focus({ preventScroll: true });
-    window.scrollTo({ top: 0, behavior: "instant" });
+    receipt.scrollIntoView({ block: "center", behavior: "instant" });
   }, [activeTab, data]);
 
   useEffect(() => {
