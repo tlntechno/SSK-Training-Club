@@ -22,8 +22,48 @@ function safeEqual(a: string, b: string) {
   return left.length === right.length && timingSafeEqual(left, right);
 }
 
-export function trainingAuthConfigured() {
+/** The owner's private access code (legacy sign-in, kept as the owner's fallback). */
+export function accessCodeConfigured() {
   return Boolean(accessCode() && authSecret());
+}
+
+/** Accounts (Auth.js) need AUTH_SECRET in production; development runs with a local secret. */
+export function accountsConfigured() {
+  return Boolean(process.env.AUTH_SECRET) || process.env.NODE_ENV !== "production";
+}
+
+export function trainingAuthConfigured() {
+  return accessCodeConfigured() || accountsConfigured();
+}
+
+export interface TrainingUser {
+  id: string;
+  email?: string;
+  name?: string;
+  image?: string;
+  /** The app's owner: the access code, or the account whose email is TRAINING_OWNER_EMAIL. */
+  owner: boolean;
+  via: "account" | "accessCode";
+}
+
+/** Where a user's synced training data lives. The owner keeps the original single-user record. */
+export function trainingStoreKey(user: TrainingUser) {
+  return user.owner ? "primary-user" : `user-${user.id}`;
+}
+
+/** The signed-in user for an API request: an account session first, then the owner's access-code cookie. */
+export async function getTrainingUser(request: NextRequest): Promise<TrainingUser | null> {
+  if (accountsConfigured()) {
+    const { auth } = await import("@/auth");
+    const session = await auth();
+    const id = session?.user?.id;
+    if (id) {
+      const email = session.user?.email?.toLowerCase() ?? undefined;
+      const ownerEmail = process.env.TRAINING_OWNER_EMAIL?.trim().toLowerCase();
+      return { id, email, name: session.user?.name ?? undefined, image: session.user?.image ?? undefined, owner: Boolean(ownerEmail && email === ownerEmail), via: "account" };
+    }
+  }
+  return isTrainingSessionValid(request) ? { id: "owner", owner: true, via: "accessCode" } : null;
 }
 
 export function verifyTrainingAccessCode(code: string) {
@@ -39,7 +79,7 @@ export function createTrainingSessionCookie() {
 }
 
 export function isTrainingSessionValid(request: NextRequest) {
-  if (!trainingAuthConfigured()) {
+  if (!accessCodeConfigured()) {
     return false;
   }
 

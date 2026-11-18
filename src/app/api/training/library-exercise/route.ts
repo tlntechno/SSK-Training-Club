@@ -1,7 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getCoachModelForMode } from "@/features/training/aiCoach";
 import { LIBRARY_EXERCISE_RESPONSE_SCHEMA, sanitizeLibraryExerciseAiRequest, validateLibraryExerciseAiResponse } from "@/features/training/exerciseLibraryAi";
-import { authNotConfiguredResponse, isTrainingSessionValid, trainingAuthConfigured, unauthorizedTrainingResponse } from "@/features/training/serverAuth";
+import { authNotConfiguredResponse, getTrainingUser, trainingAuthConfigured, unauthorizedTrainingResponse } from "@/features/training/serverAuth";
+import { aiQuotaExceededResponse, consumeAiQuota } from "@/features/training/aiQuota";
 import { AI_TIMEOUT_DEFAULT_MS, AI_TIMEOUT_MAX_MS, AI_TIMEOUT_MIN_MS, type CoachProviderMode, type LibraryExerciseAiRequest } from "@/features/training/types";
 
 export const runtime = "nodejs";
@@ -139,10 +140,13 @@ export async function POST(request: NextRequest) {
     return authNotConfiguredResponse();
   }
 
-  if (!isTrainingSessionValid(request)) {
+  const trainingUser = await getTrainingUser(request);
+  if (!trainingUser) {
     logLibraryExerciseEvent("warn", "unauthorized", { requestId });
     return unauthorizedTrainingResponse("Sign in to use AI exercise creation.");
   }
+  const quota = await consumeAiQuota(trainingUser);
+  if (!quota.ok) return aiQuotaExceededResponse(quota.limit);
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);

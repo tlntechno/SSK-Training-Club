@@ -2039,7 +2039,7 @@ assert.match(coachChatPanelSource, /data-testid="coach-chat-panel"/, "Training a
 const restAlertRouteSource = readFileSync(join(rootDir, "src", "app", "api", "training", "rest-alert", "route.ts"), "utf8");
 const restAlertFunctionSource = readFileSync(join(rootDir, "netlify", "functions", "training-rest-alert-background.mts"), "utf8");
 const serviceWorkerSource = readFileSync(join(rootDir, "public", "training-sw.js"), "utf8");
-assert.match(restAlertRouteSource, /isTrainingSessionValid/, "Rest-alert subscriptions and timers require training authentication");
+assert.match(restAlertRouteSource, /getTrainingUser\(request\)/, "Rest-alert subscriptions and timers require training authentication");
 assert.match(restAlertRouteSource, /updateRestAlertVisibility/, "Rest-alert delivery tracks whether the workout is visible at delivery time");
 assert.match(restAlertRouteSource, /getRestAlert/, "Rest-alert scheduling reuses an already queued delivery after reload");
 assert.match(restAlertFunctionSource, /current-\$\{body\.timerKey\}/, "Background delivery rejects superseded rest schedules");

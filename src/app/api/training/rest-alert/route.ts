@@ -1,24 +1,24 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { cancelRestAlert, getRestAlert, savePushSubscription, saveRestAlert, updateRestAlertVisibility } from "@/features/training/restAlertStore";
-import { authNotConfiguredResponse, isTrainingSessionValid, trainingAuthConfigured, unauthorizedTrainingResponse } from "@/features/training/serverAuth";
+import { authNotConfiguredResponse, getTrainingUser, trainingAuthConfigured, unauthorizedTrainingResponse } from "@/features/training/serverAuth";
 
 export const runtime = "nodejs";
 
-function requireAuth(request: NextRequest) {
+async function requireAuth(request: NextRequest) {
   if (!trainingAuthConfigured()) return authNotConfiguredResponse();
-  if (!isTrainingSessionValid(request)) return unauthorizedTrainingResponse("Sign in to enable locked-screen rest alerts.");
+  if (!(await getTrainingUser(request))) return unauthorizedTrainingResponse("Sign in to enable locked-screen rest alerts.");
   return null;
 }
 
 export async function GET(request: NextRequest) {
-  const denied = requireAuth(request);
+  const denied = await requireAuth(request);
   if (denied) return denied;
   const publicKey = process.env.TRAINING_VAPID_PUBLIC_KEY ?? "";
   return NextResponse.json({ ok: true, supported: Boolean(publicKey), publicKey });
 }
 
 export async function POST(request: NextRequest) {
-  const denied = requireAuth(request);
+  const denied = await requireAuth(request);
   if (denied) return denied;
   const body = await request.json().catch(() => null) as Record<string, unknown> | null;
   if (!body || typeof body.action !== "string") return NextResponse.json({ ok: false, message: "Invalid rest alert request." }, { status: 400 });

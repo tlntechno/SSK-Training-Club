@@ -83,7 +83,8 @@ async function invoke(route, mode, responses = [{}], extra = {}, validationOverr
     "@/features/training/exerciseLibraryAi": helpers,
     "@/features/training/coachChat": helpers,
     "@/features/training/types": { AI_TIMEOUT_DEFAULT_MS: 60000, AI_TIMEOUT_MIN_MS: 1000, AI_TIMEOUT_MAX_MS: 120000 },
-    "@/features/training/serverAuth": { trainingAuthConfigured: () => true, isTrainingSessionValid: () => true }
+    "@/features/training/serverAuth": { trainingAuthConfigured: () => true, isTrainingSessionValid: () => true, getTrainingUser: async () => ({ id: "owner", owner: true, via: "accessCode" }) },
+    "@/features/training/aiQuota": { consumeAiQuota: async () => ({ ok: true }), aiQuotaExceededResponse: (limit) => ({ body: { ok: false, quotaExceeded: true, limit }, status: 429 }) }
   }, {
     process: { env: { OPENAI_API_KEY: "test-only-not-a-real-key" } },
     crypto: { randomUUID: () => "test-request" }, AbortController,

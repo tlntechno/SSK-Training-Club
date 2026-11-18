@@ -42,7 +42,8 @@ import { SparkLogo } from "./SparkLogo";
 import { EffortLanguageSetting } from "./EffortLanguageSetting";
 import { DecimalInput } from "./DecimalInput";
 import { WorkoutBuilder } from "./WorkoutBuilder";
-import { SignInScreen } from "./SignInScreen";
+import { SignInScreen, type SignInProviders } from "./SignInScreen";
+import { signIn as accountSignIn } from "next-auth/react";
 import { TrainingSetupWizard } from "./TrainingSetupWizard";
 import { ProgressBodyCard, ProgressStrengthCard, ProgressWeekCard } from "./ProgressOverview";
 import { summarizeBodyTrend, summarizeLiftTrends, summarizeWeek } from "@/features/training/progressSummary";
@@ -181,10 +182,11 @@ type LibraryExerciseRouteResult = {
   message?: string;
 };
 
+type TrainingAccountUser = { id: string; email?: string; name?: string; owner: boolean; via: "account" | "accessCode" };
 type TrainingAuthState =
-  | { status: "checking"; configured?: boolean; message?: string }
-  | { status: "authenticated"; configured: true; message?: string }
-  | { status: "unauthenticated"; configured: true; message?: string }
+  | { status: "checking"; configured?: boolean; message?: string; providers?: SignInProviders }
+  | { status: "authenticated"; configured: true; message?: string; user?: TrainingAccountUser; providers?: SignInProviders }
+  | { status: "unauthenticated"; configured: true; message?: string; providers?: SignInProviders }
   | { status: "unconfigured"; configured: false; message?: string }
   | { status: "offline"; configured?: boolean; message?: string }
   | { status: "offlineOnly"; configured?: boolean; message?: string };
@@ -553,18 +555,29 @@ function shouldShowTopNotice(message: string) {
 
 async function fetchTrainingAuthStatus(): Promise<TrainingAuthState> {
   const response = await fetch("/api/training/auth/status", { cache: "no-store" });
-  const body = (await response.json()) as { configured?: boolean; authenticated?: boolean; message?: string };
+  const body = (await response.json()) as { configured?: boolean; authenticated?: boolean; message?: string; user?: TrainingAccountUser | null; providers?: SignInProviders };
+  const providers = body.providers ?? { google: false, email: false, accessCode: true };
 
   if (body.authenticated && body.configured) {
     setStoredAuthMarker(true);
-    return { status: "authenticated", configured: true };
+    return { status: "authenticated", configured: true, user: body.user ?? undefined, providers };
   }
 
   if (body.configured === false) {
     return { status: "unconfigured", configured: false, message: body.message ?? "Training auth is not configured on this server." };
   }
 
-  return { status: "unauthenticated", configured: true, message: body.message };
+  return { status: "unauthenticated", configured: true, message: body.message, providers };
+}
+
+/** Which account this device's local training log belongs to ("owner" for the app owner). */
+const ACCOUNT_KEY_STORAGE = "ssk-training-account";
+const accountKeyFor = (user: TrainingAccountUser) => (user.owner ? "owner" : user.id);
+function readStoredAccountKey() {
+  try { return localStorage.getItem(ACCOUNT_KEY_STORAGE); } catch { return null; }
+}
+function writeStoredAccountKey(key: string) {
+  try { localStorage.setItem(ACCOUNT_KEY_STORAGE, key); } catch { /* storage unavailable */ }
 }
 
 async function loginTraining(code: string) {
@@ -623,6 +636,9 @@ async function pushServerTrainingBackup(data: TrainingBackup) {
 export function TrainingApp() {
   const [data, setData] = useState<TrainingBackup | null>(null);
   const [authState, setAuthState] = useState<TrainingAuthState>({ status: "checking" });
+  // Shared devices: a different account must choose what happens to the training log already on this device
+  // before anything syncs (it could be someone else's).
+  const [accountCheck, setAccountCheck] = useState<"pending" | "ok" | { other: string }>("pending");
   const [syncState, setSyncState] = useState<TrainingSyncState>({ status: "idle", message: "Local first. Sign in to sync." });
   const syncReadyRef = useRef(false);
   const lastSyncHashRef = useRef("");
@@ -1042,15 +1058,21 @@ export function TrainingApp() {
   useEffect(() => {
     let mounted = true;
 
+    const offlineOnly = () => {
+      setAuthState({ status: "offlineOnly", message: "Offline-only mode. AI and sync are locked." });
+      setSyncState({ status: "offline", message: "Offline-only mode. Local data stays on this device." });
+    };
     if (hasStoredOfflineMode()) {
-      window.setTimeout(() => {
-        if (!mounted) {
-          return;
-        }
-
-        setAuthState({ status: "offlineOnly", message: "Offline-only mode. AI and sync are locked." });
-        setSyncState({ status: "offline", message: "Offline-only mode. Local data stays on this device." });
-      }, 0);
+      // Offline-only mode, unless the person has since signed in (e.g. through an emailed link).
+      fetchTrainingAuthStatus()
+        .then((state) => {
+          if (!mounted) return;
+          if (state.status === "authenticated" && state.user?.via === "account") {
+            setStoredOfflineMode(false);
+            setAuthState(state);
+          } else offlineOnly();
+        })
+        .catch(() => { if (mounted) offlineOnly(); });
     } else {
       fetchTrainingAuthStatus()
         .then((state) => {
@@ -1114,7 +1136,25 @@ export function TrainingApp() {
   }, [data]);
 
   useEffect(() => {
-    if (!data || authState.status !== "authenticated" || syncReadyRef.current || syncResetInProgressRef.current) {
+    if (!data || authState.status !== "authenticated") return;
+    const user = authState.user;
+    const timer = window.setTimeout(() => {
+      if (!user) { setAccountCheck("ok"); return; }
+      const key = accountKeyFor(user);
+      const stored = readStoredAccountKey();
+      const hasLocalLog = data.workouts.length > 0 || data.readiness.length > 0;
+      if (!stored || stored === key || !hasLocalLog) {
+        writeStoredAccountKey(key);
+        setAccountCheck("ok");
+      } else {
+        setAccountCheck({ other: stored });
+      }
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [authState, data]);
+
+  useEffect(() => {
+    if (!data || authState.status !== "authenticated" || accountCheck !== "ok" || syncReadyRef.current || syncResetInProgressRef.current) {
       return;
     }
 
@@ -1169,7 +1209,7 @@ export function TrainingApp() {
     return () => {
       cancelled = true;
     };
-  }, [authState.status, data]);
+  }, [accountCheck, authState.status, data]);
 
   useEffect(() => {
     if (!data || authState.status !== "authenticated" || !syncReadyRef.current || syncResetInProgressRef.current) {
@@ -3027,6 +3067,23 @@ export function TrainingApp() {
           onSelect={handleExercisePickerSelect}
         />
       ) : null}
+      {typeof accountCheck === "object" && authState.status === "authenticated" ? (
+        <AccountSwitchDialog
+          email={authState.user?.email}
+          onStartFresh={async () => {
+            // Only this device's copy is cleared; the account's synced data comes down after the reload.
+            if (authState.user) writeStoredAccountKey(accountKeyFor(authState.user));
+            await clearTrainingRuntimeState();
+            await deleteTrainingDatabase();
+            window.location.replace(`/training?fresh=${Date.now()}`);
+          }}
+          onKeep={() => {
+            if (authState.user) writeStoredAccountKey(accountKeyFor(authState.user));
+            setAccountCheck("ok");
+          }}
+          onSignOut={() => { setAccountCheck("pending"); void signOut(); }}
+        />
+      ) : null}
       {builderState ? <WorkoutBuilder
         initial={builderState.initial}
         readiness={todaysReadiness}
@@ -3430,6 +3487,25 @@ function WorkoutHistory({ workouts }: { workouts: WorkoutSession[] }) {
   );
 }
 
+/** A different account signed in on a device that already has a training log: choose before anything syncs. */
+function AccountSwitchDialog({ email, onStartFresh, onKeep, onSignOut }: { email?: string; onStartFresh: () => void; onKeep: () => void; onSignOut: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const element = dialog.current;
+    element?.showModal();
+    return () => element?.close();
+  }, []);
+  return <dialog ref={dialog} className="training-checkin-dialog training-account-switch" aria-labelledby="account-switch-title" data-testid="account-switch" onCancel={(event) => event.preventDefault()}>
+    <h2 id="account-switch-title">This device has another training log</h2>
+    <p className="training-checkin-dialog__intro">Someone else used Spark here before{email ? <> you signed in as <strong>{email}</strong></> : null}. Nothing has been synced yet.</p>
+    <div className="training-account-switch__actions">
+      <button type="button" className="training-primary-button training-primary-button--wide" onClick={onStartFresh}>Start fresh with my account</button>
+      <button type="button" className="training-ghost-button training-ghost-button--wide" onClick={onKeep}>It&rsquo;s mine: add it to my account</button>
+      <button type="button" className="training-text-action" onClick={onSignOut}>Sign out</button>
+    </div>
+  </dialog>;
+}
+
 function AuthScreen({
   authState,
   syncState,
@@ -3441,14 +3517,21 @@ function AuthScreen({
   onSignIn: (code: string) => Promise<void>;
   onContinueOffline: () => void;
 }) {
-  // Today's sign-in (one private access code) in the new sign-in design; accounts for friends come later.
+  // Accounts: Google and email links through Auth.js (first sign-in creates the account); the owner's access code
+  // stays available when the server has one.
+  const providers: SignInProviders = ("providers" in authState && authState.providers) || { google: false, email: false, accessCode: true };
   return (
     <>
       <TrainingPwaRegistrar />
       <SignInScreen
-        variant="accessCode"
+        providers={providers}
         unconfigured={authState.status === "unconfigured"}
         message={authState.message ?? (syncState.status === "idle" ? undefined : syncState.message)}
+        onGoogle={() => accountSignIn("google", { redirectTo: "/training" })}
+        onEmail={async (email) => {
+          const result = await accountSignIn("email", { email, redirect: false, redirectTo: "/training" });
+          if (result?.error) throw new Error("The sign-in link could not be sent. Check the address and try again.");
+        }}
         onAccessCode={onSignIn}
         onContinueOffline={onContinueOffline}
       />
@@ -3739,7 +3822,7 @@ function ProfileScreen({
             title="Sign-in and sync"
             className="training-sync-panel training-setting-row"
             icon={<Cloud size={18} />}
-            summary={`${authState.status === "authenticated" ? "Signed in" : "Local-only"} · ${syncState.message}`}
+            summary={`${authState.status === "authenticated" ? authState.user?.email ? `Signed in as ${authState.user.email}` : "Signed in" : "Local-only"} · ${syncState.message}`}
           >
             {authState.status === "authenticated" ? (
               <div className="training-card-actions training-card-actions--wide">
@@ -3766,10 +3849,12 @@ function ProfileScreen({
               </div>
             ) : (
               <div className="training-form-grid">
-                <label>
+                <a className="training-primary-button training-primary-button--wide training-account-signin" href="/training/sign-in">Sign in or create an account</a>
+                <p className="training-account-signin__hint">Google or an emailed link. Your training syncs between devices and the AI coach is unlocked.</p>
+                {"providers" in authState && authState.providers?.accessCode === false ? null : <label>
                   Training access code
                   <input type="password" value={accessCode} onChange={(event) => setAccessCode(event.target.value)} placeholder="Enter private code" />
-                </label>
+                </label>}
                 <div className="training-card-actions training-card-actions--wide">
                   <button
                     type="button"
