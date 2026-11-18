@@ -46,14 +46,39 @@ const emailProvider: EmailConfig = {
       return;
     }
     const message = signInEmail(url);
-    const response = await fetch("https://api.resend.com/emails", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${process.env.AUTH_RESEND_KEY}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ from: provider.from, to: identifier, subject: message.subject, text: message.text, html: message.html })
-    });
-    if (!response.ok) throw new Error(`Email could not be sent (${response.status}).`);
+    await sendWithResend({ from: provider.from, to: identifier, subject: message.subject, text: message.text, html: message.html }, url);
   }
 };
+
+/** One sign-in link = one email: the idempotency key makes retries safe. Retries network errors, 429 and 5xx. */
+async function sendWithResend(email: Record<string, string | undefined>, url: string) {
+  const { createHash } = await import("node:crypto");
+  const idempotencyKey = `spark-sign-in/${createHash("sha256").update(url).digest("hex").slice(0, 40)}`;
+  const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    let response: Response;
+    try {
+      response = await fetch("https://api.resend.com/emails", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${process.env.AUTH_RESEND_KEY}`, "Content-Type": "application/json", "Idempotency-Key": idempotencyKey },
+        body: JSON.stringify(email)
+      });
+    } catch (error) {
+      if (attempt === 3) throw error;
+      await wait(500 * 2 ** attempt);
+      continue;
+    }
+    if (response.ok) {
+      const { id } = (await response.json().catch(() => ({}))) as { id?: string };
+      console.info(`[spark] Sign-in email sent${id ? ` (${id})` : ""}.`);
+      return;
+    }
+    const retryable = response.status === 429 || response.status >= 500;
+    if (!retryable || attempt === 3) throw new Error(`Email could not be sent (${response.status}).`);
+    const retryAfter = Number(response.headers.get("retry-after")) || 0;
+    await wait(Math.min(retryAfter * 1000 || 500 * 2 ** attempt, 5000));
+  }
+}
 
 export const { handlers, auth, signIn, signOut } = NextAuth({
   adapter: sparkAuthAdapter(),
