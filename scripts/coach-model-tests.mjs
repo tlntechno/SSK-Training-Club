@@ -147,4 +147,43 @@ for (const previewOnly of [false, true]) {
   assert.equal(result.body.modelUsed, models.COACH_MODEL_SOL);
   assert.equal(result.body.error.code, "validation_rejected");
 }
-console.log("Coach model tests passed: registry, routing, fallback, polling, cancellation, rejected-draft presentation (stubbed only).");
+// AI access per account (user decision 2026-11-18): new accounts get a trial limit until the owner approves them.
+{
+  const values = new Map();
+  const memoryStore = {
+    readAccountValue: async (key) => values.get(key) ?? null,
+    writeAccountValue: async (key, value) => { values.set(key, value); },
+    deleteAccountValue: async (key) => { values.delete(key); }
+  };
+  const nextServer = { NextResponse: { json: (body, init) => ({ body, status: init?.status ?? 200 }) } };
+  const quota = load("src/features/training/aiQuota.ts", { "next/server": nextServer, "./accountStore": memoryStore }, { process: { env: {} } });
+  const plain = (value) => JSON.parse(JSON.stringify(value));
+  const friend = { id: "friend", owner: false, via: "account" };
+  const day = new Date("2026-11-18T10:00:00Z");
+  for (let index = 0; index < 3; index += 1) assert.equal((await quota.consumeAiQuota(friend, day)).ok, true, "trial requests are allowed");
+  assert.deepEqual(plain(await quota.consumeAiQuota(friend, day)), { ok: false, limit: 3, approved: false }, "the 4th request on a trial account is refused");
+  assert.match(quota.aiQuotaExceededResponse(3, false).body.message, /until approved/);
+  assert.equal((await quota.consumeAiQuota(friend, new Date("2026-11-19T10:00:00Z"))).ok, true, "the trial resets the next day");
+  await quota.setAccountApproved("friend", true, day);
+  assert.deepEqual(plain(await quota.consumeAiQuota(friend, day)), { ok: true, remaining: 16 }, "approval lifts the same day's limit to 20");
+  await quota.setAccountApproved("friend", false);
+  assert.equal((await quota.consumeAiQuota(friend, day)).ok, false, "moving back to trial restores the trial limit");
+  assert.deepEqual(plain(await quota.consumeAiQuota({ id: "owner", owner: true, via: "accessCode" }, day)), { ok: true }, "the owner is not limited");
+
+  const accounts = [{ id: "friend", email: "friend@example.com" }, { id: "me", email: "owner@example.com" }];
+  const routeFor = (user) => load("src/app/api/training/accounts/route.ts", {
+    "next/server": nextServer,
+    "@/features/training/aiQuota": quota,
+    "@/features/training/authAdapter": { listSparkAccounts: async () => accounts, sparkAccountExists: async (id) => accounts.some((account) => account.id === id) },
+    "@/features/training/serverAuth": { trainingAuthConfigured: () => true, getTrainingUser: async () => user, unauthorizedTrainingResponse: () => ({ status: 401 }), authNotConfiguredResponse: () => ({ status: 503 }) }
+  }, { process: { env: { TRAINING_OWNER_EMAIL: "Owner@example.com" } } });
+  const post = (route, body) => route.POST({ json: async () => body });
+  assert.equal((await post(routeFor(friend), { userId: "friend", approved: true })).status, 403, "only the owner can approve");
+  const ownerRoute = routeFor({ id: "me", email: "owner@example.com", owner: true, via: "account" });
+  assert.equal((await post(ownerRoute, { userId: "nobody", approved: true })).status, 404);
+  assert.equal((await post(ownerRoute, { userId: "friend", approved: true })).body.ai.limit, 20);
+  const list = (await ownerRoute.GET({})).body;
+  assert.deepEqual(plain(list.accounts).map((account) => [account.email, account.approved]), [["friend@example.com", true]], "the owner sees other accounts, not their own");
+  assert.equal((await routeFor(friend).GET({})).body.ai.limit, 20, "an account sees its own allowance");
+}
+console.log("Coach model tests passed: registry, routing, fallback, polling, cancellation, rejected-draft presentation, AI access per account (stubbed only).");

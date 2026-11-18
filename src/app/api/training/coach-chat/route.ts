@@ -170,7 +170,7 @@ export async function POST(request: NextRequest) {
   }
   if (!body.jobId && !body.cancelJobId) {
     const quota = await consumeAiQuota(trainingUser);
-    if (!quota.ok) return aiQuotaExceededResponse(quota.limit);
+    if (!quota.ok) return aiQuotaExceededResponse(quota.limit, quota.approved);
   }
 
   const controller = new AbortController();
