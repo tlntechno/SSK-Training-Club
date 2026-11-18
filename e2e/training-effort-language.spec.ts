@@ -16,7 +16,7 @@ test("effort wording setting: plain by default, rating-only hides reps left and 
 
   await page.getByTestId("leave-workout").click();
   await page.locator('nav[aria-label="Training app sections"]').getByRole("button", { name: "Profile", exact: true }).click();
-  await page.getByRole("tab", { name: "Training", exact: true }).or(page.getByRole("button", { name: "Training", exact: true })).first().click();
+  await page.locator(".training-profile-steps").getByRole("button", { name: "Settings", exact: true }).click();
   const setting = page.getByTestId("effort-language-setting");
   await openDetails(page.locator("details", { has: setting }).first());
   await setting.getByRole("button", { name: "Rating only", exact: true }).click();

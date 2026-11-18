@@ -294,7 +294,7 @@ export async function openReadiness(page: Page) {
 }
 
 export async function openProfileDataTools(page: Page) {
-  const toolsStep = page.getByRole("button", { name: "Tools", exact: true });
+  const toolsStep = page.getByRole("button", { name: "Settings", exact: true });
   if (await toolsStep.isVisible()) {
     await toolsStep.click();
   }

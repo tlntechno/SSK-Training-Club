@@ -10,7 +10,7 @@ export function AiCostSettings({ mode }: { mode: CoachProviderMode }) {
   const [counts, setCounts] = useState<AiSessionCounts>({ workout: 1, nextSet: 18, chat: 2, exercise: 0 });
   const selectedModel = COACH_MODELS.find((model) => model.mode === mode);
   const total = estimateAiSessionCost(mode, counts);
-  return <section className="training-panel training-ai-costs" aria-label="AI cost estimates" data-testid="ai-cost-estimates">
+  return <section className="training-ai-costs" aria-label="AI cost estimates" data-testid="ai-cost-estimates">
     <div className="training-section-heading"><div><span className="training-label">AI costs</span><h3>What a session might cost</h3></div><Calculator size={22} /></div>
     <p>Estimates in USD for <strong>{selectedModel?.label ?? "local planning"}</strong>. Rates checked {AI_PRICING_CHECKED_AT}.</p>
     <dl className="training-ai-costs__workloads">{AI_COST_WORKLOADS.map((workload) => <div key={workload.id}><dt>{workload.label}</dt><dd>{formatAiCostRange(estimateAiCost(mode, workload.id))}</dd></div>)}</dl>

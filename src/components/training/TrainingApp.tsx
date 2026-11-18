@@ -3465,20 +3465,20 @@ function ProfileScreen({
       <div className="training-section-heading">
         <div>
           <span className="training-label">Profile</span>
-          <h2>Settings</h2>
-          <p>Keep daily defaults simple. Tools are tucked away.</p>
+          <h2>You and your app</h2>
+          <p>Your body stats, how you train, and how the app behaves.</p>
         </div>
       </div>
 
       <div className="training-progress-menu training-profile-steps" aria-label="Profile steps">
         <button type="button" className={step === "profile" ? "is-active" : ""} onClick={() => setStep("profile")}>
-          Profile
+          Body
         </button>
         <button type="button" className={step === "training" ? "is-active" : ""} onClick={() => setStep("training")}>
           Training
         </button>
         <button type="button" className={step === "tools" ? "is-active" : ""} onClick={() => setStep("tools")}>
-          Tools
+          Settings
         </button>
       </div>
 
@@ -3558,6 +3558,11 @@ function ProfileScreen({
               </button>
             </div>
           </section>
+        </div>
+      ) : null}
+
+      {step === "tools" ? (
+        <div className="training-profile-step training-profile-step--tools">
           <TrainingDisclosure
             eyebrow="Workout device"
             title="Alerts and screen"
@@ -3606,11 +3611,7 @@ function ProfileScreen({
               </div>
             </div>
           </TrainingDisclosure>
-        </div>
-      ) : null}
 
-      {step === "tools" ? (
-        <div className="training-profile-step training-profile-step--tools">
           <section className="training-panel training-sync-panel">
             <div className="training-section-heading">
               <div><span className="training-label">Access and sync</span><h2>{authState.status === "authenticated" ? "Signed in" : "Local-only"}</h2><p>{syncState.message}</p></div>
@@ -3779,9 +3780,8 @@ function ProfileScreen({
                 Save coach engine
               </button>
             </div>
+            <AiCostSettings mode={providerDraft.mode} />
           </TrainingDisclosure>
-
-          <AiCostSettings mode={providerDraft.mode} />
 
           <TrainingDisclosure
             eyebrow="Safety"

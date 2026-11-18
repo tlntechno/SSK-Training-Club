@@ -4828,7 +4828,7 @@ body:has(.training-app) nextjs-portal {
 .training-ai-personalization > span { display: flex; align-items: center; gap: 9px; }
 .training-ai-personalization svg { color: #6fe4b7; }
 
-.training-ai-costs { display: grid; gap: 14px; }
+.training-ai-costs { display: grid; gap: 14px; margin-top: 22px; padding-top: 20px; border-top: 1px solid var(--training-border); }
 .training-ai-costs h3 { margin: 4px 0 0; font-size: 20px; }
 .training-ai-costs > p, .training-ai-costs details p { margin: 0; color: var(--training-muted); font-size: 13px; line-height: 1.55; }
 .training-ai-costs__workloads, .training-ai-costs__assumptions { display: grid; gap: 0; margin: 0; }

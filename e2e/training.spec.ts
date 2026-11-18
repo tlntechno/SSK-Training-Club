@@ -178,7 +178,7 @@ test.describe("Adaptive AI Training Coach", () => {
     await gotoTab(page, "Progress");
     await expect(page.getByText("2 local workout logs", { exact: false })).toBeVisible();
     await gotoTab(page, "Profile");
-    await page.locator(".training-profile-steps").getByRole("button", { name: "Profile", exact: true }).click();
+    await page.locator(".training-profile-steps").getByRole("button", { name: "Body", exact: true }).click();
     expect(await storedProfileName(page)).toBe("E2E Strength Cut");
   });
 
@@ -342,9 +342,9 @@ test.describe("Adaptive AI Training Coach", () => {
     await expect(page.getByText("No sets logged yet")).toHaveCount(0);
 
     await gotoTab(page, "Profile");
-    await expect(page.getByRole("button", { name: "Profile", exact: true }).last()).toBeVisible();
+    await expect(page.getByRole("button", { name: "Body", exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Training", exact: true })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Tools", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Settings", exact: true })).toBeVisible();
     await expect(page.locator("details.training-profile-basics")).toHaveCount(0);
     await page.getByLabel("Name optional").fill("E2E Fresh User");
     await page.getByLabel("Height").fill("198");
@@ -363,7 +363,7 @@ test.describe("Adaptive AI Training Coach", () => {
     });
     await importBackup(page, "demo-strength-ready-user");
     await gotoTab(page, "Profile");
-    await page.getByRole("button", { name: "Tools", exact: true }).click();
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
     await openDetails(page.locator(".training-provider-panel"));
     const model = page.getByLabel("AI model", { exact: true });
     await expect(model.locator("option")).toHaveCount(4);
@@ -381,7 +381,7 @@ test.describe("Adaptive AI Training Coach", () => {
     await costs.screenshot({ path: testInfo.outputPath("ai-model-cost-settings.png") });
     await page.reload();
     await gotoTab(page, "Profile");
-    await page.getByRole("button", { name: "Tools", exact: true }).click();
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
     await openDetails(page.locator(".training-provider-panel"));
     await expect(model).toHaveValue("aiAssistSol");
     await gotoTab(page, "Dashboard");
@@ -1197,7 +1197,7 @@ test.describe("Adaptive AI Training Coach", () => {
       Object.defineProperty(window, "__restVoiceLines", { value: voiceLines, configurable: true });
     });
     await gotoTab(page, "Profile");
-    await page.getByRole("button", { name: "Training", exact: true }).click();
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
     const deviceSettings = page.locator("details").filter({ hasText: "Alerts and screen" });
     await openDetails(deviceSettings);
     await deviceSettings.getByLabel("Rest alerts").check();
