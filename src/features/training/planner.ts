@@ -5,6 +5,7 @@ import { buildTrainingDurationPolicy } from "./durationPolicy";
 import { getContextualLoadCeiling, getExerciseHistorySamples, getSorenessLoadAdjustment, selectContextualLoadReference, type ContextualLoadReference, type DesiredLoadContext } from "./loadPrescription";
 import { countsTowardPerformance, countsTowardPlannedWork } from "./setSemantics";
 import { exercises, getBlock, getExercise, getBaseExercise } from "./seed";
+import { limitationPenalty, locationAllowsExercise } from "./profileSetup";
 import { buildIllnessPolicy, deriveActiveCycleBlock, isGlobalPerformanceConcern, recentExposureBlocksExercise } from "./trainingContext";
 import { muscleLabels, normalizeSetFeedback } from "./types";
 import type {
@@ -1949,10 +1950,10 @@ function pickPersonalizedExercises(input: BuildPersonalizedWorkoutDraftInput) {
   const selected: Exercise[] = [];
   const usedPatterns = new Map<string, number>();
   const candidates = exercises
-    .filter((exercise) => !exercise.legacyOnly && !exercise.circuitOnly && exercise.category !== "cardio" && exercise.category !== "recovery" && exercise.category !== "mobility" && input.profile.exercisePreferences?.[exercise.id] !== "avoid")
+    .filter((exercise) => !exercise.legacyOnly && (!exercise.circuitOnly || input.profile.trainingLocation === "kettlebells") && locationAllowsExercise(input.profile.trainingLocation, exercise) && exercise.category !== "cardio" && exercise.category !== "recovery" && exercise.category !== "mobility" && input.profile.exercisePreferences?.[exercise.id] !== "avoid")
     .filter((exercise) => optionAllowsExercise(input.option, exercise, input.option.id === "easier" || input.readiness.pain))
     .filter((exercise) => contextAllowsExercise(input.trainingContext, exercise))
-    .map((exercise) => ({ exercise, score: rankExercise(exercise, input, gapSet, protectedSet) }))
+    .map((exercise) => ({ exercise, score: rankExercise(exercise, input, gapSet, protectedSet) - limitationPenalty(input.profile.limitationAreas, exercise) }))
     .filter((candidate) => candidate.score > -20)
     .sort((a, b) => b.score - a.score || Number(b.exercise.mainLift) - Number(a.exercise.mainLift) || a.exercise.name.localeCompare(b.exercise.name));
   const requiredPatterns: ("push" | "pull" | "lower")[] =
@@ -2340,7 +2341,7 @@ export function buildPersonalizedWorkoutDraft(input: BuildPersonalizedWorkoutDra
 
   if (input.option.sessionType === "cardio") {
     const timeBudgetMin = getTimeBudget(input);
-    const candidates = exercises.filter((exercise) => exercise.category === "cardio" && !exercise.legacyOnly && input.profile.exercisePreferences?.[exercise.id] !== "avoid" && contextAllowsExercise(input.trainingContext, exercise));
+    const candidates = exercises.filter((exercise) => exercise.category === "cardio" && !exercise.legacyOnly && locationAllowsExercise(input.profile.trainingLocation, exercise) && input.profile.exercisePreferences?.[exercise.id] !== "avoid" && contextAllowsExercise(input.trainingContext, exercise));
     candidates.sort((a, b) => {
       const rank = (exercise: Exercise) => {
         const index = input.profile.cardioPreferences.indexOf(inferCardioType(exercise)!);

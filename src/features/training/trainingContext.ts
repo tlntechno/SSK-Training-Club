@@ -101,6 +101,12 @@ function trailingBlockSessionCount(workouts: WorkoutSession[], blockId: Training
 export function deriveActiveCycleBlock(profile: UserProfile, workouts: WorkoutSession[]) {
   const completed = completedWorkouts(workouts);
   const latestBlock = completed[0]?.blockId;
+  // A block chosen in the training setup wizard applies until a workout is completed after the choice; from then on
+  // the latest workout carries that block and the normal cycle takes over.
+  const requested = profile.requestedBlock;
+  if (requested && (!completed[0] || completed[0].date < requested.requestedAt)) {
+    return requested.blockId;
+  }
   if (!latestBlock) {
     return profile.bodyCompMode === "cut" && profile.primaryGoals.includes("strength") ? "cutRecomp" : profile.primaryGoals.includes("conditioning") ? "workCapacity" : "strength";
   }

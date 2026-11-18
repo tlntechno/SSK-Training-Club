@@ -49,6 +49,7 @@ const tsc = spawnSync(
     join(rootDir, "src", "features", "training", "substitutions.ts"),
     join(rootDir, "src", "features", "training", "adaptiveCoach.ts"),
     join(rootDir, "src", "features", "training", "customWorkout.ts"),
+    join(rootDir, "src", "features", "training", "profileSetup.ts"),
     join(rootDir, "src", "features", "training", "aiCoach.ts"),
     join(rootDir, "src", "features", "training", "aiCosts.ts"),
     join(rootDir, "src", "features", "training", "storage.ts")
@@ -2240,4 +2241,52 @@ console.log("Training domain tests passed: scoring, adaptations, history integri
     }
   }
   console.log("Workout builder and AMRAP domain tests passed.");
+}
+
+{
+  // Training setup wizard (user request 2026-11-18).
+  const setup = require(join(buildDir, "profileSetup.js"));
+  const { deriveActiveCycleBlock } = require(join(buildDir, "trainingContext.js"));
+  const base = { ...profile, primaryGoals: ["strength", "health", "fatLoss"], cardioPreferences: ["running", "rowing"], recoveryPreferences: ["sauna", "rest days"], injuryNotes: "", exerciseVarietyPct: 20 };
+  const answers = setup.answersFromProfile(base);
+  assert.deepEqual(answers.focus, ["stronger", "moveBetter"], "Old goals prefill the focus cards (two at most)");
+  assert.equal(answers.variety, "mix");
+  const when = new Date("2026-11-18T08:00:00Z");
+  const saved = setup.applySetupAnswers(base, { ...answers, focus: ["muscle", "stronger"], running: false, cold: true, location: "kettlebells", limitations: ["knee"], variety: "surprise", switchToBlock: "hypertrophy", sessionMin: 45 }, when);
+  assert.deepEqual(saved.primaryGoals, ["hypertrophy", "strength", "health"]);
+  assert.deepEqual(saved.cardioPreferences, ["rowing"], "Unchecking running keeps cardio the wizard does not ask about");
+  assert.deepEqual(saved.recoveryPreferences, ["sauna", "cold shower", "rest days"]);
+  assert.equal(saved.exerciseVarietyPct, 40);
+  assert.equal(saved.runsPerWeek, undefined);
+  assert.deepEqual(saved.requestedBlock, { blockId: "hypertrophy", requestedAt: when.toISOString() });
+  assert.deepEqual(setup.answersFromProfile(saved).focus, ["muscle", "stronger"], "Saved focus round-trips");
+
+  assert.equal(setup.suggestBlockForFocus(["loseFat", "stronger"], "cut"), "cutRecomp");
+  assert.equal(setup.suggestBlockForFocus(["stronger"], "maintenance"), "strength");
+  assert.equal(setup.suggestBlockForFocus(["muscle"], "bulk"), "hypertrophy");
+  assert.equal(setup.suggestBlockForFocus(["fitness"], "maintenance"), "workCapacity");
+  assert.equal(setup.blockWeeks("strength", 3), 4);
+
+  const byId = (id) => exerciseById.get(id);
+  assert.equal(setup.locationAllowsExercise("kettlebells", byId("kettlebell-swing")), true);
+  assert.equal(setup.locationAllowsExercise("kettlebells", byId("bench-press")), false);
+  assert.equal(setup.locationAllowsExercise("homeGym", byId("lat-pulldown")), false, "No cable machines in a home gym");
+  assert.equal(setup.locationAllowsExercise("homeGym", byId("bench-press")), true);
+  assert.equal(setup.locationAllowsExercise("fullGym", byId("lat-pulldown")), true);
+
+  // The planner respects the place and the areas to go easy on.
+  const kbDraft = buildPersonalizedWorkoutDraft({ ...adaptiveInput, profile: saved, blockId: "cutRecomp", option: plannedOption, readinessScore: highDecision.readiness });
+  assert.ok(kbDraft.exercises.length >= 3, "A kettlebells-only setup still gets a full session");
+  assert.ok(kbDraft.exercises.every((entry) => setup.locationAllowsExercise("kettlebells", byId(entry.exerciseId))), `Kettlebells-only plans use only kettlebell or bodyweight moves: ${kbDraft.exercises.map((entry) => entry.exerciseId).join(", ")}`);
+  assert.equal(setup.limitationPenalty(["knee"], { movementPattern: "squat", riskLevel: "high", difficulty: "medium", mainLift: true }), 100, "Risky knee-loading moves drop out");
+  assert.equal(setup.limitationPenalty(["knee"], { movementPattern: "horizontalPush", riskLevel: "high", difficulty: "medium", mainLift: true }), 0, "Other areas are untouched");
+  const kneeDraft = buildPersonalizedWorkoutDraft({ ...adaptiveInput, profile: { ...base, limitationAreas: ["knee"] }, blockId: "cutRecomp", option: { ...plannedOption, sessionType: "lower strength" }, readinessScore: highDecision.readiness });
+  assert.ok(kneeDraft.exercises.every((entry) => setup.limitationPenalty(["knee"], byId(entry.exerciseId)) < 100), "A knee to go easy on keeps high-risk squats and lunges out");
+
+  // A chosen block applies until a workout is completed after the choice.
+  const doneBefore = { id: "w-before", date: "2026-11-17T08:00:00Z", completed: true, blockId: "cutRecomp", sessionType: "full body", exercises: [] };
+  assert.equal(deriveActiveCycleBlock(saved, [doneBefore]), "hypertrophy");
+  const doneAfter = { ...doneBefore, id: "w-after", date: "2026-11-19T08:00:00Z", blockId: "hypertrophy" };
+  assert.equal(deriveActiveCycleBlock(saved, [doneAfter, doneBefore]), "hypertrophy", "After the first workout the cycle continues from the chosen block");
+  console.log("Training setup wizard domain tests passed.");
 }

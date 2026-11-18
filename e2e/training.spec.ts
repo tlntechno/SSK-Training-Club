@@ -273,14 +273,24 @@ test.describe("Adaptive AI Training Coach", () => {
     await page.locator(".training-library-list").getByRole("button", { name: /Ankle rocks/ }).click();
     await expect(page.locator(".training-library-detail").getByRole("button", { name: "Love", exact: true })).toHaveAttribute("aria-pressed", "true");
     await gotoTab(page, "Profile");
-    await page.locator(".training-profile-steps").getByRole("button", { name: "Training", exact: true }).click();
-    await expect(page.getByLabel("Exercise variety")).toHaveValue("20");
-    await page.getByLabel("Exercise variety").fill("40");
-    await page.getByRole("button", { name: "Save profile", exact: true }).click();
+    // Variety is set in the training setup wizard (step 8 of 9).
+    const openVarietyStep = async () => {
+      await page.locator(".training-profile-steps").getByRole("button", { name: "Training", exact: true }).click();
+      await page.getByTestId("open-setup-wizard").click();
+      const wizard = page.getByTestId("setup-wizard");
+      for (let step = 0; step < 7; step += 1) await wizard.getByTestId("setup-next").click();
+      await expect(wizard).toHaveAttribute("data-step", "variety");
+      return wizard;
+    };
+    let wizard = await openVarietyStep();
+    await expect(wizard.getByRole("radio", { name: /A mix/ })).toHaveAttribute("aria-checked", "true");
+    await wizard.getByRole("radio", { name: /Surprise me/ }).click();
+    await expect(wizard).toHaveAttribute("data-step", "review");
+    await wizard.getByTestId("setup-save").click();
     await page.reload();
     await gotoTab(page, "Profile");
-    await page.locator(".training-profile-steps").getByRole("button", { name: "Training", exact: true }).click();
-    await expect(page.getByLabel("Exercise variety")).toHaveValue("40");
+    wizard = await openVarietyStep();
+    await expect(wizard.getByRole("radio", { name: /Surprise me/ })).toHaveAttribute("aria-checked", "true");
   });
 
   test("workout rowing retains meters and watts without inventing minutes", async ({ page }, testInfo) => {

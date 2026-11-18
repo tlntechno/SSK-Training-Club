@@ -17,6 +17,7 @@ import {
   LogOut,
   Save,
   Snowflake,
+  Sparkles,
   Smartphone,
   Trash2,
   Upload,
@@ -41,6 +42,8 @@ import { EffortLanguageSetting } from "./EffortLanguageSetting";
 import { DecimalInput } from "./DecimalInput";
 import { WorkoutBuilder } from "./WorkoutBuilder";
 import { SignInScreen } from "./SignInScreen";
+import { TrainingSetupWizard } from "./TrainingSetupWizard";
+import { BLOCK_EXPLAINERS, FOCUS_OPTIONS, LOCATION_OPTIONS, SPLIT_OPTIONS, WEIGHT_OPTIONS, applySetupAnswers, limitationLabels, type TrainingSetupAnswers } from "@/features/training/profileSetup";
 import { AmrapWorkoutScreen } from "./AmrapWorkoutScreen";
 import { amrapElapsedMs, buildCustomWorkout, formatAmrapResult, type CustomWorkoutDraft } from "@/features/training/customWorkout";
 import { computeSuggestionBias, describeSuggestionBias } from "./suggestionCalibration";
@@ -630,6 +633,8 @@ export function TrainingApp() {
   const [dashboardPlanOpen, setDashboardPlanOpen] = useState(false);
   const completionFocusPending = useRef(false);
   const [configureAi, setConfigureAi] = useState(false);
+  // The Profile tab survives a profile save (the screen remounts on save).
+  const [profileStep, setProfileStep] = useState<ProfileStep | null>(null);
   const [activeBlockId, setActiveBlockId] = useState<TrainingBlockId>("cutRecomp");
   const [draftWorkout, setDraftWorkout] = useState<WorkoutSession>(() => createDraftWorkout("cutRecomp"));
   const [activeRestTimer, setActiveRestTimer] = useState<ActiveRestTimer | null>(() => readStoredRestTimer());
@@ -1274,7 +1279,7 @@ export function TrainingApp() {
   const muscleScores = useMemo(() => (data ? scoreMuscleStimulus(data.workouts, exercises, trainingNow, activeBlockId) : []), [activeBlockId, data, trainingNow]);
   const allCardio = useMemo(() => data ? collectCardioSessions(data.cardio, data.workouts, exercises) : [], [data]);
   const weeklyCardio = useMemo(() => (data ? summarizeWeeklyCardio(allCardio, trainingNow) : null), [data, allCardio, trainingNow]);
-  const todaysReadiness = useMemo(() => (data ? getTodaysReadiness(data.readiness, trainingNow) : null), [data, trainingNow]);
+  const todaysReadiness = useMemo(() => (data ? getTodaysReadiness(data.readiness, trainingNow, data.profile.preferredSessionMin) : null), [data, trainingNow]);
   const liveContextRef = useRef({ workout: draftWorkout, readiness: todaysReadiness, profile: data?.profile });
   useEffect(() => { liveContextRef.current = { workout: draftWorkout, readiness: todaysReadiness, profile: data?.profile }; }, [draftWorkout, todaysReadiness, data?.profile]);
   useEffect(() => () => { nextSetRequestsRef.current.forEach((controller) => controller.abort()); }, []);
@@ -2052,6 +2057,20 @@ export function TrainingApp() {
     } catch {
       setNotice("Profile kept in memory, but IndexedDB save failed.");
     }
+  };
+
+  // Training setup wizard: saves the answers and, when the user chose to switch block, moves to it right away
+  // (today's plan is rebuilt only if no set has been logged yet).
+  const saveTrainingSetup = async (answers: TrainingSetupAnswers) => {
+    if (!data) return;
+    const now = devTrainingNow ?? new Date();
+    const profile = applySetupAnswers(data.profile, answers, now);
+    await persistProfile(profile);
+    const switching = answers.switchToBlock && answers.switchToBlock !== activeBlockId ? answers.switchToBlock : null;
+    const untouched = !draftWorkout || (!draftWorkout.format?.startedAt && !draftWorkout.builtBy && draftWorkout.exercises.every((entry) => entry.sets.length === 0));
+    if (switching) setActiveBlockId(switching);
+    if (untouched) setDraftWorkout(createPersonalizedDraftFromData({ ...data, profile }, switching ?? activeBlockId, undefined, now));
+    setNotice(switching ? `Setup saved. You're now in ${BLOCK_EXPLAINERS[switching].name}.` : "Setup saved. Your coach plans with your new answers.");
   };
 
   const persistReadiness = async (checkIn: ReadinessCheckIn) => {
@@ -2950,11 +2969,15 @@ export function TrainingApp() {
           <ProfileScreen
             key={data.profile.updatedAt}
             configureAi={configureAi}
+            initialStep={profileStep}
+            onStepChange={setProfileStep}
             profile={data.profile}
             providerConfig={data.coachProviderConfig}
             devicePreferences={devicePreferences}
             restAlertStatus={restAlertStatus}
             onSave={persistProfile}
+            onSaveSetup={(answers) => void saveTrainingSetup(answers)}
+            activeBlockId={activeBlockId}
             onSaveProvider={persistCoachProvider}
             onUpdateDevicePreferences={updateDevicePreferences}
             onConfigureRestAlerts={(enabled) => void configureRestAlerts(enabled)}
@@ -3403,8 +3426,30 @@ function AuthScreen({
   );
 }
 
+/** Profile → Training: the saved setup answers at a glance, and the wizard to change them. */
+function TrainingSetupSummary({ profile, onOpen }: { profile: UserProfile; onOpen: () => void }) {
+  const focus = (profile.focusAreas ?? []).map((id) => FOCUS_OPTIONS.find((option) => option.id === id)?.title).filter(Boolean).join(", ");
+  const rows: [string, string][] = [
+    ["Focus", focus || "Not set yet"],
+    ["Weight", WEIGHT_OPTIONS.find((option) => option.id === profile.bodyCompMode)?.title ?? profile.bodyCompMode],
+    ["Schedule", `${profile.weeklyTrainingAvailability} days a week${profile.preferredSessionMin ? ` · ${profile.preferredSessionMin === 90 ? "90+" : profile.preferredSessionMin} min` : ""}${profile.twoSessionDays ? " · some doubles" : ""}`],
+    ["Week", SPLIT_OPTIONS.find((option) => option.id === profile.preferredTrainingSplit)?.title ?? "Let the coach decide"],
+    ["Where", LOCATION_OPTIONS.find((option) => option.id === (profile.trainingLocation ?? "fullGym"))?.title ?? "A full gym"],
+    ["Go easy on", (profile.limitationAreas ?? []).map((id) => limitationLabels[id]).join(", ") || "Nothing"]
+  ];
+  return <section className="training-panel training-setup-overview" data-testid="training-setup-overview">
+    <div className="training-section-heading">
+      <div><span className="training-label">Training setup</span><h2>{profile.focusAreas?.length ? "How you train" : "Tell your coach how you train"}</h2><p>{profile.focusAreas?.length ? "Your answers shape every plan. Update them whenever life changes." : "A few quick questions about your goals, schedule and equipment."}</p></div>
+    </div>
+    <dl className="training-setup-overview__rows">{rows.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+    <button type="button" className="training-primary-button training-primary-button--wide" data-testid="open-setup-wizard" onClick={onOpen}><Sparkles size={18} />{profile.focusAreas?.length ? "Update my training setup" : "Start the setup"}</button>
+  </section>;
+}
+
 function ProfileScreen({
   configureAi = false,
+  initialStep,
+  onStepChange,
   profile,
   providerConfig,
   devicePreferences,
@@ -3412,6 +3457,8 @@ function ProfileScreen({
   authState,
   syncState,
   onSave,
+  onSaveSetup,
+  activeBlockId,
   onSaveProvider,
   onUpdateDevicePreferences,
   onConfigureRestAlerts,
@@ -3433,6 +3480,8 @@ function ProfileScreen({
   authState: TrainingAuthState;
   syncState: TrainingSyncState;
   onSave: (profile: UserProfile) => void;
+  onSaveSetup: (answers: TrainingSetupAnswers) => void;
+  activeBlockId: TrainingBlockId;
   onSaveProvider: (config: CoachProviderConfig) => void;
   onUpdateDevicePreferences: (patch: Partial<TrainingDevicePreferences>) => void;
   onConfigureRestAlerts: (enabled: boolean) => void;
@@ -3442,6 +3491,8 @@ function ProfileScreen({
   onResetData: () => Promise<void>;
   onLoadDemoData: () => Promise<void>;
   configureAi?: boolean;
+  initialStep?: ProfileStep | null;
+  onStepChange?: (step: ProfileStep) => void;
   onSignIn: (code: string) => Promise<void>;
   onSignOut: () => Promise<void>;
   onSyncNow: () => Promise<void>;
@@ -3456,7 +3507,12 @@ function ProfileScreen({
   const [syncBusy, setSyncBusy] = useState(false);
   const [accessCode, setAccessCode] = useState("");
   const [authMessage, setAuthMessage] = useState("");
-  const [step, setStep] = useState<ProfileStep>(configureAi ? "tools" : "profile");
+  const [step, setStepState] = useState<ProfileStep>(configureAi ? "tools" : initialStep ?? "profile");
+  const setStep = (next: ProfileStep) => {
+    setStepState(next);
+    onStepChange?.(next);
+  };
+  const [setupOpen, setSetupOpen] = useState(false);
 
   const deleteReady = deletePhrase === "DELETE";
 
@@ -3518,46 +3574,8 @@ function ProfileScreen({
 
       {step === "training" ? (
         <div className="training-profile-step">
-          <section className="training-panel training-profile-basics">
-            <div className="training-section-heading">
-              <div><span className="training-label">Training setup</span><h2>Goal, schedule, limitations</h2><p>{draft.bodyCompMode} · {draft.weeklyTrainingAvailability} strength days · {draft.preferredTrainingSplit}</p></div>
-            </div>
-            <div className="training-form-grid">
-              <label>
-                Mode
-                <select value={draft.bodyCompMode} onChange={(event) => setDraft({ ...draft, bodyCompMode: event.target.value as UserProfile["bodyCompMode"] })}>
-                  <option value="cut">Cut</option>
-                  <option value="maintenance">Maintenance</option>
-                  <option value="bulk">Bulk</option>
-                </select>
-              </label>
-              <label>
-                Weekly strength days
-                <input inputMode="numeric" value={draft.weeklyTrainingAvailability} onChange={(event) => setDraft({ ...draft, weeklyTrainingAvailability: Number(event.target.value) || 3 })} />
-              </label>
-              <label>
-                Split
-                <select value={draft.preferredTrainingSplit} onChange={(event) => setDraft({ ...draft, preferredTrainingSplit: event.target.value as UserProfile["preferredTrainingSplit"] })}>
-                  <option value="3-day full body">3-day full body</option>
-                  <option value="4-day upper/lower">4-day upper/lower</option>
-                  <option value="custom">Custom</option>
-                </select>
-              </label>
-              <label className="training-form-grid__wide">
-                Injury/limitation notes
-                <textarea value={draft.injuryNotes} onChange={(event) => setDraft({ ...draft, injuryNotes: event.target.value })} />
-              </label>
-              <label className="training-form-grid__wide">Favorites to Explore · {draft.exerciseVarietyPct ?? 20}% variety
-                <input type="range" min="0" max="40" step="10" aria-label="Exercise variety" value={draft.exerciseVarietyPct ?? 20} onChange={(event) => setDraft({ ...draft, exerciseVarietyPct: Number(event.target.value) })} />
-              </label>
-            </div>
-            <div className="training-card-actions training-card-actions--wide">
-              <button type="button" onClick={() => onSave(draft)}>
-                <Save size={17} />
-                Save profile
-              </button>
-            </div>
-          </section>
+          <TrainingSetupSummary profile={profile} onOpen={() => setSetupOpen(true)} />
+          {setupOpen ? <TrainingSetupWizard profile={profile} activeBlockId={activeBlockId} onClose={() => setSetupOpen(false)} onSave={(answers) => { setSetupOpen(false); onSaveSetup(answers); }} /> : null}
         </div>
       ) : null}
 
@@ -3932,7 +3950,7 @@ function createDraftWorkout(blockId: TrainingBlockId, now = new Date()): Workout
 }
 
 function enrichWorkoutForToday(workout: WorkoutSession, data: TrainingBackup, option?: AdaptivePlanOption, parentPlanId?: string, now = new Date()): WorkoutSession {
-  const readiness = getTodaysReadiness(data.readiness, now);
+  const readiness = getTodaysReadiness(data.readiness, now, data.profile.preferredSessionMin);
   return {
     ...workout,
     date: now.toISOString(),
@@ -3946,7 +3964,7 @@ function enrichWorkoutForToday(workout: WorkoutSession, data: TrainingBackup, op
 
 function createPersonalizedDraftFromData(data: TrainingBackup, blockId: TrainingBlockId, option?: AdaptivePlanOption, now = new Date()): WorkoutSession {
   const muscleScores = scoreMuscleStimulus(data.workouts, exercises, now, blockId);
-  const readiness = getTodaysReadiness(data.readiness, now);
+  const readiness = getTodaysReadiness(data.readiness, now, data.profile.preferredSessionMin);
   const recentMuscleRecovery = buildRecentMuscleRecovery(data.workouts, readiness, exercises, now);
   const trainingContext = buildTrainingContext({
     profile: data.profile,
@@ -4183,7 +4201,7 @@ function createAcceptedAiWorkout(workout: WorkoutSession, blockId: TrainingBlock
     ...enriched,
     durationMin: estimatedDurationMin,
     estimatedDurationMin,
-    timeBudgetMin: workout.timeBudgetMin ?? getTodaysReadiness(data.readiness, now).timeAvailableMin,
+    timeBudgetMin: workout.timeBudgetMin ?? getTodaysReadiness(data.readiness, now, data.profile.preferredSessionMin).timeAvailableMin,
     timeFitReason: workout.timeFitReason
   };
 }

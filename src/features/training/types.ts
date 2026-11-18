@@ -48,7 +48,13 @@ export const muscleLabels: Record<MuscleGroup, string> = {
 export type TrainingGoal = "strength" | "health" | "fatLoss" | "hypertrophy" | "conditioning" | "mixed";
 export type BodyCompMode = "cut" | "maintenance" | "bulk";
 export type TrainingBlockId = "strength" | "hypertrophy" | "explosive" | "workCapacity" | "cutRecomp" | "deload";
-export type TrainingSplit = "3-day full body" | "4-day upper/lower" | "custom";
+export type TrainingSplit = "3-day full body" | "4-day upper/lower" | "push/pull/legs" | "coach decides" | "custom";
+/** Answers from the training setup wizard (what the user is training for right now). */
+export type CoachFocus = "loseFat" | "stronger" | "muscle" | "fitness" | "moveBetter" | "consistency";
+/** Where the user usually trains; limits the equipment the automatic plan may use. */
+export type TrainingLocation = "fullGym" | "homeGym" | "kettlebells" | "varies";
+/** Body areas to go easy on (old injuries, aches): the coach avoids loading them hard. */
+export type LimitationArea = "shoulder" | "elbow" | "wrist" | "neck" | "lowerBack" | "hip" | "knee" | "ankle";
 export type CardioPreference = CardioType;
 export type RecoveryPreference = "sauna" | "cold shower" | "contrast" | "rest days";
 export type SessionSlot = "morning" | "midday" | "afternoon" | "evening";
@@ -169,6 +175,16 @@ export interface UserProfile {
   updatedAt: string;
   exercisePreferences?: Record<string, ExercisePreference>;
   exerciseVarietyPct?: number;
+  /** Training setup wizard answers (all optional; older profiles have none). */
+  focusAreas?: CoachFocus[];
+  preferredSessionMin?: number;
+  twoSessionDays?: boolean;
+  trainingLocation?: TrainingLocation;
+  runsPerWeek?: number;
+  kettlebellCircuits?: boolean;
+  limitationAreas?: LimitationArea[];
+  /** A block the user chose to switch to; it applies until a workout is completed in it, then the cycle continues. */
+  requestedBlock?: { blockId: TrainingBlockId; requestedAt: string };
 }
 
 export type ExercisePreference = "avoid" | "neutral" | "like" | "love";

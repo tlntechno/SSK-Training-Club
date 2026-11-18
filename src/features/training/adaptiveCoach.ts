@@ -139,9 +139,11 @@ export function createDefaultCoachProviderConfig(now = new Date()): CoachProvide
   };
 }
 
-export function getTodaysReadiness(readiness: ReadinessCheckIn[], now = new Date()) {
+/** Today's check-in, or a neutral default; `preferredMinutes` (from the training setup) sets the default time. */
+export function getTodaysReadiness(readiness: ReadinessCheckIn[], now = new Date(), preferredMinutes?: number) {
   const key = dateKey(now);
-  const latest = [...readiness].filter((item) => dateKey(item.date) === key).sort((a, b) => b.date.localeCompare(a.date))[0] ?? createDefaultReadinessCheckIn(now);
+  const fallback = createDefaultReadinessCheckIn(now);
+  const latest = [...readiness].filter((item) => dateKey(item.date) === key).sort((a, b) => b.date.localeCompare(a.date))[0] ?? (preferredMinutes ? { ...fallback, timeAvailableMin: preferredMinutes } : fallback);
   return { ...latest, illnessLevel: normalizeIllnessLevel(latest.illnessLevel), illnessSymptomsSevere: latest.illnessSymptomsSevere === true };
 }
 

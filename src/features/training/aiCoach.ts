@@ -332,7 +332,14 @@ export function sanitizeCoachDraftRequest(request: CoachDraftRequest) {
       exercisePreferences: normalizeExercisePreferences(request.profile).exercisePreferences,
       exerciseVarietyPct: normalizeExercisePreferences(request.profile).exerciseVarietyPct,
       recoveryPreferences: request.profile.recoveryPreferences,
-      hasInjuryNotes: Boolean(request.profile.injuryNotes.trim())
+      hasInjuryNotes: Boolean(request.profile.injuryNotes.trim()),
+      focusAreas: request.profile.focusAreas,
+      preferredSessionMin: request.profile.preferredSessionMin,
+      twoSessionDays: request.profile.twoSessionDays,
+      trainingLocation: request.profile.trainingLocation,
+      runsPerWeek: request.profile.runsPerWeek,
+      kettlebellCircuits: request.profile.kettlebellCircuits,
+      limitationAreas: request.profile.limitationAreas
     },
     staticUserContext: request.staticUserContext,
     readiness: {
