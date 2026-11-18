@@ -74,22 +74,30 @@ test("library selection matches search and muscle levels are explicit and cancel
   await importBackup(page, "fresh-user");
   await page.getByTestId("start-workout-journey").click();
   await page.getByRole("tab", { name: "Sore areas", exact: true }).click();
-  const chest = page.getByLabel("Chest soreness", { exact: true });
-  for (const level of ["mild", "sore", "verySore", "pain", "fresh"]) {
-    await chest.selectOption(level);
-    await expect(chest).toHaveValue(level);
+  // Tap to mark (starts as Sore), pick a level, tap again to clear.
+  const chip = page.locator(".training-sore-chip", { hasText: /^Chest$/ });
+  const level = page.getByRole("radiogroup", { name: "Chest soreness", exact: true });
+  await chip.click();
+  await expect(level.getByRole("radio", { name: "Sore", exact: true })).toHaveAttribute("aria-checked", "true");
+  for (const name of ["Mild", "Very sore", "Pain"]) {
+    await level.getByRole("radio", { name, exact: true }).click();
+    await expect(level.getByRole("radio", { name, exact: true })).toHaveAttribute("aria-checked", "true");
   }
-  await chest.selectOption("pain");
   await page.screenshot({ path: info.outputPath("explicit-muscle-pain.png") });
+  await chip.click();
+  await expect(level).toHaveCount(0);
+  await chip.click();
+  await level.getByRole("radio", { name: "Pain", exact: true }).click();
   await page.keyboard.press("Escape");
   await page.getByTestId("start-workout-journey").click();
   await page.getByRole("tab", { name: "Sore areas", exact: true }).click();
-  await expect(chest).toHaveValue("fresh");
-  await chest.selectOption("pain");
+  await expect(chip).toHaveAttribute("aria-pressed", "false");
+  await chip.click();
+  await level.getByRole("radio", { name: "Pain", exact: true }).click();
   await page.getByTestId("save-readiness").click();
   await page.getByTestId("edit-check-in").click();
   await page.getByRole("tab", { name: "Sore areas", exact: true }).click();
-  await expect(chest).toHaveValue("pain");
+  await expect(level.getByRole("radio", { name: "Pain", exact: true })).toHaveAttribute("aria-checked", "true");
   await page.keyboard.press("Escape");
   const celebration = page.getByRole("button", { name: "Dismiss celebration" });
   if (await celebration.isVisible()) await celebration.click();

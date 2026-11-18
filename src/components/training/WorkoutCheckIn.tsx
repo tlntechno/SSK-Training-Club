@@ -5,6 +5,8 @@ import { ArrowLeft, ArrowRight, Check, ShieldAlert, Sparkles, X } from "lucide-r
 import { muscleLabels, type IllnessLevel, type MuscleGroup, type MuscleSorenessSeverity, type ReadinessCheckIn } from "@/features/training/types";
 import { EffortIntentSlider } from "./EffortIntentSlider";
 import { clearCheckInDraft, readCheckInDraft, writeCheckInDraft } from "./checkInDraft";
+import { FloatingAction } from "./FloatingAction";
+import "./checkin-polish.css";
 
 export const illnessLabels = ["Feeling well", "Coming down with something", "Ill", "Very ill / feverish", "Recovering from illness"] as const;
 const groups: { title: string; muscles: MuscleGroup[] }[] = [
@@ -13,7 +15,7 @@ const groups: { title: string; muscles: MuscleGroup[] }[] = [
   { title: "Core", muscles: ["abs", "obliques"] }
 ];
 const severityLabels = { mild: "Mild", sore: "Sore", verySore: "Very sore", pain: "Pain" };
-const severities: (MuscleSorenessSeverity | "pain" | undefined)[] = [undefined, "mild", "sore", "verySore", "pain"];
+const severityChoices: (MuscleSorenessSeverity | "pain")[] = ["mild", "sore", "verySore", "pain"];
 const steps = ["Body signals", "Session setup", "Sore areas"];
 
 export function WorkoutCheckIn({ initial, dayKey, aiEnabled, onClose, onSave }: {
@@ -106,18 +108,32 @@ export function WorkoutCheckIn({ initial, dayKey, aiEnabled, onClose, onSave }: 
         <label className="training-pain-toggle"><input type="checkbox" aria-label="Pain flag" checked={value.pain} onChange={(event) => setValue((current) => ({ ...current, pain: event.target.checked }))} /><span><ShieldAlert size={18} />I have pain today</span></label>
         <label className="training-checkin-note">Anything else?<textarea aria-label="Optional check-in note" value={value.note ?? ""} onChange={(event) => setValue((current) => ({ ...current, note: event.target.value }))} placeholder="What should your coach know?" /></label>
       </section>
-      <section id="checkin-step-2" role="tabpanel" aria-labelledby="checkin-tab-2" hidden={step !== 2} className="training-checkin-fields">
-        {groups.map((group) => <div key={group.title} className="training-sore-area-group"><strong>{group.title}</strong><div>{group.muscles.map((muscle) => {
-          const severity = value.painAreas?.includes(muscle) ? "pain" : value.muscleSoreness?.find((item) => item.muscle === muscle)?.severity;
-          return <label key={muscle} className="training-muscle-level" data-severity={severity ?? "none"}><span>{muscleLabels[muscle]}</span><select aria-label={`${muscleLabels[muscle]} soreness`} value={severity ?? "fresh"} onChange={(event) => setMuscle(muscle, event.target.value === "fresh" ? undefined : event.target.value as MuscleSorenessSeverity | "pain")}>
-            {severities.map((level) => <option key={level ?? "fresh"} value={level ?? "fresh"}>{level ? severityLabels[level] : "Fresh"}</option>)}
-          </select></label>;
-        })}</div></div>)}
+      <section id="checkin-step-2" role="tabpanel" aria-labelledby="checkin-tab-2" hidden={step !== 2} className="training-checkin-fields training-sore-picker">
+        {/* Tap what feels sore (it starts as "Sore"), fine-tune how much below, tap again to clear. */}
+        <p className="training-sore-picker__hint">Tap a muscle to mark it. Nothing sore? Just continue.</p>
+        {groups.map((group) => {
+          const marked = group.muscles.filter((muscle) => value.painAreas?.includes(muscle) || value.muscleSoreness?.some((item) => item.muscle === muscle));
+          return <div key={group.title} className="training-sore-area-group">
+            <strong>{group.title}</strong>
+            <div className="training-sore-chips">{group.muscles.map((muscle) => {
+              const severity = value.painAreas?.includes(muscle) ? "pain" : value.muscleSoreness?.find((item) => item.muscle === muscle)?.severity;
+              return <button key={muscle} type="button" className="training-sore-chip" aria-pressed={Boolean(severity)} data-severity={severity ?? "none"} onClick={() => setMuscle(muscle, severity ? undefined : "sore")}>{muscleLabels[muscle]}</button>;
+            })}</div>
+            {marked.map((muscle) => {
+              const severity = value.painAreas?.includes(muscle) ? "pain" : value.muscleSoreness?.find((item) => item.muscle === muscle)?.severity;
+              return <div key={muscle} className="training-sore-level" role="radiogroup" aria-label={`${muscleLabels[muscle]} soreness`}>
+                <span>{muscleLabels[muscle]}</span>
+                {severityChoices.map((level) => <button key={level} type="button" role="radio" aria-checked={severity === level} data-level={level} onClick={() => setMuscle(muscle, level)}>{severityLabels[level]}</button>)}
+              </div>;
+            })}
+          </div>;
+        })}
       </section>
-      <footer className="training-checkin-dialog__footer">
-        <button type="submit" className="training-primary-button training-primary-button--wide">{step < 2 ? <>Continue<ArrowRight size={19} /></> : aiEnabled ? <><Sparkles size={19} />Generate my workout</> : <>See my workout<ArrowRight size={19} /></>}</button>
-        <button type="button" data-testid="save-readiness" className="training-text-action" onClick={() => submit(false)}><Check size={16} />Save check-in</button>
-      </footer>
+      {/* Floating on every step: the next step (with an arrow) and a quiet "save and close". */}
+      <FloatingAction className="training-checkin-dock" label="Check-in actions">
+        <button type="button" data-testid="save-readiness" className="training-checkin-dock__save" onClick={() => submit(false)}><Check size={16} />Save check-in</button>
+        <button type="submit" className="training-primary-button">{step < 2 ? <>Continue<ArrowRight size={19} /></> : aiEnabled ? <><Sparkles size={18} />Generate my workout<ArrowRight size={19} /></> : <>See my workout<ArrowRight size={19} /></>}</button>
+      </FloatingAction>
     </form>
   </dialog>;
 }

@@ -87,9 +87,9 @@ export function WorkoutNextActions({
                 </button>
               </>
             ) : null}
-            <button type="button" onClick={onSkip}>
-              <SkipForward size={17} />
-              Skip exercise
+            <button type="button" onClick={onSkip} data-testid={`finish-exercise-${testKey}`}>
+              {entry.sets.some((set) => set.completedAt && set.type !== "warmup") ? <CheckCircle2 size={17} /> : <SkipForward size={17} />}
+              {entry.sets.some((set) => set.completedAt && set.type !== "warmup") ? "Finish exercise" : "Skip exercise"}
             </button>
             {canSuggestNextSet ? (
               <button type="button" data-testid={`suggest-next-set-${testKey}`} onClick={onSuggestNext}>

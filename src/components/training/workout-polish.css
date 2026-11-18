@@ -35,3 +35,4 @@
 .training-app .training-load-estimate { display: block; margin-top: 4px; color: var(--sp-link) !important; font-size: 12px; font-weight: 500 !important; }
 .training-app.training-glass .training-exercise-preferences.training-thumbs { display: flex; grid-template-columns: none; }
 .training-app.training-glass .training-exercise-preferences.training-thumbs button { flex: 0 0 44px; max-width: 44px; }
+.training-app .training-set-composer__header .training-set-coach { display: inline-flex; align-items: center; gap: 5px; color: var(--sp-accent) !important; }

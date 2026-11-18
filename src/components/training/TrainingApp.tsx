@@ -2957,7 +2957,13 @@ export function TrainingApp() {
             onCancelWorkoutAi={() => void cancelAiRequest("workout")}
             onCancelCoachChat={() => void cancelAiRequest("chat")}
             onSkip={(entryId) => {
-              updateDraftEntry(entryId, (entry) => ({ ...entry, skipped: !entry.skipped }));
+              // Finish exercise: with sets saved, the plan shrinks to what was done (open drafts dropped) so it
+              // counts as complete; with nothing saved, the exercise is skipped.
+              updateDraftEntry(entryId, (entry) => {
+                const saved = entry.sets.filter((set) => set.completedAt);
+                const work = saved.filter((set) => set.type !== "warmup").length;
+                return work > 0 ? { ...entry, sets: saved, plannedSets: work, skipped: false } : { ...entry, skipped: !entry.skipped };
+              });
               clearNextSetSuggestion(entryId);
             }}
             onFinish={persistWorkout}

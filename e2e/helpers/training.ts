@@ -360,7 +360,8 @@ export async function completeReadinessCheckIn(
   if (values.painAreas?.length) {
     await openCheckInStep(page, "Sore areas");
     for (const painArea of values.painAreas) {
-      await page.getByLabel(`${painArea} soreness`, { exact: true }).selectOption("pain");
+      await page.locator(".training-sore-chip", { hasText: new RegExp(`^${painArea.replace(/[/]/g, "\\/")}$`) }).click();
+      await page.getByRole("radiogroup", { name: `${painArea} soreness`, exact: true }).getByRole("radio", { name: "Pain" }).click();
     }
   }
   await page.getByTestId("save-readiness").click();
@@ -488,7 +489,7 @@ export async function finishWorkout(page: Page) {
       }
       const tools = activeCard.locator(".training-workout-tools");
       await openDetails(tools);
-      await tools.getByRole("button", { name: "Skip exercise" }).click();
+      await tools.getByRole("button", { name: /^(Skip|Finish) exercise$/ }).click();
     }
   }
   await expect(finishButton).toBeVisible();

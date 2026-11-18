@@ -26,6 +26,9 @@ const test = (name, fn) => {
 };
 
 try {
+  // Components import their stylesheets; type them as modules and load them as empty modules.
+  writeFileSync(join(build, "css.d.ts"), 'declare module "*.css";\n');
+  writeFileSync(join(build, "empty-style.js"), "module.exports = {};\n");
   writeFileSync(join(build, "tsconfig.json"), JSON.stringify({
     compilerOptions: {
       target: "ES2022", module: "commonjs", moduleResolution: "node", jsx: "react-jsx", strict: true, skipLibCheck: true,
@@ -37,7 +40,7 @@ try {
       "components/training/workoutDraftFlow.ts", "components/training/nextSetDispatch.ts", "components/training/keyboardInset.ts", "components/training/WorkoutNextActions.tsx", "components/training/NextSetSuggestionPanel.tsx", "components/training/WorkoutCheckIn.tsx",
       "features/training/planner.ts", "features/training/exerciseOverrides.ts", "features/training/backupValidation.ts",
       "features/training/aiCoach.ts", "features/training/workoutIntegrity.ts", "features/training/adaptiveCoach.ts", "features/training/personalExerciseSync.ts"
-    ].map(src)
+    ].map(src).concat(join(build, "css.d.ts"))
   }));
   const compiled = spawnSync(process.execPath, [join(root, "node_modules/typescript/bin/tsc"), "-p", join(build, "tsconfig.json")], { cwd: root, encoding: "utf8" });
   assert.equal(compiled.status, 0, compiled.stdout + compiled.stderr);
@@ -46,6 +49,7 @@ try {
   const out = join(build, "out");
   const originalResolve = Module._resolveFilename;
   Module._resolveFilename = function resolve(request, ...rest) {
+    if (request.endsWith(".css")) return join(build, "empty-style.js");
     return originalResolve.call(this, request.startsWith("@/") ? join(out, request.slice(2)) : request, ...rest);
   };
   const require = createRequire(join(root, "package.json"));
