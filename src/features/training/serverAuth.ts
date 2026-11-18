@@ -43,6 +43,8 @@ export interface TrainingUser {
   image?: string;
   /** The app's owner: the access code, or the account whose email is TRAINING_OWNER_EMAIL. */
   owner: boolean;
+  /** Can change AI limits and approve accounts: the owner, or an account with the admin flag in the accounts store. */
+  admin: boolean;
   via: "account" | "accessCode";
 }
 
@@ -60,10 +62,12 @@ export async function getTrainingUser(request: NextRequest): Promise<TrainingUse
     if (id) {
       const email = session.user?.email?.toLowerCase() ?? undefined;
       const ownerEmail = process.env.TRAINING_OWNER_EMAIL?.trim().toLowerCase();
-      return { id, email, name: session.user?.name ?? undefined, image: session.user?.image ?? undefined, owner: Boolean(ownerEmail && email === ownerEmail), via: "account" };
+      const owner = Boolean(ownerEmail && email === ownerEmail);
+      const admin = owner || (await (await import("./aiQuota")).isAccountAdmin(id));
+      return { id, email, name: session.user?.name ?? undefined, image: session.user?.image ?? undefined, owner, admin, via: "account" };
     }
   }
-  return isTrainingSessionValid(request) ? { id: "owner", owner: true, via: "accessCode" } : null;
+  return isTrainingSessionValid(request) ? { id: "owner", owner: true, admin: true, via: "accessCode" } : null;
 }
 
 export function verifyTrainingAccessCode(code: string) {
