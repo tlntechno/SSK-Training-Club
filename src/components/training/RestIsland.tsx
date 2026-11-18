@@ -83,14 +83,18 @@ export function RestIsland({ timer, remainingSec, alertStatus, onPause, onSkip, 
     return () => { document.removeEventListener("pointerdown", close); document.removeEventListener("keydown", escape); };
   }, [expanded]);
 
-  const ring = (size: number, stroke: number) => {
-    const radius = (size - stroke) / 2;
+  // One fixed drawing (52-unit box) that is only scaled: the arc keeps its geometry when the island opens or
+  // closes, so it never re-animates from a different circumference.
+  const ring = (size: number) => {
+    const box = 52;
+    const stroke = 4.5;
+    const radius = (box - stroke) / 2;
     const circumference = 2 * Math.PI * radius;
     return (
-      <svg className="training-rest-island__ring" width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden="true">
-        <circle cx={size / 2} cy={size / 2} r={radius} strokeWidth={stroke} className="training-rest-island__ring-track" />
-        <circle cx={size / 2} cy={size / 2} r={radius} strokeWidth={stroke} className="training-rest-island__ring-fill" strokeDasharray={circumference} strokeDashoffset={circumference * (1 - progress)} transform={`rotate(-90 ${size / 2} ${size / 2})`} />
-        {done ? <path d={`M${size * 0.32} ${size * 0.52} l${size * 0.12} ${size * 0.12} l${size * 0.24} -${size * 0.26}`} className="training-rest-island__ring-check" /> : null}
+      <svg className="training-rest-island__ring" width={size} height={size} viewBox={`0 0 ${box} ${box}`} aria-hidden="true">
+        <circle cx={box / 2} cy={box / 2} r={radius} strokeWidth={stroke} className="training-rest-island__ring-track" />
+        <circle cx={box / 2} cy={box / 2} r={radius} strokeWidth={stroke} className="training-rest-island__ring-fill" strokeDasharray={circumference} strokeDashoffset={circumference * (1 - progress)} transform={`rotate(-90 ${box / 2} ${box / 2})`} />
+        {done ? <path d={`M${box * 0.32} ${box * 0.52} l${box * 0.12} ${box * 0.12} l${box * 0.24} -${box * 0.26}`} className="training-rest-island__ring-check" /> : null}
       </svg>
     );
   };
@@ -105,7 +109,7 @@ export function RestIsland({ timer, remainingSec, alertStatus, onPause, onSkip, 
       aria-label="Rest timer"
     >
       <button type="button" className="training-rest-island__head" onClick={() => setExpanded((current) => !current)} aria-expanded={expanded} aria-label={`${expanded ? "Hide" : "Show"} rest controls, ${formatRestTime(remainingSec)} left for ${label}`}>
-        {ring(expanded ? 52 : 30, expanded ? 4 : 3)}
+        {ring(expanded ? 52 : 30)}
         <span className="training-rest-island__time" aria-live="off">{done ? "Go" : formatRestTime(remainingSec)}</span>
         {savedNote && !expanded ? <span key="saved" className="training-rest-island__label training-rest-island__saved" role="status"><Check size={13} aria-hidden="true" />{savedNote}</span> : <span className="training-rest-island__label">{paused ? "Paused · " : ""}{label}</span>}
         <ChevronUp className="training-rest-island__chevron" size={16} aria-hidden="true" />

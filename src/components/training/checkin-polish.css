@@ -1,0 +1,21 @@
+/* Check-in polish (design feedback 2026-11-18): floating footer on every step, and a tap-to-mark sore-areas step. */
+/* Sticky to the bottom of the dialog's scroll area (the dialog animates with a transform, so "fixed" would follow it). */
+.training-app .training-floating-action--dock.training-checkin-dock { position: sticky; left: auto; bottom: max(14px, env(safe-area-inset-bottom)); width: 100%; margin: 18px 0 0; translate: none; }
+.training-app .training-checkin-dock .training-primary-button { flex: 1.6; gap: 8px; }
+.training-app .training-checkin-dock .training-checkin-dock__save { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 0 10px; border: 0 !important; background: rgb(var(--sp-ink-rgb) / 0.1) !important; color: var(--sp-ink); font-size: 14px; font-weight: 600; white-space: nowrap; }
+
+.training-app .training-sore-picker__hint { margin: 0; color: var(--sp-muted); font-size: 13.5px; }
+.training-app .training-sore-picker .training-sore-area-group { display: grid; gap: 10px; }
+.training-app .training-sore-picker .training-sore-area-group > strong { color: var(--sp-ink-2, var(--sp-ink)); font-size: 13px; font-weight: 650; letter-spacing: 0.08em; text-transform: uppercase; }
+.training-app .training-sore-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.training-app.training-glass .training-sore-chips .training-sore-chip { min-height: 42px; padding: 0 14px; border: 0 !important; border-radius: 14px; background: rgb(var(--sp-ink-rgb) / 0.07); color: var(--sp-ink); font-size: 14px; font-weight: 600; }
+.training-app.training-glass .training-sore-chips .training-sore-chip[aria-pressed="true"] { background: rgb(var(--sp-warn-rgb) / 0.2); box-shadow: inset 0 0 0 1.5px var(--sp-warn); color: var(--sp-warn); }
+.training-app.training-glass .training-sore-chips .training-sore-chip[data-severity="pain"] { background: rgb(var(--sp-danger-rgb) / 0.2); box-shadow: inset 0 0 0 1.5px var(--sp-danger); color: var(--sp-danger); }
+.training-app .training-sore-level { display: grid; grid-template-columns: minmax(84px, 1fr) repeat(4, auto); align-items: center; gap: 6px; padding: 8px 8px 8px 12px; border-radius: 14px; background: rgb(var(--sp-ink-rgb) / 0.04); animation: training-sore-level-in 220ms ease both; }
+.training-app .training-sore-level > span { overflow: hidden; color: var(--sp-ink); font-size: 13.5px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.training-app .training-sore-level button { min-height: 34px; padding: 0 10px; border: 0 !important; border-radius: 10px; background: transparent; color: var(--sp-muted); font-size: 12.5px; font-weight: 600; }
+.training-app .training-sore-level button[aria-checked="true"] { background: rgb(var(--sp-warn-rgb) / 0.22); color: var(--sp-warn); }
+.training-app .training-sore-level button[data-level="pain"][aria-checked="true"] { background: rgb(var(--sp-danger-rgb) / 0.22); color: var(--sp-danger); }
+@keyframes training-sore-level-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+@media (max-width: 420px) { .training-app .training-sore-level { grid-template-columns: 1fr 1fr 1fr 1fr; } .training-app .training-sore-level > span { grid-column: 1 / -1; } }
+.training-app .training-checkin-dialog { scroll-padding-bottom: 96px; }

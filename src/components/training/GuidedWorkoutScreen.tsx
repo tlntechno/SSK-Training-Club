@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type TouchEvent as ReactTouchEvent } from "react";
 import { formatEffortTarget, reserveFromRating, useEffortLanguage } from "./effortLanguage";
-import { AlertTriangle, ArrowLeft, Check, CornerDownRight, Flame, LoaderCircle, ChevronDown, ChevronUp, Gauge, ThumbsDown, ThumbsUp, Brain, CheckCircle2, CircleHelp, Ellipsis, Eye, EyeOff, Plus, RotateCcw, ShieldAlert, Shuffle, Trash2, Unlink } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Check, Sparkles, CornerDownRight, Flame, LoaderCircle, ChevronDown, ChevronUp, Gauge, ThumbsDown, ThumbsUp, Brain, CheckCircle2, CircleHelp, Ellipsis, Eye, EyeOff, Plus, RotateCcw, ShieldAlert, Shuffle, Trash2, Unlink } from "lucide-react";
 import { buildSetTargetSnapshot, buildWorkoutTiming, dropSetLoad, buildWorkoutWarmupPlan, estimateWorkoutDuration, getEntryRestRecommendation, logsPerSide, resolveEntryLoadMode, supportsAssistanceLogging, supportsPerHandLogging } from "@/features/training/planner";
 import { countsTowardPlannedWork, getPlannedWorkSetCount } from "@/features/training/setSemantics";
 import { exerciseById } from "@/features/training/seed";
@@ -845,7 +845,10 @@ export function GuidedWorkoutScreen({
           </div>
           <div>
             <strong>{setTypeLabel}</strong>
-            <small>{formatExerciseDose(entry, exercise)} · {formatEffortTarget(entry.targetRir ?? 2, undefined, effortLanguage)}</small>
+            {/* An applied coach suggestion replaces the generic target, clearly marked as the coach's. */}
+            {set.suggestionFrom && (typeof set.suggestedWeightKg === "number" || typeof set.suggestedReps === "number")
+              ? <small className="training-set-coach"><Sparkles size={12} aria-hidden="true" />Coach: {typeof set.suggestedWeightKg === "number" ? `${set.suggestedWeightKg} kg × ` : ""}{set.suggestedReps ?? set.reps} reps{typeof set.suggestedRir === "number" ? ` · ${formatEffortTarget(set.suggestedRir, undefined, effortLanguage).replace(/^stop with /, "")}` : ""}</small>
+              : <small>{formatExerciseDose(entry, exercise)} · {formatEffortTarget(entry.targetRir ?? 2, undefined, effortLanguage)}</small>}
           </div>
           <details className="training-info-popover">
             <summary aria-label="What the effort target means" title="What the effort target means"><CircleHelp size={18} /></summary>
@@ -903,7 +906,7 @@ export function GuidedWorkoutScreen({
             <button type="button" className="training-drop-row__skip" onClick={() => onUpdateSet(entry.id, set.id, { type: "working", drop: undefined })}>Skip the drop</button>
           </div>
         ) : null}
-        {!set.completedAt && set.type !== "warmup" && !entry.sets.some((item) => item.completedAt) && entry.sets.indexOf(set) === 0 && typeof set.weightKg === "number" && set.weightKg > 0 ? (
+        {!set.completedAt && set.type !== "warmup" && !entry.sets.some((item) => item.completedAt) && entry.sets.indexOf(set) === 0 && !isCardio ? (
           <button type="button" className="training-warmup-prompt" onClick={() => onUpdateSet(entry.id, set.id, { ...buildSetTargetSnapshot(entry, "warmup"), type: "warmup", drop: undefined, rpe: 5 })}>
             <Flame size={15} aria-hidden="true" />Warm up first? <strong>Make this a warm-up set</strong>
           </button>
@@ -1117,18 +1120,10 @@ export function GuidedWorkoutScreen({
           {flow.phase === "warmup" ? (
             <WorkoutWarmupPlanCard
               plan={warmupPlan}
-              guided
               testId="guided-warmup"
-              actions={
-                <>
-                  <button type="button" className="training-primary-button" onClick={completeWarmup}>
-                    I&apos;m done with warmup
-                  </button>
-                  <button type="button" className="training-ghost-button training-warmup-secondary-action" onClick={() => updateFlow({ phase: "exercise", warmupDone: false, activeEntryId: firstFlowEntryId })}>
-                    Skip warmup
-                  </button>
-                </>
-              }
+              firstExercise={firstFlowEntryId ? getEntryLabel(workout.exercises.find((entry) => entry.id === firstFlowEntryId) ?? workout.exercises[0]) : undefined}
+              onDone={completeWarmup}
+              onSkip={() => updateFlow({ phase: "exercise", warmupDone: false, activeEntryId: firstFlowEntryId })}
             />
           ) : null}
 

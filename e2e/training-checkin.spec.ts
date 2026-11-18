@@ -8,9 +8,11 @@ test("check-in actions never cover illness or focused fields in a short viewport
   await page.setViewportSize({ width, height: mobile ? 844 : 900 });
   await importBackup(page, "fresh-user");
   await page.getByTestId("start-workout-journey").click();
-  const footer = page.locator(".training-checkin-dialog__footer");
+  const footer = page.locator(".training-checkin-dock");
   const illness = page.locator(".training-illness-slider");
-  await illness.scrollIntoViewIfNeeded();
+  await page.locator(".training-checkin-dock").waitFor();
+  // The actions float over the dialog: at the end of each step there is room to scroll everything above them.
+  const scrollToEnd = () => page.locator("dialog.training-checkin-dialog").evaluate((dialog) => dialog.scrollTo({ top: dialog.scrollHeight }));
   const assertUncovered = async (field: import("@playwright/test").Locator) => {
     const box = await field.boundingBox();
     const footerBox = await footer.boundingBox();
@@ -21,6 +23,7 @@ test("check-in actions never cover illness or focused fields in a short viewport
     expect(box!.y + box!.height).toBeLessThanOrEqual(page.viewportSize()!.height + 1);
     expect(box!.y + box!.height).toBeLessThanOrEqual(footerBox!.y);
   };
+  await scrollToEnd();
   await assertUncovered(illness);
   const range = page.getByTestId("readiness-illness");
   expect(await range.evaluate((element) => {
@@ -30,7 +33,7 @@ test("check-in actions never cover illness or focused fields in a short viewport
   await range.focus();
   await page.keyboard.press("End");
   await expect(range).toHaveValue("4");
-  await illness.scrollIntoViewIfNeeded();
+  await scrollToEnd();
   await assertUncovered(illness);
   await page.screenshot({ path: testInfo.outputPath("illness-uncovered.png") });
   await page.getByRole("button", { name: "Continue", exact: true }).click();
@@ -38,7 +41,7 @@ test("check-in actions never cover illness or focused fields in a short viewport
   await page.setViewportSize({ width, height: 480 });
   const note = page.getByLabel("Optional check-in note");
   await note.fill("A little tired today.");
-  await note.scrollIntoViewIfNeeded();
+  await scrollToEnd();
   await expect(note).toBeFocused();
   await assertUncovered(note);
   await page.screenshot({ path: testInfo.outputPath("focused-note-short-viewport.png") });

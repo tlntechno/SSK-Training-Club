@@ -20,6 +20,10 @@ test("AI review: done, plan rows, start, and Not happy? options", async ({ page 
   await expect(review).toContainText("Not happy?");
   await page.screenshot({ path: testInfo.outputPath("ai-review.png") });
 
+  // "Not happy?" is folded until the plan is read to the end (or tapped).
+  const toggle = review.getByRole("button", { name: "Not happy?" });
+  await page.locator("dialog.training-ai-preparation").evaluate((dialog) => dialog.scrollTo({ top: dialog.scrollHeight }));
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
   // Pick a prebuilt: back to the page on the prebuilt card.
   await review.getByTestId("ai-review-prebuilt").click();
   await expect(preparation).toHaveCount(0);

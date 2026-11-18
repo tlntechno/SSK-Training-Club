@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ArrowRight, Check, Clock3, Dumbbell, Hammer, LoaderCircle, SlidersHorizontal, Sparkles, X } from "lucide-react";
+import { ArrowRight, Check, ChevronDown, Clock3, Dumbbell, Hammer, LoaderCircle, SlidersHorizontal, Sparkles, X } from "lucide-react";
 import { estimateWorkoutDuration } from "@/features/training/planner";
 import type { EffortIntent } from "@/features/training/effortIntent";
 import type { WorkoutSession } from "@/features/training/types";
@@ -10,7 +10,7 @@ import { AdjustPlanSheet } from "./EffortIntentSlider";
 import type { AiProgressState } from "./trainingUiTypes";
 import "./ai-preparation.css";
 import { playDoneChime } from "./chime";
-import { MoreBelowHint } from "./MoreBelowHint";
+import { FloatingAction } from "./FloatingAction";
 
 /**
  * Full-screen AI preparation. "working": heartbeat orb, live status, "taking into account" log. "done": the orb
@@ -32,6 +32,19 @@ export interface AiReviewActions {
 
 export function AiWorkoutPreparation({ phase, progress, thinking, review, onCancel }: { phase: "working" | "done" | "review"; progress: AiProgressState | null; thinking: string[]; review?: AiReviewActions; onCancel: () => void }) {
   const [adjustOpen, setAdjustOpen] = useState(false);
+  const [unhappyOpen, setUnhappyOpen] = useState(false);
+  const reviewEnd = useRef<HTMLElement>(null);
+  const reviewOpen = phase === "review" && Boolean(review);
+  // Reading the plan to the end unfolds "Not happy?" once.
+  useEffect(() => {
+    const end = reviewEnd.current;
+    if (!reviewOpen || !end || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) { setUnhappyOpen(true); observer.disconnect(); }
+    }, { root: dialog.current, threshold: 0.1 });
+    observer.observe(end);
+    return () => observer.disconnect();
+  }, [reviewOpen]);
   // Own clock: progress only carries elapsed time when the server reports it (background jobs), so count locally too.
   const [seconds, setSeconds] = useState(0);
   const [thought, setThought] = useState(0);
@@ -85,10 +98,10 @@ export function AiWorkoutPreparation({ phase, progress, thinking, review, onCanc
     {reviewing ? <div className="training-ai-review" data-testid="ai-review">
       <div className="training-ai-review__meta"><span><Clock3 size={14} />{estimateWorkoutDuration(review.workout)} min</span><span><Dumbbell size={14} />{review.workout.exercises.length} exercises</span><span>{review.workout.sessionType}</span></div>
       <ol className="training-ai-review__rows">{review.workout.exercises.map((entry, index) => <PlanPreviewRow key={`${entry.id}-${index}`} entry={entry} index={index} />)}</ol>
-      <button type="button" className="training-primary-button training-primary-button--wide training-ai-review__start" data-testid="ai-review-start" onClick={review.onStart}>Start this workout<ArrowRight size={19} /></button>
-      <div className="training-ai-review__unhappy">
-        <span>Not happy?</span>
-        <div>
+      {/* "Not happy?" stays folded; it opens when the plan has been read to the end, or with a tap. */}
+      <div className="training-ai-review__unhappy" data-open={unhappyOpen}>
+        <button type="button" className="training-ai-review__unhappy-toggle" aria-expanded={unhappyOpen} onClick={() => setUnhappyOpen((open) => !open)}>Not happy?<ChevronDown size={16} aria-hidden="true" /></button>
+        <div hidden={!unhappyOpen}>
           <button type="button" data-testid="ai-review-adjust" onClick={() => setAdjustOpen(true)}><SlidersHorizontal size={17} />Adjust plan</button>
           <button type="button" data-testid="ai-review-prebuilt" onClick={review.onPickPrebuilt}><Dumbbell size={17} />Pick a prebuilt</button>
           <button type="button" data-testid="ai-review-regenerate" onClick={review.onRegenerate}><Sparkles size={17} />Regenerate</button>
@@ -96,7 +109,10 @@ export function AiWorkoutPreparation({ phase, progress, thinking, review, onCanc
         </div>
       </div>
       <button type="button" className="training-text-action training-ai-review__details" data-testid="ai-review-close" onClick={review.onClose}>See plan details</button>
-      <MoreBelowHint container={dialog} />
+      <i ref={reviewEnd} className="training-ai-review__end" aria-hidden="true" />
+      <FloatingAction className="training-ai-review__dock" moreBelow={dialog}>
+        <button type="button" className="training-primary-button training-ai-review__start" data-testid="ai-review-start" onClick={review.onStart}>Start this workout<ArrowRight size={19} /></button>
+      </FloatingAction>
       {adjustOpen ? <AdjustPlanSheet initialIntent={review.effortIntent} busy={false} onClose={() => setAdjustOpen(false)} onSubmit={(intent, instructions) => { setAdjustOpen(false); review.onAdjust(intent, instructions); }} /> : null}
     </div> : null}
     {!done ? <>
