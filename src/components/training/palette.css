@@ -1,0 +1,79 @@
+/*
+ * Spark "Ember on warm carbon" palette (user choice 2026-11-18). The single place for the app's colours: every
+ * training stylesheet uses these tokens. Each colour also has an `-rgb` channel version for translucent tints,
+ * e.g. rgb(var(--sp-accent-rgb) / 0.12).
+ *
+ * Roles: accent = actions and "chosen" (ember); link = quieter interactive text; good = data that is going well
+ * (sage); warn = take care (honey); danger = pain, illness, delete (brick).
+ */
+:root {
+  /* Base: warm carbon */
+  --sp-bg: #110f0d;
+  --sp-bg-rgb: 17 15 13;
+  --sp-bg-deep: #0c0a09;
+  --sp-bg-deep-rgb: 12 10 9;
+  --sp-bg-raised: #15120f;
+  --sp-bg-raised-rgb: 21 18 15;
+  --sp-panel: #191613;
+  --sp-panel-rgb: 25 22 19;
+  --sp-surface: #1d1a16;
+  --sp-surface-rgb: 29 26 22;
+  --sp-surface-2: #25211c;
+  --sp-surface-2-rgb: 37 33 28;
+  --sp-surface-3: #2f2a24;
+  --sp-surface-3-rgb: 47 42 36;
+
+  /* Text */
+  --sp-ink: #f2ece4;
+  --sp-ink-rgb: 242 236 228;
+  --sp-ink-2: #ddd5ca;
+  --sp-ink-2-rgb: 221 213 202;
+  --sp-ink-3: #cdc4b8;
+  --sp-ink-3-rgb: 205 196 184;
+  --sp-muted: #aaa095;
+  --sp-muted-rgb: 170 160 149;
+  --sp-faint: #82796f;
+  --sp-faint-rgb: 130 121 111;
+
+  /* Accent: ember */
+  --sp-accent: #f59a5c;
+  --sp-accent-rgb: 245 154 92;
+  --sp-accent-hover: #f8ae7c;
+  --sp-accent-hover-rgb: 248 174 124;
+  --sp-accent-press: #e8884a;
+  --sp-accent-press-rgb: 232 136 74;
+  --sp-accent-soft: #fac6a0;
+  --sp-accent-soft-rgb: 250 198 160;
+  --sp-on-accent: #241004;
+  --sp-on-accent-rgb: 36 16 4;
+  --sp-accent-deep: #3a2416;
+  --sp-accent-deep-rgb: 58 36 22;
+
+  /* Links and info */
+  --sp-link: #f3b98a;
+  --sp-link-rgb: 243 185 138;
+  --sp-link-soft: #f6d2b4;
+  --sp-link-soft-rgb: 246 210 180;
+
+  /* Status */
+  --sp-good: #a9c79a;
+  --sp-good-rgb: 169 199 154;
+  --sp-warn: #f2d06b;
+  --sp-warn-rgb: 242 208 107;
+  --sp-warn-strong: #e9bf4f;
+  --sp-warn-strong-rgb: 233 191 79;
+  --sp-danger: #f0705f;
+  --sp-danger-rgb: 240 112 95;
+  --sp-danger-soft: #f7b8ae;
+  --sp-danger-soft-rgb: 247 184 174;
+
+  /* Data series (charts, week dots, legends): distinct from each other and from the status colours. */
+  --sp-data-strength: var(--sp-accent);
+  --sp-data-cardio: #a9c79a;
+  --sp-data-recovery: #9db8d6;
+  --sp-data-recovery-rgb: 157 184 214;
+  --sp-data-body: var(--sp-data-recovery);
+
+  /* Fine grain for the carbon background (a tiny tiling noise texture). */
+  --sp-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0.05 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}

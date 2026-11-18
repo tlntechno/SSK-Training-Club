@@ -5,9 +5,9 @@
  * rows shimmer. Everything stops under prefers-reduced-motion.
  */
 .training-app .training-ai-preparation[open] {
-  --prep-mint: #b9efce;
-  --prep-cyan: #9ccaff;
-  --prep-lime: #d9f576;
+  --prep-mint: var(--sp-accent);
+  --prep-cyan: var(--sp-link);
+  --prep-lime: var(--sp-warn);
   position: fixed;
   inset: 0;
   isolation: isolate;
@@ -25,9 +25,9 @@
   overflow: hidden auto;
   border: 0 !important;
   border-radius: 0 !important;
-  background: #050607 !important;
+  background: var(--sp-bg-deep) !important;
   box-shadow: none !important;
-  color: #f4f5f4;
+  color: var(--sp-ink);
   text-align: center;
   animation: training-prep-in 520ms cubic-bezier(0.2, 0.9, 0.25, 1) both;
 }
@@ -41,9 +41,9 @@
 /* Aurora */
 .training-app .training-ai-prep__aurora { position: absolute; inset: -30%; z-index: -1; pointer-events: none; filter: blur(56px) saturate(120%); opacity: 0.32; transition: opacity 600ms ease; }
 .training-app .training-ai-prep__aurora i { position: absolute; width: 60%; height: 50%; border-radius: 50%; mix-blend-mode: screen; animation: training-prep-drift 24s ease-in-out infinite alternate; }
-.training-app .training-ai-prep__aurora i:nth-child(1) { top: 18%; left: 12%; background: radial-gradient(circle, #2f9e6b 0%, #2f9e6b00 70%); }
-.training-app .training-ai-prep__aurora i:nth-child(2) { top: 30%; right: 8%; background: radial-gradient(circle, #2c6fae 0%, #2c6fae00 70%); animation-duration: 18s; animation-delay: -6s; }
-.training-app .training-ai-prep__aurora i:nth-child(3) { bottom: 14%; left: 30%; background: radial-gradient(circle, #8fb63a 0%, #8fb63a00 70%); animation-duration: 22s; animation-delay: -11s; opacity: 0.7; }
+.training-app .training-ai-prep__aurora i:nth-child(1) { top: 18%; left: 12%; background: radial-gradient(circle, #cd6804 0%, #cd680400 70%); }
+.training-app .training-ai-prep__aurora i:nth-child(2) { top: 30%; right: 8%; background: radial-gradient(circle, #935e2b 0%, #935e2b00 70%); animation-duration: 18s; animation-delay: -6s; }
+.training-app .training-ai-prep__aurora i:nth-child(3) { bottom: 14%; left: 30%; background: radial-gradient(circle, #c8a100 0%, #c8a10000 70%); animation-duration: 22s; animation-delay: -11s; opacity: 0.7; }
 .training-app .training-ai-preparation[data-stage="validating"] .training-ai-prep__aurora { opacity: 0.42; }
 @keyframes training-prep-drift {
   0% { transform: translate(0, 0) scale(1) rotate(0deg); }
@@ -52,7 +52,7 @@
 }
 
 /* Close: quiet round glass button. */
-.training-app .training-ai-preparation__close { position: absolute; top: max(16px, calc(env(safe-area-inset-top) + 8px)); right: 16px; display: grid; place-items: center; width: 40px; height: 40px; min-height: 40px; padding: 0; border: 0 !important; border-radius: 50%; background: #ffffff14; box-shadow: inset 0 1px 1px #ffffff26; color: #c9cecb; -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); }
+.training-app .training-ai-preparation__close { position: absolute; top: max(16px, calc(env(safe-area-inset-top) + 8px)); right: 16px; display: grid; place-items: center; width: 40px; height: 40px; min-height: 40px; padding: 0; border: 0 !important; border-radius: 50%; background: #ffffff14; box-shadow: inset 0 1px 1px #ffffff26; color: var(--sp-ink-3); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); }
 .training-app .training-ai-preparation__close:hover { background: #ffffff24; color: #fff; }
 
 /* Orb */
@@ -67,17 +67,17 @@
   margin: 0;
   border: 0 !important;
   border-radius: 50%;
-  background: radial-gradient(circle at 32% 28%, #ffffff40 0%, #ffffff0f 32%, #ffffff05 60%), #10161ab3;
-  box-shadow: inset 0 1px 1px #ffffff59, inset 0 -10px 22px #0000004d, 0 0 32px #9ccaff2e;
-  color: #e6f4ff;
+  background: radial-gradient(circle at 32% 28%, #ffffff40 0%, #ffffff0f 32%, #ffffff05 60%), #1a1410b3;
+  box-shadow: inset 0 1px 1px #ffffff59, inset 0 -10px 22px #0000004d, 0 0 32px rgb(var(--sp-link-rgb) / 0.18);
+  color: #fcefe6;
   -webkit-backdrop-filter: blur(12px);
   backdrop-filter: blur(12px);
   animation: training-orb-float 4.5s ease-in-out infinite;
 }
-.training-app .training-ai-preparation__mark svg { filter: drop-shadow(0 0 8px #9ccaff66); }
-.training-app .training-ai-orb__ring { position: absolute; inset: 0; border-radius: 50%; background: conic-gradient(from 0deg, #b9efce00 0deg, #b9efce 70deg, #9ccaff 140deg, #9ccaff00 200deg, #9ccaff00 360deg); -webkit-mask: radial-gradient(circle, #0000 calc(50% - 3px), #000 calc(50% - 2px)); mask: radial-gradient(circle, #0000 calc(50% - 3px), #000 calc(50% - 2px)); animation: training-orb-spin 4s linear infinite; opacity: 0.75; }
-.training-app .training-ai-orb__ring--slow { inset: 14px; opacity: 0.6; background: conic-gradient(from 180deg, #d9f57600 0deg, #d9f576 60deg, #d9f57600 140deg, #d9f57600 360deg); animation-duration: 3.6s; animation-direction: reverse; }
-.training-app .training-ai-orb__spark { position: absolute; top: 50%; left: 50%; width: 5px; height: 5px; margin: -2.5px; border-radius: 50%; background: #fff; box-shadow: 0 0 10px #b9efce, 0 0 18px #9ccaff; animation: training-orb-orbit calc(5s + var(--i) * 0.7s) linear infinite; animation-delay: calc(var(--i) * -0.9s); opacity: 0.85; }
+.training-app .training-ai-preparation__mark svg { filter: drop-shadow(0 0 8px rgb(var(--sp-link-rgb) / 0.4)); }
+.training-app .training-ai-orb__ring { position: absolute; inset: 0; border-radius: 50%; background: conic-gradient(from 0deg, rgb(var(--sp-accent-rgb) / 0) 0deg, var(--sp-accent) 70deg, var(--sp-link) 140deg, rgb(var(--sp-link-rgb) / 0) 200deg, rgb(var(--sp-link-rgb) / 0) 360deg); -webkit-mask: radial-gradient(circle, #0000 calc(50% - 3px), #000 calc(50% - 2px)); mask: radial-gradient(circle, #0000 calc(50% - 3px), #000 calc(50% - 2px)); animation: training-orb-spin 4s linear infinite; opacity: 0.75; }
+.training-app .training-ai-orb__ring--slow { inset: 14px; opacity: 0.6; background: conic-gradient(from 180deg, rgb(var(--sp-warn-rgb) / 0) 0deg, var(--sp-warn) 60deg, rgb(var(--sp-warn-rgb) / 0) 140deg, rgb(var(--sp-warn-rgb) / 0) 360deg); animation-duration: 3.6s; animation-direction: reverse; }
+.training-app .training-ai-orb__spark { position: absolute; top: 50%; left: 50%; width: 5px; height: 5px; margin: -2.5px; border-radius: 50%; background: #fff; box-shadow: 0 0 10px var(--sp-accent), 0 0 18px var(--sp-link); animation: training-orb-orbit calc(5s + var(--i) * 0.7s) linear infinite; animation-delay: calc(var(--i) * -0.9s); opacity: 0.85; }
 .training-app .training-ai-orb__spark:nth-child(even) { width: 3px; height: 3px; margin: -1.5px; }
 @keyframes training-orb-spin { to { transform: rotate(360deg); } }
 @keyframes training-orb-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-4px); } }
@@ -88,30 +88,30 @@
 }
 
 /* Copy */
-.training-app .training-ai-preparation .training-label { color: #a7aca9; letter-spacing: 0.14em; }
+.training-app .training-ai-preparation .training-label { color: var(--sp-muted); letter-spacing: 0.14em; }
 .training-app .training-ai-preparation h2 { margin: 0; font-size: 34px; font-weight: 500; letter-spacing: -0.03em; line-height: 1.1; }
 .training-app .training-ai-prep__shine { background: linear-gradient(90deg, var(--prep-mint) 0%, #fff 30%, var(--prep-cyan) 60%, var(--prep-mint) 100%); background-size: 220% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: training-prep-shine 3s linear infinite; }
 @keyframes training-prep-shine { to { background-position: -220% 0; } }
-.training-app .training-ai-preparation > p { margin: 0 0 8px; color: #a7aca9; font-size: 15px; }
+.training-app .training-ai-preparation > p { margin: 0 0 8px; color: var(--sp-muted); font-size: 15px; }
 
 /* Activity: status, seconds and a sweeping light bar. */
-.training-app .training-ai-preparation .training-ai-progress { position: relative; display: grid; grid-template-columns: 1fr auto; gap: 8px; width: min(340px, 100%); padding: 0; border: 0; background: transparent; font-size: 12px; color: #c9cecb; text-align: left; }
-.training-app .training-ai-preparation .training-ai-progress small { color: #7c827f; font-variant-numeric: tabular-nums; }
+.training-app .training-ai-preparation .training-ai-progress { position: relative; display: grid; grid-template-columns: 1fr auto; gap: 8px; width: min(340px, 100%); padding: 0; border: 0; background: transparent; font-size: 12px; color: var(--sp-ink-3); text-align: left; }
+.training-app .training-ai-preparation .training-ai-progress small { color: var(--sp-faint); font-variant-numeric: tabular-nums; }
 .training-app .training-ai-prep__bar { grid-column: 1 / -1; position: relative; display: block; height: 3px; overflow: hidden; border-radius: 2px; background: #ffffff14; }
-.training-app .training-ai-prep__bar::after { content: ""; position: absolute; inset: 0 auto 0 0; width: 40%; border-radius: inherit; background: linear-gradient(90deg, #b9efce00, var(--prep-mint), var(--prep-cyan), #9ccaff00); animation: training-prep-sweep 1.4s cubic-bezier(0.45, 0, 0.25, 1) infinite; }
+.training-app .training-ai-prep__bar::after { content: ""; position: absolute; inset: 0 auto 0 0; width: 40%; border-radius: inherit; background: linear-gradient(90deg, rgb(var(--sp-accent-rgb) / 0), var(--prep-mint), var(--prep-cyan), rgb(var(--sp-link-rgb) / 0)); animation: training-prep-sweep 1.4s cubic-bezier(0.45, 0, 0.25, 1) infinite; }
 @keyframes training-prep-sweep { from { transform: translateX(-110%); } to { transform: translateX(260%); } }
 
 /* Stages */
 .training-app .training-ai-preparation__stages { display: grid; gap: 6px; width: min(340px, 100%); margin: 6px 0 0; padding: 0; list-style: none; text-align: left; }
 .training-app .training-ai-preparation__stages li { display: grid; grid-template-columns: 32px 1fr; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 16px; transition: background-color 300ms ease, opacity 300ms ease; animation: training-prep-stage-in 520ms cubic-bezier(0.2, 0.9, 0.25, 1) both; animation-delay: calc(180ms + var(--i) * 120ms); }
-.training-app .training-ai-preparation__stages li > span { display: grid; place-items: center; width: 32px; height: 32px; border: 0 !important; border-radius: 50%; background: #ffffff0f; color: #7c827f; font-size: 12px; font-weight: 600; }
-.training-app .training-ai-preparation__stages li strong { display: block; font-size: 14px; font-weight: 600; color: #e6e9e7; }
-.training-app .training-ai-preparation__stages li small { display: block; margin-top: 2px; font-size: 12px; color: #7c827f; }
+.training-app .training-ai-preparation__stages li > span { display: grid; place-items: center; width: 32px; height: 32px; border: 0 !important; border-radius: 50%; background: #ffffff0f; color: var(--sp-faint); font-size: 12px; font-weight: 600; }
+.training-app .training-ai-preparation__stages li strong { display: block; font-size: 14px; font-weight: 600; color: var(--sp-ink-2); }
+.training-app .training-ai-preparation__stages li small { display: block; margin-top: 2px; font-size: 12px; color: var(--sp-faint); }
 .training-app .training-ai-preparation__stages li[data-state="waiting"] { opacity: 0.55; }
 .training-app .training-ai-preparation__stages li[data-state="active"] { background: #ffffff0d; box-shadow: inset 0 1px 1px #ffffff1f; }
-.training-app .training-ai-preparation__stages li[data-state="active"] > span { background: #9ccaff26; color: var(--prep-cyan); box-shadow: 0 0 18px #9ccaff40; }
-.training-app .training-ai-preparation__stages li[data-state="active"] strong { background: linear-gradient(90deg, #e6e9e7 0%, #fff 40%, var(--prep-cyan) 55%, #e6e9e7 75%); background-size: 240% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: training-prep-shine 2.2s linear infinite; }
-.training-app .training-ai-preparation__stages li[data-state="done"] > span { background: var(--prep-mint); color: #0c2116; animation: training-prep-pop 420ms cubic-bezier(0.34, 1.56, 0.64, 1); }
+.training-app .training-ai-preparation__stages li[data-state="active"] > span { background: rgb(var(--sp-link-rgb) / 0.149); color: var(--prep-cyan); box-shadow: 0 0 18px rgb(var(--sp-link-rgb) / 0.251); }
+.training-app .training-ai-preparation__stages li[data-state="active"] strong { background: linear-gradient(90deg, var(--sp-ink-2) 0%, #fff 40%, var(--prep-cyan) 55%, var(--sp-ink-2) 75%); background-size: 240% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: training-prep-shine 2.2s linear infinite; }
+.training-app .training-ai-preparation__stages li[data-state="done"] > span { background: var(--prep-mint); color: var(--sp-on-accent); animation: training-prep-pop 420ms cubic-bezier(0.34, 1.56, 0.64, 1); }
 @keyframes training-prep-stage-in { from { opacity: 0; transform: translateY(10px); } }
 @keyframes training-prep-pop { 0% { transform: scale(0.4); } 100% { transform: scale(1); } }
 
@@ -123,7 +123,7 @@
 .training-app .training-ai-preparation__skeleton span:last-child { width: 82%; height: 6px; opacity: 0.7; }
 @keyframes training-prep-shimmer { from { background-position: 120% 0; } to { background-position: -120% 0; } }
 
-.training-app .training-ai-prep__cancel { width: min(340px, 100%); margin-top: 10px; border-radius: 16px !important; background: #ffffff12 !important; color: #f4f5f4; }
+.training-app .training-ai-prep__cancel { width: min(340px, 100%); margin-top: 10px; border-radius: 16px !important; background: #ffffff12 !important; color: var(--sp-ink); }
 
 @media (prefers-reduced-motion: reduce) {
   .training-app .training-ai-preparation[open],
@@ -134,12 +134,12 @@
 
 /* Live "taking into account" log: the inputs the plan request carries, one new line every few seconds. */
 .training-app .training-ai-thinking { display: grid; gap: 8px; width: min(340px, 100%); margin-top: 8px; padding: 14px 16px; border-radius: 18px; background: #ffffff08; box-shadow: inset 0 1px 1px #ffffff14; text-align: left; }
-.training-app .training-ai-thinking__label { color: #7c827f; font-size: 11px; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; }
+.training-app .training-ai-thinking__label { color: var(--sp-faint); font-size: 11px; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; }
 .training-app .training-ai-thinking ol { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
-.training-app .training-ai-thinking li { position: relative; padding-left: 16px; color: #7c827f; font-size: 13px; line-height: 1.4; transition: color 400ms ease; animation: training-thinking-up 420ms ease both; }
+.training-app .training-ai-thinking li { position: relative; padding-left: 16px; color: var(--sp-faint); font-size: 13px; line-height: 1.4; transition: color 400ms ease; animation: training-thinking-up 420ms ease both; }
 .training-app .training-ai-thinking li::before { content: ""; position: absolute; top: 0.55em; left: 2px; width: 6px; height: 6px; border-radius: 50%; background: #ffffff24; }
-.training-app .training-ai-thinking li[data-current="true"] { color: #e6e9e7; animation: training-thinking-in 700ms cubic-bezier(0.2, 0.9, 0.25, 1) both; }
-.training-app .training-ai-thinking li[data-current="true"]::before { background: var(--prep-mint); box-shadow: 0 0 8px #b9efce99; }
+.training-app .training-ai-thinking li[data-current="true"] { color: var(--sp-ink-2); animation: training-thinking-in 700ms cubic-bezier(0.2, 0.9, 0.25, 1) both; }
+.training-app .training-ai-thinking li[data-current="true"]::before { background: var(--prep-mint); box-shadow: 0 0 8px rgb(var(--sp-accent-rgb) / 0.6); }
 .training-app .training-ai-thinking li[data-current="true"]::after { content: ""; display: inline-block; width: 2px; height: 1em; margin-left: 3px; vertical-align: -0.15em; background: var(--prep-mint); animation: training-thinking-caret 900ms steps(1) infinite; }
 @keyframes training-thinking-in { from { opacity: 0; clip-path: inset(0 100% 0 0); } to { opacity: 1; clip-path: inset(0 0 0 0); } }
 @keyframes training-thinking-up { from { transform: translateY(6px); } to { transform: none; } }
@@ -150,7 +150,7 @@
 .training-app .training-ai-preparation .training-ai-progress { grid-template-columns: 18px minmax(0, 1fr) auto; align-items: center; column-gap: 10px; row-gap: 10px; width: min(340px, 100%); margin-top: 6px; padding: 14px 16px 12px; border-radius: 18px; background: #ffffff0a; box-shadow: inset 0 1px 1px #ffffff17; }
 .training-app .training-ai-preparation .training-ai-progress > svg { color: var(--prep-cyan); }
 .training-app .training-ai-status { display: grid; gap: 2px; min-width: 0; animation: training-prep-stage-in 420ms cubic-bezier(0.2, 0.9, 0.25, 1) both; }
-.training-app .training-ai-status strong { color: #f4f5f4; font-size: 14px; font-weight: 600; line-height: 1.3; }
+.training-app .training-ai-status strong { color: var(--sp-ink); font-size: 14px; font-weight: 600; line-height: 1.3; }
 .training-app .training-ai-status em { color: var(--prep-cyan); font-size: 11px; font-style: normal; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; }
 .training-app .training-ai-preparation .training-ai-prep__bar { grid-column: 1 / -1; }
 .training-app .training-ai-thinking li[data-current="true"] { animation-duration: 520ms; }
@@ -165,17 +165,17 @@
   36% { scale: 1.06; }
   54%, 100% { scale: 1; }
 }
-.training-app .training-ai-orb__pulse { position: absolute; top: 50%; left: 50%; width: 92px; height: 92px; margin: -46px; border-radius: 50%; box-shadow: 0 0 0 2px #9ccaff80, 0 0 24px #9ccaff40; opacity: 0; animation: training-orb-pulse 1.25s ease-out infinite; }
-.training-app .training-ai-orb__pulse--late { animation-delay: 0.36s; box-shadow: 0 0 0 1.5px #b9efce66; }
+.training-app .training-ai-orb__pulse { position: absolute; top: 50%; left: 50%; width: 92px; height: 92px; margin: -46px; border-radius: 50%; box-shadow: 0 0 0 2px rgb(var(--sp-link-rgb) / 0.502), 0 0 24px rgb(var(--sp-link-rgb) / 0.251); opacity: 0; animation: training-orb-pulse 1.25s ease-out infinite; }
+.training-app .training-ai-orb__pulse--late { animation-delay: 0.36s; box-shadow: 0 0 0 1.5px rgb(var(--sp-accent-rgb) / 0.4); }
 @keyframes training-orb-pulse { 0% { opacity: 0.7; transform: scale(1); } 100% { opacity: 0; transform: scale(1.75); } }
 
 /* ---------- Done: mint pop, shockwave, spark burst, "Done." ---------- */
 .training-app .training-ai-preparation[data-phase="done"] .training-ai-orb__pulse { display: none; }
-.training-app .training-ai-preparation[data-phase="done"] .training-ai-preparation__mark { background: var(--prep-mint); color: #0c2116; box-shadow: 0 0 0 0 #b9efce00, 0 0 60px #b9efce73; animation: training-done-pop 620ms cubic-bezier(0.34, 1.7, 0.64, 1) both; }
+.training-app .training-ai-preparation[data-phase="done"] .training-ai-preparation__mark { background: var(--prep-mint); color: var(--sp-on-accent); box-shadow: 0 0 0 0 rgb(var(--sp-accent-rgb) / 0), 0 0 60px rgb(var(--sp-accent-rgb) / 0.451); animation: training-done-pop 620ms cubic-bezier(0.34, 1.7, 0.64, 1) both; }
 .training-app .training-ai-preparation[data-phase="done"] .training-ai-preparation__mark svg { filter: none; animation: training-done-check 520ms cubic-bezier(0.34, 1.56, 0.64, 1) 120ms both; }
 .training-app .training-ai-preparation[data-phase="done"] .training-ai-prep__aurora { opacity: 0.5; filter: blur(56px) saturate(150%) hue-rotate(-12deg); }
-.training-app .training-ai-orb__shock { position: absolute; top: 50%; left: 50%; width: 92px; height: 92px; margin: -46px; border-radius: 50%; box-shadow: 0 0 0 3px var(--prep-mint), 0 0 30px #b9efce99; animation: training-done-shock 760ms cubic-bezier(0.2, 0.7, 0.3, 1) forwards; }
-.training-app .training-ai-orb__burst { position: absolute; top: 50%; left: 50%; width: 6px; height: 6px; margin: -3px; border-radius: 50%; background: var(--prep-mint); box-shadow: 0 0 10px #b9efcecc; animation: training-done-burst 820ms cubic-bezier(0.1, 0.8, 0.3, 1) forwards; }
+.training-app .training-ai-orb__shock { position: absolute; top: 50%; left: 50%; width: 92px; height: 92px; margin: -46px; border-radius: 50%; box-shadow: 0 0 0 3px var(--prep-mint), 0 0 30px rgb(var(--sp-accent-rgb) / 0.6); animation: training-done-shock 760ms cubic-bezier(0.2, 0.7, 0.3, 1) forwards; }
+.training-app .training-ai-orb__burst { position: absolute; top: 50%; left: 50%; width: 6px; height: 6px; margin: -3px; border-radius: 50%; background: var(--prep-mint); box-shadow: 0 0 10px rgb(var(--sp-accent-rgb) / 0.8); animation: training-done-burst 820ms cubic-bezier(0.1, 0.8, 0.3, 1) forwards; }
 .training-app .training-ai-orb__burst:nth-child(odd) { background: var(--prep-lime); width: 4px; height: 4px; margin: -2px; }
 .training-app .training-ai-prep__done { color: var(--prep-mint); animation: training-done-word 560ms cubic-bezier(0.34, 1.7, 0.64, 1) 80ms both; }
 .training-app .training-ai-preparation[data-phase="done"] > p { animation: training-prep-stage-in 420ms ease 260ms both; }
@@ -197,7 +197,7 @@
 .training-app .training-workout-choice.is-revealed .training-plan-row:nth-child(4) { animation-delay: 530ms; }
 .training-app .training-workout-choice.is-revealed .training-plan-row:nth-child(n + 5) { animation-delay: 600ms; }
 @keyframes training-plan-reveal { from { opacity: 0; transform: translateY(28px) scale(0.96); filter: blur(8px); } to { opacity: 1; transform: none; filter: none; } }
-@keyframes training-plan-glow { 0% { box-shadow: 0 0 0 1px #b9efce99, 0 0 40px #b9efce40; } 100% { box-shadow: 0 0 0 1px #b9efce00, 0 0 40px #b9efce00; } }
+@keyframes training-plan-glow { 0% { box-shadow: 0 0 0 1px rgb(var(--sp-accent-rgb) / 0.6), 0 0 40px rgb(var(--sp-accent-rgb) / 0.251); } 100% { box-shadow: 0 0 0 1px rgb(var(--sp-accent-rgb) / 0), 0 0 40px rgb(var(--sp-accent-rgb) / 0); } }
 
 @media (prefers-reduced-motion: reduce) {
   .training-app .training-workout-choice.is-revealed,
@@ -215,7 +215,7 @@
 .training-app .training-ai-preparation[data-phase="review"] > p { max-width: 36ch; margin: 0; animation: training-prep-stage-in 480ms ease 80ms both; }
 .training-app .training-ai-review { display: grid; gap: 12px; width: min(380px, 100%); margin-top: 6px; text-align: left; }
 .training-app .training-ai-review__meta { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; animation: training-prep-stage-in 480ms ease 140ms both; }
-.training-app .training-ai-review__meta span { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 10px; background: #ffffff0f; color: #c9cecb; font-size: 12px; font-weight: 500; text-transform: capitalize; }
+.training-app .training-ai-review__meta span { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 10px; background: #ffffff0f; color: var(--sp-ink-3); font-size: 12px; font-weight: 500; text-transform: capitalize; }
 .training-app .training-ai-review__rows { display: grid; gap: 8px; margin: 4px 0 0; padding: 0; list-style: none; }
 .training-app .training-ai-review__rows .training-plan-row { display: grid; grid-template-columns: 28px minmax(0, 1fr); align-items: start; gap: 10px; padding: 12px 14px 12px 10px; border-radius: 16px; background: #ffffff0a; animation: training-prep-stage-in 520ms cubic-bezier(0.2, 0.9, 0.25, 1) both; }
 .training-app .training-ai-review__rows .training-plan-row:nth-child(1) { animation-delay: 200ms; }
@@ -223,19 +223,19 @@
 .training-app .training-ai-review__rows .training-plan-row:nth-child(3) { animation-delay: 340ms; }
 .training-app .training-ai-review__rows .training-plan-row:nth-child(4) { animation-delay: 410ms; }
 .training-app .training-ai-review__rows .training-plan-row:nth-child(n + 5) { animation-delay: 480ms; }
-.training-app .training-ai-review__rows .training-plan-row > em { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 9px; background: #ffffff0f; color: #a7aca9; font-size: 11px; font-style: normal; font-weight: 600; }
-.training-app .training-ai-review__rows .training-plan-row__name { color: #f4f5f4; font-size: 15px; font-weight: 600; }
+.training-app .training-ai-review__rows .training-plan-row > em { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 9px; background: #ffffff0f; color: var(--sp-muted); font-size: 11px; font-style: normal; font-weight: 600; }
+.training-app .training-ai-review__rows .training-plan-row__name { color: var(--sp-ink); font-size: 15px; font-weight: 600; }
 .training-app .training-ai-review__start { min-height: 58px; margin-top: 6px; border-radius: 18px !important; font-size: 17px; animation: training-prep-stage-in 520ms ease 520ms both; }
 .training-app .training-ai-review__unhappy { display: grid; justify-items: center; gap: 2px; margin-top: 2px; animation: training-prep-stage-in 520ms ease 600ms both; }
-.training-app .training-ai-review__unhappy > span { color: #7c827f; font-size: 12px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
+.training-app .training-ai-review__unhappy > span { color: var(--sp-faint); font-size: 12px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
 .training-app .training-ai-review__unhappy > div { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 18px; }
-.training-app .training-ai-review__unhappy button { display: inline-flex; align-items: center; gap: 7px; min-height: 44px; padding: 0 2px; border: 0; background: transparent; color: #9ccaff; font-size: 15px; font-weight: 600; }
-.training-app .training-ai-review__unhappy button:hover { color: #c6e1ff; }
-.training-app .training-ai-review__details { justify-self: center; color: #a7aca9; }
+.training-app .training-ai-review__unhappy button { display: inline-flex; align-items: center; gap: 7px; min-height: 44px; padding: 0 2px; border: 0; background: transparent; color: var(--sp-link); font-size: 15px; font-weight: 600; }
+.training-app .training-ai-review__unhappy button:hover { color: var(--sp-link-soft); }
+.training-app .training-ai-review__details { justify-self: center; color: var(--sp-muted); }
 @media (prefers-reduced-motion: reduce) {
   .training-app .training-ai-preparation[open] .training-ai-review * { animation: none !important; }
 }
 /* The mint check stays through the review; heartbeat ripples only while working. */
 .training-app .training-ai-preparation:not([data-phase="working"]) .training-ai-orb__pulse { display: none; }
-.training-app .training-ai-preparation[data-phase="review"] .training-ai-preparation__mark { background: var(--prep-mint); color: #0c2116; box-shadow: 0 0 30px #b9efce59; }
+.training-app .training-ai-preparation[data-phase="review"] .training-ai-preparation__mark { background: var(--prep-mint); color: var(--sp-on-accent); box-shadow: 0 0 30px rgb(var(--sp-accent-rgb) / 0.349); }
 .training-app .training-ai-preparation[data-phase="review"] .training-ai-preparation__mark svg { filter: none; animation: none; }

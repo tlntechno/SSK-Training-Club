@@ -11,32 +11,38 @@
  * Scoped to `.training-glass` on the app root: removing that class restores the previous look.
  */
 .training-app.training-premium.training-glass {
-  --g-text: #f4f5f4;
-  --g-muted: #a7aca9;
-  --g-mint: #b9efce;
-  --g-on-mint: #0c2116;
+  --g-text: var(--sp-ink);
+  --g-muted: var(--sp-muted);
+  --g-mint: var(--sp-accent);
+  --g-on-mint: var(--sp-on-accent);
   --g-r-panel: 28px;
   --g-r-card: 24px;
   --g-r-control: 16px;
   --g-r-chip: 12px;
   --g-sheen: linear-gradient(155deg, #ffffff1f 0%, #ffffff08 38%, #ffffff03 62%, #ffffff0d 100%);
-  --g-body-float: var(--g-sheen), #121414a6;
-  --g-surface: #131615;
+  --g-body-float: var(--g-sheen), rgb(var(--sp-panel-rgb) / 0.651);
+  --g-surface: var(--sp-surface);
   --g-depth: inset 0 1px 1px #ffffff2e, inset 0 -14px 28px #00000033, 0 24px 48px #0000008c, 0 4px 12px #00000059;
   --g-quiet: #ffffff12;
   --g-quiet-edge: none;
   --g-blur: blur(24px) saturate(150%);
-  --training-bg: #0a0b0b;
+  --training-bg: var(--sp-bg);
   --training-text: var(--g-text);
   --training-muted: var(--g-muted);
-  background: #0a0b0b;
+  /* Warm carbon: fine grain, a faint ember glow at the top, and a slightly lighter top that settles into the base. */
+  background:
+    var(--sp-grain),
+    radial-gradient(110% 460px at 85% -60px, rgb(var(--sp-accent-rgb) / 0.11) 0%, rgb(var(--sp-accent-rgb) / 0) 70%),
+    linear-gradient(180deg, #191613 0, var(--sp-bg) 560px);
+  background-color: var(--sp-bg);
+  background-repeat: repeat, no-repeat, no-repeat;
   color: var(--g-text);
 }
 
 /* ---------- Type: lighter and larger, like the references ---------- */
 .training-app.training-glass :is(h1, h2, h3) { font-weight: 500; letter-spacing: -0.02em; color: var(--g-text); }
 .training-app.training-glass .training-home-heading h1 { font-weight: 500; letter-spacing: -0.03em; }
-.training-app.training-glass .training-home-heading h1 span { color: #8e9591; }
+.training-app.training-glass .training-home-heading h1 span { color: var(--sp-faint); }
 .training-app.training-glass .training-label { color: var(--g-muted); font-weight: 600; letter-spacing: 0.1em; }
 
 /* ---------- Floating glass ---------- */
@@ -71,7 +77,7 @@
 .training-app.training-glass .training-rest-float { border-radius: var(--g-r-panel); }
 .training-app.training-glass :is(.training-checkin-dialog, .training-ai-preparation) { border-radius: var(--g-r-panel); }
 @media (max-width: 759px) {
-  .training-app.training-glass .training-checkin-dialog { border-radius: 0; background: #0b0c0ce0 !important; }
+  .training-app.training-glass .training-checkin-dialog { border-radius: 0; background: rgb(var(--sp-bg-raised-rgb) / 0.878) !important; }
   .training-app.training-glass .training-checkin-dialog::before { display: none; }
 }
 .training-app.training-glass .training-disclosure-panel { padding-inline: 18px; }
@@ -79,18 +85,18 @@
 .training-app.training-glass .training-coach-chat__heading { padding-inline: 0; }
 .training-app.training-glass .training-home-pulse { padding: 18px 20px; margin-top: 18px; }
 .training-app.training-glass .training-set-composer { padding: 12px; }
-.training-app.training-glass .training-workout-choice--ai { background: #121820; }
+.training-app.training-glass .training-workout-choice--ai { background: #1e1610; }
 .training-app.training-glass .training-reset-confirm { background: #2a1714; }
 .training-app.training-glass .training-start-scene { margin-inline: 0; }
 @media (max-width: 759px) { .training-app.training-glass .training-start-scene { padding: 24px 20px; } }
 
 /* Tab bar: glass capsule; the current tab is a lit inner capsule (concentric). */
-.training-app.training-glass .training-navigation__main button { position: relative; z-index: 2; border-radius: 26px; color: #b9bebb; }
+.training-app.training-glass .training-navigation__main button { position: relative; z-index: 2; border-radius: 26px; color: var(--sp-ink-3); }
 .training-app.training-glass .training-navigation__main .is-active { background: #ffffff1a; box-shadow: inset 0 1px 1px #ffffff33; color: #fff; }
 .training-app.training-glass .training-navigation__main .is-active .training-navigation__icon { background: transparent; color: var(--g-mint); }
 /* Round glass icon buttons (top bar, back). */
 .training-app.training-glass :is(.training-navigation__utilities button, .training-round-action, .training-workout-leave) { background: var(--g-quiet); box-shadow: none; }
-.training-app.training-glass .training-navigation__utilities button[aria-current="page"] { background: var(--g-text); color: #0b0c0c; box-shadow: none; }
+.training-app.training-glass .training-navigation__utilities button[aria-current="page"] { background: var(--g-text); color: var(--sp-bg-raised); box-shadow: none; }
 
 /* Floating pane: sections are transparent; separators are faint light lines. */
 .training-app.training-glass .training-rest-float { --float-pad: 8px; }
@@ -100,13 +106,13 @@
 .training-app.training-glass .training-rest-float > :is(.training-float-rating, .training-float-suggestion, .training-float-dock) { border-top-color: #ffffff14; }
 @media (max-height: 500px) {
   .training-app.training-glass .training-rest-float .training-rest-timer__summary,
-  .training-app.training-glass .training-rest-float > :is(.training-float-rating, .training-float-suggestion, .training-float-dock) { background: #101212f0; }
+  .training-app.training-glass .training-rest-float > :is(.training-float-rating, .training-float-suggestion, .training-float-dock) { background: rgb(var(--sp-panel-rgb) / 0.941); }
 }
 
 /* Sticky exercise strip: frosted when stuck, with a faint lower edge. */
 .training-app.training-glass .training-flow-timeline { background: transparent; }
-.training-app.training-glass .training-flow-timeline.is-stuck { background: #0b0c0cb8; -webkit-backdrop-filter: var(--g-blur); backdrop-filter: var(--g-blur); box-shadow: 0 -60px 0 14px #0b0c0c, inset 0 -1px 0 #ffffff12, 0 12px 20px -8px #000000b3; }
-.training-app.training-glass .training-flow-timeline button { border-radius: var(--g-r-control); color: #b9bebb; }
+.training-app.training-glass .training-flow-timeline.is-stuck { background: rgb(var(--sp-bg-raised-rgb) / 0.722); -webkit-backdrop-filter: var(--g-blur); backdrop-filter: var(--g-blur); box-shadow: 0 -60px 0 14px var(--sp-bg-raised), inset 0 -1px 0 #ffffff12, 0 12px 20px -8px #000000b3; }
+.training-app.training-glass .training-flow-timeline button { border-radius: var(--g-r-control); color: var(--sp-ink-3); }
 .training-app.training-glass .training-flow-timeline button.is-active { background: #ffffff17; box-shadow: inset 0 1px 1px #ffffff2e; color: #fff; }
 .training-app.training-glass .training-flow-timeline button.is-active > span { background: var(--g-mint); color: var(--g-on-mint); }
 
@@ -119,9 +125,9 @@
   font-weight: 650;
   box-shadow: none;
 }
-.training-app.training-glass :is(.training-primary-button, .training-start-workout):hover { background: #c9f4da; }
+.training-app.training-glass :is(.training-primary-button, .training-start-workout):hover { background: var(--sp-accent-hover); }
 .training-app.training-glass .training-rest-float :is(.training-primary-button, .training-ghost-button) { border-radius: calc(var(--g-r-panel) - var(--float-pad)); }
-.training-app.training-glass .training-ai-launch:not(.training-ai-launch--regenerate) { border-radius: var(--g-r-control); background: #9ccaff !important; color: #0f2236 !important; box-shadow: none; }
+.training-app.training-glass .training-ai-launch:not(.training-ai-launch--regenerate) { border-radius: var(--g-r-control); background: var(--sp-link) !important; color: #2e1d0e !important; box-shadow: none; }
 .training-app.training-glass .training-reset-confirm__danger { border-radius: var(--g-r-control); box-shadow: none; }
 /* Secondary: quiet glass, no outline; a glint on top is enough. */
 .training-app.training-glass :is(.training-ghost-button, .training-file-button, .training-add-extra-set):not(.training-ai-launch--regenerate):not(.training-reset-confirm__danger) { border-radius: var(--g-r-control); background: var(--g-quiet); box-shadow: var(--g-quiet-edge); color: var(--g-text); }
@@ -132,20 +138,20 @@
 .training-app.training-glass :is(.training-float-rating__choices button[aria-pressed="true"], .momentum-habits button.is-complete) :is(small, strong) { color: var(--g-on-mint); }
 .training-app.training-glass :is(.training-rest-timer__skip, .training-rest-timer__toggle, .training-float-rating__sending > button, .training-compact-set-row button) { border-radius: var(--g-r-chip); background: #ffffff14; box-shadow: var(--g-quiet-edge); }
 /* Tags: plain text-on-glass labels. */
-.training-app.training-glass :is(.training-chip-row > span, .training-plan-context > span, .training-reason-chip, .training-focus-row span) { border-radius: 8px; background: #ffffff0f; box-shadow: none; color: #c9cecb; }
+.training-app.training-glass :is(.training-chip-row > span, .training-plan-context > span, .training-reason-chip, .training-focus-row span) { border-radius: 8px; background: #ffffff0f; box-shadow: none; color: var(--sp-ink-3); }
 /* Readiness score: glass disc with a mint ring of light. */
-.training-app.training-glass .training-checkin-summary__score { background: var(--g-surface); box-shadow: inset 0 0 0 1.5px #b9efce59; }
+.training-app.training-glass .training-checkin-summary__score { background: var(--g-surface); box-shadow: inset 0 0 0 1.5px rgb(var(--sp-accent-rgb) / 0.349); }
 .training-app.training-glass .training-set-number { border-radius: var(--g-r-chip); background: #ffffff12; box-shadow: var(--g-quiet-edge); }
 .training-app.training-glass .training-set-number strong { color: var(--g-mint); }
 .training-app.training-glass .training-pain-button { border-radius: var(--g-r-control); background: #ffffff0d; box-shadow: var(--g-quiet-edge); }
-.training-app.training-glass .training-pain-button.is-warning { background: #ff8a7a2e; color: #ffc2b9; }
+.training-app.training-glass .training-pain-button.is-warning { background: rgb(var(--sp-danger-rgb) / 0.18); color: var(--sp-danger-soft); }
 .training-app.training-glass .training-compact-set-row { border-radius: var(--g-r-control); background: #ffffff0a; box-shadow: none; }
 .training-app.training-glass .training-exercise-help > summary { border-radius: var(--g-r-control); background: #ffffff0d; box-shadow: var(--g-quiet-edge); }
 .training-app.training-glass :is(.training-device-toggle, .training-device-volume, .training-device-mode, .training-plan-option, .training-library-list > button, .training-summary-card, .training-ai-response, .training-workout-tools__body > .training-workout-cardio) { border-radius: var(--g-r-control); background: #ffffff0a; box-shadow: none; }
 
 /* Inputs: recessed wells, no outline until focus. */
 .training-app.training-glass :is(input:not([type="range"]):not([type="checkbox"]), select, textarea) { border-radius: var(--g-r-control); background: #00000059; box-shadow: inset 0 1px 3px #000000a6, inset 0 -1px 0 #ffffff0d; color: var(--g-text); }
-.training-app.training-glass :is(input:not([type="range"]):not([type="checkbox"]), select, textarea):focus { box-shadow: inset 0 1px 3px #000000a6, inset 0 0 0 1.5px #b9efce99; }
+.training-app.training-glass :is(input:not([type="range"]):not([type="checkbox"]), select, textarea):focus { box-shadow: inset 0 1px 3px #000000a6, inset 0 0 0 1.5px rgb(var(--sp-accent-rgb) / 0.6); }
 .training-app.training-glass summary::after { background: #ffffff14; box-shadow: var(--g-quiet-edge); color: var(--g-text); }
 
 /* Toasts: small glass plates. */
@@ -164,7 +170,7 @@
 .training-app.training-glass .training-workout-tools__body > .training-workout-cardio > summary { min-height: 48px; display: flex; align-items: center; }
 .training-app.training-glass .training-workout-tools__body > .training-workout-cardio[open] { padding-bottom: 14px; }
 /* Delete set: a quiet danger row with the icon beside the label. */
-.training-app.training-glass .training-delete-set { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 16px; border-radius: var(--g-r-control); background: #ff8a7a1f; color: #ffb4a8; font-weight: 600; box-shadow: none; }
+.training-app.training-glass .training-delete-set { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 16px; border-radius: var(--g-r-control); background: rgb(var(--sp-danger-rgb) / 0.122); color: var(--sp-danger-soft); font-weight: 600; box-shadow: none; }
 
 /* Airier floating pane: the tab bar is hidden during a workout, so the pane can breathe (user feedback 2026-11-17). */
 .training-app.training-glass .training-rest-float { --float-pad: 12px; }
@@ -191,14 +197,14 @@
 .training-app.training-glass .training-set-line { display: grid; gap: 6px; min-width: 0; }
 .training-app.training-glass .training-set-line > strong { font-size: 16px; font-weight: 600; letter-spacing: -0.01em; }
 .training-app.training-glass .training-set-line__meta { display: flex; flex-wrap: wrap; gap: 6px; }
-.training-app.training-glass :is(.training-set-badge, .training-set-rating) { display: inline-flex; align-items: center; gap: 6px; min-height: 24px; padding: 2px 9px; border-radius: 8px; background: #ffffff0f; color: #c9cecb; font-size: 12px; font-weight: 500; white-space: nowrap; }
-.training-app.training-glass .training-set-badge svg { color: #a7aca9; }
-.training-app.training-glass .training-set-badge.is-pain { background: #ff8a7a26; color: #ffc2b9; }
+.training-app.training-glass :is(.training-set-badge, .training-set-rating) { display: inline-flex; align-items: center; gap: 6px; min-height: 24px; padding: 2px 9px; border-radius: 8px; background: #ffffff0f; color: var(--sp-ink-3); font-size: 12px; font-weight: 500; white-space: nowrap; }
+.training-app.training-glass .training-set-badge svg { color: var(--sp-muted); }
+.training-app.training-glass .training-set-badge.is-pain { background: rgb(var(--sp-danger-rgb) / 0.149); color: var(--sp-danger-soft); }
 .training-app.training-glass .training-set-badge.is-pain svg { color: currentColor; }
-.training-app.training-glass .training-set-rating { --rating: #b9efce; color: var(--rating); }
-.training-app.training-glass .training-set-rating[data-level="1"] { --rating: #9ccaff; }
-.training-app.training-glass .training-set-rating[data-level="4"] { --rating: #e9c58b; }
-.training-app.training-glass .training-set-rating[data-level="5"] { --rating: #ff9d91; }
+.training-app.training-glass .training-set-rating { --rating: var(--sp-accent); color: var(--rating); }
+.training-app.training-glass .training-set-rating[data-level="1"] { --rating: var(--sp-link); }
+.training-app.training-glass .training-set-rating[data-level="4"] { --rating: var(--sp-warn-strong); }
+.training-app.training-glass .training-set-rating[data-level="5"] { --rating: var(--sp-danger-soft); }
 .training-app.training-glass .training-set-rating__bars { display: inline-flex; align-items: flex-end; gap: 2px; height: 12px; }
 .training-app.training-glass .training-set-rating__bars i { display: block; width: 3px; border-radius: 1px; background: #ffffff2e; }
 .training-app.training-glass .training-set-rating__bars i:nth-child(1) { height: 4px; }
@@ -209,7 +215,7 @@
 .training-app.training-glass .training-set-rating__bars i[data-on="true"] { background: var(--rating); }
 /* Badges inside the set row must not inherit the row's uppercase "SET 1" label style. */
 .training-app.training-glass .training-compact-set-row .training-set-line span { text-transform: none; letter-spacing: 0; font-weight: 500; }
-.training-app.training-glass .training-compact-set-row .training-set-badge { color: #c9cecb; }
+.training-app.training-glass .training-compact-set-row .training-set-badge { color: var(--sp-ink-3); }
 /* Rating chips: number and label centred with equal top/bottom padding. */
 .training-app.training-glass .training-rest-float .training-float-rating__choices button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-height: 52px; padding: 8px 2px; line-height: 1; }
 .training-app.training-glass .training-rest-float .training-float-rating__choices button :is(strong, small) { display: block; line-height: 1; }
@@ -224,9 +230,9 @@
 .training-app.training-glass .training-float-suggestion__row > button { grid-area: apply; min-height: 48px; padding: 0 20px; border: 0; border-radius: 16px; background: var(--g-mint); color: var(--g-on-mint); font-weight: 650; box-shadow: none; }
 /* Plan preview rows (Today's AI/prebuilt plan): number, name, prescription badges. */
 .training-app.training-glass .training-workout-choice .training-session-preview li.training-plan-row { display: grid; grid-template-columns: 28px minmax(0, 1fr); align-items: start; gap: 10px; margin-top: 6px; padding: 12px 14px 12px 10px; border: 0; border-radius: 16px; background: #ffffff0a; }
-.training-app.training-glass .training-plan-row > em { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 9px; background: #ffffff0f; color: #a7aca9; font-size: 11px; font-style: normal; font-weight: 600; }
-.training-app.training-glass .training-plan-row__name { color: #f4f5f4; font-size: 15px; font-weight: 600; }
-.training-app.training-glass .training-plan-row .training-set-badge { color: #c9cecb; }
+.training-app.training-glass .training-plan-row > em { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 9px; background: #ffffff0f; color: var(--sp-muted); font-size: 11px; font-style: normal; font-weight: 600; }
+.training-app.training-glass .training-plan-row__name { color: var(--sp-ink); font-size: 15px; font-weight: 600; }
+.training-app.training-glass .training-plan-row .training-set-badge { color: var(--sp-ink-3); }
 
 /* Suggestion actions: Apply (flat mint) with a quiet Skip under it. */
 .training-app.training-glass .training-float-suggestion__row > .training-float-suggestion__actions { grid-area: apply; display: grid; gap: 6px; justify-items: stretch; }
@@ -248,3 +254,7 @@
 }
 .training-app .training-ai-preparation__close { top: max(16px, calc(var(--training-safe-top, env(safe-area-inset-top, 0px)) + 10px)); }
 .training-app .training-ai-preparation[open] { padding-top: max(56px, calc(var(--training-safe-top, env(safe-area-inset-top, 0px)) + 60px)); }
+
+/* Wide buttons spread icon and label apart only when there is an icon on each side (icon · label · arrow); a single
+   icon with a label stays centred instead of pushing the label to the far edge. */
+.training-app.training-glass .training-primary-button--wide:not(:has(> svg ~ svg)) { justify-content: center; gap: 10px; }

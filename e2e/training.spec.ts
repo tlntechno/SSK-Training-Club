@@ -250,9 +250,11 @@ test.describe("Adaptive AI Training Coach", () => {
     await importBackup(page, "demo-strength-ready-user");
     await completeReadinessCheckIn(page, { sleep: 5, soreness: 1, focus: 5, stress: 1, pain: false, time: 60 });
     const ai = page.locator('.training-workout-choice[data-choice-id="ai"]');
-    // Glass theme: in-page cards are flat; the AI card is a dark, slightly blue-tinted surface.
+    // Glass theme: in-page cards are flat; the AI card is a dark surface with a slight ember (warm) tint.
     const background = await ai.evaluate((element) => getComputedStyle(element).backgroundColor);
-    expect(background).toBe("rgb(18, 24, 32)");
+    const [red, green, blue] = (background.match(/\d+/g) ?? []).map(Number);
+    expect(Math.max(red, green, blue), `AI card stays dark (${background})`).toBeLessThan(48);
+    expect(red, `AI card is warm-tinted (${background})`).toBeGreaterThan(blue);
     const celebration = page.getByRole("button", { name: "Dismiss celebration" });
     if (await celebration.isVisible()) await celebration.click();
     await ai.screenshot({ path: testInfo.outputPath("dark-ai-card.png") });

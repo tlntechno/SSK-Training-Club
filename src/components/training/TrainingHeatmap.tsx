@@ -5,13 +5,16 @@ import Body, { type ExtendedBodyPart, type Slug } from "react-muscle-highlighter
 import { muscleLabels } from "@/features/training/types";
 import type { MuscleGroup, MuscleStimulusScore } from "@/features/training/types";
 
+// Ember palette (2026-11-18): warm grey, dim sage, sage = going well, honey = high fatigue, brick = too much.
+// SVG fill attributes cannot read CSS variables, so the values mirror palette.css.
 const statusColor: Record<MuscleStimulusScore["status"], string> = {
-  undertrained: "#3e4a4b",
-  minimum: "#6d8e73",
-  productive: "#31f58a",
-  highFatigue: "#ffb020",
-  overdoing: "#ff5c5c"
+  undertrained: "#4a433c",
+  minimum: "#75835f",
+  productive: "#a9c79a",
+  highFatigue: "#e9bf4f",
+  overdoing: "#f0705f"
 };
+const statusScale = [statusColor.undertrained, statusColor.minimum, statusColor.productive, statusColor.highFatigue, statusColor.overdoing];
 
 const statusIntensity: Record<MuscleStimulusScore["status"], number> = {
   undertrained: 1,
@@ -85,7 +88,7 @@ export function TrainingHeatmap({ scores, compact = false }: TrainingHeatmapProp
             side="front"
             gender="male"
             scale={compact ? 1.05 : 1.2}
-            colors={["#3e4a4b", "#6d8e73", "#31f58a", "#ffb020", "#ff5c5c"]}
+            colors={statusScale}
             defaultFill="rgba(255, 255, 255, 0.07)"
             defaultStroke="rgba(255, 255, 255, 0.16)"
             defaultStrokeWidth={0.7}
@@ -100,7 +103,7 @@ export function TrainingHeatmap({ scores, compact = false }: TrainingHeatmapProp
             side="back"
             gender="male"
             scale={compact ? 1.05 : 1.2}
-            colors={["#3e4a4b", "#6d8e73", "#31f58a", "#ffb020", "#ff5c5c"]}
+            colors={statusScale}
             defaultFill="rgba(255, 255, 255, 0.07)"
             defaultStroke="rgba(255, 255, 255, 0.16)"
             defaultStrokeWidth={0.7}
@@ -180,7 +183,7 @@ function buildBodyData(scores: MuscleStimulusScore[]): readonly ExtendedBodyPart
     color: statusColor[score.status],
     styles: {
       fill: statusColor[score.status],
-      stroke: score.status === "highFatigue" || score.status === "overdoing" ? "rgba(255, 255, 255, 0.8)" : "rgba(9, 13, 16, 0.75)",
+      stroke: score.status === "highFatigue" || score.status === "overdoing" ? "rgba(255, 255, 255, 0.8)" : "rgba(17, 15, 13, 0.75)",
       strokeWidth: score.status === "highFatigue" || score.status === "overdoing" ? 1.1 : 0.65
     }
   }));

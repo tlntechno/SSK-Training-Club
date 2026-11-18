@@ -5,8 +5,8 @@
   "start_url": "/training",
   "scope": "/training",
   "display": "standalone",
-  "background_color": "#090d10",
-  "theme_color": "#090d10",
+  "background_color": "#110f0d",
+  "theme_color": "#110f0d",
   "orientation": "portrait-primary",
   "icons": [
     {

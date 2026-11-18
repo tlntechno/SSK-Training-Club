@@ -49,6 +49,7 @@ import { BLOCK_EXPLAINERS, FOCUS_OPTIONS, LOCATION_OPTIONS, SPLIT_OPTIONS, WEIGH
 import { AmrapWorkoutScreen } from "./AmrapWorkoutScreen";
 import { amrapElapsedMs, buildCustomWorkout, formatAmrapResult, type CustomWorkoutDraft } from "@/features/training/customWorkout";
 import { computeSuggestionBias, describeSuggestionBias } from "./suggestionCalibration";
+import "./palette.css";
 import "./training-premium.css";
 // Liquid-glass layer (branch liquid-glass); imported after the workout screen styles so it wins ties.
 import "./glass.css";

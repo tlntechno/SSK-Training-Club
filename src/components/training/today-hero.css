@@ -18,21 +18,24 @@
 }
 /* Pull up behind the top menu row only when the hero opens the screen. */
 .training-app .training-coach-dashboard > .training-today-hero:first-child { margin-top: calc(-1 * var(--hero-pull)); }
-.training-app .training-today-hero__bg { z-index: -2; object-fit: cover; object-position: center 42%; }
+/* Warm grade so the gym photo's blue track sits with the ember palette (Today hero and the AI coach card). */
+.training-app .training-workout-choice__visual img { filter: sepia(0.28) saturate(0.72) hue-rotate(-8deg) brightness(0.96); }
+.training-app .training-today-hero__bg { z-index: -2; object-fit: cover; object-position: center 42%; filter: sepia(0.28) saturate(0.72) hue-rotate(-8deg) brightness(0.96); }
 .training-app .training-today-hero::after {
   content: "";
   position: absolute;
   inset: 0;
   z-index: -1;
   background:
-    linear-gradient(180deg, #0a0b0bd9 0%, #0a0b0b33 26%, #0a0b0b26 46%, #0a0b0bb3 74%, #0a0b0b 100%),
-    radial-gradient(120% 80% at 50% 100%, #0a0b0b00 40%, #0a0b0b80 100%);
+    var(--sp-grain),
+    linear-gradient(180deg, rgb(var(--sp-bg-rgb) / 0.851) 0%, rgb(var(--sp-bg-rgb) / 0.2) 26%, rgb(var(--sp-bg-rgb) / 0.149) 46%, rgb(var(--sp-bg-rgb) / 0.702) 74%, var(--sp-bg) 100%),
+    radial-gradient(120% 80% at 50% 100%, rgb(var(--sp-bg-rgb) / 0) 40%, rgb(var(--sp-bg-rgb) / 0.502) 100%);
 }
 .training-app .training-today-hero__content { display: grid; gap: 14px; width: min(560px, 100%); }
-.training-app .training-today-hero__content .training-label { color: #c9cecb; }
+.training-app .training-today-hero__content .training-label { color: var(--sp-ink-3); }
 .training-app .training-today-hero h1 { margin: 0; font-size: clamp(40px, 11vw, 60px); font-weight: 500; line-height: 1.02; letter-spacing: -0.035em; color: #fff; text-wrap: balance; }
-.training-app .training-today-hero h1 span { color: #a9b0ac; }
-.training-app .training-today-hero p { margin: 0; max-width: 34ch; color: #d3d8d5; font-size: 15px; line-height: 1.45; }
+.training-app .training-today-hero h1 span { color: var(--sp-muted); }
+.training-app .training-today-hero p { margin: 0; max-width: 34ch; color: var(--sp-ink-2); font-size: 15px; line-height: 1.45; }
 .training-app .training-today-hero__stats { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
 .training-app .training-today-hero__stats span {
   display: inline-flex;
@@ -40,11 +43,11 @@
   gap: 6px;
   padding: 8px 12px;
   border-radius: 12px;
-  background: #0c0e0e73;
+  background: rgb(var(--sp-bg-raised-rgb) / 0.451);
   box-shadow: inset 0 1px 0 #ffffff1f;
   -webkit-backdrop-filter: blur(16px) saturate(150%);
   backdrop-filter: blur(16px) saturate(150%);
-  color: #c9cecb;
+  color: var(--sp-ink-3);
   font-size: 12px;
 }
 .training-app .training-today-hero__stats strong { color: #fff; font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; }
@@ -59,16 +62,16 @@
   padding: 0 14px;
   border: 0;
   border-radius: 16px;
-  background: #0c0e0e80;
+  background: rgb(var(--sp-bg-raised-rgb) / 0.502);
   box-shadow: inset 0 1px 0 #ffffff24;
   -webkit-backdrop-filter: blur(16px) saturate(150%);
   backdrop-filter: blur(16px) saturate(150%);
-  color: #f4f5f4;
+  color: var(--sp-ink);
   font-size: 14px;
   font-weight: 600;
 }
-.training-app .training-today-hero__secondary button:hover { background: #1a1d1db3; }
-.training-app .training-today-hero__secondary svg { color: #b9efce; }
+.training-app .training-today-hero__secondary button:hover { background: #201b19b3; }
+.training-app .training-today-hero__secondary svg { color: var(--sp-accent); }
 @media (min-width: 760px) { .training-app .training-today-hero { min-height: 600px; } }
 /* Stats: one row of three equal tiles, number over label. Secondary actions stay on one line. */
 .training-app .training-today-hero__stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); }
@@ -78,7 +81,7 @@
 /* Dev-only time panel stays clickable above the hero that slides up behind the top rows. */
 .training-app .training-dev-time { position: relative; z-index: 5; }
 /* "Build your own workout": a quiet text link under the main actions. */
-.training-app .training-today-hero__build { display: inline-flex; align-items: center; justify-self: center; gap: 8px; min-height: 44px; padding: 0 6px; border: 0; background: transparent; color: #d3d8d5; font-size: 14px; font-weight: 600; }
-.training-app .training-today-hero__build svg { color: #b9efce; }
-.training-app .training-today-hero__build span { color: #b9efce; transition: transform 200ms ease; }
+.training-app .training-today-hero__build { display: inline-flex; align-items: center; justify-self: center; gap: 8px; min-height: 44px; padding: 0 6px; border: 0; background: transparent; color: var(--sp-ink-2); font-size: 14px; font-weight: 600; }
+.training-app .training-today-hero__build svg { color: var(--sp-accent); }
+.training-app .training-today-hero__build span { color: var(--sp-accent); transition: transform 200ms ease; }
 .training-app .training-today-hero__build:hover span { transform: translateX(3px); }

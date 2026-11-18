@@ -25,24 +25,24 @@
 
 /* Spark training PWA */
 .training-app {
-	--training-bg: #090d10;
-	--training-surface: #12181d;
-	--training-surface-2: #182027;
-	--training-surface-3: #202a31;
-	--training-text: #f5fbf8;
-	--training-muted: #9aa9a5;
-	--training-faint: #62706d;
+	--training-bg: #100b08;
+	--training-surface: #1c1611;
+	--training-surface-2: #251d18;
+	--training-surface-3: #302621;
+	--training-text: #fff8f3;
+	--training-muted: #aea39c;
+	--training-faint: #756a64;
 	--training-border: rgba(245, 251, 248, 0.12);
-	--training-green: #31f58a;
-	--training-green-2: #7dffb4;
-	--training-cyan: #77d7ff;
-	--training-amber: #ffbc47;
+	--training-green: #fec099;
+	--training-green-2: #ffd7be;
+	--training-cyan: #f2bd90;
+	--training-amber: #f3c413;
 	--training-red: #ff5f57;
 	--training-shadow: 0 18px 40px rgba(0, 0, 0, 0.36);
 	min-height: 100svh;
 	padding: max(18px, env(safe-area-inset-top)) 0 calc(132px + env(safe-area-inset-bottom));
 	background:
-		linear-gradient(180deg, rgba(119, 215, 255, 0.07), transparent 240px),
+		linear-gradient(180deg, rgb(var(--sp-link-rgb, 243 185 138) / 0.07), transparent 240px),
 		var(--training-bg);
 	color: var(--training-text);
 	font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
@@ -129,10 +129,10 @@ body:has(.training-app) nextjs-portal {
 	align-items: center;
 	width: fit-content;
 	margin-top: 6px;
-	border: 1px solid rgba(119, 215, 255, 0.18);
+	border: 1px solid rgb(var(--sp-link-rgb, 243 185 138) / 0.18);
 	border-radius: 999px;
 	padding: 4px 8px;
-	background: rgba(119, 215, 255, 0.07);
+	background: rgb(var(--sp-link-rgb, 243 185 138) / 0.07);
 	color: var(--training-muted);
 	font-size: 10px;
 	font-weight: 850;
@@ -141,14 +141,14 @@ body:has(.training-app) nextjs-portal {
 }
 
 .training-sync-pill[data-status="synced"] {
-	border-color: rgba(49, 245, 138, 0.24);
-	background: rgba(49, 245, 138, 0.08);
-	color: #caffe1;
+	border-color: rgb(var(--sp-accent-rgb, 245 154 92) / 0.24);
+	background: rgb(var(--sp-accent-rgb, 245 154 92) / 0.08);
+	color: #ffece1;
 }
 
 .training-sync-pill[data-status="error"] {
-	border-color: rgba(255, 188, 71, 0.3);
-	background: rgba(255, 188, 71, 0.08);
+	border-color: rgb(var(--sp-warn-rgb, 242 208 107) / 0.3);
+	background: rgb(var(--sp-warn-rgb, 242 208 107) / 0.08);
 	color: var(--training-amber);
 }
 
@@ -174,11 +174,11 @@ body:has(.training-app) nextjs-portal {
 	gap: 8px;
 	min-height: 32px;
 	margin-bottom: 8px;
-	border: 1px solid rgba(119, 215, 255, 0.22);
+	border: 1px solid rgb(var(--sp-link-rgb, 243 185 138) / 0.22);
 	border-radius: 8px;
 	padding: 6px 8px;
-	background: rgba(119, 215, 255, 0.07);
-	color: #c9f0ff;
+	background: rgb(var(--sp-link-rgb, 243 185 138) / 0.07);
+	color: #fbe4d1;
 	font-size: 12px;
 	font-weight: 750;
 }
@@ -227,7 +227,7 @@ body:has(.training-app) nextjs-portal {
 .training-disclaimer {
 	border: 1px solid var(--training-border);
 	border-radius: 8px;
-	background: rgba(18, 24, 29, 0.94);
+	background: rgb(var(--sp-surface-rgb, 29 26 22) / 0.94);
 	box-shadow: var(--training-shadow);
 }
 
@@ -236,7 +236,7 @@ body:has(.training-app) nextjs-portal {
 	gap: 16px;
 	padding: 18px;
 	background:
-		linear-gradient(135deg, rgba(49, 245, 138, 0.14), transparent 58%),
+		linear-gradient(135deg, rgb(var(--sp-accent-rgb, 245 154 92) / 0.14), transparent 58%),
 		var(--training-surface);
 }
 
@@ -260,9 +260,9 @@ body:has(.training-app) nextjs-portal {
 	gap: 9px;
 	min-height: 52px;
 	padding: 0 16px;
-	border-color: rgba(49, 245, 138, 0.55);
+	border-color: rgb(var(--sp-accent-rgb, 245 154 92) / 0.55);
 	background: var(--training-green);
-	color: #07120d;
+	color: #150d08;
 	font-weight: 900;
 }
 
@@ -287,8 +287,8 @@ body:has(.training-app) nextjs-portal {
 	gap: 14px;
 	padding: 16px;
 	background:
-		radial-gradient(circle at 22% 16%, rgba(49, 245, 138, 0.2), transparent 34%),
-		linear-gradient(135deg, rgba(119, 215, 255, 0.09), transparent 58%),
+		radial-gradient(circle at 22% 16%, rgb(var(--sp-accent-rgb, 245 154 92) / 0.2), transparent 34%),
+		linear-gradient(135deg, rgb(var(--sp-link-rgb, 243 185 138) / 0.09), transparent 58%),
 		var(--training-surface);
 }
 
@@ -369,17 +369,17 @@ body:has(.training-app) nextjs-portal {
 }
 
 .training-reason-chip[data-tone="positive"] {
-	border-color: rgba(49, 245, 138, 0.35);
+	border-color: rgb(var(--sp-accent-rgb, 245 154 92) / 0.35);
 	color: var(--training-green-2);
 }
 
 .training-reason-chip[data-tone="caution"] {
-	border-color: rgba(255, 188, 71, 0.35);
+	border-color: rgb(var(--sp-warn-rgb, 242 208 107) / 0.35);
 	color: var(--training-amber);
 }
 
 .training-reason-chip[data-tone="warning"] {
-	border-color: rgba(255, 95, 87, 0.42);
+	border-color: rgb(var(--sp-danger-rgb, 240 112 95) / 0.42);
 	color: #ffd5d2;
 }
 
@@ -387,9 +387,9 @@ body:has(.training-app) nextjs-portal {
 	display: grid;
 	gap: 12px;
 	padding: 14px;
-	border-color: rgba(49, 245, 138, 0.5);
+	border-color: rgb(var(--sp-accent-rgb, 245 154 92) / 0.5);
 	background:
-		linear-gradient(135deg, rgba(49, 245, 138, 0.1), transparent 42%),
+		linear-gradient(135deg, rgb(var(--sp-accent-rgb, 245 154 92) / 0.1), transparent 42%),
 		var(--training-surface);
 }
 
@@ -424,7 +424,7 @@ body:has(.training-app) nextjs-portal {
 	min-height: 52px;
 	border-color: rgba(70, 180, 255, 0.78);
 	background: linear-gradient(135deg, rgba(33, 105, 255, 0.32), rgba(24, 181, 255, 0.16));
-	color: #eaf7ff;
+	color: #fef2eb;
 	box-shadow: 0 10px 28px rgba(16, 104, 255, 0.2), inset 0 0 0 1px rgba(180, 228, 255, 0.08);
 }
 
@@ -463,8 +463,8 @@ body:has(.training-app) nextjs-portal {
 }
 
 .training-workflow-strip .is-done {
-	border-color: rgba(49, 245, 138, 0.34);
-	background: rgba(49, 245, 138, 0.08);
+	border-color: rgb(var(--sp-accent-rgb, 245 154 92) / 0.34);
+	background: rgb(var(--sp-accent-rgb, 245 154 92) / 0.08);
 	color: var(--training-green-2);
 }
 
@@ -483,7 +483,7 @@ body:has(.training-app) nextjs-portal {
 .training-loop-panel {
 	grid-template-columns: minmax(0, 1fr) auto;
 	align-items: center;
-	border-color: rgba(119, 215, 255, 0.24);
+	border-color: rgb(var(--sp-link-rgb, 243 185 138) / 0.24);
 }
 
 .training-loop-panel h2,
@@ -520,7 +520,7 @@ body:has(.training-app) nextjs-portal {
 }
 
 .training-loop-steps .is-done {
-	border-color: rgba(49, 245, 138, 0.24);
+	border-color: rgb(var(--sp-accent-rgb, 245 154 92) / 0.24);
 	color: var(--training-green-2);
 }
 
@@ -575,7 +575,7 @@ body:has(.training-app) nextjs-portal {
 	width: 26px;
 	height: 26px;
 	place-items: center;
-	border: 1px solid rgba(119, 215, 255, 0.22);
+	border: 1px solid rgb(var(--sp-link-rgb, 243 185 138) / 0.22);
 	border-radius: 8px;
 	color: var(--training-cyan);
 	font-size: 17px;
@@ -586,8 +586,8 @@ body:has(.training-app) nextjs-portal {
 
 .training-start-options[open] > summary::after {
 	content: "-";
-	border-color: rgba(49, 245, 138, 0.3);
-	background: rgba(49, 245, 138, 0.08);
+	border-color: rgb(var(--sp-accent-rgb, 245 154 92) / 0.3);
+	background: rgb(var(--sp-accent-rgb, 245 154 92) / 0.08);
 	color: var(--training-green-2);
 	transform: rotate(180deg);
 }
@@ -677,10 +677,10 @@ body:has(.training-app) nextjs-portal {
 .training-cycle-timeline {
 	display: grid;
 	gap: 10px;
-	border: 1px solid rgba(119, 215, 255, 0.22);
+	border: 1px solid rgb(var(--sp-link-rgb, 243 185 138) / 0.22);
 	border-radius: 8px;
 	padding: 11px;
-	background: rgba(119, 215, 255, 0.055);
+	background: rgb(var(--sp-link-rgb, 243 185 138) / 0.055);
 }
 
 .training-cycle-timeline__heading {
@@ -778,7 +778,7 @@ body:has(.training-app) nextjs-portal {
 	border: 1px solid var(--training-border);
 	border-radius: 8px;
 	padding: 10px;
-	background: #111a22;
+	background: #201711;
 	box-shadow: 0 12px 30px rgba(0, 0, 0, 0.32);
 	color: var(--training-text);
 	font-size: 12px;
@@ -788,10 +788,10 @@ body:has(.training-app) nextjs-portal {
 .training-session-preview {
 	display: grid;
 	gap: 7px;
-	border: 1px solid rgba(119, 215, 255, 0.22);
+	border: 1px solid rgb(var(--sp-link-rgb, 243 185 138) / 0.22);
 	border-radius: 8px;
 	padding: 9px;
-	background: rgba(119, 215, 255, 0.07);
+	background: rgb(var(--sp-link-rgb, 243 185 138) / 0.07);
 }
 
 .training-session-preview strong {
@@ -854,7 +854,7 @@ body:has(.training-app) nextjs-portal {
 	width: 28px;
 	height: 28px;
 	place-items: center;
-	border: 1px solid rgba(119, 215, 255, 0.24);
+	border: 1px solid rgb(var(--sp-link-rgb, 243 185 138) / 0.24);
 	border-radius: 8px;
 	color: var(--training-cyan);
 	font-size: 18px;
@@ -903,10 +903,10 @@ body:has(.training-app) nextjs-portal {
 	grid-template-columns: minmax(0, 1fr) auto;
 	gap: 10px;
 	align-items: center;
-	border: 1px solid rgba(119, 215, 255, 0.22);
+	border: 1px solid rgb(var(--sp-link-rgb, 243 185 138) / 0.22);
 	border-radius: 8px;
 	padding: 9px;
-	background: rgba(119, 215, 255, 0.06);
+	background: rgb(var(--sp-link-rgb, 243 185 138) / 0.06);
 }
 
 .training-ai-inline div {
@@ -1035,8 +1035,8 @@ body:has(.training-app) nextjs-portal {
 }
 
 .training-plan-option.is-recommended {
-	border-color: rgba(49, 245, 138, 0.55);
-	background: rgba(49, 245, 138, 0.1);
+	border-color: rgb(var(--sp-accent-rgb, 245 154 92) / 0.55);
+	background: rgb(var(--sp-accent-rgb, 245 154 92) / 0.1);
 }
 
 .training-checkin-panel {
@@ -1046,7 +1046,7 @@ body:has(.training-app) nextjs-portal {
 
 .training-checkin-panel--primary {
 	padding: 12px;
-	border-color: rgba(119, 215, 255, 0.2);
+	border-color: rgb(var(--sp-link-rgb, 243 185 138) / 0.2);
 }
 
 .training-checkin-grid {
@@ -1068,8 +1068,8 @@ body:has(.training-app) nextjs-portal {
 }
 
 .training-checkin-step[open] {
-	border-color: rgba(119, 215, 255, 0.28);
-	background: rgba(119, 215, 255, 0.05);
+	border-color: rgb(var(--sp-link-rgb, 243 185 138) / 0.28);
+	background: rgb(var(--sp-link-rgb, 243 185 138) / 0.05);
 }
 
 .training-checkin-step > summary {
@@ -1211,12 +1211,12 @@ body:has(.training-app) nextjs-portal {
 }
 
 .training-sore-chip[data-severity="mild"] {
-	border-color: rgba(119, 215, 255, 0.35);
+	border-color: rgb(var(--sp-link-rgb, 243 185 138) / 0.35);
 	color: var(--training-cyan);
 }
 
 .training-sore-chip[data-severity="sore"] {
-	border-color: rgba(255, 188, 71, 0.5);
+	border-color: rgb(var(--sp-warn-rgb, 242 208 107) / 0.5);
 	color: var(--training-amber);
 }
 
@@ -1308,7 +1308,7 @@ body:has(.training-app) nextjs-portal {
 }
 
 .training-chip-row span[data-tone="warning"] {
-	border: 1px solid rgba(255, 188, 71, 0.34);
+	border: 1px solid rgb(var(--sp-warn-rgb, 242 208 107) / 0.34);
 	color: var(--training-amber);
 }
 
@@ -1316,10 +1316,10 @@ body:has(.training-app) nextjs-portal {
 	display: grid;
 	gap: 4px;
 	margin-top: 12px;
-	border: 1px solid rgba(255, 188, 71, 0.28);
+	border: 1px solid rgb(var(--sp-warn-rgb, 242 208 107) / 0.28);
 	border-radius: 8px;
 	padding: 12px;
-	background: rgba(255, 188, 71, 0.08);
+	background: rgb(var(--sp-warn-rgb, 242 208 107) / 0.08);
 }
 
 .training-next-card span,
@@ -1402,9 +1402,9 @@ body:has(.training-app) nextjs-portal {
 	grid-template-columns: 30px minmax(0, 1fr);
 	gap: 10px;
 	align-items: start;
-	border-color: rgba(119, 215, 255, 0.22);
+	border-color: rgb(var(--sp-link-rgb, 243 185 138) / 0.22);
 	background:
-		linear-gradient(135deg, rgba(119, 215, 255, 0.08), transparent 58%),
+		linear-gradient(135deg, rgb(var(--sp-link-rgb, 243 185 138) / 0.08), transparent 58%),
 		var(--training-surface);
 }
 
@@ -1432,11 +1432,11 @@ body:has(.training-app) nextjs-portal {
 
 .training-ai-panel__heading span,
 .training-ai-panel__actions small {
-	border: 1px solid rgba(119, 215, 255, 0.22);
+	border: 1px solid rgb(var(--sp-link-rgb, 243 185 138) / 0.22);
 	border-radius: 999px;
 	padding: 5px 8px;
-	background: rgba(119, 215, 255, 0.08);
-	color: #c9f0ff;
+	background: rgb(var(--sp-link-rgb, 243 185 138) / 0.08);
+	color: #fbe4d1;
 	font-size: 12px;
 	font-weight: 850;
 	white-space: nowrap;
@@ -1463,9 +1463,9 @@ body:has(.training-app) nextjs-portal {
 }
 
 .training-ai-status[data-tone="success"] {
-	border-color: rgba(49, 245, 138, 0.28);
-	background: rgba(49, 245, 138, 0.08);
-	color: #caffe1;
+	border-color: rgb(var(--sp-accent-rgb, 245 154 92) / 0.28);
+	background: rgb(var(--sp-accent-rgb, 245 154 92) / 0.08);
+	color: #ffece1;
 }
 
 .training-ai-status[data-tone="warning"] {
@@ -1475,9 +1475,9 @@ body:has(.training-app) nextjs-portal {
 }
 
 .training-ai-status[data-tone="info"] {
-	border-color: rgba(119, 215, 255, 0.24);
-	background: rgba(119, 215, 255, 0.08);
-	color: #c9f0ff;
+	border-color: rgb(var(--sp-link-rgb, 243 185 138) / 0.24);
+	background: rgb(var(--sp-link-rgb, 243 185 138) / 0.08);
+	color: #fbe4d1;
 }
 
 .training-ai-mark {
@@ -1488,10 +1488,10 @@ body:has(.training-app) nextjs-portal {
 .training-ai-response {
 	display: grid;
 	gap: 6px;
-	border: 1px solid rgba(119, 215, 255, 0.16);
+	border: 1px solid rgb(var(--sp-link-rgb, 243 185 138) / 0.16);
 	border-radius: 8px;
 	padding: 10px;
-	background: rgba(4, 8, 11, 0.24);
+	background: rgb(var(--sp-bg-deep-rgb, 12 10 9) / 0.24);
 }
 
 .training-ai-response[data-override="true"],
@@ -1499,12 +1499,12 @@ body:has(.training-app) nextjs-portal {
 	border-color: rgba(255, 184, 77, 0.28);
 	background:
 		linear-gradient(135deg, rgba(255, 184, 77, 0.08), transparent 62%),
-		rgba(16, 18, 14, 0.88);
+		rgb(var(--sp-bg-rgb, 17 15 13) / 0.88);
 }
 
 .training-ai-response[data-fallback="true"] {
-	border-color: rgba(119, 215, 255, 0.14);
-	background: rgba(119, 215, 255, 0.06);
+	border-color: rgb(var(--sp-link-rgb, 243 185 138) / 0.14);
+	background: rgb(var(--sp-link-rgb, 243 185 138) / 0.06);
 }
 
 .training-ai-response strong {
@@ -1525,12 +1525,12 @@ body:has(.training-app) nextjs-portal {
 .training-workout-ai-panel {
 	display: grid;
 	gap: 9px;
-	border: 1px solid rgba(119, 215, 255, 0.24);
+	border: 1px solid rgb(var(--sp-link-rgb, 243 185 138) / 0.24);
 	border-radius: 8px;
 	padding: 11px;
 	background:
-		linear-gradient(135deg, rgba(119, 215, 255, 0.08), transparent 65%),
-		rgba(16, 24, 30, 0.86);
+		linear-gradient(135deg, rgb(var(--sp-link-rgb, 243 185 138) / 0.08), transparent 65%),
+		rgb(var(--sp-surface-rgb, 29 26 22) / 0.86);
 }
 
 .training-workout-ai-panel__heading {
@@ -1650,7 +1650,7 @@ body:has(.training-app) nextjs-portal {
 	border-radius: 8px;
 	background:
 		linear-gradient(135deg, rgba(88, 214, 141, 0.08), transparent 62%),
-		rgba(13, 22, 18, 0.88);
+		rgb(var(--sp-bg-rgb, 17 15 13) / 0.88);
 }
 
 .training-coach-chat__heading {
@@ -1675,7 +1675,7 @@ body:has(.training-app) nextjs-portal {
 	width: 30px;
 	height: 30px;
 	place-items: center;
-	border: 1px solid rgba(119, 215, 255, 0.24);
+	border: 1px solid rgb(var(--sp-link-rgb, 243 185 138) / 0.24);
 	border-radius: 8px;
 	color: var(--training-cyan);
 	font-size: 18px;
@@ -1742,7 +1742,7 @@ body:has(.training-app) nextjs-portal {
 
 .training-coach-chat__messages article[data-role="user"] {
 	justify-self: end;
-	background: rgba(119, 215, 255, 0.1);
+	background: rgb(var(--sp-link-rgb, 243 185 138) / 0.1);
 }
 
 .training-coach-chat__messages .training-coach-chat__lead {
@@ -1805,15 +1805,15 @@ body:has(.training-app) nextjs-portal {
 .training-provider-panel {
 	display: grid;
 	gap: 12px;
-	border-color: rgba(119, 215, 255, 0.22);
+	border-color: rgb(var(--sp-link-rgb, 243 185 138) / 0.22);
 	background:
-		linear-gradient(135deg, rgba(119, 215, 255, 0.08), transparent 58%),
+		linear-gradient(135deg, rgb(var(--sp-link-rgb, 243 185 138) / 0.08), transparent 58%),
 		var(--training-surface);
 }
 
 .training-sync-panel {
 	background:
-		linear-gradient(135deg, rgba(119, 215, 255, 0.08), transparent 40%),
+		linear-gradient(135deg, rgb(var(--sp-link-rgb, 243 185 138) / 0.08), transparent 40%),
 		var(--training-surface);
 }
 
@@ -1825,12 +1825,12 @@ body:has(.training-app) nextjs-portal {
 	display: grid;
 	gap: 12px;
 	background:
-		linear-gradient(135deg, rgba(49, 245, 138, 0.08), transparent 52%),
+		linear-gradient(135deg, rgb(var(--sp-accent-rgb, 245 154 92) / 0.08), transparent 52%),
 		var(--training-surface);
 }
 
 .training-profile-basics > summary::after {
-	border-color: rgba(49, 245, 138, 0.32);
+	border-color: rgb(var(--sp-accent-rgb, 245 154 92) / 0.32);
 	color: var(--training-green-2);
 }
 
@@ -1838,7 +1838,7 @@ body:has(.training-app) nextjs-portal {
 	position: sticky;
 	top: 8px;
 	z-index: 2;
-	background: rgba(8, 13, 16, 0.72);
+	background: rgb(var(--sp-bg-rgb, 17 15 13) / 0.72);
 	backdrop-filter: blur(10px);
 }
 
@@ -1933,9 +1933,9 @@ body:has(.training-app) nextjs-portal {
 	width: 28px;
 	height: 28px;
 	place-items: center;
-	border: 1px solid rgba(119, 215, 255, 0.28);
+	border: 1px solid rgb(var(--sp-link-rgb, 243 185 138) / 0.28);
 	border-radius: 8px;
-	background: rgba(119, 215, 255, 0.08);
+	background: rgb(var(--sp-link-rgb, 243 185 138) / 0.08);
 	color: var(--training-cyan);
 	font-size: 18px;
 	font-weight: 850;
@@ -1949,16 +1949,16 @@ body:has(.training-app) nextjs-portal {
 
 .training-disclosure-panel[open] > summary::after {
 	content: "-";
-	border-color: rgba(49, 245, 138, 0.42);
-	background: rgba(49, 245, 138, 0.1);
+	border-color: rgb(var(--sp-accent-rgb, 245 154 92) / 0.42);
+	background: rgb(var(--sp-accent-rgb, 245 154 92) / 0.1);
 	color: var(--training-green-2);
 	transform: rotate(180deg);
 }
 
 .training-disclosure-panel > summary:hover::after,
 .training-disclosure-panel > summary:focus-visible::after {
-	border-color: rgba(119, 215, 255, 0.58);
-	background: rgba(119, 215, 255, 0.14);
+	border-color: rgb(var(--sp-link-rgb, 243 185 138) / 0.58);
+	background: rgb(var(--sp-link-rgb, 243 185 138) / 0.14);
 }
 
 .training-disclosure-panel > summary > div {
@@ -2038,7 +2038,7 @@ body:has(.training-app) nextjs-portal {
 	flex: 0 0 auto;
 	border-radius: 8px;
 	padding: 8px 10px;
-	background: rgba(49, 245, 138, 0.13);
+	background: rgb(var(--sp-accent-rgb, 245 154 92) / 0.13);
 	color: var(--training-green-2);
 	font-size: 13px;
 }
@@ -2083,7 +2083,7 @@ body:has(.training-app) nextjs-portal {
 	width: 28px;
 	height: 28px;
 	place-items: center;
-	border: 1px solid rgba(119, 215, 255, 0.22);
+	border: 1px solid rgb(var(--sp-link-rgb, 243 185 138) / 0.22);
 	border-radius: 8px;
 	color: var(--training-cyan);
 	font-size: 18px;
@@ -2094,8 +2094,8 @@ body:has(.training-app) nextjs-portal {
 
 .training-workout-tools[open] > summary::after {
 	content: "-";
-	border-color: rgba(49, 245, 138, 0.3);
-	background: rgba(49, 245, 138, 0.08);
+	border-color: rgb(var(--sp-accent-rgb, 245 154 92) / 0.3);
+	background: rgb(var(--sp-accent-rgb, 245 154 92) / 0.08);
 	color: var(--training-green-2);
 	transform: rotate(180deg);
 }
@@ -2147,8 +2147,8 @@ body:has(.training-app) nextjs-portal {
 .training-block-picker button.is-active,
 .training-library-list button.is-active,
 .training-bottom-nav button.is-active {
-	border-color: rgba(49, 245, 138, 0.62);
-	background: rgba(49, 245, 138, 0.13);
+	border-color: rgb(var(--sp-accent-rgb, 245 154 92) / 0.62);
+	background: rgb(var(--sp-accent-rgb, 245 154 92) / 0.13);
 	color: var(--training-green-2);
 }
 
@@ -2246,8 +2246,8 @@ body:has(.training-app) nextjs-portal {
 
 /* Selected muscle group: a soft white outline and glow that breathes (stroke in the body's 724-wide viewBox units). */
 @keyframes training-heatmap-pulse {
-	0%, 100% { stroke: #ffffffb3; stroke-width: 4; filter: drop-shadow(0 0 0 #b9efce00); }
-	50% { stroke: #ffffff; stroke-width: 9; filter: drop-shadow(0 0 7px #b9efcecc); }
+	0%, 100% { stroke: #ffffffb3; stroke-width: 4; filter: drop-shadow(0 0 0 rgb(var(--sp-accent-rgb, 245 154 92) / 0)); }
+	50% { stroke: #ffffff; stroke-width: 9; filter: drop-shadow(0 0 7px rgb(var(--sp-accent-rgb, 245 154 92) / 0.8)); }
 }
 
 .training-heatmap__control-disclosure {
@@ -2280,9 +2280,9 @@ body:has(.training-app) nextjs-portal {
 	width: 30px;
 	height: 30px;
 	place-items: center;
-	border: 1px solid rgba(119, 215, 255, 0.28);
+	border: 1px solid rgb(var(--sp-link-rgb, 243 185 138) / 0.28);
 	border-radius: 8px;
-	background: rgba(119, 215, 255, 0.08);
+	background: rgb(var(--sp-link-rgb, 243 185 138) / 0.08);
 	color: var(--training-cyan);
 	font-size: 18px;
 	font-weight: 900;
@@ -2296,8 +2296,8 @@ body:has(.training-app) nextjs-portal {
 
 .training-heatmap__control-disclosure[open] > summary::after {
 	content: "-";
-	border-color: rgba(49, 245, 138, 0.42);
-	background: rgba(49, 245, 138, 0.1);
+	border-color: rgb(var(--sp-accent-rgb, 245 154 92) / 0.42);
+	background: rgb(var(--sp-accent-rgb, 245 154 92) / 0.1);
 	color: var(--training-green-2);
 	transform: rotate(180deg);
 }
@@ -2329,10 +2329,10 @@ body:has(.training-app) nextjs-portal {
 
 .training-heatmap__data-controls button {
 	min-height: 44px;
-	border: 1px solid rgba(119, 215, 255, 0.24);
+	border: 1px solid rgb(var(--sp-link-rgb, 243 185 138) / 0.24);
 	border-radius: 999px;
 	padding: 8px 12px;
-	background: rgba(119, 215, 255, 0.06);
+	background: rgb(var(--sp-link-rgb, 243 185 138) / 0.06);
 	color: var(--training-cyan);
 	font-size: 11px;
 	font-weight: 900;
@@ -2340,13 +2340,13 @@ body:has(.training-app) nextjs-portal {
 }
 
 .training-heatmap__data-controls button[data-status="productive"] {
-	border-color: rgba(49, 245, 138, 0.38);
-	color: var(--training-green-soft);
+	border-color: rgb(var(--sp-good-rgb, 169 199 154) / 0.38);
+	color: var(--sp-good, #a9c79a);
 }
 
 .training-heatmap__data-controls button[data-status="highFatigue"],
 .training-heatmap__data-controls button[data-status="overdoing"] {
-	border-color: rgba(255, 176, 32, 0.45);
+	border-color: rgb(var(--sp-warn-strong-rgb, 233 191 79) / 0.45);
 	color: var(--training-amber);
 }
 
@@ -2497,7 +2497,7 @@ body:has(.training-app) nextjs-portal {
 	display: grid;
 	gap: 7px;
 	min-width: 0;
-	border-top: 1px solid rgba(119, 215, 255, 0.24);
+	border-top: 1px solid rgb(var(--sp-link-rgb, 243 185 138) / 0.24);
 	padding-top: 8px;
 }
 
@@ -2611,9 +2611,9 @@ body:has(.training-app) nextjs-portal {
 }
 
 .training-warmup-card--guided {
-	border-color: rgba(49, 245, 138, 0.22);
+	border-color: rgb(var(--sp-accent-rgb, 245 154 92) / 0.22);
 	background:
-		linear-gradient(135deg, rgba(49, 245, 138, 0.08), transparent 62%),
+		linear-gradient(135deg, rgb(var(--sp-accent-rgb, 245 154 92) / 0.08), transparent 62%),
 		rgba(255, 255, 255, 0.04);
 }
 
@@ -2633,11 +2633,11 @@ body:has(.training-app) nextjs-portal {
 	align-content: start;
 	gap: 6px;
 	min-width: 0;
-	border: 1px solid rgba(49, 245, 138, 0.22);
+	border: 1px solid rgb(var(--sp-accent-rgb, 245 154 92) / 0.22);
 	border-radius: 8px;
 	padding: 11px;
 	background:
-		linear-gradient(135deg, rgba(49, 245, 138, 0.09), rgba(119, 215, 255, 0.03)),
+		linear-gradient(135deg, rgb(var(--sp-accent-rgb, 245 154 92) / 0.09), rgb(var(--sp-link-rgb, 243 185 138) / 0.03)),
 		rgba(255, 255, 255, 0.04);
 	animation: training-disclosure-reveal 180ms ease-out;
 }
@@ -2701,7 +2701,7 @@ body:has(.training-app) nextjs-portal {
 	width: 28px;
 	height: 28px;
 	place-items: center;
-	border: 1px solid rgba(119, 215, 255, 0.22);
+	border: 1px solid rgb(var(--sp-link-rgb, 243 185 138) / 0.22);
 	border-radius: 8px;
 	color: var(--training-cyan);
 	font-size: 18px;
@@ -2712,8 +2712,8 @@ body:has(.training-app) nextjs-portal {
 
 .training-warmup-details[open] > summary::after {
 	content: "-";
-	border-color: rgba(49, 245, 138, 0.3);
-	background: rgba(49, 245, 138, 0.08);
+	border-color: rgb(var(--sp-accent-rgb, 245 154 92) / 0.3);
+	background: rgb(var(--sp-accent-rgb, 245 154 92) / 0.08);
 	transform: rotate(180deg);
 }
 
@@ -2780,7 +2780,7 @@ body:has(.training-app) nextjs-portal {
 }
 
 .training-warmup-step small span {
-	border: 1px solid rgba(119, 215, 255, 0.22);
+	border: 1px solid rgb(var(--sp-link-rgb, 243 185 138) / 0.22);
 	border-radius: 999px;
 	padding: 2px 6px;
 	color: var(--training-cyan);
@@ -2801,11 +2801,11 @@ body:has(.training-app) nextjs-portal {
 .training-flow-hero {
 	display: grid;
 	gap: 12px;
-	border: 1px solid rgba(49, 245, 138, 0.24);
+	border: 1px solid rgb(var(--sp-accent-rgb, 245 154 92) / 0.24);
 	border-radius: 8px;
 	padding: 14px;
 	background:
-		linear-gradient(135deg, rgba(49, 245, 138, 0.09), transparent 62%),
+		linear-gradient(135deg, rgb(var(--sp-accent-rgb, 245 154 92) / 0.09), transparent 62%),
 		rgba(255, 255, 255, 0.04);
 }
 
@@ -2838,7 +2838,7 @@ body:has(.training-app) nextjs-portal {
 	min-width: 0;
 	overflow-x: auto;
 	padding: 3px 0;
-	background: rgba(9, 13, 16, 0.96);
+	background: rgb(var(--sp-bg-rgb, 17 15 13) / 0.96);
 	backdrop-filter: blur(14px);
 	scrollbar-width: thin;
 }
@@ -2904,13 +2904,13 @@ body:has(.training-app) nextjs-portal {
 }
 
 .training-flow-timeline button.is-active {
-	border-color: rgba(49, 245, 138, 0.62);
-	background: rgba(49, 245, 138, 0.13);
+	border-color: rgb(var(--sp-accent-rgb, 245 154 92) / 0.62);
+	background: rgb(var(--sp-accent-rgb, 245 154 92) / 0.13);
 	color: var(--training-green-2);
 }
 
 .training-flow-timeline button.is-active > span {
-	background: rgba(49, 245, 138, 0.18);
+	background: rgb(var(--sp-accent-rgb, 245 154 92) / 0.18);
 	color: var(--training-green-2);
 }
 
@@ -3109,8 +3109,8 @@ body:has(.training-app) nextjs-portal {
 }
 
 .training-superset-leg-list button.is-active {
-	border-color: rgba(49, 245, 138, 0.62);
-	background: rgba(49, 245, 138, 0.12);
+	border-color: rgb(var(--sp-accent-rgb, 245 154 92) / 0.62);
+	background: rgb(var(--sp-accent-rgb, 245 154 92) / 0.12);
 }
 
 .training-superset-leg-list button.is-active span {
@@ -3175,11 +3175,11 @@ body:has(.training-app) nextjs-portal {
 	position: absolute;
 	right: 9px;
 	bottom: 9px;
-	border: 1px solid rgba(119, 215, 255, 0.32);
+	border: 1px solid rgb(var(--sp-link-rgb, 243 185 138) / 0.32);
 	border-radius: 999px;
 	padding: 4px 8px;
-	background: rgba(4, 8, 11, 0.76);
-	color: #dcf7ff;
+	background: rgb(var(--sp-bg-deep-rgb, 12 10 9) / 0.76);
+	color: #feeee1;
 	font-size: 11px;
 	font-weight: 900;
 	text-transform: uppercase;
@@ -3225,10 +3225,10 @@ body:has(.training-app) nextjs-portal {
 	display: inline-flex;
 	width: fit-content;
 	margin-top: 8px;
-	border: 1px solid rgba(119, 215, 255, 0.22);
+	border: 1px solid rgb(var(--sp-link-rgb, 243 185 138) / 0.22);
 	border-radius: 8px;
 	padding: 6px 8px;
-	background: rgba(119, 215, 255, 0.07);
+	background: rgb(var(--sp-link-rgb, 243 185 138) / 0.07);
 	color: var(--training-cyan);
 	font-size: 12px;
 	font-weight: 900;
@@ -3252,22 +3252,22 @@ body:has(.training-app) nextjs-portal {
 .training-exercise-recommendation {
 	display: grid;
 	gap: 10px;
-	border: 1px solid rgba(49, 245, 138, 0.22);
+	border: 1px solid rgb(var(--sp-accent-rgb, 245 154 92) / 0.22);
 	border-radius: 8px;
 	padding: 11px;
 	background:
-		linear-gradient(135deg, rgba(49, 245, 138, 0.1), transparent 62%),
+		linear-gradient(135deg, rgb(var(--sp-accent-rgb, 245 154 92) / 0.1), transparent 62%),
 		rgba(255, 255, 255, 0.04);
 }
 
 .training-exercise-recommendation[data-priority="gap"] {
-	border-color: rgba(119, 215, 255, 0.36);
+	border-color: rgb(var(--sp-link-rgb, 243 185 138) / 0.36);
 }
 
 .training-exercise-recommendation[data-priority="protected"] {
-	border-color: rgba(255, 188, 71, 0.42);
+	border-color: rgb(var(--sp-warn-rgb, 242 208 107) / 0.42);
 	background:
-		linear-gradient(135deg, rgba(255, 188, 71, 0.11), transparent 62%),
+		linear-gradient(135deg, rgb(var(--sp-warn-rgb, 242 208 107) / 0.11), transparent 62%),
 		rgba(255, 255, 255, 0.04);
 }
 
@@ -3318,10 +3318,10 @@ body:has(.training-app) nextjs-portal {
 	grid-template-columns: minmax(0, 1fr) auto;
 	gap: 12px;
 	align-items: center;
-	border: 1px solid rgba(49, 245, 138, 0.2);
+	border: 1px solid rgb(var(--sp-accent-rgb, 245 154 92) / 0.2);
 	border-radius: 8px;
 	padding: 10px;
-	background: rgba(49, 245, 138, 0.06);
+	background: rgb(var(--sp-accent-rgb, 245 154 92) / 0.06);
 }
 
 .training-next-set-panel strong {
@@ -3385,9 +3385,9 @@ body:has(.training-app) nextjs-portal {
 	width: 28px;
 	height: 28px;
 	place-items: center;
-	border: 1px solid rgba(119, 215, 255, 0.24);
+	border: 1px solid rgb(var(--sp-link-rgb, 243 185 138) / 0.24);
 	border-radius: 8px;
-	background: rgba(119, 215, 255, 0.06);
+	background: rgb(var(--sp-link-rgb, 243 185 138) / 0.06);
 	color: var(--training-cyan);
 	font-size: 18px;
 	font-weight: 900;
@@ -3401,8 +3401,8 @@ body:has(.training-app) nextjs-portal {
 
 .training-exercise-guidance[open] > summary::after {
 	content: "-";
-	border-color: rgba(49, 245, 138, 0.36);
-	background: rgba(49, 245, 138, 0.08);
+	border-color: rgb(var(--sp-accent-rgb, 245 154 92) / 0.36);
+	background: rgb(var(--sp-accent-rgb, 245 154 92) / 0.08);
 	color: var(--training-green-2);
 	transform: rotate(180deg);
 }
@@ -3524,7 +3524,7 @@ body:has(.training-app) nextjs-portal {
 	place-items: center;
 	min-height: 58px;
 	border-radius: 8px;
-	background: rgba(49, 245, 138, 0.1);
+	background: rgb(var(--sp-accent-rgb, 245 154 92) / 0.1);
 	color: var(--training-green-2);
 }
 
@@ -3613,16 +3613,16 @@ body:has(.training-app) nextjs-portal {
 	gap: 8px;
 	width: min(560px, calc(100% - 20px));
 	margin: 0 auto;
-	border: 1px solid rgba(119, 215, 255, 0.34);
+	border: 1px solid rgb(var(--sp-link-rgb, 243 185 138) / 0.34);
 	border-radius: 8px;
 	padding: 9px;
-	background: rgba(10, 17, 21, 0.97);
+	background: rgb(var(--sp-bg-rgb, 17 15 13) / 0.97);
 	box-shadow: var(--training-shadow);
 	backdrop-filter: blur(16px);
 }
 
 .training-flow-actions.is-transition-ready .training-workout-dock {
-	border-color: rgba(49, 245, 138, 0.58);
+	border-color: rgb(var(--sp-accent-rgb, 245 154 92) / 0.58);
 }
 
 .training-flow-actions > .training-workout-tools {
@@ -3699,8 +3699,8 @@ body:has(.training-app) nextjs-portal {
 }
 
 .training-load-mode button.is-active {
-	border-color: rgba(49, 245, 138, 0.62);
-	background: rgba(49, 245, 138, 0.13);
+	border-color: rgb(var(--sp-accent-rgb, 245 154 92) / 0.62);
+	background: rgb(var(--sp-accent-rgb, 245 154 92) / 0.13);
 	color: var(--training-green-2);
 }
 
@@ -3769,8 +3769,8 @@ body:has(.training-app) nextjs-portal {
 }
 
 .training-device-mode button.is-active {
-	border-color: rgba(49, 245, 138, 0.62);
-	background: rgba(49, 245, 138, 0.13);
+	border-color: rgb(var(--sp-accent-rgb, 245 154 92) / 0.62);
+	background: rgb(var(--sp-accent-rgb, 245 154 92) / 0.13);
 	color: var(--training-green-2);
 }
 
@@ -3844,7 +3844,7 @@ body:has(.training-app) nextjs-portal {
 	justify-content: center;
 	min-height: 48px;
 	background: var(--training-green);
-	color: #07120d;
+	color: #150d08;
 }
 
 .training-workout-tools .training-card-actions {
@@ -3876,7 +3876,7 @@ body:has(.training-app) nextjs-portal {
 .training-next-exercise-button {
 	min-height: 52px;
 	background: var(--training-green);
-	color: #07120d;
+	color: #150d08;
 	font-size: 15px;
 }
 
@@ -3950,8 +3950,8 @@ body:has(.training-app) nextjs-portal {
 
 .training-pain-button.is-warning,
 .training-disclaimer {
-	border-color: rgba(255, 95, 87, 0.45);
-	background: rgba(255, 95, 87, 0.12);
+	border-color: rgb(var(--sp-danger-rgb, 240 112 95) / 0.45);
+	background: rgb(var(--sp-danger-rgb, 240 112 95) / 0.12);
 	color: #ffd5d2;
 }
 
@@ -3978,12 +3978,12 @@ body:has(.training-app) nextjs-portal {
 	width: min(100%, 760px);
 	max-height: min(82vh, 760px);
 	margin: 0 auto;
-	border: 1px solid rgba(119, 215, 255, 0.22);
+	border: 1px solid rgb(var(--sp-link-rgb, 243 185 138) / 0.22);
 	border-radius: 12px 12px 0 0;
 	padding: 14px;
 	overflow: hidden;
 	background:
-		linear-gradient(135deg, rgba(119, 215, 255, 0.08), transparent 48%),
+		linear-gradient(135deg, rgb(var(--sp-link-rgb, 243 185 138) / 0.08), transparent 48%),
 		var(--training-surface);
 	box-shadow: 0 24px 70px rgba(0, 0, 0, 0.46);
 }
@@ -4023,8 +4023,8 @@ body:has(.training-app) nextjs-portal {
 }
 
 .training-picker-tabs button.is-active {
-	border-color: rgba(49, 245, 138, 0.7);
-	background: rgba(49, 245, 138, 0.12);
+	border-color: rgb(var(--sp-accent-rgb, 245 154 92) / 0.7);
+	background: rgb(var(--sp-accent-rgb, 245 154 92) / 0.12);
 	color: var(--training-green-2);
 }
 
@@ -4099,10 +4099,10 @@ body:has(.training-app) nextjs-portal {
 .training-substitution-panel {
 	display: grid;
 	gap: 8px;
-	border: 1px solid rgba(119, 215, 255, 0.2);
+	border: 1px solid rgb(var(--sp-link-rgb, 243 185 138) / 0.2);
 	border-radius: 8px;
 	padding: 12px;
-	background: rgba(119, 215, 255, 0.07);
+	background: rgb(var(--sp-link-rgb, 243 185 138) / 0.07);
 }
 
 .training-substitution-panel button {
@@ -4133,10 +4133,10 @@ body:has(.training-app) nextjs-portal {
 }
 
 .training-set-warning {
-	border: 1px solid rgba(255, 188, 71, 0.34);
+	border: 1px solid rgb(var(--sp-warn-rgb, 242 208 107) / 0.34);
 	border-radius: 8px;
 	padding: 10px;
-	background: rgba(255, 188, 71, 0.08);
+	background: rgb(var(--sp-warn-rgb, 242 208 107) / 0.08);
 	color: var(--training-amber) !important;
 	font-size: 13px;
 	font-weight: 750;
@@ -4154,10 +4154,10 @@ body:has(.training-app) nextjs-portal {
 	gap: 10px;
 	width: min(520px, calc(100% - 20px));
 	margin: 0 auto;
-	border: 1px solid rgba(119, 215, 255, 0.38);
+	border: 1px solid rgb(var(--sp-link-rgb, 243 185 138) / 0.38);
 	border-radius: 8px;
 	padding: 8px 10px;
-	background: rgba(13, 20, 25, 0.96);
+	background: rgb(var(--sp-surface-rgb, 29 26 22) / 0.96);
 	box-shadow: var(--training-shadow);
 	backdrop-filter: blur(16px);
 }
@@ -4207,11 +4207,11 @@ body:has(.training-app) nextjs-portal {
 	display: block;
 	overflow: hidden;
 	margin-bottom: 12px;
-	border: 1px solid rgba(119, 215, 255, 0.22);
+	border: 1px solid rgb(var(--sp-link-rgb, 243 185 138) / 0.22);
 	border-radius: 8px;
 	background:
-		linear-gradient(135deg, rgba(119, 215, 255, 0.08), transparent 58%),
-		rgba(13, 22, 18, 0.82);
+		linear-gradient(135deg, rgb(var(--sp-link-rgb, 243 185 138) / 0.08), transparent 58%),
+		rgb(var(--sp-bg-rgb, 17 15 13) / 0.82);
 }
 
 .training-library-ai__heading {
@@ -4235,7 +4235,7 @@ body:has(.training-app) nextjs-portal {
 	width: 30px;
 	height: 30px;
 	place-items: center;
-	border: 1px solid rgba(119, 215, 255, 0.24);
+	border: 1px solid rgb(var(--sp-link-rgb, 243 185 138) / 0.24);
 	border-radius: 8px;
 	color: var(--training-cyan);
 	font-size: 18px;
@@ -4406,7 +4406,7 @@ body:has(.training-app) nextjs-portal {
 	width: 28px;
 	height: 28px;
 	place-items: center;
-	border: 1px solid rgba(119, 215, 255, 0.22);
+	border: 1px solid rgb(var(--sp-link-rgb, 243 185 138) / 0.22);
 	border-radius: 8px;
 	color: var(--training-cyan);
 	font-size: 18px;
@@ -4419,8 +4419,8 @@ body:has(.training-app) nextjs-portal {
 .training-library-detail[open] > summary::after,
 .training-library-substitutions[open] > summary::after {
 	content: "-";
-	border-color: rgba(49, 245, 138, 0.3);
-	background: rgba(49, 245, 138, 0.08);
+	border-color: rgb(var(--sp-accent-rgb, 245 154 92) / 0.3);
+	background: rgb(var(--sp-accent-rgb, 245 154 92) / 0.08);
 	color: var(--training-green-2);
 	transform: rotate(180deg);
 }
@@ -4524,8 +4524,8 @@ body:has(.training-app) nextjs-portal {
 }
 
 .training-trends article[data-source="demo"] {
-	border-color: rgba(255, 188, 71, 0.24);
-	background: rgba(255, 188, 71, 0.06);
+	border-color: rgb(var(--sp-warn-rgb, 242 208 107) / 0.24);
+	background: rgb(var(--sp-warn-rgb, 242 208 107) / 0.06);
 }
 
 .training-trends article[data-source="demo"] small {
@@ -4560,9 +4560,9 @@ body:has(.training-app) nextjs-portal {
 	width: 28px;
 	height: 28px;
 	place-items: center;
-	border: 1px solid rgba(119, 215, 255, 0.28);
+	border: 1px solid rgb(var(--sp-link-rgb, 243 185 138) / 0.28);
 	border-radius: 8px;
-	background: rgba(119, 215, 255, 0.08);
+	background: rgb(var(--sp-link-rgb, 243 185 138) / 0.08);
 	color: var(--training-cyan);
 	font-size: 18px;
 	font-weight: 900;
@@ -4576,8 +4576,8 @@ body:has(.training-app) nextjs-portal {
 
 .training-progress-snapshot[open] > .training-progress-snapshot__heading::after {
 	content: "-";
-	border-color: rgba(49, 245, 138, 0.42);
-	background: rgba(49, 245, 138, 0.1);
+	border-color: rgb(var(--sp-accent-rgb, 245 154 92) / 0.42);
+	background: rgb(var(--sp-accent-rgb, 245 154 92) / 0.1);
 	color: var(--training-green-2);
 	transform: rotate(180deg);
 }
@@ -4625,8 +4625,8 @@ body:has(.training-app) nextjs-portal {
 }
 
 .training-progress-snapshot__grid article[data-source="demo"] {
-	border-color: rgba(255, 188, 71, 0.24);
-	background: rgba(255, 188, 71, 0.06);
+	border-color: rgb(var(--sp-warn-rgb, 242 208 107) / 0.24);
+	background: rgb(var(--sp-warn-rgb, 242 208 107) / 0.06);
 }
 
 .training-progress-snapshot__grid span,
@@ -4676,7 +4676,7 @@ body:has(.training-app) nextjs-portal {
 	width: 28px;
 	height: 28px;
 	place-items: center;
-	border: 1px solid rgba(119, 215, 255, 0.24);
+	border: 1px solid rgb(var(--sp-link-rgb, 243 185 138) / 0.24);
 	border-radius: 8px;
 	color: var(--training-cyan);
 	font-size: 18px;
@@ -4691,8 +4691,8 @@ body:has(.training-app) nextjs-portal {
 
 .training-progress-snapshot__more[open] > summary::after {
 	content: "-";
-	border-color: rgba(49, 245, 138, 0.36);
-	background: rgba(49, 245, 138, 0.08);
+	border-color: rgb(var(--sp-accent-rgb, 245 154 92) / 0.36);
+	background: rgb(var(--sp-accent-rgb, 245 154 92) / 0.08);
 	color: var(--training-green-2);
 	transform: rotate(180deg);
 }
@@ -4802,8 +4802,8 @@ body:has(.training-app) nextjs-portal {
 }
 
 .training-progress-menu button.is-active {
-	border-color: rgba(49, 245, 138, 0.65);
-	background: rgba(49, 245, 138, 0.12);
+	border-color: rgb(var(--sp-accent-rgb, 245 154 92) / 0.65);
+	background: rgb(var(--sp-accent-rgb, 245 154 92) / 0.12);
 	color: var(--training-green-soft);
 }
 
@@ -4822,11 +4822,11 @@ body:has(.training-app) nextjs-portal {
 .training-workout-timing dt { color: var(--training-muted); font-size: 12px; }
 .training-workout-timing dd { margin: 0; color: var(--training-cyan); font-size: 15px; font-weight: 750; font-variant-numeric: tabular-nums; }
 .training-studio-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 0 4px; }
-.training-studio-heading > span { display: flex; align-items: center; gap: 8px; color: #9ce8ff; font-size: 13px; font-weight: 800; }
+.training-studio-heading > span { display: flex; align-items: center; gap: 8px; color: #fbd2af; font-size: 13px; font-weight: 800; }
 .training-studio-heading > small { color: var(--training-muted); font-size: 11px; }
-.training-ai-personalization { display: grid; gap: 13px; margin: 24px 0; color: #b4c9d7; font-size: 13px; font-weight: 650; }
+.training-ai-personalization { display: grid; gap: 13px; margin: 24px 0; color: #d2c2b6; font-size: 13px; font-weight: 650; }
 .training-ai-personalization > span { display: flex; align-items: center; gap: 9px; }
-.training-ai-personalization svg { color: #6fe4b7; }
+.training-ai-personalization svg { color: #ffb88a; }
 
 .training-ai-costs { display: grid; gap: 14px; margin-top: 22px; padding-top: 20px; border-top: 1px solid var(--training-border); }
 .training-ai-costs h3 { margin: 4px 0 0; font-size: 20px; }
@@ -4868,30 +4868,30 @@ body:has(.training-app) nextjs-portal {
 	gap: 14px;
 	width: 100%;
 	min-height: 94px;
-	border: 1px solid #60c9ff !important;
+	border: 1px solid #eaae79 !important;
 	border-radius: 8px;
 	padding: 18px 16px;
-	background: #086be8 !important;
-	box-shadow: inset 0 1px 0 #ffffff60, 0 6px 22px #086be830;
-	color: #f1fbff !important;
+	background: #a75e02 !important;
+	box-shadow: inset 0 1px 0 #ffffff60, 0 6px 22px #a75e0230;
+	color: #fff7f2 !important;
 	text-align: left;
 }
 
-.training-ai-launch:hover { background: #095bc2 !important; }
-.training-ai-launch:focus-visible, .training-choose-workout:focus-visible { outline: 3px solid #f7ce61; outline-offset: 3px; }
-.training-ai-launch--regenerate { background: #16343e !important; box-shadow: none; }
+.training-ai-launch:hover { background: #8c500a !important; }
+.training-ai-launch:focus-visible, .training-choose-workout:focus-visible { outline: 3px solid #fccd2a; outline-offset: 3px; }
+.training-ai-launch--regenerate { background: #3b2c1f !important; box-shadow: none; }
 .training-ai-studio[data-has-draft="true"] .training-ai-launch { min-height: 62px; padding: 12px; }
 .training-ai-studio[data-has-draft="true"] .training-ai-launch strong { font-size: 15px; }
 .training-ai-studio[data-has-draft="true"] .training-ai-launch__icon { flex-basis: 34px; width: 34px; height: 34px; }
 .training-ai-launch > span:nth-child(2) { display: grid; flex: 1; gap: 5px; min-width: 0; }
 .training-ai-launch strong { font-size: 18px; line-height: 1.2; }
-.training-ai-launch small { color: #b8def3; font-size: 12px; line-height: 1.4; }
-.training-ai-launch__icon { display: grid; flex: 0 0 42px; width: 42px; height: 42px; place-items: center; border-radius: 8px; background: #6dceff24; color: #99e2ff; }
+.training-ai-launch small { color: #ebd2be; font-size: 12px; line-height: 1.4; }
+.training-ai-launch__icon { display: grid; flex: 0 0 42px; width: 42px; height: 42px; place-items: center; border-radius: 8px; background: #edb48324; color: #f7cdaa; }
 .training-ai-launch > svg { flex-shrink: 0; }
 .training-workout-choice-heading { display: flex; align-items: center; justify-content: space-between; padding-top: 8px; }
 .training-app .training-recommendation-main > h2 { font-family: var(--font-body), sans-serif; font-size: 24px; line-height: 1.2; }
 .training-app .training-ai-personalization { display: flex; flex-wrap: wrap; gap: 8px 16px; margin: 16px 0; font-size: 12px; text-transform: capitalize; }
-.training-app .training-workout-choice--ai { border-color: #5bcbf0; background: #101d26; box-shadow: inset 0 3px 0 #6be5bb, 0 8px 26px #0004; }
+.training-app .training-workout-choice--ai { border-color: #e6ae7e; background: #231913; box-shadow: inset 0 3px 0 #feb98d, 0 8px 26px #0004; }
 .training-app .training-workout-choice__visual { height: 108px; }
 .training-app .training-workout-choice[data-placeholder="true"] .training-workout-choice__visual { height: 76px; margin-bottom: 14px; }
 .training-app .training-workout-choice[data-placeholder="true"] h3 { font-size: 24px; margin-top: 12px; }
@@ -4905,19 +4905,19 @@ body:has(.training-app) nextjs-portal {
 .training-app .training-workout-choice__source small { font-size: 10px; }
 .training-app .training-exercise-card__tools { display: flex; gap: 8px; }
 .training-app .training-exercise-card__tools button { flex: 1; min-width: 0; min-height: 44px; padding: 10px 6px; font-size: 13px; }
-.training-app .training-exercise-recommendation--compact { padding: 12px 14px; border-left: 3px solid #6bd5ff; background: #101c23; }
+.training-app .training-exercise-recommendation--compact { padding: 12px 14px; border-left: 3px solid #f2b988; background: #211812; }
 .training-session-progress { display: flex; align-items: center; gap: 12px; margin: 12px 0 0; }
-.training-session-progress progress { flex: 1; width: 0; height: 6px; border: 0; border-radius: 3px; overflow: hidden; accent-color: #6be5bb; }
-.training-session-progress progress::-webkit-progress-bar { background: #25333b; }
-.training-session-progress progress::-webkit-progress-value { background: #6be5bb; transition: width 250ms ease; }
+.training-session-progress progress { flex: 1; width: 0; height: 6px; border: 0; border-radius: 3px; overflow: hidden; accent-color: #feb98d; }
+.training-session-progress progress::-webkit-progress-bar { background: #392e27; }
+.training-session-progress progress::-webkit-progress-value { background: #feb98d; transition: width 250ms ease; }
 .training-session-progress small { color: var(--training-muted); font-size: 11px; font-variant-numeric: tabular-nums; }
 .training-saved-feedback { position: fixed; top: max(14px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); z-index: 90; pointer-events: none; }
-.training-saved-feedback:not(:empty) { display: flex; align-items: center; gap: 8px; padding: 10px 18px; background: #153a31; color: #b9ffe0; border: 1px solid #55b894; border-radius: 6px; box-shadow: 0 6px 24px #0006; animation: training-saved-arrival 200ms ease-out; white-space: nowrap; }
+.training-saved-feedback:not(:empty) { display: flex; align-items: center; gap: 8px; padding: 10px 18px; background: #4e2607; color: #ffe8d9; border: 1px solid #f37e18; border-radius: 6px; box-shadow: 0 6px 24px #0006; animation: training-saved-arrival 200ms ease-out; white-space: nowrap; }
 @keyframes training-saved-arrival { from { opacity: 0; margin-top: -8px; } to { opacity: 1; margin-top: 0; } }
 @media (prefers-reduced-motion: reduce) { .training-saved-feedback:not(:empty) { animation: none; } .training-session-progress progress::-webkit-progress-value { transition: none; } }
 .training-cardio-fields { display: grid; gap: 12px; min-width: 0; }
 .training-cardio-fields label { display: grid; gap: 6px; min-width: 0; font-size: 12px; }
-.training-cardio-fields input, .training-cardio-fields select, .training-cardio-fields textarea { width: 100%; min-width: 0; box-sizing: border-box; padding: 12px; border: 1px solid var(--training-border); border-radius: 6px; color: var(--training-text); background: #0c1216; }
+.training-cardio-fields input, .training-cardio-fields select, .training-cardio-fields textarea { width: 100%; min-width: 0; box-sizing: border-box; padding: 12px; border: 1px solid var(--training-border); border-radius: 6px; color: var(--training-text); background: #16100c; }
 .training-cardio-fields input[type="checkbox"] { width: 20px; }
 .training-cardio-fields input[type="range"] { accent-color: var(--training-cyan); padding: 0; }
 .training-cardio-details { display: grid; margin: 4px 0 12px; }
@@ -4926,12 +4926,12 @@ body:has(.training-app) nextjs-portal {
 .training-workout-cardio { grid-column: 1 / -1; min-width: 0; }
 .training-workout-cardio > summary { padding: 12px; }
 .training-exercise-preferences { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
-.training-exercise-preferences button { flex: 1; padding: 9px 7px; border: 1px solid var(--training-border); border-radius: 4px; color: var(--training-muted); background: #141c22; font-size: 12px; }
-.training-exercise-preferences button[aria-pressed="true"] { color: #b9eaff; border-color: #54c9ff; background: #123344; }
+.training-exercise-preferences button { flex: 1; padding: 9px 7px; border: 1px solid var(--training-border); border-radius: 4px; color: var(--training-muted); background: #211914; font-size: 12px; }
+.training-exercise-preferences button[aria-pressed="true"] { color: #f9dbc3; border-color: #ebac74; background: #3d2b1a; }
 .training-exercise-liking { font-size: 12px; margin-top: 10px; }
 .training-library-filters { display: grid; grid-column: 1 / -1; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); gap: 8px; }
 .training-library-filters label { display: grid; gap: 5px; font-size: 12px; }
-.training-library-filters select { min-width: 0; max-width: 100%; padding: 10px; background: #151d23; color: var(--training-text); border: 1px solid var(--training-border); border-radius: 4px; }
+.training-library-filters select { min-width: 0; max-width: 100%; padding: 10px; background: #221a15; color: var(--training-text); border: 1px solid var(--training-border); border-radius: 4px; }
 .training-exercise-guide { display: grid; gap: 14px; }
 .training-exercise-guide section { padding-top: 12px; border-top: 1px solid var(--training-border); }
 .training-exercise-guide h4 { margin: 0 0 6px; color: var(--training-cyan); font-size: 13px; }
@@ -4939,23 +4939,23 @@ body:has(.training-app) nextjs-portal {
 .training-workout-choice-heading small { color: var(--training-muted); font-size: 12px; }
 .training-workout-deck { position: relative; display: flex; align-items: flex-start; gap: 12px; min-width: 0; overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory; overscroll-behavior-x: contain; scrollbar-width: none; }
 .training-workout-deck::-webkit-scrollbar { display: none; }
-.training-workout-choice { flex: 0 0 100%; min-width: 0; box-sizing: border-box; scroll-snap-align: start; border: 1px solid #ffffff29; border-radius: 8px; padding: 20px; background: #191d20; }
-.training-workout-choice--ai { border-color: #8ddfff; background: #101d26; color: #eff8ff; box-shadow: inset 0 4px 0 #43baff; animation: training-workout-arrive 450ms ease-out; overflow: hidden; }
-.training-workout-choice__visual { position: relative; margin: -20px -20px 20px; height: 126px; border-bottom: 3px solid #43baff; overflow: hidden; }
+.training-workout-choice { flex: 0 0 100%; min-width: 0; box-sizing: border-box; scroll-snap-align: start; border: 1px solid #ffffff29; border-radius: 8px; padding: 20px; background: #211b18; }
+.training-workout-choice--ai { border-color: #f6c8a1; background: #231913; color: #fff4ee; box-shadow: inset 0 4px 0 #e39d5f; animation: training-workout-arrive 450ms ease-out; overflow: hidden; }
+.training-workout-choice__visual { position: relative; margin: -20px -20px 20px; height: 126px; border-bottom: 3px solid #e39d5f; overflow: hidden; }
 .training-workout-choice__visual img { width: 100%; height: 100%; object-fit: cover; object-position: center 65%; }
-.training-workout-choice__visual > span { position: absolute; left: 14px; bottom: 12px; display: inline-flex; align-items: center; gap: 7px; padding: 7px 10px; background: #102c40; color: #8ddfff; font-size: 10px; font-weight: 850; border-radius: 4px; }
+.training-workout-choice__visual > span { position: absolute; left: 14px; bottom: 12px; display: inline-flex; align-items: center; gap: 7px; padding: 7px 10px; background: #382514; color: #f6c8a1; font-size: 10px; font-weight: 850; border-radius: 4px; }
 .training-workout-choice__source { display: flex; align-items: center; gap: 7px; color: var(--training-muted); font-size: 11px; font-weight: 850; text-transform: uppercase; }
-.training-workout-choice--ai .training-workout-choice__source { color: #8ddfff; }
-.training-workout-choice--ai .training-workout-choice__source > small { background: #153b32; color: #86efca; padding: 5px 7px; border-radius: 4px; font-size: 10px; }
+.training-workout-choice--ai .training-workout-choice__source { color: #f6c8a1; }
+.training-workout-choice--ai .training-workout-choice__source > small { background: #502707; color: #ffcaa9; padding: 5px 7px; border-radius: 4px; font-size: 10px; }
 .training-workout-choice__source small { margin-left: auto; font-size: 12px; }
 .training-workout-choice h3 { margin: 16px 0 8px; font-family: var(--font-body), sans-serif; font-size: 24px; line-height: 1.15; overflow-wrap: anywhere; }
 .training-workout-choice > p { margin: 0 0 14px; font-size: 14px; line-height: 1.55; color: var(--training-muted); }
-.training-workout-choice--ai > p { color: #b4c9d7; }
-.training-workout-choice--ai h3 { font-size: 28px; line-height: 1.15; color: #f1f9ff; }
+.training-workout-choice--ai > p { color: #d2c2b6; }
+.training-workout-choice--ai h3 { font-size: 28px; line-height: 1.15; color: #fff6f0; }
 .training-workout-choice__meta { display: flex; flex-wrap: wrap; gap: 6px 14px; color: var(--training-cyan); font-size: 11px; font-weight: 800; text-transform: capitalize; }
 .training-workout-choice__meta > span { display: inline-flex; align-items: center; gap: 5px; }
-.training-workout-choice--ai .training-workout-choice__meta { color: #8ddfff; }
-.training-card-review { display: flex; gap: 9px; padding: 13px 0; margin-top: 12px; border-block: 1px solid #c9a34f; color: #f4cb78; font-size: 12px; line-height: 1.5; }
+.training-workout-choice--ai .training-workout-choice__meta { color: #f6c8a1; }
+.training-card-review { display: flex; gap: 9px; padding: 13px 0; margin-top: 12px; border-block: 1px solid #caa426; color: #f3cd59; font-size: 12px; line-height: 1.5; }
 .training-card-review > svg { flex-shrink: 0; margin-top: 2px; }
 .training-card-review strong { display: block; margin-bottom: 4px; }
 .training-workout-choice .training-session-preview { margin-top: 16px; border: 0; border-top: 1px solid var(--training-border); padding: 12px 0 0; background: transparent; }
@@ -4965,11 +4965,11 @@ body:has(.training-app) nextjs-portal {
 .training-workout-choice .training-session-preview li span { min-width: 0; background: none; padding: 0; }
 .training-workout-choice .training-session-preview li > span { display: flex; align-items: baseline; gap: 9px; }
 .training-workout-choice .training-session-preview li > span { overflow-wrap: anywhere; }
-.training-workout-choice .training-session-preview em { color: #748c96; font-size: 10px; font-style: normal; font-variant-numeric: tabular-nums; }
-.training-workout-choice--ai .training-session-preview { border-color: #375565; }
-.training-workout-choice--ai .training-session-preview > strong { color: #afc7d7; }
-.training-workout-choice--ai .training-session-preview li { border-color: #375565; color: #edf6ff; }
-.training-workout-choice--ai .training-session-preview li small { color: #8ddfff; }
+.training-workout-choice .training-session-preview em { color: #938579; font-size: 10px; font-style: normal; font-variant-numeric: tabular-nums; }
+.training-workout-choice--ai .training-session-preview { border-color: #5f4c3d; }
+.training-workout-choice--ai .training-session-preview > strong { color: #d1c0b1; }
+.training-workout-choice--ai .training-session-preview li { border-color: #5f4c3d; color: #fef2eb; }
+.training-workout-choice--ai .training-session-preview li small { color: #f6c8a1; }
 .training-workout-choice[data-placeholder="true"] .training-ai-launch { margin-top: 22px; min-height: 62px; padding: 14px; }
 .training-workout-choice .training-session-preview li small { flex-shrink: 0; color: var(--training-cyan); font-size: 11px; }
 .training-workout-choice__actions { display: grid; gap: 10px; padding: 12px 0 0; list-style: none; color: var(--training-muted); font-size: 13px; }
@@ -4980,37 +4980,37 @@ body:has(.training-app) nextjs-portal {
 .training-workout-deck-nav > button:disabled { opacity: 0.3; }
 .training-workout-deck-nav > div { display: flex; align-items: center; gap: 2px; }
 .training-workout-deck-nav [role="tab"] { position: relative; width: 32px; height: 36px; min-height: 36px; border: 0; padding: 0; background: transparent; }
-.training-workout-deck-nav [role="tab"]::after { position: absolute; content: ""; inset: 14px 12px; border-radius: 4px; background: #556168; }
+.training-workout-deck-nav [role="tab"]::after { position: absolute; content: ""; inset: 14px 12px; border-radius: 4px; background: #675d56; }
 .training-workout-deck-nav [role="tab"][aria-selected="true"]::after { inset-inline: 6px; background: var(--training-cyan); }
-.training-choose-workout--ai { border-color: #70baff !important; background: #086be8 !important; color: #fff !important; box-shadow: 0 5px 20px #086be82b; }
+.training-choose-workout--ai { border-color: #e2a570 !important; background: #a75e02 !important; color: #fff !important; box-shadow: 0 5px 20px #a75e022b; }
 .training-choose-workout:disabled { opacity: 0.55; box-shadow: none; }
 .training-studio-notice { margin: 0; color: var(--training-muted); font-size: 13px; line-height: 1.5; }
 .training-studio-override { display: flex; gap: 8px; margin: 0; color: var(--training-amber); font-size: 12px; line-height: 1.5; }
 .training-studio-override svg { flex-shrink: 0; }
-.training-ai-preparation { position: fixed; width: min(460px, calc(100vw - 28px)); max-height: calc(100dvh - 32px); overflow: auto; box-sizing: border-box; border: 1px solid #83ddff; border-top: 4px solid #66d7af; border-radius: 8px; padding: 36px 24px 24px; background: #101d22; color: #eef9ff; box-shadow: 0 24px 100px #0009; }
-.training-ai-preparation::backdrop { background: #030a10d9; backdrop-filter: blur(8px); }
-.training-ai-preparation__close { position: absolute; top: 10px; right: 10px; display: grid; width: 36px; height: 36px; padding: 0; place-items: center; border: 1px solid #ffffff20; border-radius: 6px; background: #ffffff08; color: #c8e7f8; }
-.training-ai-preparation__mark { display: grid; width: 80px; height: 80px; place-items: center; border: 1px solid #6ed3ff66; border-radius: 8px; margin-bottom: 24px; background: #164362; color: #95e1ff; animation: training-ai-breathe 2s ease-in-out infinite alternate; }
-.training-ai-preparation .training-label { color: #83d8ff; font-size: 11px; font-weight: 800; text-transform: uppercase; }
+.training-ai-preparation { position: fixed; width: min(460px, calc(100vw - 28px)); max-height: calc(100dvh - 32px); overflow: auto; box-sizing: border-box; border: 1px solid #f5c49a; border-top: 4px solid #fea76d; border-radius: 8px; padding: 36px 24px 24px; background: #221913; color: #fff5ee; box-shadow: 0 24px 100px #0009; }
+.training-ai-preparation::backdrop { background: #0f0704d9; backdrop-filter: blur(8px); }
+.training-ai-preparation__close { position: absolute; top: 10px; right: 10px; display: grid; width: 36px; height: 36px; padding: 0; place-items: center; border: 1px solid #ffffff20; border-radius: 6px; background: #ffffff08; color: #f2ddcd; }
+.training-ai-preparation__mark { display: grid; width: 80px; height: 80px; place-items: center; border: 1px solid #f0b88866; border-radius: 8px; margin-bottom: 24px; background: #55381d; color: #f6cba7; animation: training-ai-breathe 2s ease-in-out infinite alternate; }
+.training-ai-preparation .training-label { color: #f2c097; font-size: 11px; font-weight: 800; text-transform: uppercase; }
 .training-ai-preparation h2 { font-size: 28px; line-height: 1.1; margin: 10px 0; }
-.training-ai-preparation > p { color: #a9bdc8; font-size: 14px; }
-.training-ai-preparation .training-ai-progress { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; margin: 20px 0; border: 0; padding: 0; font-size: 12px; color: #93daff; }
-.training-ai-preparation progress { flex: 1 1 100%; height: 3px; width: 100%; accent-color: #79d7ff; }
+.training-ai-preparation > p { color: #c4b6ae; font-size: 14px; }
+.training-ai-preparation .training-ai-progress { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; margin: 20px 0; border: 0; padding: 0; font-size: 12px; color: #f2c6a1; }
+.training-ai-preparation progress { flex: 1 1 100%; height: 3px; width: 100%; accent-color: #f2bd91; }
 .training-ai-preparation__stages { list-style: none; display: grid; gap: 20px; padding: 0; margin: 24px 0; }
-.training-ai-preparation__stages li { display: flex; align-items: center; gap: 12px; color: #6f8794; }
+.training-ai-preparation__stages li { display: flex; align-items: center; gap: 12px; color: #8f8073; }
 .training-ai-preparation__stages li > span { display: grid; flex: 0 0 32px; height: 32px; place-items: center; border: 1px solid #ffffff20; border-radius: 6px; font-size: 12px; }
 .training-ai-preparation__stages li > div { display: grid; gap: 4px; }
 .training-ai-preparation__stages strong { font-size: 14px; }
 .training-ai-preparation__stages small { font-size: 11px; }
-.training-ai-preparation__stages li[data-state="active"] { color: #b4e8ff; }
-.training-ai-preparation__stages li[data-state="done"] { color: #76dfb0; }
+.training-ai-preparation__stages li[data-state="active"] { color: #f8d8be; }
+.training-ai-preparation__stages li[data-state="done"] { color: #feb382; }
 .training-ai-preparation__skeleton { display: grid; gap: 8px; margin: 24px 0; }
 .training-ai-preparation__skeleton i { display: flex; align-items: center; gap: 12px; height: 42px; border: 1px solid #ffffff12; border-radius: 5px; padding: 0 10px; animation: training-ai-breathe 1.5s ease-in-out infinite alternate; }
 .training-ai-preparation__skeleton i:nth-child(2) { animation-delay: 200ms; }
 .training-ai-preparation__skeleton i:nth-child(3) { animation-delay: 400ms; }
-.training-ai-preparation__skeleton span:first-child { height: 6px; width: 60%; border-radius: 3px; background: #39708b; }
-.training-ai-preparation__skeleton span:last-child { height: 6px; width: 15%; margin-left: auto; border-radius: 3px; background: #284957; }
-.training-ai-preparation .training-ghost-button { width: 100%; min-height: 42px; border: 1px solid #ffffff25; border-radius: 6px; background: #ffffff08; color: #cce5f3; }
+.training-ai-preparation__skeleton span:first-child { height: 6px; width: 60%; border-radius: 3px; background: #816146; }
+.training-ai-preparation__skeleton span:last-child { height: 6px; width: 15%; margin-left: auto; border-radius: 3px; background: #524030; }
+.training-ai-preparation .training-ghost-button { width: 100%; min-height: 42px; border: 1px solid #ffffff25; border-radius: 6px; background: #ffffff08; color: #eeddcf; }
 @media (max-height: 800px) {
 	.training-ai-preparation { padding-top: 24px; }
 	.training-ai-preparation__mark { width: 56px; height: 56px; margin-bottom: 16px; }
@@ -5033,8 +5033,8 @@ body:has(.training-app) nextjs-portal {
 }
 
 .momentum-today {
-	border-color: rgba(119, 215, 255, 0.34);
-	background: #111b22;
+	border-color: rgb(var(--sp-link-rgb, 243 185 138) / 0.34);
+	background: #201712;
 }
 
 .momentum-today__heading,
@@ -5060,9 +5060,9 @@ body:has(.training-app) nextjs-portal {
 	flex: 0 0 62px;
 	height: 62px;
 	place-items: center;
-	border: 1px solid rgba(255, 188, 71, 0.42);
+	border: 1px solid rgb(var(--sp-warn-rgb, 242 208 107) / 0.42);
 	border-radius: 50%;
-	background: rgba(255, 188, 71, 0.08);
+	background: rgb(var(--sp-warn-rgb, 242 208 107) / 0.08);
 	color: var(--training-amber);
 }
 
@@ -5137,8 +5137,8 @@ body:has(.training-app) nextjs-portal {
 
 .momentum-habits button.is-complete,
 .momentum-quest-list button.is-complete {
-	border-color: rgba(49, 245, 138, 0.55);
-	background: rgba(49, 245, 138, 0.11);
+	border-color: rgb(var(--sp-accent-rgb, 245 154 92) / 0.55);
+	background: rgb(var(--sp-accent-rgb, 245 154 92) / 0.11);
 	color: var(--training-green-2);
 }
 
@@ -5168,10 +5168,10 @@ body:has(.training-app) nextjs-portal {
 	display: grid;
 	grid-template-columns: minmax(0, 1fr) auto;
 	gap: 12px;
-	border: 1px solid rgba(119, 215, 255, 0.42);
+	border: 1px solid rgb(var(--sp-link-rgb, 243 185 138) / 0.42);
 	border-radius: 8px;
 	padding: 18px;
-	background: #10202a;
+	background: #261b15;
 }
 
 .momentum-hero > svg {
@@ -5329,17 +5329,17 @@ body:has(.training-app) nextjs-portal {
 	min-height: 122px;
 	place-items: center;
 	transform: translateX(-50%);
-	border: 1px solid rgba(119, 215, 255, 0.72) !important;
+	border: 1px solid rgb(var(--sp-link-rgb, 243 185 138) / 0.72) !important;
 	padding: 18px;
-	background: #112a35 !important;
+	background: #312317 !important;
 	box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55);
 	animation: momentum-pop 420ms cubic-bezier(0.2, 0.9, 0.25, 1.2);
 }
 
 .momentum-celebration.is-milestone {
 	min-height: 180px;
-	border-color: rgba(255, 188, 71, 0.76) !important;
-	background: #282515 !important;
+	border-color: rgb(var(--sp-warn-rgb, 242 208 107) / 0.76) !important;
+	background: #2d221c !important;
 }
 
 .momentum-celebration > svg {
@@ -5450,9 +5450,9 @@ body:has(.training-app) nextjs-portal {
 	width: 30px;
 	height: 30px;
 	place-items: center;
-	border: 1px solid rgba(119, 215, 255, 0.24);
+	border: 1px solid rgb(var(--sp-link-rgb, 243 185 138) / 0.24);
 	border-radius: 8px;
-	background: rgba(119, 215, 255, 0.07);
+	background: rgb(var(--sp-link-rgb, 243 185 138) / 0.07);
 	color: var(--training-cyan);
 	font-size: 18px;
 	font-weight: 900;
@@ -5466,16 +5466,16 @@ body:has(.training-app) nextjs-portal {
 
 .training-history-item[open] > summary::after {
 	content: "-";
-	border-color: rgba(49, 245, 138, 0.42);
-	background: rgba(49, 245, 138, 0.1);
+	border-color: rgb(var(--sp-accent-rgb, 245 154 92) / 0.42);
+	background: rgb(var(--sp-accent-rgb, 245 154 92) / 0.1);
 	color: var(--training-green-2);
 	transform: rotate(180deg);
 }
 
 .training-history-item > summary:hover::after,
 .training-history-item > summary:focus-visible::after {
-	border-color: rgba(119, 215, 255, 0.54);
-	background: rgba(119, 215, 255, 0.13);
+	border-color: rgb(var(--sp-link-rgb, 243 185 138) / 0.54);
+	background: rgb(var(--sp-link-rgb, 243 185 138) / 0.13);
 }
 
 .training-history-item > summary > div {
@@ -5517,7 +5517,7 @@ body:has(.training-app) nextjs-portal {
 	border: 1px solid var(--training-border);
 	border-radius: 8px;
 	padding: 9px 11px;
-	background: rgba(119, 215, 255, 0.06);
+	background: rgb(var(--sp-link-rgb, 243 185 138) / 0.06);
 	color: var(--training-cyan);
 	font-size: 13px;
 	font-weight: 900;
@@ -5634,10 +5634,10 @@ body:has(.training-app) nextjs-portal {
 }
 
 .training-quick-log__grid .training-quick-log__field-label small {
-	border: 1px solid rgba(119, 215, 255, 0.28);
+	border: 1px solid rgb(var(--sp-link-rgb, 243 185 138) / 0.28);
 	border-radius: 6px;
 	padding: 2px 7px;
-	background: rgba(119, 215, 255, 0.08);
+	background: rgb(var(--sp-link-rgb, 243 185 138) / 0.08);
 	color: var(--training-cyan);
 	font-size: 10px;
 	font-weight: 950;
@@ -5689,8 +5689,8 @@ body:has(.training-app) nextjs-portal {
 }
 
 .training-danger-button {
-	border-color: rgba(255, 95, 87, 0.5) !important;
-	background: rgba(255, 95, 87, 0.16) !important;
+	border-color: rgb(var(--sp-danger-rgb, 240 112 95) / 0.5) !important;
+	background: rgb(var(--sp-danger-rgb, 240 112 95) / 0.16) !important;
 	color: #ffd5d2 !important;
 }
 
@@ -5752,7 +5752,7 @@ body:has(.training-app) nextjs-portal {
 	gap: 4px;
 	padding: 8px max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
 	border-top: 1px solid var(--training-border);
-	background: rgba(9, 13, 16, 0.94);
+	background: rgb(var(--sp-bg-rgb, 17 15 13) / 0.94);
 	backdrop-filter: blur(18px);
 }
 
@@ -7408,7 +7408,7 @@ body:has(.training-app) nextjs-portal {
 	overflow: hidden;
 	border: 1px solid rgba(123, 219, 255, 0.16);
 	border-radius: 8px;
-	background: rgba(11, 26, 32, 0.46);
+	background: rgb(var(--sp-surface-rgb, 29 26 22) / 0.46);
 	box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.02);
 }
 
@@ -7434,7 +7434,7 @@ body:has(.training-app) nextjs-portal {
 	width: 24px;
 	height: 24px;
 	place-items: center;
-	border: 1px solid rgba(119, 215, 255, 0.22);
+	border: 1px solid rgb(var(--sp-link-rgb, 243 185 138) / 0.22);
 	border-radius: 8px;
 	color: var(--training-cyan);
 	font-size: 16px;
@@ -7455,7 +7455,7 @@ body:has(.training-app) nextjs-portal {
 }
 
 .training-dev-time .training-label {
-	color: rgba(119, 215, 255, 0.88);
+	color: rgb(var(--sp-link-rgb, 243 185 138) / 0.88);
 	font-size: 10px;
 }
 
@@ -7485,7 +7485,7 @@ body:has(.training-app) nextjs-portal {
 	min-height: 38px;
 	border: 1px solid rgba(148, 163, 184, 0.28);
 	border-radius: 8px;
-	background: rgba(17, 24, 31, 0.94);
+	background: rgb(var(--sp-surface-rgb, 29 26 22) / 0.94);
 	color: var(--training-text);
 	font: inherit;
 	font-weight: 900;

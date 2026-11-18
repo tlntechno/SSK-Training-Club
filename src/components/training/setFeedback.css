@@ -64,18 +64,18 @@
 }
 
 .training-set-feedback__segments button[aria-pressed="true"] {
-  background: #d9f576;
-  color: #17201a;
+  background: var(--sp-warn);
+  color: var(--sp-surface-2);
 }
 
 .training-set-feedback__segments button[aria-pressed="true"] small {
-  color: #17201a;
+  color: var(--sp-surface-2);
 }
 
 .training-set-feedback button:focus-visible,
 .training-set-feedback select:focus-visible,
 .training-set-feedback summary:focus-visible {
-  outline: 2px solid #d9f576;
+  outline: 2px solid var(--sp-warn);
   outline-offset: -3px;
 }
 
@@ -120,7 +120,7 @@
   padding: 8px;
   border: 1px solid var(--training-border);
   border-radius: 6px;
-  background: #18221f;
+  background: #251e19;
   color: inherit;
   font: inherit;
 }
@@ -142,7 +142,7 @@
   padding: 8px 18px;
   width: 100%;
   border-radius: 8px;
-  background: var(--training-surface-2, #26352d);
+  background: var(--training-surface-2, #392e28);
   color: var(--training-text);
   cursor: pointer;
   list-style: none;
@@ -160,7 +160,7 @@
   box-sizing: border-box;
   width: 100%; min-width: 0; min-height: 44px;
   padding: 10px; border-radius: 6px;
-  background: var(--training-surface-2, #26352d); color: var(--training-text); font: inherit;
+  background: var(--training-surface-2, #392e28); color: var(--training-text); font: inherit;
 }
 .training-personal-exercise textarea { min-height: 80px; resize: vertical; }
 .training-personal-exercise__actions { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -178,10 +178,10 @@
 .training-app .training-flow-main { padding-bottom: calc(12px + var(--rest-float-height, 0px)); }
 /* --rest-float-bottom / --rest-float-max come from restFloatPlacement.ts (measured nav, viewport, keyboard); the
    fallbacks apply before the first measurement. */
-.training-app .training-rest-float { --rest-float-fallback-bottom: calc(max(12px, env(safe-area-inset-bottom)) + 78px); position: fixed; left: 50%; bottom: var(--rest-float-bottom, var(--rest-float-fallback-bottom)); z-index: 74; box-sizing: border-box; width: min(470px, calc(100% - 32px)); max-height: min(var(--rest-float-max, 46dvh), calc(100dvh - var(--rest-float-bottom, var(--rest-float-fallback-bottom)) - max(16px, env(safe-area-inset-top)) - 72px)); overflow-y: auto; overscroll-behavior: contain; transform: translateX(-50%); border-radius: 16px; background: #1d2621f5; box-shadow: 0 10px 32px #0007; backdrop-filter: blur(16px); }
+.training-app .training-rest-float { --rest-float-fallback-bottom: calc(max(12px, env(safe-area-inset-bottom)) + 78px); position: fixed; left: 50%; bottom: var(--rest-float-bottom, var(--rest-float-fallback-bottom)); z-index: 74; box-sizing: border-box; width: min(470px, calc(100% - 32px)); max-height: min(var(--rest-float-max, 46dvh), calc(100dvh - var(--rest-float-bottom, var(--rest-float-fallback-bottom)) - max(16px, env(safe-area-inset-top)) - 72px)); overflow-y: auto; overscroll-behavior: contain; transform: translateX(-50%); border-radius: 16px; background: rgb(var(--sp-surface-2-rgb) / 0.961); box-shadow: 0 10px 32px #0007; backdrop-filter: blur(16px); }
 .training-app .training-rest-float .training-rest-timer { margin: 0; padding: 8px 10px 12px; }
 /* Collapse, time and Skip stay pinned while the expanded details scroll inside a short viewport. */
-.training-app .training-rest-float .training-rest-timer__summary { position: sticky; top: -8px; z-index: 1; margin: -8px -10px 0; padding: 8px 10px 4px; background: #26352d; }
+.training-app .training-rest-float .training-rest-timer__summary { position: sticky; top: -8px; z-index: 1; margin: -8px -10px 0; padding: 8px 10px 4px; background: #392e28; }
 @media (min-width: 900px) {
   .training-app .training-rest-float { --rest-float-fallback-bottom: max(16px, env(safe-area-inset-bottom)); }
 }
@@ -197,9 +197,9 @@
 .training-after-set-feedback > summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; cursor: pointer; font-size: 13px; overflow-wrap: anywhere; }
 .training-after-set-feedback:not([open]) > summary > svg { transform: rotate(180deg); }
 .training-after-set-feedback .training-set-feedback__rating button { min-height: 58px; grid-template-rows: 16px 28px; }
-.training-app .training-set-feedback__choice select { background: var(--training-surface-2, #26352d); }
+.training-app .training-set-feedback__choice select { background: var(--training-surface-2, #392e28); }
 .training-app .training-set-feedback__segments button { border-radius: 6px; transition: none; }
-.training-app .training-set-feedback__segments button[aria-pressed="true"] { background: #d9f576; color: #17201a; }
+.training-app .training-set-feedback__segments button[aria-pressed="true"] { background: var(--sp-warn); color: var(--sp-surface-2); }
 .training-app .training-set-feedback__segments button[aria-pressed="true"] :is(strong, small) { color: inherit; }
 .training-after-set-feedback .training-set-feedback__rating small { font-size: 10px; line-height: 1.15; }
 
@@ -224,26 +224,26 @@
 .training-app .training-float-rating { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "label skip" "choices choices"; align-items: center; gap: 4px 8px; padding: 6px 8px 8px; border-top: 1px solid #ffffff14; }
 .training-app .training-rest-float > .training-float-rating:first-child { border-top: 0; }
 /* Rating stays pinned at the bottom of the panel; only expanded timer details scroll in a short (landscape) view. */
-.training-app .training-rest-float > .training-float-rating { position: sticky; bottom: 0; z-index: 1; background: #1d2621; }
+.training-app .training-rest-float > .training-float-rating { position: sticky; bottom: 0; z-index: 1; background: var(--sp-surface-2); }
 .training-app .training-float-rating__label { grid-area: label; overflow: hidden; color: var(--training-muted); font-size: 12px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .training-app .training-float-rating__skip { grid-area: skip; min-height: 32px; border: 0; border-radius: 999px; padding: 0 12px; background: transparent; color: var(--training-text); font-size: 12px; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
 .training-app .training-float-rating__choices { grid-area: choices; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
-.training-app .training-float-rating__choices button { transition: none; display: grid; justify-items: center; gap: 0; min-height: 40px; padding: 3px 2px; border: 0; border-radius: 10px; background: #2c3a31; color: var(--training-text); line-height: 1.1; }
+.training-app .training-float-rating__choices button { transition: none; display: grid; justify-items: center; gap: 0; min-height: 40px; padding: 3px 2px; border: 0; border-radius: 10px; background: var(--sp-surface-3); color: var(--training-text); line-height: 1.1; }
 .training-app .training-float-rating__choices button strong { font-size: 14px; }
 .training-app .training-float-rating__choices button small { overflow: hidden; max-width: 100%; color: var(--training-muted); font-size: 9.5px; text-overflow: ellipsis; white-space: nowrap; }
-.training-app .training-float-rating__choices button[aria-pressed="true"] { background: #d9f576; color: #17201a; }
-.training-app .training-float-rating__choices button[aria-pressed="true"] small { color: #17201a; }
+.training-app .training-float-rating__choices button[aria-pressed="true"] { background: var(--sp-warn); color: var(--sp-surface-2); }
+.training-app .training-float-rating__choices button[aria-pressed="true"] small { color: var(--sp-surface-2); }
 /* Next-set suggestion in the floating panel (replaces the rating once it is asked for): one row with the target and
    Apply, cautions always visible, the reason collapsed under "Why". */
-.training-app .training-rest-float > .training-float-suggestion { position: sticky; bottom: 0; z-index: 1; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; margin: 0; border: 0; border-top: 1px solid #ffffff14; border-radius: 0; padding: 6px 8px 8px; background: #1d2621; }
+.training-app .training-rest-float > .training-float-suggestion { position: sticky; bottom: 0; z-index: 1; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; margin: 0; border: 0; border-top: 1px solid #ffffff14; border-radius: 0; padding: 6px 8px 8px; background: var(--sp-surface-2); }
 .training-app .training-rest-float > .training-float-suggestion:first-child { border-top: 0; }
 .training-app .training-float-suggestion__row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; }
 .training-app .training-float-suggestion__label { color: var(--training-muted); font-size: 12px; font-weight: 600; }
 .training-app .training-float-suggestion__row strong { margin: 0; overflow: hidden; color: var(--training-text); font-size: 15px; text-overflow: ellipsis; white-space: nowrap; }
-.training-app .training-float-suggestion__row button { min-height: 36px; padding: 0 16px; border: 0; border-radius: 999px; background: #d9f576; color: #17201a; font-size: 14px; font-weight: 700; }
+.training-app .training-float-suggestion__row button { min-height: 36px; padding: 0 16px; border: 0; border-radius: 999px; background: var(--sp-warn); color: var(--sp-surface-2); font-size: 14px; font-weight: 700; }
 .training-app .training-float-suggestion__row button:disabled { opacity: 0.5; }
 .training-app .training-float-suggestion p { margin: 0; color: var(--training-muted); font-size: 12px; font-weight: 600; line-height: 1.3; }
-.training-app .training-float-suggestion .is-warning { color: #ffd5d2; }
+.training-app .training-float-suggestion .is-warning { color: var(--sp-danger-soft); }
 .training-app .training-float-suggestion__why > summary { width: fit-content; min-height: 28px; display: flex; align-items: center; color: var(--training-muted); font-size: 12px; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .training-app .training-float-suggestion__why[open] > summary { margin-bottom: 2px; }
 
@@ -255,7 +255,7 @@
 }
 /* Next-step dock rides inside the floating pane while the timer/rating/suggestion is up (user design feedback
    2026-11-17): primary action and "Add set" on one row, the next exercise name under it. */
-.training-app .training-rest-float > .training-float-dock { position: sticky; bottom: 0; z-index: 2; display: block; width: auto; margin: 0; padding: 6px 8px 8px; border: 0; border-top: 1px solid #ffffff14; border-radius: 0; background: #1d2621; box-shadow: none; backdrop-filter: none; }
+.training-app .training-rest-float > .training-float-dock { position: sticky; bottom: 0; z-index: 2; display: block; width: auto; margin: 0; padding: 6px 8px 8px; border: 0; border-top: 1px solid #ffffff14; border-radius: 0; background: var(--sp-surface-2); box-shadow: none; backdrop-filter: none; }
 .training-app .training-rest-float > .training-float-dock:first-child { border-top: 0; }
 .training-app .training-rest-float:has(> .training-float-dock) > :is(.training-float-rating, .training-float-suggestion) { position: static; }
 .training-app .training-float-dock .training-flow-actions__primary { grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 8px; }
@@ -271,10 +271,10 @@
 .training-app .training-float-rating__label { display: grid; gap: 1px; }
 .training-app .training-float-rating__label small { overflow: hidden; color: var(--training-muted); font-size: 10.5px; font-weight: 500; opacity: 0.8; text-overflow: ellipsis; }
 .training-app .training-float-rating__sending { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 8px; }
-.training-app .training-float-rating__sending > span { overflow: hidden; color: #d9f576; font-size: 12px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
-.training-app .training-float-rating__sending > button { min-height: 32px; padding: 0 14px; border: 0; border-radius: 10px; background: #2c3a31; color: var(--training-text); font-size: 12px; font-weight: 700; }
+.training-app .training-float-rating__sending > span { overflow: hidden; color: var(--sp-warn); font-size: 12px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.training-app .training-float-rating__sending > button { min-height: 32px; padding: 0 14px; border: 0; border-radius: 10px; background: var(--sp-surface-3); color: var(--training-text); font-size: 12px; font-weight: 700; }
 .training-app .training-float-rating__track { grid-column: 1 / -1; display: block; height: 4px; overflow: hidden; border-radius: 2px; background: #ffffff1f; }
-.training-app .training-float-rating__track > i { display: block; height: 100%; background: #d9f576; transform-origin: left center; animation: training-rating-send linear forwards; }
+.training-app .training-float-rating__track > i { display: block; height: 100%; background: var(--sp-warn); transform-origin: left center; animation: training-rating-send linear forwards; }
 @keyframes training-rating-send { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 @media (prefers-reduced-motion: reduce) { .training-app .training-float-rating__track > i { animation: none; opacity: 0.6; } }
 /* Workout focus mode: the tab bar steps aside during an active workout; "Today" in the header backs out and the
@@ -286,11 +286,11 @@
 .training-app .training-workout-leave { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--training-text); }
 .training-app .training-save-indicator { display: inline-flex; align-items: center; gap: 5px; min-height: 20px; color: var(--training-muted); font-size: 12px; font-weight: 500; transition: opacity 300ms ease; }
 .training-app .training-save-indicator[data-state="idle"] { opacity: 0; }
-.training-app .training-save-indicator[data-state="saved"] svg { color: #b9efce; }
+.training-app .training-save-indicator[data-state="saved"] svg { color: var(--sp-accent); }
 /* Workout clock under the heading: running time, time left at your pace, estimated finish. */
 .training-app .training-workout-clock { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 4px 0 0; color: var(--training-muted); font-size: 13px; font-variant-numeric: tabular-nums; }
 .training-app .training-workout-clock strong { color: var(--training-text); font-size: 15px; font-weight: 600; }
-.training-app .training-workout-clock svg { color: #b9efce; }
+.training-app .training-workout-clock svg { color: var(--sp-accent); }
 /* Save state stays visible; "Saving…" lingers a little for effect. */
 .training-app .training-save-indicator[data-state="saving"] { color: var(--training-text); }
 /* Technique is its own collapsed section inside Exercise tools. */
@@ -322,7 +322,7 @@
 .training-app .training-reset-confirm p { margin: 0; font-size: 13px; line-height: 1.4; }
 .training-app .training-reset-confirm > div { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .training-app .training-reset-confirm .training-ghost-button { min-height: 44px; border-radius: 10px; justify-content: center; font-size: 14px; }
-.training-app .training-reset-confirm__danger { background: #ffb4a8 !important; color: #3a1410 !important; }
+.training-app .training-reset-confirm__danger { background: var(--sp-danger-soft) !important; color: #3a1410 !important; }
 /* "Next exercise" carries the exercise name inside the button: small label over the name. */
 .training-app .training-next-exercise-button > span { display: grid; justify-items: center; gap: 1px; min-width: 0; line-height: 1.15; }
 .training-app .training-next-exercise-button > span small { font-size: 11px; font-weight: 600; opacity: 0.75; }

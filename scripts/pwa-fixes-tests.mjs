@@ -324,7 +324,7 @@ try {
   });
   test("R7: dark page background and status-bar strip are scoped to the training app only", () => {
     const css = readFileSync(src("components/training/training-premium.css"), "utf8");
-    assert.match(css, /html:has\(\.training-app\), body:has\(\.training-app\) \{ background: #101211;/);
+    assert.match(css, /html:has\(\.training-app\), body:has\(\.training-app\) \{ background: var\(--sp-bg\);/, "page background follows the palette base (warm carbon since 2026-11-18)");
     assert.match(css, /\.training-app\.training-premium::before \{[^}]*position: fixed;[^}]*height: var\(--training-safe-top\);[^}]*pointer-events: none;/);
     assert.doesNotMatch(css, /(^|\n)\s*(html|body)\s*\{/, "no unscoped html/body rule");
     assert.match(css, /--training-safe-top: calc\(env\(safe-area-inset-top, 0px\) \+ clamp\(0px, env\(safe-area-inset-top, 0px\) \* 1000, 14px\)\);/, "strip, header and navigator share the inset plus a 14 px margin only when an inset exists");
