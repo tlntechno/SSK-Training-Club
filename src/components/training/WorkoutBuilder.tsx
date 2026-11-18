@@ -143,9 +143,13 @@ export function WorkoutBuilder({ initial, readiness, replacingLoggedSets, onClos
         })}
         {results.length === 0 ? <li className="training-builder-empty">No exercises match. Try another word or filter.</li> : null}
       </ul>
-      <footer className="training-checkin-dialog__footer">
-        <button type="button" className="training-primary-button training-primary-button--wide" onClick={() => setPicking(false)}><Check size={19} />Done · {draft.items.length} picked</button>
-      </footer>
+      {/* Floating check: always in reach, so adding never needs a scroll to the bottom of the list. */}
+      <div className="training-builder-fab">
+        <button type="button" data-testid="builder-picker-done" aria-label={`Done · ${draft.items.length} picked`} title="Done" onClick={() => setPicking(false)}>
+          <Check size={28} strokeWidth={2.6} aria-hidden="true" />
+          {draft.items.length > 0 ? <span key={draft.items.length} aria-hidden="true">{draft.items.length}</span> : null}
+        </button>
+      </div>
     </section> : <>
       <h2 id="builder-title">Your workout, your way.</h2>
       <p className="training-checkin-dialog__intro">Pick a template or build from scratch. Your coach still logs and tracks it like any other session.</p>
