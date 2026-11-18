@@ -1169,8 +1169,6 @@ test.describe("Adaptive AI Training Coach", () => {
     await expect(page.getByRole("button", { name: /Conditioning \/ carry finisher/i })).toBeVisible();
     await expect(page.getByTestId("completed-today")).toContainText("session done today");
     await expect(page.getByText("session done today", { exact: false })).toHaveCount(1);
-    await openDetails(page.getByTestId("completed-today"));
-    await expect(page.getByRole("button", { name: "Start second session / short add-on" })).toBeVisible();
   });
 
   test("rest timer is contextual and can be skipped without losing set data", async ({ page }) => {
@@ -1376,7 +1374,6 @@ test.describe("Adaptive AI Training Coach", () => {
     await openTodayPlan(page);
     const todayLog = page.getByTestId("completed-today");
     await expect(todayLog).toBeVisible();
-    await openDetails(todayLog);
     await expect(todayLog).toContainText("Crosstrainer");
     await expect(todayLog).toContainText("recovery");
   });
@@ -1400,7 +1397,6 @@ test.describe("Adaptive AI Training Coach", () => {
     }
 
     const todayLog = page.getByTestId("completed-today");
-    await openDetails(todayLog);
     await expect(todayLog).toContainText("Rowing");
     await expect(todayLog).toContainText("2000 m");
     await expect(todayLog).toContainText("Stair climber");

@@ -24,3 +24,14 @@
 .training-app .training-today-done .training-completion-receipt strong { color: var(--sp-ink); font-size: 15px; }
 .training-app .training-today-done .training-completion-receipt small { color: var(--sp-muted); font-size: 12.5px; }
 .training-app .training-today-done .training-completion-receipt:focus { outline: none; }
+
+/* "N sessions done today": a plain card (no fold). */
+.training-app .training-today-done { display: grid; gap: 4px; }
+.training-app .training-today-done > h2 { margin: 0; font-size: 21px; }
+.training-app .training-today-done > p { margin: 0; color: var(--sp-muted); font-size: 13.5px; }
+.training-app .training-today-done__extra { display: grid; gap: 6px; margin: 10px 0 0; padding: 0; list-style: none; }
+.training-app .training-today-done__extra li { display: flex; align-items: flex-start; gap: 10px; padding: 10px 14px; border-radius: 14px; background: rgb(var(--sp-ink-rgb) / 0.05); color: var(--sp-link); }
+.training-app .training-today-done__extra li svg { flex-shrink: 0; margin-top: 2px; }
+.training-app .training-today-done__extra span { display: grid; gap: 1px; }
+.training-app .training-today-done__extra strong { color: var(--sp-ink); font-size: 14.5px; }
+.training-app .training-today-done__extra small { color: var(--sp-muted); font-size: 12.5px; }
