@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import Body, { type ExtendedBodyPart, type Slug } from "react-muscle-highlighter";
 import { muscleLabels } from "@/features/training/types";
 import type { MuscleGroup, MuscleStimulusScore } from "@/features/training/types";
@@ -70,10 +70,15 @@ export function TrainingHeatmap({ scores, compact = false }: TrainingHeatmapProp
   const selectedScore = scoreByMuscle.get(selected);
 
   const bodyData = useMemo(() => buildBodyData(scores), [scores]);
+  // The body library gives each muscle path its slug as id; a scoped rule makes the selected group pulse.
+  const scope = useId().replace(/[^a-zA-Z0-9]/g, "");
+  const selectedPaths = muscleBodyParts[selected].map((slug) => `[data-heatmap-scope="${scope}"] path[id="${slug}"]`).join(", ");
+  const selectedRule = `${selectedPaths} { animation: training-heatmap-pulse 1.8s ease-in-out infinite; } @media (prefers-reduced-motion: reduce) { ${selectedPaths} { animation: none; stroke: #fff; stroke-width: 7; } }`;
 
   return (
     <div className={`training-heatmap ${compact ? "training-heatmap--compact" : ""}`}>
-      <div className="training-heatmap__figures" aria-label="Weekly muscle stimulus heatmap">
+      <style>{selectedRule}</style>
+      <div className="training-heatmap__figures" aria-label="Weekly muscle stimulus heatmap" data-heatmap-scope={scope}>
         <div className="training-heatmap__figure" aria-label="Front muscle coverage">
           <Body
             data={bodyData}

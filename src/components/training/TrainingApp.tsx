@@ -3041,7 +3041,7 @@ function HeatmapScreen({ scores }: { scores: ReturnType<typeof scoreMuscleStimul
         <div>
           <span className="training-label">Heatmap</span>
           <h2>Body coverage</h2>
-          <p>Simple guidance, not medical precision.</p>
+          <p>Tap a muscle to see its stats for the week.</p>
         </div>
       </div>
       <section className="training-panel">

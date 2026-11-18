@@ -2244,6 +2244,12 @@ body:has(.training-app) nextjs-portal {
 	outline: none;
 }
 
+/* Selected muscle group: a soft white outline and glow that breathes (stroke in the body's 724-wide viewBox units). */
+@keyframes training-heatmap-pulse {
+	0%, 100% { stroke: #ffffffb3; stroke-width: 4; filter: drop-shadow(0 0 0 #b9efce00); }
+	50% { stroke: #ffffff; stroke-width: 9; filter: drop-shadow(0 0 7px #b9efcecc); }
+}
+
 .training-heatmap__control-disclosure {
 	display: block;
 	overflow: hidden;
