@@ -1,0 +1,53 @@
+/* pontusthelin.se landing: the projects, nothing else. Dark, calm, two big image cards. */
+.landing {
+  --l-bg: #0d0d0c;
+  --l-ink: #f3f1ec;
+  --l-muted: #a39e95;
+  --l-faint: #6f6a62;
+  box-sizing: border-box;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  gap: 40px;
+  min-height: 100svh;
+  padding: max(48px, calc(env(safe-area-inset-top) + 32px)) clamp(20px, 5vw, 64px) max(28px, env(safe-area-inset-bottom));
+  background: radial-gradient(90% 60% at 10% 0%, #23201b 0%, #0d0d0c00 60%), var(--l-bg);
+  color: var(--l-ink);
+  font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  outline: none;
+}
+.landing__head { display: grid; gap: 12px; width: min(1240px, 100%); margin: 0 auto; }
+.landing__name { color: var(--l-muted); font-size: 13px; font-weight: 600; letter-spacing: 0.16em; text-transform: uppercase; }
+.landing__head h1 { margin: 0; font-size: clamp(44px, 9vw, 96px); font-weight: 650; letter-spacing: -0.045em; line-height: 0.95; animation: landing-rise 700ms cubic-bezier(0.2, 0.9, 0.25, 1) both; }
+.landing__head p { margin: 0; color: var(--l-muted); font-size: 17px; animation: landing-rise 700ms cubic-bezier(0.2, 0.9, 0.25, 1) 80ms both; }
+
+.landing__projects { display: grid; gap: 16px; width: min(1240px, 100%); margin: 0 auto; padding: 0; list-style: none; }
+@media (min-width: 900px) { .landing__projects { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; } }
+.landing__projects li { display: flex; animation: landing-rise 800ms cubic-bezier(0.2, 0.9, 0.25, 1) both; }
+
+.landing-card { position: relative; isolation: isolate; display: flex; flex-direction: column; justify-content: space-between; width: 100%; min-height: clamp(420px, 62svh, 640px); padding: clamp(20px, 3vw, 32px); overflow: hidden; border-radius: 28px; color: var(--l-ink); text-decoration: none; box-shadow: inset 0 0 0 1px #ffffff14; transition: transform 300ms cubic-bezier(0.2, 0.9, 0.25, 1), box-shadow 300ms ease; }
+.landing-card:hover { transform: translateY(-4px); box-shadow: inset 0 0 0 1px #ffffff2e, 0 30px 60px #00000080; }
+.landing-card:focus-visible { outline: 2px solid var(--l-ink); outline-offset: 4px; }
+.landing-card__image { z-index: -2; object-fit: cover; transition: transform 900ms cubic-bezier(0.2, 0.9, 0.25, 1); }
+.landing-card:hover .landing-card__image { transform: scale(1.04); }
+.landing-card__shade { position: absolute; inset: 0; z-index: -1; background: linear-gradient(180deg, #0d0d0c99 0%, #0d0d0c1a 32%, #0d0d0c66 58%, #0d0d0cf2 100%); }
+.landing-card[data-project="spark"] .landing-card__image { filter: sepia(0.3) saturate(0.75) brightness(0.9); }
+.landing-card[data-project="spark"] .landing-card__shade { background: linear-gradient(180deg, #110f0da6 0%, #110f0d14 32%, #3a24165c 58%, #110f0df5 100%); }
+
+.landing-card__top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.landing-card__logo { width: auto; height: 40px; }
+.landing-card[data-project="ssk"] .landing-card__logo { height: 56px; }
+.landing-card__open { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: #ffffff1f; -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); transition: background-color 200ms ease, transform 300ms ease; }
+.landing-card:hover .landing-card__open { background: var(--l-ink); color: var(--l-bg); transform: rotate(45deg); }
+
+.landing-card__body { display: grid; gap: 10px; max-width: 520px; }
+.landing-card__body small { color: #ffcc00; font-size: 12.5px; font-weight: 650; letter-spacing: 0.12em; text-transform: uppercase; }
+.landing-card[data-project="spark"] .landing-card__body small { color: #f59a5c; }
+.landing-card__body strong { font-size: clamp(28px, 4vw, 40px); font-weight: 650; letter-spacing: -0.03em; line-height: 1.05; }
+.landing-card__line { color: #e7e3dc; font-size: 15.5px; line-height: 1.5; }
+.landing-card__tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.landing-card__tags em { padding: 5px 10px; border-radius: 10px; background: #ffffff1a; color: #f3f1ec; font-size: 12px; font-style: normal; font-weight: 600; -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+
+.landing__foot { width: min(1240px, 100%); margin: 0 auto; color: var(--l-faint); font-size: 13px; }
+
+@keyframes landing-rise { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .landing *, .landing { animation: none !important; transition: none !important; } }
