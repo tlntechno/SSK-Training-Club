@@ -7,7 +7,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import Image from "next/image";
 import { WorkoutCheckIn, illnessLabels } from "./WorkoutCheckIn";
 import { readCheckInDraft } from "./checkInDraft";
-import { Activity, AlertTriangle, ArrowLeft, ArrowUpRight, CheckCircle2, ChevronRight, ClipboardCheck, Dumbbell, Flame, Hammer, Play, Save, Sparkles, Zap } from "lucide-react";
+import { Activity, AlertTriangle, ArrowLeft, ArrowUpRight, CheckCircle2, ChevronRight, ClipboardCheck, Dumbbell, Flame, Hammer, HeartPulse, Play, Save, Sparkles, Zap } from "lucide-react";
 import { AiWorkoutStudio } from "./AiWorkoutStudio";
 import { AiWorkoutPreparation } from "./AiWorkoutPreparation";
 import "./today-hero.css";
@@ -164,8 +164,6 @@ export function TrainingCoachDashboard({
   const sameDayWorkouts = data.workouts.filter((workout) => workout.completed && localDateKey(workout.completedAt ?? workout.date) === currentDateKey);
   const sameDayCardio = data.cardio.filter((session) => localDateKey(session.date) === currentDateKey);
   const sameDayRecovery = data.recovery.filter((session) => localDateKey(session.date) === currentDateKey);
-  const addonOption = decision.options.find((option) => option.id === "addon");
-  const recoveryOption = decision.options.find((option) => option.id === "recovery");
   const secondaryOptions = decision.options.filter((option) => option.id !== recommended.id);
   const loggedTodayCount = sameDayWorkouts.length + sameDayCardio.length + sameDayRecovery.length;
   const readinessHeading = hasFreshCheckIn
@@ -410,12 +408,8 @@ export function TrainingCoachDashboard({
         key={loggedTodayCount > 0 ? "today-log-active" : "today-log-empty"}
         loggedTodayCount={loggedTodayCount}
         todayLogSummary={todayLogSummary}
-        sameDayWorkouts={sameDayWorkouts}
         sameDayCardio={sameDayCardio}
         sameDayRecovery={sameDayRecovery}
-        addonOption={addonOption}
-        recoveryOption={recoveryOption}
-        onAcceptOption={onAcceptRulesOption}
         receipt={sameDayWorkouts.length > 0 ? <div className="training-completion-receipt" tabIndex={-1} role="group" aria-label="Workout completed" data-testid="workout-completion-receipt">
           <CheckCircle2 size={22} /><div>{sameDayWorkouts.map((session) => <p key={session.id}><strong>{session.title || session.sessionType.replace(/([a-z])([A-Z])/g, "$1 $2")}</strong><small>{session.format?.result ? `${formatAmrapResult(session.format)} · ` : session.durationMin ? `${session.durationMin} min · ` : ""}Workout and post-session check saved</small></p>)}</div>
         </div> : null}
@@ -432,62 +426,31 @@ export function TrainingCoachDashboard({
 function DashboardTodayLog({
   loggedTodayCount,
   todayLogSummary,
-  sameDayWorkouts,
   sameDayCardio,
   sameDayRecovery,
-  addonOption,
-  recoveryOption,
-  onAcceptOption,
   receipt
 }: {
   loggedTodayCount: number;
   todayLogSummary: string;
-  sameDayWorkouts: TrainingBackup["workouts"];
   sameDayCardio: TrainingBackup["cardio"];
   sameDayRecovery: TrainingBackup["recovery"];
-  addonOption?: AdaptivePlanOption;
-  recoveryOption?: AdaptivePlanOption;
-  onAcceptOption: (option: AdaptivePlanOption) => void;
   /** The just-finished workout(s), shown under the heading without opening the panel. */
   receipt?: ReactNode;
 }) {
-  const [open, setOpen] = useState(false);
-
   if (loggedTodayCount === 0) {
     return null;
   }
 
+  // Plain card: what is done today, workouts first (the receipt), then cardio and sauna/cold logs.
   return (
-    <details className="training-panel training-disclosure-panel training-today-done" data-testid="completed-today" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
-      <summary>
-        <div>
-          <span className="training-label">Today so far</span>
-          <h2>{loggedTodayCount} session{loggedTodayCount === 1 ? "" : "s"} done today</h2>
-          <p>{todayLogSummary}</p>
-          {receipt}
-        </div>
-      </summary>
-      <div className="training-disclosure-panel__body">
-        <div className="training-chip-row">
-          {sameDayWorkouts.map((session) => <span key={session.id}>{session.sessionSlot ?? "today"} · {session.sessionType} · {session.durationMin ?? "?"} min</span>)}
-          {sameDayCardio.map((session) => <span key={session.id}>{session.sessionSlot ?? "today"} · {formatCardioType(session.type)} · {formatCardioMeasurements(session)}</span>)}
-          {sameDayRecovery.map((session) => <span key={session.id}>{session.sessionSlot ?? "today"} · recovery</span>)}
-        </div>
-        {addonOption || recoveryOption ? (
-          <div className="training-recommendation-actions">
-            {addonOption ? (
-              <button type="button" className="training-ghost-button" onClick={() => onAcceptOption(addonOption)}>
-                Start second session / short add-on
-              </button>
-            ) : null}
-            {recoveryOption ? (
-              <button type="button" className="training-ghost-button" onClick={() => onAcceptOption(recoveryOption)}>
-                Cardio/recovery only
-              </button>
-            ) : null}
-          </div>
-        ) : null}
-      </div>
-    </details>
+    <section className="training-panel training-today-done" data-testid="completed-today" aria-label="Done today">
+      <h2>{loggedTodayCount} session{loggedTodayCount === 1 ? "" : "s"} done today</h2>
+      <p>{todayLogSummary}</p>
+      {receipt}
+      {sameDayCardio.length || sameDayRecovery.length ? <ul className="training-today-done__extra">
+        {sameDayCardio.map((session) => <li key={session.id}><HeartPulse size={16} aria-hidden="true" /><span><strong>{formatCardioType(session.type)}</strong><small>{formatCardioMeasurements(session)}</small></span></li>)}
+        {sameDayRecovery.map((session) => <li key={session.id}><Flame size={16} aria-hidden="true" /><span><strong>{session.sauna && session.cold ? "Sauna and cold" : session.sauna ? "Sauna" : session.cold ? "Cold exposure" : "Recovery"}</strong><small>recovery logged</small></span></li>)}
+      </ul> : null}
+    </section>
   );
 }

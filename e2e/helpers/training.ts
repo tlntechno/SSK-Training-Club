@@ -506,7 +506,6 @@ export async function logCardio(page: Page, data: { minutes: number; intensity?:
   }
   await page.getByRole("button", { name: "Log cardio" }).click();
   const todayLog = page.getByTestId("completed-today");
-  await openDetails(todayLog);
   await expect(todayLog).toContainText(`${data.minutes} min`);
 }
 
