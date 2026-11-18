@@ -7,6 +7,7 @@ import type { PersonalExerciseDefinition } from "@/features/training/types";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   BellRing,
+  Check,
   CircleHelp,
   Cloud,
   Copy,
@@ -16,14 +17,13 @@ import {
   KeyRound,
   LogOut,
   Save,
-  Snowflake,
   Sparkles,
-  Smartphone,
   Trash2,
   Upload,
+  User,
   WifiOff
 } from "lucide-react";
-import { CardioBars, MiniBarChart, TrendCards } from "./TrainingCharts";
+import { CardioBars, MiniBarChart } from "./TrainingCharts";
 import { CoachChatPanel } from "./CoachChatPanel";
 import { AiCostSettings } from "./AiCostSettings";
 import { ExercisePickerModal } from "./ExercisePickerModal";
@@ -43,6 +43,8 @@ import { DecimalInput } from "./DecimalInput";
 import { WorkoutBuilder } from "./WorkoutBuilder";
 import { SignInScreen } from "./SignInScreen";
 import { TrainingSetupWizard } from "./TrainingSetupWizard";
+import { ProgressBodyCard, ProgressStrengthCard, ProgressWeekCard } from "./ProgressOverview";
+import { summarizeBodyTrend, summarizeLiftTrends, summarizeWeek } from "@/features/training/progressSummary";
 import { BLOCK_EXPLAINERS, FOCUS_OPTIONS, LOCATION_OPTIONS, SPLIT_OPTIONS, WEIGHT_OPTIONS, applySetupAnswers, limitationLabels, type TrainingSetupAnswers } from "@/features/training/profileSetup";
 import { AmrapWorkoutScreen } from "./AmrapWorkoutScreen";
 import { amrapElapsedMs, buildCustomWorkout, formatAmrapResult, type CustomWorkoutDraft } from "@/features/training/customWorkout";
@@ -50,6 +52,7 @@ import { computeSuggestionBias, describeSuggestionBias } from "./suggestionCalib
 import "./training-premium.css";
 // Liquid-glass layer (branch liquid-glass); imported after the workout screen styles so it wins ties.
 import "./glass.css";
+import "./settings.css";
 import { TrainingHeatmap } from "./TrainingHeatmap";
 import { TrainingPwaRegistrar } from "./TrainingPwaRegistrar";
 import type {
@@ -74,7 +77,7 @@ import { buildSetPrescriptionSnapshot, getExerciseHistorySamples } from "@/featu
 import { validateNextSetCoachResponse } from "@/features/training/aiCoach";
 import { buildDeterministicNextSetSuggestion, buildPersonalizedWorkoutDraft, buildSetTargetSnapshot, buildWeeklyPlan, createManualExerciseEntry, estimateWorkoutDuration, getDefaultWorkoutEntries, getEntryRestRecommendation, getWorkoutRestAfterSet, logsPerSide, recommendTrainingBlock, resolveEntryLoadMode, suggestRestRecommendation } from "@/features/training/planner";
 import { exerciseById, exercises, getBlock, mergeCustomExercises } from "@/features/training/seed";
-import { buildRecentMuscleRecovery, scoreMuscleStimulus, summarizeRecovery, summarizeWeeklyCardio } from "@/features/training/scoring";
+import { buildRecentMuscleRecovery, scoreMuscleStimulus, summarizeWeeklyCardio } from "@/features/training/scoring";
 import { buildTrainingContext } from "@/features/training/trainingContext";
 import {
   getCrossedRestAlertCue,
@@ -2964,7 +2967,7 @@ export function TrainingApp() {
           />
         ) : null}
         {activeTab === "heatmap" ? <HeatmapScreen scores={muscleScores} /> : null}
-        {activeTab === "progress" ? <ProgressScreen data={data} scores={muscleScores} weeklyCardio={weeklyCardio} trainingContext={trainingContext} decision={adaptiveDecision} currentDate={trainingNow} activeBlockId={activeBlockId} onToggleMomentumQuest={(questId) => void toggleMomentumQuest(questId)} onAddMomentumQuest={(input) => void createMomentumQuest(input)} onAddMomentumReward={(input) => void createMomentumReward(input)} onRedeemMomentumReward={(rewardId) => void redeemReward(rewardId)} onUpdateMomentum={(state) => void saveMomentumState(state)} /> : null}
+        {activeTab === "progress" ? <ProgressScreen data={data} scores={muscleScores} weeklyCardio={weeklyCardio} trainingContext={trainingContext} decision={adaptiveDecision} currentDate={trainingNow} activeBlockId={activeBlockId} onToggleMomentumQuest={(questId) => void toggleMomentumQuest(questId)} onAddMomentumQuest={(input) => void createMomentumQuest(input)} onAddMomentumReward={(input) => void createMomentumReward(input)} onRedeemMomentumReward={(rewardId) => void redeemReward(rewardId)} onUpdateMomentum={(state) => void saveMomentumState(state)} onSaveMetric={(metric) => void saveQuickMetric(metric)} /> : null}
         {activeTab === "profile" ? (
           <ProfileScreen
             key={data.profile.updatedAt}
@@ -2977,6 +2980,7 @@ export function TrainingApp() {
             restAlertStatus={restAlertStatus}
             onSave={persistProfile}
             onSaveSetup={(answers) => void saveTrainingSetup(answers)}
+            onLogWeight={(weightKg) => void saveQuickMetric({ id: newId("metric"), date: new Date().toISOString(), weightKg })}
             activeBlockId={activeBlockId}
             onSaveProvider={persistCoachProvider}
             onUpdateDevicePreferences={updateDevicePreferences}
@@ -3084,8 +3088,8 @@ function HeatmapScreen({ scores }: { scores: ReturnType<typeof scoreMuscleStimul
   );
 }
 
-type ProgressView = "overview" | "rewards" | "checkins" | "workouts";
-type ProgressInsightView = "cardio" | "muscles";
+type ProgressView = "overview" | "history" | "rewards";
+type ProgressHistoryView = "workouts" | "cardio" | "checkins";
 type ProfileStep = "profile" | "training" | "tools";
 
 function formatHistoryDate(value: string) {
@@ -3171,7 +3175,8 @@ function ProgressScreen({
   onAddMomentumQuest,
   onAddMomentumReward,
   onRedeemMomentumReward,
-  onUpdateMomentum
+  onUpdateMomentum,
+  onSaveMetric
 }: {
   data: TrainingBackup;
   scores: ReturnType<typeof scoreMuscleStimulus>;
@@ -3185,56 +3190,60 @@ function ProgressScreen({
   onAddMomentumReward: (input: { title: string; cost: number; repeatable: boolean }) => void;
   onRedeemMomentumReward: (rewardId: string) => void;
   onUpdateMomentum: (state: TrainingBackup["gamification"]) => void;
+  onSaveMetric: (metric: BodyMetric) => void;
 }) {
   const [view, setView] = useState<ProgressView>("overview");
-  const [insightView, setInsightView] = useState<ProgressInsightView>("cardio");
+  const [historyView, setHistoryView] = useState<ProgressHistoryView>("workouts");
   const checkIns = [...data.readiness].sort((a, b) => b.date.localeCompare(a.date));
   const completedWorkouts = [...data.workouts].filter((workout) => workout.completed).sort((a, b) => b.date.localeCompare(a.date));
-  const cardioSummary =
-    weeklyCardio.totalMinutes > 0
-      ? `${weeklyCardio.totalMinutes} min · ${weeklyCardio.easyMinutes} easy · ${weeklyCardio.hardMinutes} hard · ${weeklyCardio.runs} runs · ${weeklyCardio.crosstrainer} cross`
-      : weeklyCardio.sessions > 0 ? `${weeklyCardio.sessions} cardio logs · time not recorded` : "No cardio logged this week";
   const cycle = trainingContext?.cycle;
   const currentCycleLabel = cycleLabel(activeBlockId);
-  const weeklyRecovery = summarizeRecovery(data.recovery, currentDate);
+  const week = summarizeWeek({ workouts: data.workouts, cardio: data.cardio, recovery: data.recovery, catalog: exercises, target: data.profile.weeklyTrainingAvailability, now: currentDate });
+  const lifts = summarizeLiftTrends(data.workouts, exercises, currentDate);
+  const cardioSessions = collectCardioSessions(data.cardio, data.workouts, exercises);
 
   return (
-    <section className="training-screen">
+    <section className="training-screen training-progress-screen">
       <div className="training-section-heading">
         <div>
           <span className="training-label">Progress</span>
-          <h2>Training trends</h2>
-          <p>{completedWorkouts.length} local workout logs · strength, body metrics, cardio, and recovery.</p>
+          <h2>How it&rsquo;s going</h2>
+          <p>{completedWorkouts.length} {completedWorkouts.length === 1 ? "workout" : "workouts"} logged · your week, lifts, body and cycle.</p>
         </div>
       </div>
       <div className="training-progress-menu" aria-label="Progress sections">
         <button type="button" className={view === "overview" ? "is-active" : ""} onClick={() => setView("overview")}>Overview</button>
+        <button type="button" className={view === "history" ? "is-active" : ""} onClick={() => setView("history")}>History</button>
         <button type="button" className={view === "rewards" ? "is-active" : ""} onClick={() => setView("rewards")}>Rewards</button>
-        <button type="button" className={view === "checkins" ? "is-active" : ""} onClick={() => setView("checkins")}>Check-ins</button>
-        <button type="button" className={view === "workouts" ? "is-active" : ""} onClick={() => setView("workouts")}>Workouts</button>
       </div>
 
       {view === "overview" ? (
-        <>
+        <div className="training-progress-overview">
+          <ProgressWeekCard week={week} />
+          <ProgressStrengthCard lifts={lifts} />
+          <ProgressBodyCard weight={summarizeBodyTrend(data.metrics, "weightKg")} waist={summarizeBodyTrend(data.metrics, "waistCm")} onSaveMetric={onSaveMetric} />
           {cycle ? <section className="training-panel training-cycle-overview" data-testid="cycle-status">
             <div className="training-cycle-timeline__heading" data-testid="cycle-fit">
               <div>
                 <span className="training-label">Current cycle</span>
-                <h2>{currentCycleLabel} · {cycle.completedSessions}/{cycle.targetSessions}</h2>
-                <p>{cycleLabel(cycle.nextBlockId)} projected {projectedWeekCopy(cycle.projectedCompletionDate, currentDate)}.</p>
+                <h2>{currentCycleLabel}</h2>
+                <p>Session {Math.min(cycle.completedSessions + 1, cycle.targetSessions)} of {cycle.targetSessions} · {cycleLabel(cycle.nextBlockId)} starts {projectedWeekCopy(cycle.projectedCompletionDate, currentDate)}.</p>
               </div>
               <details className="training-info-popover">
                 <summary aria-label="How cycle dates are calculated" title="How cycle dates are calculated"><CircleHelp size={18} /></summary>
                 <p>Dates use completed sessions from the last 28 days, with weekly availability as fallback. Recovery signals can delay a transition.</p>
               </details>
             </div>
-            <div className="training-cycle-timeline__progress" aria-label={`${cycle.completedSessions} of ${cycle.targetSessions} sessions complete`}>
-              <i style={{ width: `${Math.min(100, (cycle.completedSessions / cycle.targetSessions) * 100)}%` }} />
-            </div>
-            <div className="training-cycle-milestones">
-              <article className="is-current"><span>Now</span><strong>{currentCycleLabel}</strong><small>{cycle.sessionsRemaining} sessions left</small></article>
+            <div className="training-cycle-milestones" aria-label={`${cycle.completedSessions} of ${cycle.targetSessions} sessions complete`}>
+              <article className="is-current" style={{ flexGrow: cycle.targetSessions }}>
+                <div className="training-cycle-milestones__bar"><i style={{ width: `${Math.min(100, (cycle.completedSessions / cycle.targetSessions) * 100)}%` }} /></div>
+                <span>Now · {cycle.completedSessions}/{cycle.targetSessions}</span>
+                <strong>{currentCycleLabel}</strong>
+                <small>{cycle.sessionsRemaining} sessions left</small>
+              </article>
               {cycle.projectedMilestones.map((milestone, index) => (
-                <article key={`${milestone.blockId}-${milestone.projectedStartDate}`}>
+                <article key={`${milestone.blockId}-${milestone.projectedStartDate}`} style={{ flexGrow: milestone.targetSessions }}>
+                  <div className="training-cycle-milestones__bar" />
                   <span>{index === 0 ? projectedWeekCopy(milestone.projectedStartDate, currentDate) : "Then"}</span>
                   <strong>{cycleLabel(milestone.blockId)}</strong>
                   <small>{milestone.targetSessions} sessions</small>
@@ -3242,47 +3251,47 @@ function ProgressScreen({
               ))}
             </div>
           </section> : null}
-          <TrendCards workouts={data.workouts} metrics={data.metrics} />
-          <div className="training-progress-recovery" aria-label="Recovery this week">
-            <span><Flame size={15} /> Sauna <strong>{weeklyRecovery.saunaSessions}</strong></span>
-            <span><Snowflake size={15} /> Cold <strong>{weeklyRecovery.coldSessions}</strong></span>
-          </div>
-          <section className="training-panel training-progress-insights">
-            <div className="training-section-heading">
-              <div><span className="training-label">Weekly</span><h2>Insights</h2><p>{cardioSummary}</p></div>
+          <section className="training-panel training-progress-insights" aria-label="Muscles this week">
+            <div className="training-progress-card-head">
+              <div><span className="training-label">Muscles</span><h2>This week&rsquo;s work</h2></div>
+              <small>Hard sets per muscle</small>
             </div>
-            <div className="training-progress-menu training-progress-insight-menu" aria-label="Weekly insight sections">
-              <button type="button" className={insightView === "cardio" ? "is-active" : ""} onClick={() => setInsightView("cardio")}>Cardio</button>
-              <button type="button" className={insightView === "muscles" ? "is-active" : ""} onClick={() => setInsightView("muscles")}>Muscles</button>
+            <div className="training-disclosure-grid training-disclosure-grid--split training-coverage-panels">
+              <div>
+                <span className="training-label">Needs more</span>
+                <h3>{decision.heatmapTargets.length ? "Spend time here" : "No clear gaps"}</h3>
+                <div className="training-chip-row">{decision.heatmapTargets.map((muscle) => <span key={muscle}>{coverageChip(muscle, scores)}</span>)}</div>
+              </div>
+              <div>
+                <span className="training-label">Resting today</span>
+                <h3>{decision.fatigueMuscles.length ? "Go easy here" : "Nothing flagged"}</h3>
+                <div className="training-chip-row">{decision.fatigueMuscles.map((muscle) => <span key={muscle} data-tone="warning">{coverageChip(muscle, scores)}</span>)}</div>
+              </div>
             </div>
-            <div className="training-progress-insight-panel">
-              {insightView === "cardio" ? <><CardioBars cardio={collectCardioSessions(data.cardio, data.workouts, exercises)} summary={weeklyCardio} /><div className="training-history-list" aria-label="Cardio history">{collectCardioSessions(data.cardio, data.workouts, exercises).slice(0, 20).map((session) => <article key={session.id} className="training-history-item"><strong>{formatCardioType(session.type)}</strong><p>{session.distanceMeters ? `${session.distanceMeters} m · ` : ""}{session.durationMin > 0 ? `${session.durationMin} min · ` : ""}{session.watts ? `${session.watts} W · ` : ""}{session.intensity} · {formatHistoryDate(session.date)}</p>{session.notes ? <small>{session.notes}</small> : null}</article>)}</div></> : null}
-              {insightView === "muscles" ? (
-                <div className="training-progress-muscle-insights">
-                  <div className="training-disclosure-grid training-disclosure-grid--split training-coverage-panels">
-                    <div>
-                      <span className="training-label">Coverage gaps</span>
-                      <h3>{decision.heatmapTargets.length ? "Spend time here" : "No clear gaps"}</h3>
-                      <div className="training-chip-row">{decision.heatmapTargets.map((muscle) => <span key={muscle}>{coverageChip(muscle, scores)}</span>)}</div>
-                    </div>
-                    <div>
-                      <span className="training-label">Protected today</span>
-                      <h3>{decision.fatigueMuscles.length ? "Reduce fatigue here" : "Nothing flagged"}</h3>
-                      <div className="training-chip-row">{decision.fatigueMuscles.length ? decision.fatigueMuscles.map((muscle) => <span key={muscle} data-tone="warning">{coverageChip(muscle, scores)}</span>) : <span>None</span>}</div>
-                    </div>
-                  </div>
-                  <MiniBarChart scores={scores} />
-                </div>
-              ) : null}
-            </div>
+            <MiniBarChart scores={scores} />
           </section>
+        </div>
+      ) : null}
+
+      {view === "history" ? (
+        <>
+          <div className="training-progress-menu training-progress-history-menu" role="group" aria-label="History type">
+            <button type="button" className={historyView === "workouts" ? "is-active" : ""} aria-pressed={historyView === "workouts"} onClick={() => setHistoryView("workouts")}>Workouts</button>
+            <button type="button" className={historyView === "cardio" ? "is-active" : ""} aria-pressed={historyView === "cardio"} onClick={() => setHistoryView("cardio")}>Cardio</button>
+            <button type="button" className={historyView === "checkins" ? "is-active" : ""} aria-pressed={historyView === "checkins"} onClick={() => setHistoryView("checkins")}>Check-ins</button>
+          </div>
+          {historyView === "workouts" ? <WorkoutHistory workouts={completedWorkouts} /> : null}
+          {historyView === "checkins" ? <CheckInHistory checkIns={checkIns} workouts={completedWorkouts} /> : null}
+          {historyView === "cardio" ? <section className="training-panel training-history-panel">
+            <div className="training-section-heading"><div><span className="training-label">Cardio history</span><h2>{weeklyCardio.totalMinutes} min this week</h2></div></div>
+            <CardioBars cardio={cardioSessions} summary={weeklyCardio} />
+            {cardioSessions.length === 0 ? <p>No cardio logged yet.</p> : null}
+            <div className="training-history-list" aria-label="Cardio history">{cardioSessions.slice(0, 30).map((session) => <article key={session.id} className="training-history-item"><strong>{formatCardioType(session.type)}</strong><p>{session.distanceMeters ? `${session.distanceMeters} m · ` : ""}{session.durationMin > 0 ? `${session.durationMin} min · ` : ""}{session.watts ? `${session.watts} W · ` : ""}{session.intensity} · {formatHistoryDate(session.date)}</p>{session.notes ? <small>{session.notes}</small> : null}</article>)}</div>
+          </section> : null}
         </>
       ) : null}
 
       {view === "rewards" ? <MomentumRewardsView state={data.gamification} now={currentDate} onToggle={onToggleMomentumQuest} onAddQuest={onAddMomentumQuest} onAddReward={onAddMomentumReward} onRedeem={onRedeemMomentumReward} onUpdateState={onUpdateMomentum} /> : null}
-
-      {view === "checkins" ? <CheckInHistory checkIns={checkIns} workouts={completedWorkouts} /> : null}
-      {view === "workouts" ? <WorkoutHistory workouts={completedWorkouts} /> : null}
     </section>
   );
 }
@@ -3426,6 +3435,42 @@ function AuthScreen({
   );
 }
 
+const BODY_FAT_RANGES = [
+  { value: "Under 15%", hint: "Lean, abs visible" },
+  { value: "15–20%", hint: "Some definition" },
+  { value: "20–25%", hint: "Soft around the middle" },
+  { value: "25–30%", hint: "Belly clearly there" },
+  { value: "30%+", hint: "Most fat at the belly" },
+  { value: "Not sure", hint: "The coach assumes average" }
+];
+
+/** Profile → Body: name, height, weight and a body-fat range picked from cards. */
+function BodyProfileCard({ draft, saved, onChange, onSave }: { draft: UserProfile; saved: UserProfile; onChange: (profile: UserProfile) => void; onSave: () => void }) {
+  const dirty = draft.name !== saved.name || draft.heightCm !== saved.heightCm || draft.weightKg !== saved.weightKg || draft.estimatedBodyFatRange !== saved.estimatedBodyFatRange;
+  const known = BODY_FAT_RANGES.some((range) => range.value === draft.estimatedBodyFatRange);
+  const ranges = known || !draft.estimatedBodyFatRange ? BODY_FAT_RANGES : [{ value: draft.estimatedBodyFatRange, hint: "Your earlier estimate" }, ...BODY_FAT_RANGES];
+  const initial = (draft.name ?? "").trim().charAt(0).toUpperCase();
+  return <section className="training-panel training-body-card" data-testid="body-profile">
+    <div className="training-body-card__who">
+      <span className="training-body-card__avatar" aria-hidden="true">{initial || <User size={26} />}</span>
+      <label><span>Your name <small>optional</small></span><input aria-label="Name optional" value={draft.name ?? ""} placeholder="What should the coach call you?" onChange={(event) => onChange({ ...draft, name: event.target.value })} /></label>
+    </div>
+    <div className="training-body-card__stats">
+      <label className="training-body-card__stat"><span>Height</span><div><input aria-label="Height" inputMode="numeric" value={draft.heightCm || ""} placeholder="–" onChange={(event) => onChange({ ...draft, heightCm: Number(event.target.value.replace(/[^0-9]/g, "")) || 0 })} /><small>cm</small></div></label>
+      <label className="training-body-card__stat"><span>Body weight</span><div><DecimalInput aria-label="Body weight" value={draft.weightKg || undefined} placeholder="–" onValue={(weightKg) => onChange({ ...draft, weightKg: weightKg || 0 })} /><small>kg</small></div></label>
+    </div>
+    <p className="training-body-card__note">A new weight is also logged in Progress, so your trend line grows.</p>
+    <div className="training-body-card__fat">
+      <span>Body fat, roughly</span>
+      <p>A best guess is fine. It tunes how the coach balances fat loss and strength.</p>
+      <div role="radiogroup" aria-label="Body fat range">
+        {ranges.map((range) => <button key={range.value} type="button" role="radio" aria-checked={draft.estimatedBodyFatRange === range.value} onClick={() => onChange({ ...draft, estimatedBodyFatRange: range.value })}><strong>{range.value}</strong><small>{range.hint}</small></button>)}
+      </div>
+    </div>
+    <button type="button" className="training-primary-button training-primary-button--wide training-body-card__save" disabled={!dirty} onClick={onSave}>{dirty ? <><Save size={18} />Save profile</> : <><Check size={18} />Saved</>}</button>
+  </section>;
+}
+
 /** Profile → Training: the saved setup answers at a glance, and the wizard to change them. */
 function TrainingSetupSummary({ profile, onOpen }: { profile: UserProfile; onOpen: () => void }) {
   const focus = (profile.focusAreas ?? []).map((id) => FOCUS_OPTIONS.find((option) => option.id === id)?.title).filter(Boolean).join(", ");
@@ -3458,6 +3503,7 @@ function ProfileScreen({
   syncState,
   onSave,
   onSaveSetup,
+  onLogWeight,
   activeBlockId,
   onSaveProvider,
   onUpdateDevicePreferences,
@@ -3481,6 +3527,7 @@ function ProfileScreen({
   syncState: TrainingSyncState;
   onSave: (profile: UserProfile) => void;
   onSaveSetup: (answers: TrainingSetupAnswers) => void;
+  onLogWeight: (weightKg: number) => void;
   activeBlockId: TrainingBlockId;
   onSaveProvider: (config: CoachProviderConfig) => void;
   onUpdateDevicePreferences: (patch: Partial<TrainingDevicePreferences>) => void;
@@ -3540,35 +3587,7 @@ function ProfileScreen({
 
       {step === "profile" ? (
         <div className="training-profile-step">
-          <section className="training-panel training-profile-basics">
-            <div className="training-section-heading">
-              <div><span className="training-label">Basics</span><h2>Profile essentials</h2><p>{draft.heightCm || "?"} cm · {draft.weightKg || "?"} kg · {draft.bodyCompMode}</p></div>
-            </div>
-            <div className="training-form-grid">
-              <label>
-                Name optional
-                <input value={draft.name ?? ""} onChange={(event) => setDraft({ ...draft, name: event.target.value })} />
-              </label>
-              <label>
-                Height
-                <input inputMode="numeric" value={draft.heightCm || ""} onChange={(event) => setDraft({ ...draft, heightCm: Number(event.target.value) || 0 })} />
-              </label>
-              <label>
-                Body weight
-                <DecimalInput value={draft.weightKg || undefined} onValue={(weightKg) => setDraft({ ...draft, weightKg: weightKg || 0 })} />
-              </label>
-              <label>
-                Body fat range
-                <input value={draft.estimatedBodyFatRange} onChange={(event) => setDraft({ ...draft, estimatedBodyFatRange: event.target.value })} />
-              </label>
-            </div>
-            <div className="training-card-actions training-card-actions--wide">
-              <button type="button" onClick={() => onSave(draft)}>
-                <Save size={17} />
-                Save profile
-              </button>
-            </div>
-          </section>
+          <BodyProfileCard draft={draft} saved={profile} onChange={setDraft} onSave={() => { onSave(draft); if (draft.weightKg && draft.weightKg !== profile.weightKg) onLogWeight(draft.weightKg); }} />
         </div>
       ) : null}
 
@@ -3581,15 +3600,19 @@ function ProfileScreen({
 
       {step === "tools" ? (
         <div className="training-profile-step training-profile-step--tools">
+          <h3 className="training-settings-group">Workouts</h3>
           <TrainingDisclosure
             eyebrow="Workout device"
             title="Alerts and screen"
-            summary={`${devicePreferences.restAlertsEnabled ? "alerts on" : "alerts off"} · ${devicePreferences.restAlertStyle} · ${devicePreferences.alertVolume}% volume · ${devicePreferences.wakeLockEnabled ? "screen awake" : "normal screen sleep"}`}
+            className="training-setting-row"
+            icon={<BellRing size={18} />}
+            summary={`${devicePreferences.restAlertsEnabled ? `Rest alerts on · ${devicePreferences.restAlertStyle === "both" ? "tones and voice" : devicePreferences.restAlertStyle} · ${devicePreferences.alertVolume}%` : "Rest alerts off"} · ${devicePreferences.wakeLockEnabled ? "screen stays awake" : "screen sleeps normally"}`}
           >
             <div className="training-device-settings">
-              <label className="training-device-toggle">
-                <span><BellRing size={18} /> Rest alerts</span>
-                <input type="checkbox" checked={devicePreferences.restAlertsEnabled} onChange={(event) => onConfigureRestAlerts(event.target.checked)} />
+              <span className="training-settings-subhead">Rest alerts</span>
+              <label className="training-device-toggle training-switch-row">
+                <span>Rest alerts<small>A cue when your rest is over, even with the phone locked</small></span>
+                <input type="checkbox" role="switch" checked={devicePreferences.restAlertsEnabled} onChange={(event) => onConfigureRestAlerts(event.target.checked)} />
               </label>
               <label className="training-device-volume">
                 <span>Alert volume <strong>{devicePreferences.alertVolume}%</strong></span>
@@ -3612,28 +3635,91 @@ function ProfileScreen({
                 </div>
                 <small>Voice may pause music on iOS. Tones usually mix with it.</small>
               </div>
-              <EffortLanguageSetting />
-              <label className="training-device-toggle">
-                <span><Smartphone size={18} /> Keep screen awake</span>
-                <input type="checkbox" checked={devicePreferences.wakeLockEnabled} onChange={(event) => onUpdateDevicePreferences({ wakeLockEnabled: event.target.checked })} />
-              </label>
-              <label className="training-device-toggle">
-                <span><Smartphone size={18} /> Lock workout to portrait</span>
-                <input type="checkbox" checked={devicePreferences.portraitLockEnabled} onChange={(event) => onUpdateDevicePreferences({ portraitLockEnabled: event.target.checked })} />
-              </label>
               <div className="training-device-settings__footer">
                 <button type="button" className="training-ghost-button" onClick={onTestRestAlert}>
                   <BellRing size={17} /> Test alerts
                 </button>
                 <small>{restAlertStatus}</small>
               </div>
+              <span className="training-settings-subhead">Screen</span>
+              <label className="training-device-toggle training-switch-row">
+                <span>Keep screen awake<small>During a workout only</small></span>
+                <input type="checkbox" role="switch" checked={devicePreferences.wakeLockEnabled} onChange={(event) => onUpdateDevicePreferences({ wakeLockEnabled: event.target.checked })} />
+              </label>
+              <label className="training-device-toggle training-switch-row">
+                <span>Lock workout to portrait<small>Where the phone allows it</small></span>
+                <input type="checkbox" role="switch" checked={devicePreferences.portraitLockEnabled} onChange={(event) => onUpdateDevicePreferences({ portraitLockEnabled: event.target.checked })} />
+              </label>
             </div>
           </TrainingDisclosure>
+          <TrainingDisclosure eyebrow="Logging" title="Effort wording" className="training-setting-row" icon={<Dumbbell size={18} />} summary="How sets describe effort: plain words or a rating">
+            <EffortLanguageSetting />
+          </TrainingDisclosure>
 
-          <section className="training-panel training-sync-panel">
-            <div className="training-section-heading">
-              <div><span className="training-label">Access and sync</span><h2>{authState.status === "authenticated" ? "Signed in" : "Local-only"}</h2><p>{syncState.message}</p></div>
+          <h3 className="training-settings-group">AI coach</h3>
+          <TrainingDisclosure
+            eyebrow="AI coach"
+            title="Model and limits"
+            summary={`${getCoachProviderName(providerDraft.mode)} · ${providerDraft.dailyRequestLimit ?? 3} plans a day · cost estimates`}
+            className="training-provider-panel training-setting-row"
+            icon={<Sparkles size={18} />}
+            open={configureAi}
+          >
+            <div className="training-form-grid">
+              <label>
+                AI model
+                <select
+                  aria-label="AI model"
+                  value={providerDraft.mode}
+                  onChange={(event) => {
+                    const mode = event.target.value as CoachProviderConfig["mode"];
+                    setProviderDraft({
+                      ...providerDraft,
+                      mode,
+                      dailyRequestLimit: mode === "rulesOnly" ? 0 : providerDraft.dailyRequestLimit && providerDraft.dailyRequestLimit > 0 ? providerDraft.dailyRequestLimit : 3,
+                      timeoutMs: mode === "rulesOnly"
+                        ? 0
+                        : isBackgroundCoachMode(mode)
+                          ? Math.max(providerDraft.timeoutMs ?? 0, AI_TIMEOUT_TERRA_DEFAULT_MS)
+                          : providerDraft.timeoutMs && providerDraft.timeoutMs >= AI_TIMEOUT_MIN_MS ? providerDraft.timeoutMs : AI_TIMEOUT_DEFAULT_MS
+                    });
+                  }}
+                >
+                  <option value="rulesOnly">Rules only</option>
+                  {COACH_MODELS.map((model) => <option key={model.id} value={model.mode}>{model.label}</option>)}
+                </select>
+                <small>{COACH_MODELS.find((model) => model.mode === providerDraft.mode)?.description}</small>
+              </label>
+              <label>
+                Daily AI request limit
+                <input inputMode="numeric" value={providerDraft.dailyRequestLimit ?? 3} onChange={(event) => setProviderDraft({ ...providerDraft, dailyRequestLimit: Number(event.target.value) || 3 })} />
+              </label>
+              <label>
+                AI time limit (seconds)
+                <input type="number" inputMode="numeric" min={AI_TIMEOUT_MIN_MS / 1000} max={AI_TIMEOUT_MAX_MS / 1000} step={5} value={(providerDraft.timeoutMs ?? AI_TIMEOUT_DEFAULT_MS) / 1000} onChange={(event) => setProviderDraft({ ...providerDraft, timeoutMs: Number(event.target.value) * 1000 || AI_TIMEOUT_DEFAULT_MS })} />
+              </label>
+              <div className="training-provider-panel__status">
+                <strong>{getCoachProviderName(providerDraft.mode)}</strong>
+                <p>The selected model handles workouts, next-set suggestions, chat, and exercise drafts. If it is unavailable, the app falls back to Luna or local planning.</p>
+              </div>
             </div>
+            <div className="training-card-actions training-card-actions--wide">
+              <button type="button" onClick={() => onSaveProvider(providerDraft)}>
+                <Save size={17} />
+                Save coach engine
+              </button>
+            </div>
+            <AiCostSettings mode={providerDraft.mode} />
+          </TrainingDisclosure>
+
+          <h3 className="training-settings-group">Account &amp; data</h3>
+          <TrainingDisclosure
+            eyebrow="Account"
+            title="Sign-in and sync"
+            className="training-sync-panel training-setting-row"
+            icon={<Cloud size={18} />}
+            summary={`${authState.status === "authenticated" ? "Signed in" : "Local-only"} · ${syncState.message}`}
+          >
             {authState.status === "authenticated" ? (
               <div className="training-card-actions training-card-actions--wide">
                 <button
@@ -3693,13 +3779,14 @@ function ProfileScreen({
                 {authMessage ? <p>{authMessage}</p> : null}
               </div>
             )}
-          </section>
+          </TrainingDisclosure>
 
           <TrainingDisclosure
             eyebrow="Local data"
             title="Backup, restore, reset"
             summary="Export, import, demo data, or clear this browser"
-            className="training-data-panel"
+            className="training-data-panel training-setting-row"
+            icon={<Download size={18} />}
           >
             <div className="training-card-actions training-card-actions--wide">
               <button type="button" onClick={onExport}>
@@ -3747,65 +3834,13 @@ function ProfileScreen({
             </div>
           </TrainingDisclosure>
 
-          <TrainingDisclosure
-            eyebrow="AI coach"
-            title="Model and limits"
-            summary={getCoachProviderName(providerDraft.mode)}
-            className="training-provider-panel"
-            open={configureAi}
-          >
-            <div className="training-form-grid">
-              <label>
-                AI model
-                <select
-                  aria-label="AI model"
-                  value={providerDraft.mode}
-                  onChange={(event) => {
-                    const mode = event.target.value as CoachProviderConfig["mode"];
-                    setProviderDraft({
-                      ...providerDraft,
-                      mode,
-                      dailyRequestLimit: mode === "rulesOnly" ? 0 : providerDraft.dailyRequestLimit && providerDraft.dailyRequestLimit > 0 ? providerDraft.dailyRequestLimit : 3,
-                      timeoutMs: mode === "rulesOnly"
-                        ? 0
-                        : isBackgroundCoachMode(mode)
-                          ? Math.max(providerDraft.timeoutMs ?? 0, AI_TIMEOUT_TERRA_DEFAULT_MS)
-                          : providerDraft.timeoutMs && providerDraft.timeoutMs >= AI_TIMEOUT_MIN_MS ? providerDraft.timeoutMs : AI_TIMEOUT_DEFAULT_MS
-                    });
-                  }}
-                >
-                  <option value="rulesOnly">Rules only</option>
-                  {COACH_MODELS.map((model) => <option key={model.id} value={model.mode}>{model.label}</option>)}
-                </select>
-                <small>{COACH_MODELS.find((model) => model.mode === providerDraft.mode)?.description}</small>
-              </label>
-              <label>
-                Daily AI request limit
-                <input inputMode="numeric" value={providerDraft.dailyRequestLimit ?? 3} onChange={(event) => setProviderDraft({ ...providerDraft, dailyRequestLimit: Number(event.target.value) || 3 })} />
-              </label>
-              <label>
-                AI time limit (seconds)
-                <input type="number" inputMode="numeric" min={AI_TIMEOUT_MIN_MS / 1000} max={AI_TIMEOUT_MAX_MS / 1000} step={5} value={(providerDraft.timeoutMs ?? AI_TIMEOUT_DEFAULT_MS) / 1000} onChange={(event) => setProviderDraft({ ...providerDraft, timeoutMs: Number(event.target.value) * 1000 || AI_TIMEOUT_DEFAULT_MS })} />
-              </label>
-              <div className="training-provider-panel__status">
-                <strong>{getCoachProviderName(providerDraft.mode)}</strong>
-                <p>The selected model handles workouts, next-set suggestions, chat, and exercise drafts. If it is unavailable, the app falls back to Luna or local planning.</p>
-              </div>
-            </div>
-            <div className="training-card-actions training-card-actions--wide">
-              <button type="button" onClick={() => onSaveProvider(providerDraft)}>
-                <Save size={17} />
-                Save coach engine
-              </button>
-            </div>
-            <AiCostSettings mode={providerDraft.mode} />
-          </TrainingDisclosure>
-
+          <h3 className="training-settings-group">About</h3>
           <TrainingDisclosure
             eyebrow="Safety"
             title="Medical caution"
             summary="Stop if symptoms or pain change movement"
-            className="training-disclaimer training-disclaimer--details"
+            className="training-disclaimer training-disclaimer--details training-setting-row"
+            icon={<CircleHelp size={18} />}
           >
             <p>
               Not medical advice. Stop exercise, sauna, or cold exposure if you feel dizzy, chest pain, severe pain, or unusual symptoms. Avoid aggressive heat/cold exposure when ill, dehydrated, intoxicated, or faint.
@@ -3910,6 +3945,7 @@ function TrainingDisclosure({
   summary,
   className = "",
   open,
+  icon,
   children
 }: {
   eyebrow: string;
@@ -3917,11 +3953,14 @@ function TrainingDisclosure({
   summary: string;
   className?: string;
   open?: boolean;
+  /** Settings rows show a small icon tile before the text. */
+  icon?: ReactNode;
   children: ReactNode;
 }) {
   return (
     <details open={open || undefined} className={`training-panel training-disclosure-panel ${className}`.trim()}>
       <summary>
+        {icon ? <i className="training-setting-icon" aria-hidden="true">{icon}</i> : null}
         <div>
           <span className="training-label">{eyebrow}</span>
           <h2>{title}</h2>

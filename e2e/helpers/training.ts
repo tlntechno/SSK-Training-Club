@@ -237,7 +237,7 @@ export async function loadDemoData(page: Page) {
   await page.getByTestId("load-demo-data").click();
   await expect(page.getByTestId("adaptive-coach")).toBeVisible();
   await openDashboardSignals(page);
-  await expect(page.getByText(/local workout logs/)).toBeVisible();
+  await expect(page.getByText(/workouts? logged/)).toBeVisible();
 }
 
 export async function openDetails(details: Locator) {

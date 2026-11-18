@@ -155,7 +155,7 @@ test.describe("Adaptive AI Training Coach", () => {
     await page.locator('input[type="file"]').setInputFiles({ name: "broken-backup.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify({ version: 3, profile: {}, workouts: null })) });
     await expect(page.getByText(/not a valid training backup/).first()).toBeVisible();
     await gotoTab(page, "Progress");
-    await expect(page.getByText(`${before} local workout logs`, { exact: false })).toBeVisible();
+    await expect(page.getByText(`${before} workouts logged`, { exact: false })).toBeVisible();
   });
 
   test("a failed backup write rolls back every store", async ({ page }) => {
@@ -176,7 +176,7 @@ test.describe("Adaptive AI Training Coach", () => {
     await expect(page.getByText(/Backup import failed/)).toBeVisible();
     await page.reload();
     await gotoTab(page, "Progress");
-    await expect(page.getByText("2 local workout logs", { exact: false })).toBeVisible();
+    await expect(page.getByText("2 workouts logged", { exact: false })).toBeVisible();
     await gotoTab(page, "Profile");
     await page.locator(".training-profile-steps").getByRole("button", { name: "Body", exact: true }).click();
     expect(await storedProfileName(page)).toBe("E2E Strength Cut");
@@ -321,6 +321,8 @@ test.describe("Adaptive AI Training Coach", () => {
     await page.locator(".training-workout-cardio").getByRole("button", { name: "Log cardio", exact: true }).click();
     await expect(page.locator(".training-workout-heading")).toContainText("Row and reset");
     await gotoTab(page, "Progress");
+    await page.getByRole("button", { name: "History", exact: true }).click();
+    await page.getByRole("button", { name: "Cardio", exact: true }).click();
     await expect(page.getByLabel("Cardio history")).toContainText("SkiErg");
     await expect(page.getByLabel("Cardio history")).toContainText("100 W");
   });
@@ -348,7 +350,8 @@ test.describe("Adaptive AI Training Coach", () => {
     await clearTrainingData(page);
 
     await openDashboardSignals(page);
-    await expect(page.getByText("0 local workout logs")).toBeVisible();
+    await expect(page.getByTestId("progress-week")).toContainText("0/");
+    await expect(page.getByTestId("progress-strength")).toContainText("Log a few sessions with a main lift");
     await expect(page.getByText("No sets logged yet")).toHaveCount(0);
 
     await gotoTab(page, "Profile");
@@ -486,14 +489,14 @@ test.describe("Adaptive AI Training Coach", () => {
   test("explicit demo load populates history and survives reload", async ({ page }) => {
     await loadDemoData(page);
 
-    await expect(page.getByText(/local workout logs/)).toBeVisible();
+    await expect(page.getByText(/workouts? logged/)).toBeVisible();
 
     await page.reload();
     await gotoTab(page, "Dashboard");
     await openTodayPlan(page);
     await expect(page.getByTestId("adaptive-coach")).toBeVisible();
     await openDashboardSignals(page);
-    await expect(page.getByText(/local workout logs/)).toBeVisible();
+    await expect(page.getByText(/workouts? logged/)).toBeVisible();
   });
 
   test("readiness check-in changes recommendation and pain backs off", async ({ page }) => {
@@ -576,6 +579,7 @@ test.describe("Adaptive AI Training Coach", () => {
     await completeReadinessCheckIn(page, { sleep: 3, soreness: 4, focus: 2, stress: 4, pain: false, note: "Afternoon check after work." });
 
     await gotoTab(page, "Progress");
+    await page.getByRole("button", { name: "History", exact: true }).click();
     await page.getByRole("button", { name: "Check-ins" }).click();
     await expect(page.getByRole("heading", { name: /saved check-ins/i })).toContainText("3 saved check-ins");
     const checkInRows = page.locator(".training-history-item");
@@ -764,14 +768,14 @@ test.describe("Adaptive AI Training Coach", () => {
     await gotoTab(page, "Dashboard");
     await openTodayPlan(page);
     await openDashboardSignals(page);
-    await expect(page.getByText(/local workout logs/)).toBeVisible();
+    await expect(page.getByText(/workouts? logged/)).toBeVisible();
   });
 
   test("user can complete the full adaptive training loop and keep the state after reload", async ({ page }) => {
     await test.step("start fresh", async () => {
       await clearTrainingData(page);
       await openDashboardSignals(page);
-      await expect(page.getByText("0 local workout logs")).toBeVisible();
+      await expect(page.getByText("0 workouts logged")).toBeVisible();
     });
 
     await test.step("import demo profile", async () => {
@@ -780,7 +784,7 @@ test.describe("Adaptive AI Training Coach", () => {
       await openProfileDataTools(page);
       await page.getByTestId("load-demo-data").click();
       await openDashboardSignals(page);
-      await expect(page.getByText("2 local workout logs")).toBeVisible();
+      await expect(page.getByText("2 workouts logged")).toBeVisible();
     });
 
     await test.step("complete readiness check-in and see recommendation", async () => {
@@ -837,7 +841,7 @@ test.describe("Adaptive AI Training Coach", () => {
       await gotoTab(page, "Dashboard");
     await openTodayPlan(page);
       await openDashboardSignals(page);
-      await expect(page.getByText("3 local workout logs")).toBeVisible();
+      await expect(page.getByText("3 workouts logged")).toBeVisible();
 
       await gotoTab(page, "Dashboard");
     await openTodayPlan(page);
@@ -857,7 +861,7 @@ test.describe("Adaptive AI Training Coach", () => {
     await openTodayPlan(page);
       await expect(page.getByTestId("adaptive-coach")).toBeVisible();
       await openDashboardSignals(page);
-      await expect(page.getByText("3 local workout logs")).toBeVisible();
+      await expect(page.getByText("3 workouts logged")).toBeVisible();
       await gotoTab(page, "Heatmap");
       await expectMuscleHeatmapRegion(page, "lats", "productive");
     });
@@ -871,7 +875,6 @@ test.describe("Adaptive AI Training Coach", () => {
     await expect(recommendation.locator(".training-workout-choice").first()).toHaveAttribute("data-choice-id", "ai");
     await expect(recommendation.getByTestId("choose-workout")).toBeVisible();
     await openDashboardSignals(page);
-    await page.getByRole("button", { name: "Muscles", exact: true }).click();
     const coverage = page.locator(".training-coverage-panels");
     await expect(coverage).toContainText(/\/6|\/8/);
     await expect(page.locator("body")).not.toContainText(/V3|rules suggestion|deterministic|debug/i);
@@ -880,11 +883,12 @@ test.describe("Adaptive AI Training Coach", () => {
     await expect(page.getByTestId("cycle-status")).toContainText(/\d+\/\d+/);
     await expect(page.getByTestId("cycle-status").locator(".training-cycle-milestones article")).toHaveCount(3);
     await expect(page.getByTestId("cycle-status")).toHaveJSProperty("tagName", "SECTION");
-    await expect(page.locator(".training-progress-snapshot")).toHaveJSProperty("tagName", "SECTION");
+    await expect(page.getByTestId("progress-week")).toHaveJSProperty("tagName", "SECTION");
+    await expect(page.getByTestId("progress-strength")).toHaveJSProperty("tagName", "SECTION");
     await expect(page.locator(".training-progress-insights")).toHaveJSProperty("tagName", "SECTION");
-    await expect(page.locator(".training-progress-recovery")).toContainText("Sauna");
-    await expect(page.locator(".training-progress-recovery")).toContainText("Cold");
-    await expect(page.locator(".training-progress-recovery")).not.toContainText("Hydrate");
+    await expect(page.getByTestId("progress-week")).toContainText("Sauna");
+    await expect(page.getByTestId("progress-week")).toContainText("Cold");
+    await expect(page.getByTestId("progress-week")).not.toContainText("Hydrate");
     await expect(page.locator('summary[aria-label="How cycle dates are calculated"]')).toBeVisible();
     await gotoTab(page, "Dashboard");
     await openTodayPlan(page);
@@ -1427,9 +1431,8 @@ test.describe("Adaptive AI Training Coach", () => {
     await importBackup(page, "fatigue-heavy-lower-user");
 
     await openDashboardSignals(page);
-    await page.getByRole("button", { name: "Muscles", exact: true }).click();
-    await expect(page.getByText("Protected today")).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Reduce fatigue here" })).toBeVisible();
+    await expect(page.getByText("Resting today")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Go easy here" })).toBeVisible();
     await gotoTab(page, "Heatmap");
     const selector = page.locator(".training-heatmap__control-disclosure");
     await expect(selector).toBeVisible();
@@ -1855,9 +1858,9 @@ test.describe("Adaptive AI Training Coach", () => {
 
     await importBackup(page, "demo-strength-ready-user");
     await gotoTab(page, "Library");
+    await page.getByTestId("library-ai-open").click();
     const panel = page.getByTestId("library-ai-panel");
     await expect(panel).toBeVisible();
-    await openDetails(panel);
     await panel.getByTestId("library-ai-prompt").fill("Add a low-to-high single-arm cable fly for upper chest isolation.");
     await panel.getByTestId("library-ai-generate").click();
 
@@ -1871,11 +1874,13 @@ test.describe("Adaptive AI Training Coach", () => {
     expect(JSON.stringify(payloads[0])).not.toContain("OPENAI_API_KEY");
 
     await panel.getByTestId("library-ai-save").click();
-    await expect(panel).toContainText("Low-to-high single-arm cable fly added to your library");
+    // Saving closes the sheet and shows the new exercise in the library.
+    await expect(panel).toBeHidden();
     await expect(page.locator(".training-library-list").getByRole("button", { name: /Low-to-high single-arm cable fly/ })).toBeVisible();
+    await expect(page.locator(".training-library-detail")).toContainText("Low-to-high single-arm cable fly");
 
     await page.reload();
-    await expect(page.getByTestId("library-ai-panel")).toBeVisible();
+    await expect(page.getByTestId("library-ai-open")).toBeVisible();
     await gotoTab(page, "Library");
     await page.locator(".training-search").fill("Low-to-high single-arm cable fly");
     await expect(page.locator(".training-library-list").getByRole("button", { name: /Low-to-high single-arm cable fly/ })).toBeVisible();

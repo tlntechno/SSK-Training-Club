@@ -1,8 +1,8 @@
 "use client";
 
 import { muscleLabels } from "@/features/training/types";
-import type { BodyMetric, CardioSession, MuscleStimulusScore, WorkoutSession } from "@/features/training/types";
-import { calculateVolumeLoad, estimateOneRepMax, summarizeWeeklyCardio } from "@/features/training/scoring";
+import type { CardioSession, MuscleStimulusScore } from "@/features/training/types";
+import { summarizeWeeklyCardio } from "@/features/training/scoring";
 
 type WeeklyCardioSummary = ReturnType<typeof summarizeWeeklyCardio>;
 
@@ -40,65 +40,5 @@ export function CardioBars({ cardio, summary: providedSummary }: { cardio: Cardi
         {summary.easyMinutes} easy min · {summary.hardMinutes} hard min · {summary.runs} runs · {summary.crosstrainer} cross
       </p>
     </div>
-  );
-}
-
-export function TrendCards({ workouts, metrics }: { workouts: WorkoutSession[]; metrics: BodyMetric[] }) {
-  const completedWorkouts = workouts.filter((workout) => workout.completed).sort((a, b) => b.date.localeCompare(a.date));
-  const hasDemoHistory =
-    completedWorkouts.length > 0 &&
-    completedWorkouts.every((workout) => workout.id.startsWith("demo-")) &&
-    metrics.length > 0 &&
-    metrics.every((metric) => metric.id.startsWith("metric-"));
-  const bestBench = completedWorkouts
-    .flatMap((session) => session.exercises)
-    .filter((entry) => entry.exerciseId === "bench-press")
-    .flatMap((entry) => entry.sets)
-    .filter((set) => set.weightKg && set.reps > 0 && set.type !== "warmup")
-    .map((set) => estimateOneRepMax(set.weightKg ?? 0, set.reps))
-    .sort((a, b) => b - a)[0];
-  const latestMetric = metrics.at(-1);
-  const firstMetric = metrics[0];
-  const latestVolume = completedWorkouts[0] ? calculateVolumeLoad(completedWorkouts[0]) : 0;
-  const weightChange = latestMetric?.weightKg && firstMetric?.weightKg ? Math.round((latestMetric.weightKg - firstMetric.weightKg) * 10) / 10 : 0;
-  const waistChange = latestMetric?.waistCm && firstMetric?.waistCm ? Math.round((latestMetric.waistCm - firstMetric.waistCm) * 10) / 10 : 0;
-  const benchValue = bestBench ? `${bestBench} kg` : "Log sets";
-  const volumeValue = latestVolume ? `${Math.round(latestVolume).toLocaleString()} kg` : "No session";
-  const weightValue = `${weightChange <= 0 ? "" : "+"}${weightChange} kg`;
-  const waistValue = `${waistChange <= 0 ? "" : "+"}${waistChange} cm`;
-  return (
-    <section className="training-panel training-progress-snapshot" aria-label="Progress snapshot">
-      <div className="training-progress-snapshot__heading">
-        <div>
-          <span className="training-label">Progress snapshot</span>
-          <h2>Strength and body markers</h2>
-          {hasDemoHistory ? <small>Sample values until your own logs replace them.</small> : null}
-        </div>
-      </div>
-      <div className="training-progress-snapshot__body">
-        <div className="training-progress-snapshot__grid">
-          <article data-source={hasDemoHistory ? "demo" : "user"}>
-            <span>Bench e1RM</span>
-            <strong>{benchValue}</strong>
-            {!hasDemoHistory ? <small>{bestBench ? "Best estimate from completed bench sets" : "Log a bench set to estimate"}</small> : null}
-          </article>
-          <article data-source={hasDemoHistory ? "demo" : "user"}>
-            <span>Last volume</span>
-            <strong>{volumeValue}</strong>
-            {!hasDemoHistory ? <small>{latestVolume ? "Most recent completed workout" : "Finish a workout to track"}</small> : null}
-          </article>
-          <article data-source={hasDemoHistory ? "demo" : "user"}>
-            <span>Weight trend</span>
-            <strong>{weightValue}</strong>
-            {!hasDemoHistory ? <small>{metrics.length >= 2 ? "First to latest body metric" : "Add body metrics to track"}</small> : null}
-          </article>
-          <article data-source={hasDemoHistory ? "demo" : "user"}>
-            <span>Waist trend</span>
-            <strong>{waistValue}</strong>
-            {!hasDemoHistory ? <small>{metrics.length >= 2 ? "First to latest waist entry" : "Add waist entries to track"}</small> : null}
-          </article>
-        </div>
-      </div>
-    </section>
   );
 }

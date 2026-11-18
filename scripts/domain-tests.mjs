@@ -50,6 +50,7 @@ const tsc = spawnSync(
     join(rootDir, "src", "features", "training", "adaptiveCoach.ts"),
     join(rootDir, "src", "features", "training", "customWorkout.ts"),
     join(rootDir, "src", "features", "training", "profileSetup.ts"),
+    join(rootDir, "src", "features", "training", "progressSummary.ts"),
     join(rootDir, "src", "features", "training", "aiCoach.ts"),
     join(rootDir, "src", "features", "training", "aiCosts.ts"),
     join(rootDir, "src", "features", "training", "storage.ts")
@@ -2289,4 +2290,35 @@ console.log("Training domain tests passed: scoring, adaptations, history integri
   const doneAfter = { ...doneBefore, id: "w-after", date: "2026-11-19T08:00:00Z", blockId: "hypertrophy" };
   assert.equal(deriveActiveCycleBlock(saved, [doneAfter, doneBefore]), "hypertrophy", "After the first workout the cycle continues from the chosen block");
   console.log("Training setup wizard domain tests passed.");
+}
+
+{
+  // Progress screen numbers (design feedback 2026-11-18).
+  const progress = require(join(buildDir, "progressSummary.js"));
+  const wed = new Date(2026, 10, 18, 12, 0, 0);
+  const at = (day, hour = 9) => new Date(2026, 10, day, hour, 0, 0).toISOString();
+  const set = (id, reps, weightKg, rir = 2) => ({ id, type: "working", reps, weightKg, rir, completedAt: at(16) });
+  const lift = (id, date, weight) => ({ id, date, completed: true, blockId: "cutRecomp", sessionType: "upper strength", exercises: [{ id: id + "-e", exerciseId: "bench-press", plannedSets: 3, targetRepRange: [5, 8], sets: [set(id + "-1", 5, weight), set(id + "-2", 5, weight)] }] });
+  const workouts = [lift("w1", at(16), 100), lift("w0", at(9), 95), lift("old", at(2), 90)];
+  const week = progress.summarizeWeek({ workouts, cardio: [{ id: "c1", date: at(17), type: "running", durationMin: 30, intensity: "easy" }], recovery: [{ id: "r1", date: at(17, 18), sauna: { temperatureC: 80, durationMin: 20 } }], catalog: exercises, target: 3, now: wed });
+  assert.equal(week.days[0].label, "M");
+  assert.equal(week.days[0].strength, true, "Monday's workout is on the strip");
+  assert.equal(week.days[1].cardio && week.days[1].recovery, true);
+  assert.equal(week.days[2].isToday, true);
+  assert.equal(week.days[3].isFuture, true);
+  assert.equal(week.workouts, 1);
+  assert.equal(week.hardSets, 2);
+  assert.equal(week.cardioMinutes, 30);
+  assert.equal(week.sauna, 1);
+  assert.equal(week.streakWeeks, 0, "One workout last week is short of a 3-session target");
+  assert.equal(progress.summarizeWeek({ workouts, cardio: [], recovery: [], catalog: exercises, target: 1, now: wed }).streakWeeks, 2);
+  const lifts = progress.summarizeLiftTrends(workouts, exercises, wed);
+  assert.equal(lifts[0].exerciseId, "bench-press");
+  assert.equal(lifts[0].points.length, 3);
+  assert.ok(lifts[0].change > 0, "Heavier sets show an upward trend");
+  const body = progress.summarizeBodyTrend([{ id: "m2", date: at(16), weightKg: 111 }, { id: "m1", date: at(2), weightKg: 113, waistCm: 104 }], "weightKg");
+  assert.deepEqual(body.points.map((point) => point.value), [113, 111]);
+  assert.equal(body.change, -2);
+  assert.equal(progress.summarizeBodyTrend([], "waistCm").latest, undefined);
+  console.log("Progress summary domain tests passed.");
 }
