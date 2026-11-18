@@ -2,8 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type TouchEvent as ReactTouchEvent } from "react";
 import { formatEffortTarget, reserveFromRating, useEffortLanguage } from "./effortLanguage";
-import { AlertTriangle, ArrowLeft, Check, LoaderCircle, ChevronDown, Gauge, ThumbsDown, ThumbsUp, Brain, CheckCircle2, CircleHelp, Ellipsis, Eye, EyeOff, Plus, RotateCcw, ShieldAlert, Shuffle, Trash2, Unlink } from "lucide-react";
-import { buildWorkoutTiming, buildWorkoutWarmupPlan, estimateWorkoutDuration, getEntryRestRecommendation, logsPerSide, resolveEntryLoadMode, supportsAssistanceLogging, supportsPerHandLogging } from "@/features/training/planner";
+import { AlertTriangle, ArrowLeft, Check, CornerDownRight, Flame, LoaderCircle, ChevronDown, ChevronUp, Gauge, ThumbsDown, ThumbsUp, Brain, CheckCircle2, CircleHelp, Ellipsis, Eye, EyeOff, Plus, RotateCcw, ShieldAlert, Shuffle, Trash2, Unlink } from "lucide-react";
+import { buildSetTargetSnapshot, buildWorkoutTiming, dropSetLoad, buildWorkoutWarmupPlan, estimateWorkoutDuration, getEntryRestRecommendation, logsPerSide, resolveEntryLoadMode, supportsAssistanceLogging, supportsPerHandLogging } from "@/features/training/planner";
 import { countsTowardPlannedWork, getPlannedWorkSetCount } from "@/features/training/setSemantics";
 import { exerciseById } from "@/features/training/seed";
 import { SessionBriefingCard } from "./SessionBriefingCard";
@@ -15,7 +15,7 @@ import { PersonalExerciseEditor } from "./PersonalExerciseEditor";
 import type { PersonalExerciseDefinition } from "@/features/training/types";
 import { RestIsland } from "./RestIsland";
 import { DecimalInput } from "./DecimalInput";
-import { recordSuggestionVote, type SuggestionVerdict } from "./suggestionCalibration";
+import { judgeSuggestionOutcome, recordSuggestionVote, type SuggestionVerdict } from "./suggestionCalibration";
 import { WorkoutAiReviewPanel } from "./WorkoutAiReviewPanel";
 import { WorkoutDockPrimary, WorkoutNextActions } from "./WorkoutNextActions";
 import { WorkoutClock } from "./WorkoutClock";
@@ -29,6 +29,7 @@ import { attachRestFloatPlacement, computeRevealScroll } from "./restFloatPlacem
 import { autoDraftKey, resolveOpenSetId, resolveSetLoadBasis, shouldAutoDraftFirstSet } from "./workoutDraftFlow";
 import { canSuggestNextSetForEntry, formatCardioSummary, formatSetParts, formatTrainingFocus, getEntryLabel, getEntryLoggedCount, getNextSupersetLeg, getNextWorkoutGroup, getPreferredGroupEntry, getSupersetEntries, getVisibleEntries, getWorkoutGroupProgress, groupWorkoutEntries, newId, selectNumericInput, type WorkoutEntryGroup } from "./workoutUiUtils";
 import "./setFeedback.css";
+import "./workout-polish.css";
 import { validLoggedSet } from "@/features/training/workoutIntegrity";
 import { buildSetPrescriptionSnapshot } from "@/features/training/loadPrescription";
 import { CardioFields, CardioLogForm } from "./CardioFields";
@@ -261,7 +262,8 @@ export function GuidedWorkoutScreen({
   const [ratingSend, setRatingSend] = useState<{ setId: string; startedAt: number } | null>(null);
   const ratingSendSeq = useRef(0);
   // Thumbs feedback on a suggestion after Apply or Skip (see vote()).
-  const [survey, setSurvey] = useState<{ entryId: string; exerciseId: string; action: "applied" | "skipped"; step: "ask" | "direction" | "thanks" } | null>(null);
+  const [survey, setSurvey] = useState<{ entryId: string; exerciseId: string; action: "applied" | "skipped"; step: "ask" | "direction" | "thanks" | "noted"; verdict?: SuggestionVerdict } | null>(null);
+  const judgedSetsRef = useRef<Set<string>>(new Set());
   // The next-set suggestion lives in the floating panel, bound to the latest saved set it was built from (a newer
   // save clears it, so a stale suggestion never moves to another set). It replaces that exercise's rating.
   const activeSuggestion = activeEntry ? nextSetSuggestions[activeEntry.id] : undefined;
@@ -338,6 +340,18 @@ export function GuidedWorkoutScreen({
   useEffect(() => () => autoNextSet.cancel(), [autoNextSet]);
   useEffect(() => { autoNextSet.cancel(); }, [autoNextSet, workout.id, activeEntry?.id, flow.phase]);
 
+  /**
+   * The last planned set of an exercise: its rating is saved but not sent to the next-set coach (there is no next
+   * set unless the user presses Add set, which asks for the suggestion then).
+   */
+  const isFinalPlannedSet = (entry: ExerciseEntry, set: SetEntry) => {
+    const live = liveRef.current.workout.exercises.find((item) => item.id === entry.id) ?? entry;
+    const work = live.sets.filter((item) => item.completedAt && countsTowardPlannedWork(item));
+    // Add set opened another set after it: the user wants one more, so the rating goes to the coach after all.
+    const extraOpened = live.sets.slice(live.sets.findIndex((item) => item.id === set.id) + 1).some((item) => !item.completedAt);
+    return work.length >= live.plannedSets && work.at(-1)?.id === set.id && !extraOpened;
+  };
+
   /** Saves a rating on a saved set; the next-set suggestion follows automatically once the rating settles. */
   const rateSavedSet = (entry: ExerciseEntry, set: SetEntry, feedback: SetFeedback | undefined) => {
     pendingFeedbackRef.current.set(set.id, feedback);
@@ -346,14 +360,25 @@ export function GuidedWorkoutScreen({
       const rir = reserveFromRating(feedback.difficulty, entry.targetRir ?? 2);
       onUpdateSet(entry.id, set.id, { feedback, rir, rpe: Math.max(1, Math.min(10, 10 - rir)) });
     } else onUpdateSet(entry.id, set.id, { feedback });
-    if (feedback && set.completedAt && set.type !== "warmup" && exerciseById.get(entry.exerciseId)?.category !== "cardio") autoNextSet.schedule({ workoutId: workout.id, entryId: entry.id, setId: set.id });
+    // A set made from a suggestion tells the coach how good that suggestion was: clear misses are noted on their
+    // own, and only an unclear one asks what was off (instead of a survey after every suggestion).
+    if (feedback && set.completedAt && set.suggestionFrom && !judgedSetsRef.current.has(set.id)) {
+      judgedSetsRef.current.add(set.id);
+      const outcome = judgeSuggestionOutcome({ suggestedWeightKg: set.suggestedWeightKg, suggestedReps: set.suggestedReps, weightKg: set.weightKg, reps: set.reps, difficulty: feedback.difficulty, direction: set.suggestionFrom.direction });
+      if (outcome && "ask" in outcome) setSurvey({ entryId: entry.id, exerciseId: entry.exerciseId, action: "applied", step: "direction" });
+      else if (outcome) {
+        recordSuggestionVote({ exerciseId: entry.exerciseId, action: "applied", verdict: outcome.verdict, weight: outcome.weight, source: "outcome" });
+        if (outcome.verdict !== "good") setSurvey({ entryId: entry.id, exerciseId: entry.exerciseId, action: "applied", step: "noted", verdict: outcome.verdict });
+      }
+    }
+    if (feedback && set.completedAt && set.type !== "warmup" && exerciseById.get(entry.exerciseId)?.category !== "cardio" && !isFinalPlannedSet(entry, set)) autoNextSet.schedule({ workoutId: workout.id, entryId: entry.id, setId: set.id });
     else autoNextSet.cancel();
   };
 
   /** Float rating: a 5 s visible countdown with Undo before the rating goes to the next-set coach. */
   const rateFromFloat = (entry: ExerciseEntry, set: SetEntry, feedback: SetFeedback | undefined) => {
     rateSavedSet(entry, set, feedback);
-    if (!feedback || set.type === "warmup") { setRatingSend(null); return; }
+    if (!feedback || set.type === "warmup" || isFinalPlannedSet(entry, set)) { setRatingSend(null); return; }
     autoNextSet.schedule({ workoutId: workout.id, entryId: entry.id, setId: set.id }, FLOAT_RATING_SEND_MS);
     ratingSendSeq.current += 1;
     setRatingSend({ setId: set.id, startedAt: ratingSendSeq.current });
@@ -373,7 +398,7 @@ export function GuidedWorkoutScreen({
   const skipRating = (entry: ExerciseEntry, set: SetEntry) => {
     autoNextSet.cancel();
     updateFlow({ feedbackSkippedSetId: set.id });
-    if (set.type === "warmup") return;
+    if (set.type === "warmup" || isFinalPlannedSet(entry, set)) return;
     const liveEntry = liveRef.current.workout.exercises.find((item) => item.id === entry.id) ?? entry;
     onSuggestNextSet(withPendingFeedback(liveEntry, pendingFeedbackRef.current), "skip");
   };
@@ -616,6 +641,11 @@ export function GuidedWorkoutScreen({
     updateFlow({ phase: "exercise", activeEntryId: entryId, expandedSetId: setId });
   };
 
+  /** Collapse the set editor without saving: no rest timer, rating or suggestion. Edits typed so far are kept. */
+  const closeSet = (entry: ExerciseEntry) => {
+    updateFlow({ phase: "exercise", activeEntryId: entry.id, expandedSetId: null });
+  };
+
   const deleteSet = (entry: ExerciseEntry, set: SetEntry) => {
     autoNextSet.cancel();
     onDeleteSet(entry.id, set.id);
@@ -630,7 +660,6 @@ export function GuidedWorkoutScreen({
       revealOpenSetRef.current = true;
       // The suggestion is used: the rating it was built from is done.
       updateFlow({ phase: "exercise", activeEntryId: entry.id, expandedSetId: setId, ...(ratedSetId ? { feedbackSkippedSetId: ratedSetId } : {}) });
-      setSurvey({ entryId: entry.id, exerciseId: entry.exerciseId, action: "applied", step: "ask" });
     }
   };
 
@@ -639,18 +668,19 @@ export function GuidedWorkoutScreen({
     const ratedSetId = nextSetSuggestions[entry.id]?.setId;
     onDismissNextSet?.(entry.id);
     if (ratedSetId) updateFlow({ feedbackSkippedSetId: ratedSetId });
-    setSurvey({ entryId: entry.id, exerciseId: entry.exerciseId, action: "skipped", step: "ask" });
+    // Skipping means the suggestion missed: ask straight away what was off.
+    setSurvey({ entryId: entry.id, exerciseId: entry.exerciseId, action: "skipped", step: "direction" });
   };
 
   // Thumbs feedback on a suggestion after Apply or Skip. Votes calibrate future suggestions (this device).
   const vote = (verdict: SuggestionVerdict) => {
     if (!survey) return;
-    recordSuggestionVote({ exerciseId: survey.exerciseId, action: survey.action, verdict });
+    recordSuggestionVote({ exerciseId: survey.exerciseId, action: survey.action, verdict, source: "thumbs" });
     setSurvey({ ...survey, step: "thanks" });
   };
   useEffect(() => {
-    if (survey?.step !== "thanks") return;
-    const timer = window.setTimeout(() => setSurvey(null), 1600);
+    if (survey?.step !== "thanks" && survey?.step !== "noted") return;
+    const timer = window.setTimeout(() => setSurvey(null), survey.step === "noted" ? 3200 : 1600);
     return () => window.clearTimeout(timer);
   }, [survey]);
 
@@ -823,6 +853,7 @@ export function GuidedWorkoutScreen({
               ? <p><strong>RIR</strong> is how many clean reps you had left. <strong>RPE</strong> is the overall effort from 1-10.</p>
               : <p><strong>Left in the tank</strong> is how many more clean reps you could have done. You can switch wording in Profile.</p>}
           </details>
+          <button type="button" className="training-set-composer__close" aria-label={`Close ${displayLabel.toLowerCase()} without saving`} title="Close without saving" onClick={() => closeSet(entry)}><ChevronUp size={18} /></button>
         </div>
         <div className="training-set-composer__inputs">
           <label className="training-set-field training-set-field--load">
@@ -835,6 +866,8 @@ export function GuidedWorkoutScreen({
               onValue={(raw) => {
                 const value = raw || undefined;
                 const sideMarker = perSide ? { perSide: true } : {};
+                // An untouched drop follows the top set at about half the load.
+                const dropFollow = set.drop && set.drop.weightKg === set.drop.suggestedWeightKg && loadMode === "load" ? { drop: { ...set.drop, weightKg: dropSetLoad(value), suggestedWeightKg: dropSetLoad(value) } } : {};
                 onUpdateSet(
                   entry.id,
                   set.id,
@@ -842,7 +875,7 @@ export function GuidedWorkoutScreen({
                     ? { assistanceKg: value, weightKg: undefined, perHandKg: undefined, ...sideMarker }
                     : loadMode === "perHand"
                       ? { perHandKg: value, weightKg: typeof value === "number" ? value * 2 : undefined, assistanceKg: undefined }
-                      : { weightKg: value, perHandKg: undefined, assistanceKg: undefined, ...sideMarker }
+                      : { weightKg: value, perHandKg: undefined, assistanceKg: undefined, ...sideMarker, ...dropFollow }
                 );
               }}
             />
@@ -856,6 +889,25 @@ export function GuidedWorkoutScreen({
             <input inputMode="numeric" aria-label={`Set ${index + 1} reps in reserve`} value={set.rir ?? ""} onFocus={selectNumericInput} onClick={selectNumericInput} onChange={(event) => { const rir = Number(event.target.value); onUpdateSet(entry.id, set.id, effortLanguage === "technical" ? { rir } : { rir, rpe: Math.max(1, Math.min(10, 10 - rir)) }); }} />
           </label>}
         </div>
+        {set.type === "dropset" && set.drop ? (
+          <div className="training-drop-row" role="group" aria-label={`Set ${index + 1} drop`}>
+            <span className="training-drop-row__label"><CornerDownRight size={16} aria-hidden="true" />Then drop<small>No rest: strip about half the weight and keep going.</small></span>
+            <label className="training-set-field">
+              <small>Drop · kg</small>
+              <DecimalInput aria-label={`Set ${index + 1} drop load in kg`} value={set.drop.weightKg} onFocus={selectNumericInput} onClick={selectNumericInput} onValue={(weightKg) => onUpdateSet(entry.id, set.id, { drop: { ...set.drop!, weightKg: weightKg || undefined } })} />
+            </label>
+            <label className="training-set-field">
+              <small>Drop reps</small>
+              <input inputMode="numeric" aria-label={`Set ${index + 1} drop reps`} value={set.drop.reps} onFocus={selectNumericInput} onClick={selectNumericInput} onChange={(event) => onUpdateSet(entry.id, set.id, { drop: { ...set.drop!, reps: Number(event.target.value) || 0 } })} />
+            </label>
+            <button type="button" className="training-drop-row__skip" onClick={() => onUpdateSet(entry.id, set.id, { type: "working", drop: undefined })}>Skip the drop</button>
+          </div>
+        ) : null}
+        {!set.completedAt && set.type !== "warmup" && !entry.sets.some((item) => item.completedAt) && entry.sets.indexOf(set) === 0 && typeof set.weightKg === "number" && set.weightKg > 0 ? (
+          <button type="button" className="training-warmup-prompt" onClick={() => onUpdateSet(entry.id, set.id, { ...buildSetTargetSnapshot(entry, "warmup"), type: "warmup", drop: undefined, rpe: 5 })}>
+            <Flame size={15} aria-hidden="true" />Warm up first? <strong>Make this a warm-up set</strong>
+          </button>
+        ) : null}
         {(assistanceCapable || perHandCapable) && !set.completedAt ? (
           <div className="training-load-mode" role="group" aria-label={`Set ${index + 1} load mode`}>
             <button type="button" className={loadMode === "load" ? "is-active" : ""} aria-pressed={loadMode === "load"} onClick={() => {
@@ -883,7 +935,7 @@ export function GuidedWorkoutScreen({
           <div className="training-set-options__body">
             <label className="training-set-field training-set-field--type">
               <small>Type</small>
-              <select value={set.type} onChange={(event) => onUpdateSet(entry.id, set.id, { type: event.target.value as SetType })} aria-label={`Set ${index + 1} type`}>
+              <select value={set.type} onChange={(event) => { const type = event.target.value as SetType; onUpdateSet(entry.id, set.id, { type, drop: type === "dropset" ? set.drop ?? { weightKg: dropSetLoad(set.weightKg), suggestedWeightKg: dropSetLoad(set.weightKg), reps: entry.targetRepRange[1] } : undefined }); }} aria-label={`Set ${index + 1} type`}>
                 <option value="warmup">Warmup</option>
                 <option value="working">Working</option>
                 <option value="backoff">Backoff</option>
@@ -1020,7 +1072,8 @@ export function GuidedWorkoutScreen({
       </header>
 
       <div className="training-flow-shell">
-        <div className="training-saved-feedback" role="status" aria-live="polite">{savedFeedback ? <><CheckCircle2 size={17} />{savedFeedback}</> : null}</div>
+        {/* With a rest timer running, the island itself confirms the save (the toast would sit on top of it). */}
+        <div className="training-saved-feedback" role="status" aria-live="polite">{savedFeedback && !activeRestTimer ? <><CheckCircle2 size={17} />{savedFeedback}</> : null}</div>
         <div ref={timelineSentinelRef} className="training-flow-timeline-sentinel" aria-hidden="true" />
         <aside ref={timelineRef} className={`training-flow-timeline ${timelineStuck ? "is-stuck" : ""}`} aria-label="Workout exercise flow">
           {flowUnits.map((unit, index) => {
@@ -1095,23 +1148,24 @@ export function GuidedWorkoutScreen({
                   <div className="training-focus-row">
                     <span>{formatTrainingFocus(activeEntry.trainingFocus)}</span>
                     {activeEntry.supersetGroupId ? <span>paired work</span> : null}
+                    {/* How-to preview sits on the card: small, but always one tap away. */}
+                    <button type="button" className="training-preview-chip" data-testid={`preview-${activeExercise.id}`} onClick={() => loadPreview(activeExercise)} aria-label={`${activePreviewState ? "Hide" : "Show"} preview for ${activeExercise.name}`} aria-pressed={Boolean(activePreviewState)}>
+                      {activePreviewState ? <EyeOff size={14} aria-hidden="true" /> : <Eye size={14} aria-hidden="true" />}
+                      <span>{activePreviewState ? "Hide preview" : "Preview"}</span>
+                    </button>
                   </div>
                 </div>
               </div>
                 <details key={activeEntry.id} className="training-exercise-help"><summary><span>Exercise tools</span><ChevronDown size={20} aria-hidden="true" /></summary><div className="training-exercise-card__tools">
-                  <button type="button" className="training-swap-button" data-testid={`preview-${activeExercise.id}`} onClick={() => loadPreview(activeExercise)} aria-label={`${activePreviewState ? "Hide" : "Show"} preview for ${activeExercise.name}`}>
-                    {activePreviewState ? <EyeOff size={18} /> : <Eye size={18} />}
-                    <span>{activePreviewState ? "Hide preview" : "Preview"}</span>
-                  </button>
                   <button type="button" className="training-swap-button" data-testid={`machine-taken-${activeExercise.id}`} onClick={() => onOpenReplaceExercise(activeEntry, activeExercise, "similar")} aria-label={`Change ${activeExercise.name}`}>
                     <Shuffle size={18} />
                     <span>Change exercise</span>
                   </button>
                 </div><ExercisePreferenceControl exerciseId={activeExercise.id} value={exercisePreferences?.[activeExercise.id]} onChange={onExercisePreference} />
                   <PersonalExerciseEditor key={activeExercise.id} exercise={activeExercise} definition={personalDefinition} onSave={onSavePersonalExercise} />
-                  {activePreviewState ? <ExercisePreviewPanel state={activePreviewState} fallbackExercise={activeExercise} /> : null}
                   <details className="training-personal-instructions"><summary><span>Technique</span><ChevronDown size={18} aria-hidden="true" /></summary><ul>{activeExercise.techniqueCues.map((cue, index) => <li key={index}>{cue}</li>)}</ul>{activeExercise.guidance ? <><p>{activeExercise.guidance.setup}</p><ol>{activeExercise.guidance.execution.map((step, index) => <li key={index}>{step}</li>)}</ol><p>{activeExercise.guidance.breathing}</p><h4>Common mistakes</h4><ul>{activeExercise.guidance.mistakes.map((step, index) => <li key={index}>{step}</li>)}</ul><h4>Tips</h4><ul>{activeExercise.guidance.tips.map((step, index) => <li key={index}>{step}</li>)}</ul></> : null}{activeExercise.warnings.map((warning, index) => <p key={index}>{warning}</p>)}</details>
                 </details>
+              {activePreviewState ? <ExercisePreviewPanel state={activePreviewState} fallbackExercise={activeExercise} /> : null}
               {personalDefinition?.loggingNotes ? <p className="training-personal-logging">How I log this: {personalDefinition.loggingNotes}</p> : null}
 
               {activeGroup.length > 1 ? (
@@ -1155,13 +1209,14 @@ export function GuidedWorkoutScreen({
                       : `${resolveEntryLoadMode(activeEntry, activeExercise) === "assistance"
                         ? typeof activeEntry.recommendedAssistanceKg === "number" ? `${activeEntry.recommendedAssistanceKg} kg assist` : "Choose assistance by feel"
                         : activeEntry.recommendedWeightKg
-                          ? `${activeEntry.recommendedWeightKg} kg${logsPerSide(activeExercise) ? " per side" : ""}`
+                          ? `${activeEntry.loadSource === "similar" ? "~" : ""}${activeEntry.recommendedWeightKg} kg${logsPerSide(activeExercise) ? " per side" : ""}`
                           : "Choose by feel"} · ${activeEntry.targetRepRange[0]}-${activeEntry.targetRepRange[1]} reps${logsPerSide(activeExercise) ? " per side" : ""}`}
                   </strong>
                   <small>
                     {activeExercise.primaryMuscles.map((muscle) => muscleLabels[muscle]).slice(0, 3).join(" / ") || "General conditioning"} · {(activeEntry.intensityZone ?? "moderate").replace(/^./, (letter) => letter.toUpperCase())}
                     {activeIsCardio ? "" : ` · ${formatEffortTarget(activeEntry.targetRir ?? 2, activeEntry.targetRpe ?? 8, effortLanguage)}`}
                   </small>
+                  {activeEntry.loadSource === "similar" && activeEntry.loadSourceExerciseId ? <small className="training-load-estimate">First time here: estimated from your {(exerciseById.get(activeEntry.loadSourceExerciseId)?.name ?? "similar lift").toLowerCase()}. Rate set 1 and the coach fine-tunes fast.</small> : null}
                 </div>
               </div>
 
@@ -1254,6 +1309,7 @@ export function GuidedWorkoutScreen({
           onSkip={onSkipRest}
           onAddThirty={() => onAddRestTime(30)}
           onDone={onCompleteRest}
+          savedNote={savedFeedback || undefined}
         />
       ) : null}
 
@@ -1287,11 +1343,12 @@ export function GuidedWorkoutScreen({
           ) : null}
           {surveyVisible && survey ? (
             <div className="training-suggestion-survey" data-testid="suggestion-survey" role="group" aria-label="Feedback on the set suggestion">
-              {survey.step === "thanks" ? <p className="training-suggestion-survey__thanks" role="status"><Check size={16} />Thanks, noted for next time</p> : survey.step === "direction" ? <>
-                <span>What was off?</span>
+              {survey.step === "noted" ? <p className="training-suggestion-survey__thanks" role="status"><Check size={16} />{survey.verdict === "tooLight" ? "Noted: that suggestion was too cautious. Next ones push harder." : "Noted: that suggestion was too much. Next ones ease off."}</p> : survey.step === "thanks" ? <p className="training-suggestion-survey__thanks" role="status"><Check size={16} />Thanks, noted for next time</p> : survey.step === "direction" ? <>
+                <span>{survey.action === "skipped" ? "What was off?" : "You changed the load a lot. Was the suggestion off?"}</span>
                 <div>
                   <button type="button" onClick={() => vote("tooLight")}>Too light</button>
                   <button type="button" onClick={() => vote("tooHeavy")}>Too heavy</button>
+                  {survey.action === "applied" ? <button type="button" onClick={() => vote("good")}>It was fine</button> : null}
                   <button type="button" className="is-quiet" onClick={() => setSurvey(null)}>Skip</button>
                 </div>
               </> : <>

@@ -77,7 +77,7 @@ import { COACH_MODELS, getCoachProviderName, getStoredCoachModel, isBackgroundCo
 import { addMomentumQuest, addMomentumReward, completeMomentumQuest, completionIdForQuest, getMomentumTotals, redeemMomentumReward, undoMomentumQuest } from "@/features/training/gamification";
 import { buildSetPrescriptionSnapshot, getExerciseHistorySamples } from "@/features/training/loadPrescription";
 import { validateNextSetCoachResponse } from "@/features/training/aiCoach";
-import { buildDeterministicNextSetSuggestion, buildPersonalizedWorkoutDraft, buildSetTargetSnapshot, buildWeeklyPlan, createManualExerciseEntry, estimateWorkoutDuration, getDefaultWorkoutEntries, getEntryRestRecommendation, getWorkoutRestAfterSet, logsPerSide, recommendTrainingBlock, resolveEntryLoadMode, suggestRestRecommendation } from "@/features/training/planner";
+import { buildDeterministicNextSetSuggestion, buildPersonalizedWorkoutDraft, buildSetTargetSnapshot, buildWeeklyPlan, createManualExerciseEntry, dropSetLoad, estimateWorkoutDuration, getDefaultWorkoutEntries, getEntryRestRecommendation, getWorkoutRestAfterSet, logsPerSide, recommendTrainingBlock, resolveEntryLoadMode, suggestRestRecommendation } from "@/features/training/planner";
 import { exerciseById, exercises, getBlock, mergeCustomExercises } from "@/features/training/seed";
 import { buildRecentMuscleRecovery, scoreMuscleStimulus, summarizeWeeklyCardio } from "@/features/training/scoring";
 import { buildTrainingContext } from "@/features/training/trainingContext";
@@ -1801,7 +1801,11 @@ export function TrainingApp() {
     entry = entry.loadMode === resolveEntryLoadMode(entry, exercise) ? entry : { ...entry, loadMode: resolveEntryLoadMode(entry, exercise) };
     // The user's thumbs feedback on past suggestions (this device) scales progression; safety limits are untouched.
     const calibrationBias = computeSuggestionBias();
-    const deterministic = buildDeterministicNextSetSuggestion(exercise, { ...entry, sets: entry.sets.filter(setIsLogged) }, todaysReadiness, { bias: calibrationBias });
+    // A new exercise (or a load estimated from a similar lift) is still being dialled in during its first sets.
+    const hasOwnHistory = data.workouts.some((session) => session.completed && session.id !== workoutForSuggestion.id && session.exercises.some((item) => item.exerciseId === exercise.id && item.sets.some((set) => set.completedAt && typeof set.weightKg === "number")));
+    const workingSetsDone = entry.sets.filter((set) => set.completedAt && set.type !== "warmup").length;
+    const exploring = (entry.loadSource === "similar" || !hasOwnHistory) && workingSetsDone <= 2;
+    const deterministic = buildDeterministicNextSetSuggestion(exercise, { ...entry, sets: entry.sets.filter(setIsLogged) }, todaysReadiness, { bias: calibrationBias, exploring });
     // The suggestion belongs to the latest saved set it was built from; the panel renders under that set only.
     const basedOnSetId = [...entry.sets].reverse().find((item) => item.completedAt && item.type !== "warmup")?.id;
     const publish = (state: { busy: boolean; response: NextSetCoachResponse; message: string }) => setNextSetSuggestions((current) => ({ ...current, [entry.id]: { contextKey, setId: basedOnSetId, ...state } }));
@@ -1826,7 +1830,7 @@ export function TrainingApp() {
         incrementDailyCount: () => incrementDailyAiRequestCount(trainingNow),
         post: (body, signal) => fetch("/api/training/next-set", { method: "POST", headers: { "Content-Type": "application/json" }, body, signal }),
         signal: controller.signal,
-        buildRequest: () => ({ ...buildNextSetCoachRequest(data, todaysReadiness, exercise, suggestionEntry, deterministic), userCalibration: { bias: calibrationBias, note: describeSuggestionBias(calibrationBias) } }),
+        buildRequest: () => ({ ...buildNextSetCoachRequest(data, todaysReadiness, exercise, suggestionEntry, deterministic), userCalibration: { bias: calibrationBias, note: `${describeSuggestionBias(calibrationBias)}${exploring ? " Still finding the right load for this exercise: make bigger corrections (10-25%) so it lands within a set or two." : ""}` } }),
         validate: validateNextSetCoachResponse,
         isCurrent: contextIsCurrent,
         publish
@@ -1863,7 +1867,14 @@ export function TrainingApp() {
       suggestedAssistanceKg: suggestion.recommendedAssistanceKg,
       suggestedReps: suggestion.targetReps,
       suggestedRir: suggestion.targetRir,
-      suggestedSetType: suggestion.setType
+      suggestedSetType: suggestion.setType,
+      // Remembered so the coach can judge its own suggestion once this set is rated.
+      suggestionFrom: (() => {
+        const previous = [...entry.sets].reverse().find((set) => set.completedAt && set.type !== "warmup")?.weightKg;
+        const next = suggestion.recommendedWeightKg;
+        const direction: "up" | "down" | "hold" = typeof previous === "number" && typeof next === "number" ? next > previous * 1.01 ? "up" : next < previous * 0.99 ? "down" : "hold" : "hold";
+        return { direction, fromWeightKg: previous };
+      })()
     };
     // A set the user already opened (Add set / Set N) takes the suggestion instead of a second new set.
     const openDraft = getOpenDraftAfterLatestSaved(entry);
@@ -2866,6 +2877,7 @@ export function TrainingApp() {
             onPlanOpen={setDashboardPlanOpen}
             activeWorkoutTitle={getWorkoutLoggedCount(draftWorkout) > 0 || readWorkoutFlow(draftWorkout.id).startedAt || draftWorkout.format?.startedAt ? draftWorkout.title ?? "Today's workout" : undefined}
             onBuildWorkout={() => setBuilderState({})}
+            onStartSavedWorkout={startCustomWorkout}
             onContinueWorkout={() => setActiveTab("workout")}
             onSaveReadiness={(checkIn) => { setDashboardPlanOpen(true); void persistReadiness(checkIn); }}
             onSaveCoachNote={persistCoachNote}
@@ -3114,7 +3126,10 @@ function formatHistorySetSummary(set: SetEntry) {
     parts.push(`${set.weightKg} kg`);
   }
   if (set.reps) {
-    parts.push(`${set.reps} reps`);
+    parts.push(`${set.reps} reps${set.perSide ? " per side" : ""}`);
+  }
+  if (set.drop) {
+    parts.push(`then ${set.drop.weightKg ?? "?"} kg x ${set.drop.reps}`);
   }
   if (set.rir !== undefined) {
     parts.push(`${set.rir} RIR`);
@@ -4355,6 +4370,8 @@ function createSet(entry: ExerciseEntry, exercise: Exercise, type: SetType, work
     restReason: entry.restReason ?? rest.reason,
     pain: false,
     prescription: buildSetPrescriptionSnapshot(entry, workout),
+    // A drop set: the top set at working load, then straight into the drop at about half.
+    ...(type === "dropset" && exercise.category !== "cardio" ? { drop: { weightKg: dropSetLoad(target.weightKg), suggestedWeightKg: dropSetLoad(target.weightKg), reps: Math.max(entry.targetRepRange[0], Math.round(entry.targetRepRange[1] * 0.75)) } } : {}),
     ...(exercise.category === "cardio" ? { cardioType: inferCardioType(exercise), reps: 0, durationMin: undefined, distanceMeters: undefined, watts: undefined, intensity: entry.cardioTarget?.intensity ?? "easy", effort: entry.targetRpe ?? 4 } : {})
   };
 }

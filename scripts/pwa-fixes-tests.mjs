@@ -33,7 +33,7 @@ try {
       baseUrl: root, paths: { "@/*": ["src/*"] }, typeRoots: [join(root, "node_modules/@types")]
     },
     files: [
-      "components/training/checkInDraft.ts", "components/training/autoNextSet.ts", "components/training/restFloatPlacement.ts",
+      "components/training/checkInDraft.ts", "components/training/autoNextSet.ts", "components/training/suggestionCalibration.ts", "components/training/restFloatPlacement.ts",
       "components/training/workoutDraftFlow.ts", "components/training/nextSetDispatch.ts", "components/training/keyboardInset.ts", "components/training/WorkoutNextActions.tsx", "components/training/NextSetSuggestionPanel.tsx", "components/training/WorkoutCheckIn.tsx",
       "features/training/planner.ts", "features/training/exerciseOverrides.ts", "features/training/backupValidation.ts",
       "features/training/aiCoach.ts", "features/training/workoutIntegrity.ts", "features/training/adaptiveCoach.ts", "features/training/personalExerciseSync.ts"
@@ -825,6 +825,23 @@ try {
     assert.match(html, /Pain was flagged on this set/);
     assert.doesNotMatch(html, /shorter rest is enough/);
     assert.doesNotMatch(html, />Apply</, "no Apply on a stop");
+  });
+  test("Coach calibration: the set done with a suggestion grades it; clear misses count double, unclear ones ask", () => {
+    const { judgeSuggestionOutcome, computeSuggestionBias } = load("components/training/suggestionCalibration.js");
+    // A cut that then felt breezy: the coach was too cautious, weighted double.
+    assert.deepEqual(judgeSuggestionOutcome({ suggestedWeightKg: 40, weightKg: 40, reps: 12, suggestedReps: 12, difficulty: 1, direction: "down" }), { verdict: "tooLight", weight: 2 });
+    // The user went much heavier and it was still easy: too light, double.
+    assert.deepEqual(judgeSuggestionOutcome({ suggestedWeightKg: 40, weightKg: 47.5, reps: 12, suggestedReps: 12, difficulty: 2, direction: "up" }), { verdict: "tooLight", weight: 2 });
+    // An increase that turned brutal: too heavy, double.
+    assert.deepEqual(judgeSuggestionOutcome({ suggestedWeightKg: 50, weightKg: 50, reps: 8, suggestedReps: 10, difficulty: 5, direction: "up" }), { verdict: "tooHeavy", weight: 2 });
+    // Spot on.
+    assert.deepEqual(judgeSuggestionOutcome({ suggestedWeightKg: 50, weightKg: 50, reps: 10, suggestedReps: 10, difficulty: 3, direction: "hold" }), { verdict: "good", weight: 1 });
+    // Big change, middling rating: unclear, so the coach asks.
+    assert.deepEqual(judgeSuggestionOutcome({ suggestedWeightKg: 50, weightKg: 60, reps: 10, suggestedReps: 10, difficulty: 3, direction: "up" }), { ask: true });
+    // Weighted votes move the bias further.
+    const at = "2026-11-18T10:00:00Z";
+    assert.equal(computeSuggestionBias([{ at, exerciseId: "x", action: "applied", verdict: "tooLight", weight: 2 }]), 2);
+    assert.equal(computeSuggestionBias([{ at, exerciseId: "x", action: "applied", verdict: "tooLight" }]), 1);
   });
   for (const run of pendingAsync) await run();
 } catch (error) {

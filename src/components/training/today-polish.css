@@ -1,0 +1,17 @@
+/* Today polish (design feedback 2026-11-18): saved workouts by the plan, and warnings in plain sight. */
+.training-app .training-saved-workouts { display: grid; gap: 8px; margin-top: 14px; }
+.training-app .training-saved-workouts__head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.training-app .training-saved-workouts__head button { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 4px; border: 0 !important; background: transparent !important; color: var(--sp-link); font-size: 13px; font-weight: 600; }
+.training-app .training-saved-workouts ul { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.training-app .training-saved-workouts li > button { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 58px; padding: 10px 14px; border: 0 !important; border-radius: 16px; background: rgb(var(--sp-ink-rgb) / 0.05) !important; color: var(--sp-ink); text-align: left; }
+.training-app .training-saved-workouts li > button:hover { background: rgb(var(--sp-ink-rgb) / 0.09) !important; }
+.training-app .training-saved-workouts li i { display: grid; place-items: center; flex-shrink: 0; width: 34px; height: 34px; border-radius: 50%; background: rgb(var(--sp-accent-rgb) / 0.16); color: var(--sp-accent); font-style: normal; }
+.training-app .training-saved-workouts li span { display: grid; flex: 1; gap: 2px; min-width: 0; }
+.training-app .training-saved-workouts li strong { overflow: hidden; font-size: 15px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.training-app .training-saved-workouts li small { color: var(--sp-muted); font-size: 12px; }
+.training-app .training-saved-workouts li > button > svg { flex-shrink: 0; color: var(--sp-faint); }
+.training-app .training-plan-warnings { margin-top: 12px; }
+
+/* Profile / Progress tab rows: on the page background itself (no separate backing), one column per tab. */
+.training-app .training-profile-steps { position: static; background: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; }
+.training-app .training-progress-menu { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }

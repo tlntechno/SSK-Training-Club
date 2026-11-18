@@ -1,6 +1,9 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { SavedWorkoutsRow } from "./SavedWorkoutsRow";
+import "./today-polish.css";
+import type { CustomWorkoutDraft } from "@/features/training/customWorkout";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import Image from "next/image";
 import { WorkoutCheckIn, illnessLabels } from "./WorkoutCheckIn";
 import { readCheckInDraft } from "./checkInDraft";
@@ -57,6 +60,8 @@ interface TrainingCoachDashboardProps {
   onConfigureAi: () => void;
   /** Open the workout builder (sets & reps or AMRAP). */
   onBuildWorkout?: () => void;
+  /** Start a workout saved in the builder. */
+  onStartSavedWorkout?: (draft: CustomWorkoutDraft) => void;
   coachChat?: ReactNode;
   momentumPanel: ReactNode;
   quickLog: ReactNode;
@@ -72,7 +77,6 @@ const optionIcons: Record<AdaptivePlanOption["id"], typeof Dumbbell> = {
 export function TrainingCoachDashboard({
   data,
   currentDate,
-  plan,
   decision,
   recommendedDraft,
   prebuiltDraft,
@@ -96,11 +100,32 @@ export function TrainingCoachDashboard({
   onCancelAi,
   onConfigureAi,
   onBuildWorkout,
+  onStartSavedWorkout,
   coachChat,
   momentumPanel,
   quickLog
 }: TrainingCoachDashboardProps) {
   // An unsaved check-in draft from today (for example after a reload) reopens the dialog until it is saved or closed.
+  // The hero photo runs up behind the header: pull it up by exactly the space above the dashboard (header, time
+  // row and safe area differ by screen), so the picture always starts at the top edge.
+  // A callback ref: the hero is only rendered in some states, so measuring starts whenever it appears.
+  const heroCleanup = useRef<(() => void) | null>(null);
+  const heroRef = useCallback((hero: HTMLElement | null) => {
+    heroCleanup.current?.();
+    heroCleanup.current = null;
+    if (!hero) return;
+    const update = () => {
+      const dashboard = hero.parentElement;
+      if (!dashboard) return;
+      const next = `${Math.max(0, Math.round(dashboard.getBoundingClientRect().top + window.scrollY))}px`;
+      if (hero.style.getPropertyValue("--hero-pull") !== next) hero.style.setProperty("--hero-pull", next);
+    };
+    update();
+    const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(update);
+    observer?.observe(document.body);
+    window.addEventListener("resize", update);
+    heroCleanup.current = () => { observer?.disconnect(); window.removeEventListener("resize", update); };
+  }, []);
   const [checkInOpen, setCheckInOpen] = useState(() => Boolean(readCheckInDraft(localDateKey(currentDate))));
   const [noteBody, setNoteBody] = useState(coachNote.body);
   const effortLanguage = useEffortLanguage();
@@ -126,7 +151,6 @@ export function TrainingCoachDashboard({
     return () => window.clearTimeout(timer);
   }, [prepPhase]);
   const closeReview = () => { setPrepPhase("idle"); setRevealTick((value) => value + 1); };
-  const nextDay = plan.days[1];
   const recommended = decision.options.find((option) => option.id === decision.recommendedOptionId) ?? decision.options[0];
   const trainingContext = decision.trainingContext;
   const draftExercises = recommendedDraft?.exercises
@@ -202,7 +226,7 @@ export function TrainingCoachDashboard({
       </section> : null}
       {!showPlan ? (
         // Today: one full-bleed section with the gym behind it. One primary action, clear secondary actions.
-        <section className="training-today-hero" aria-label="Today's training">
+        <section ref={heroRef} className="training-today-hero" aria-label="Today's training">
           <Image src="/images/hero-gym.png" alt="" fill sizes="100vw" priority className="training-today-hero__bg" />
           <div className="training-today-hero__content">
             <span className="training-label">{currentDate.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" })}</span>
@@ -286,12 +310,17 @@ export function TrainingCoachDashboard({
                 onConfigureAi={onConfigureAi}
                 onChoose={(option, source) => source === "ai" ? onAcceptOption(option, checkInForAction()) : onAcceptRulesOption(option, checkInForAction())}
               />
+              {onStartSavedWorkout ? <SavedWorkoutsRow onStart={onStartSavedWorkout} onBuild={onBuildWorkout} /> : null}
             </>
           ) : null}
+          {/* What to avoid today is never tucked away. */}
+          {showPlan && decision.warnings.length ? <div className="training-plan-warnings training-warning-list" role="note" aria-label="Today's warnings">
+            {decision.warnings.map((warning) => <p key={warning}><AlertTriangle size={17} />{warning}</p>)}
+          </div> : null}
           {showPlan ? <details className="training-inner-disclosure">
             <summary>
-              <span>More</span>
-              <small>Alternatives, rationale, and recovery</small>
+              <span>Why this plan</span>
+              <small>Reasons, other options and your coach note</small>
             </summary>
             <div className="training-inner-disclosure__body">
               <div className="training-plan-context" aria-label="Plan inputs">
@@ -323,7 +352,8 @@ export function TrainingCoachDashboard({
               <div className="training-plan-sidebar__body">
                   <div className="training-adjustment-list">
                     <span className="training-label">Why</span>
-                    {recommended.actions.slice(0, 4).map((action) => (
+                    {decision.explanation.slice(0, 3).map((item) => <p key={item}><CheckCircle2 size={16} />{item}</p>)}
+                    {recommended.actions.slice(0, 3).map((action) => (
                       <p key={action}>
                         <CheckCircle2 size={16} />
                         {action}
@@ -367,22 +397,6 @@ export function TrainingCoachDashboard({
                     </details>
                   ) : null}
                 </div>
-              <div className="training-disclosure-grid training-disclosure-grid--split">
-                <div>
-                  <span className="training-label">Rationale and warnings</span>
-                  <div className="training-explanation-list">
-                    {decision.explanation.map((item) => <p key={item}><CheckCircle2 size={16} />{item}</p>)}
-                  </div>
-                  <div className="training-warning-list">
-                    {decision.warnings.map((warning) => <p key={warning}><AlertTriangle size={17} />{warning}</p>)}
-                  </div>
-                </div>
-                <div className="training-next-card">
-                  <span>Up next</span>
-                  <strong>{nextDay?.type ?? "Plan tomorrow"}</strong>
-                  <small>{nextDay?.mainGoal ?? "Build the next plan from your profile."}</small>
-                </div>
-              </div>
               <details className="training-inner-disclosure training-note-disclosure">
                 <summary><span>Coach note</span><small>Optional local memory</small></summary>
                 <div className="training-note-panel">

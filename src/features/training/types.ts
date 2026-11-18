@@ -242,6 +242,8 @@ export interface Exercise {
   doseUnit?: "reps" | "seconds" | "minutes" | "meters";
   guidance?: ExerciseGuidance;
   legacyOnly?: boolean;
+  /** Done one side at a time (Pallof press, split squats, single-arm rows): reps and load are logged per side. */
+  eachSide?: boolean;
   /**
    * Built for kettlebell circuits/AMRAPs: the automatic prebuilt plan never picks it on its own, so adding circuit
    * moves to the library does not reshape the regular gym plan. It stays in the library, the workout builder,
@@ -346,6 +348,10 @@ export interface SetEntry {
   intervals?: boolean;
   prescription?: SetPrescriptionSnapshot;
   feedback?: SetFeedback;
+  /** For a set made from a next-set suggestion: whether it went up, down or held from the previous set. */
+  suggestionFrom?: { direction: "up" | "down" | "hold"; fromWeightKg?: number };
+  /** Drop set: after the top set (weightKg x reps), the drop done straight after at about half the load. */
+  drop?: { weightKg?: number; reps: number; suggestedWeightKg?: number };
   /** Load and reps were logged per side (unilateral setup). Absent on older records, which keep their meaning. */
   perSide?: boolean;
 }
@@ -384,6 +390,9 @@ export interface ExerciseEntry {
   recommendedPerHandKg?: number;
   recommendedAssistanceKg?: number;
   weightReason?: string;
+  /** Where the suggested load came from: this exercise's own history, or an estimate from a similar lift. */
+  loadSource?: "history" | "similar";
+  loadSourceExerciseId?: string;
   targetRir?: number;
   targetRpe?: number;
   intensityZone?: IntensityZone;

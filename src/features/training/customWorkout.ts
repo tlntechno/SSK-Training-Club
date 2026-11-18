@@ -32,11 +32,24 @@ export interface CustomWorkoutTemplate extends CustomWorkoutDraft {
   summary: string;
   /** Plain guidance shown with the template (e.g. bell weight by level). */
   guidance?: string[];
+  /** What the template is for, matching the builder's first question. */
+  goal?: CustomWorkoutGoal;
+}
+
+/** The builder's first question: what are you looking to do today? */
+export type CustomWorkoutGoal = "lift" | "amrap" | "cardio";
+
+/** The goal a template answers (saved workouts carry none: inferred from format and exercises). */
+export function templateGoal(template: CustomWorkoutTemplate): CustomWorkoutGoal {
+  if (template.goal) return template.goal;
+  if (template.kind === "amrap") return "amrap";
+  return template.items.length > 0 && template.items.every((item) => exerciseById.get(item.exerciseId)?.category === "cardio") ? "cardio" : "lift";
 }
 
 export const BUILT_IN_TEMPLATES: CustomWorkoutTemplate[] = [
   {
     id: "kb-amrap-20-beginner",
+    goal: "amrap",
     title: "20-min kettlebell AMRAP",
     summary: "7 stations · one bell · beginner friendly",
     kind: "amrap",
@@ -54,6 +67,7 @@ export const BUILT_IN_TEMPLATES: CustomWorkoutTemplate[] = [
   },
   {
     id: "kb-amrap-12-swing-squat",
+    goal: "amrap",
     title: "12-min swing & squat AMRAP",
     summary: "3 stations · short and sweaty",
     kind: "amrap",
@@ -63,6 +77,76 @@ export const BUILT_IN_TEMPLATES: CustomWorkoutTemplate[] = [
       { exerciseId: "goblet-squat", sets: 1, reps: 10, weightKg: 20 },
       { exerciseId: "kettlebell-horn-push-up", sets: 1, reps: 8, weightKg: 20 }
     ]
+  },
+  {
+    id: "lift-upper-push-pull",
+    goal: "lift",
+    title: "Upper push & pull",
+    summary: "5 exercises · bench, rows, press",
+    kind: "sets",
+    durationMin: 0,
+    items: [
+      { exerciseId: "bench-press", sets: 4, reps: 6 },
+      { exerciseId: "chest-supported-row", sets: 4, reps: 8 },
+      { exerciseId: "overhead-press", sets: 3, reps: 8 },
+      { exerciseId: "lat-pulldown", sets: 3, reps: 10 },
+      { exerciseId: "face-pull", sets: 2, reps: 15 }
+    ]
+  },
+  {
+    id: "lift-lower-strength",
+    goal: "lift",
+    title: "Lower body strength",
+    summary: "4 exercises · squat, hinge, single leg",
+    kind: "sets",
+    durationMin: 0,
+    items: [
+      { exerciseId: "back-squat", sets: 4, reps: 5 },
+      { exerciseId: "romanian-deadlift", sets: 3, reps: 8 },
+      { exerciseId: "bulgarian-split-squat", sets: 3, reps: 8 },
+      { exerciseId: "pallof-press", sets: 2, reps: 12 }
+    ]
+  },
+  {
+    id: "lift-full-body-dumbbells",
+    goal: "lift",
+    title: "Full body with dumbbells",
+    summary: "4 exercises · quick and simple",
+    kind: "sets",
+    durationMin: 0,
+    items: [
+      { exerciseId: "goblet-squat", sets: 3, reps: 10 },
+      { exerciseId: "dumbbell-bench-press", sets: 3, reps: 10 },
+      { exerciseId: "single-arm-dumbbell-row", sets: 3, reps: 10 },
+      { exerciseId: "push-up", sets: 2, reps: 12 }
+    ]
+  },
+  {
+    id: "cardio-easy-run",
+    goal: "cardio",
+    title: "Easy run",
+    summary: "30 min · conversational pace",
+    kind: "sets",
+    durationMin: 0,
+    items: [{ exerciseId: "easy-run", sets: 1, reps: 30 }]
+  },
+  {
+    id: "cardio-crosstrainer",
+    goal: "cardio",
+    title: "Crosstrainer, steady",
+    summary: "25 min · easy, after or instead of lifting",
+    kind: "sets",
+    durationMin: 0,
+    items: [{ exerciseId: "crosstrainer-easy", sets: 1, reps: 25 }]
+  },
+  {
+    id: "cardio-intervals",
+    goal: "cardio",
+    title: "Run intervals",
+    summary: "20 min · hard bursts with easy jogs",
+    kind: "sets",
+    durationMin: 0,
+    items: [{ exerciseId: "run-intervals", sets: 1, reps: 20 }]
   }
 ];
 
@@ -106,6 +190,23 @@ export function buildCustomWorkout(draft: CustomWorkoutDraft, { blockId, now = n
   const exercises: ExerciseEntry[] = draft.items.filter((item) => exerciseById.has(item.exerciseId)).map((item) => {
     const exercise = exerciseById.get(item.exerciseId)!;
     const reps = Math.max(1, Math.round(item.reps));
+    // Cardio in a sets workout is one timed log; "reps" is minutes.
+    if (!amrap && exercise.category === "cardio") {
+      const hard = /interval|tempo/.test(exercise.id);
+      return {
+        id: newId("entry"),
+        exerciseId: item.exerciseId,
+        plannedSets: 1,
+        targetRepRange: [reps, reps] as [number, number],
+        sets: [],
+        targetRpe: hard ? 8 : 4,
+        intensityZone: hard ? "heavy" as const : "easy" as const,
+        trainingFocus: "endurance" as const,
+        cardioTarget: { durationMin: reps, intensity: hard ? "hard" as const : "easy" as const },
+        notes: item.note,
+        whyIncluded: "You picked this in the workout builder."
+      };
+    }
     const sets = amrap ? 1 : Math.max(1, Math.min(10, Math.round(item.sets)));
     const weight = typeof item.weightKg === "number" && item.weightKg > 0 ? item.weightKg : undefined;
     return {
@@ -136,7 +237,7 @@ export function buildCustomWorkout(draft: CustomWorkoutDraft, { blockId, now = n
     exercises,
     completed: false,
     builtBy: "user",
-    sessionIntent: amrap ? "mixed" : "strength",
+    sessionIntent: amrap ? "mixed" : sessionTypeFor(draft.items, draft.kind) === "cardio" ? "cardio" : "strength",
     ...(amrap ? { format: { kind: "amrap" as const, durationMin, cursor: 0, roundTimes: [], pausedMs: 0 } } : {})
   };
   const estimatedDurationMin = amrap ? durationMin : estimateWorkoutDuration(workout);

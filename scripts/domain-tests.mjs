@@ -2352,3 +2352,29 @@ console.log("Training domain tests passed: scoring, adaptations, history integri
   assert.equal(progress.summarizeBodyTrend([], "waistCm").latest, undefined);
   console.log("Progress summary domain tests passed.");
 }
+
+{
+  // Workout polish (design feedback 2026-11-18): drop sets, per-side movements, loads from similar lifts, exploring.
+  const planner = require(join(buildDir, "planner.js"));
+  assert.equal(planner.dropSetLoad(40), 20, "A drop is about half the top set");
+  assert.equal(planner.dropSetLoad(undefined), undefined);
+  assert.equal(planner.logsPerSide(exerciseById.get("pallof-press")), true, "Pallof press is logged per side");
+  assert.equal(planner.logsPerSide({ ...exerciseById.get("pallof-press"), personalLoadSetup: { unilateral: false } }), false, "The user's own setup wins");
+  assert.equal(planner.logsPerSide(exerciseById.get("bench-press")), false);
+
+  const benchDone = { id: "w-bench", date: new Date(Date.now() - 2 * 86400000).toISOString(), completed: true, blockId: "cutRecomp", sessionType: "upper strength", exercises: [{ id: "e1", exerciseId: "bench-press", plannedSets: 3, targetRepRange: [5, 8], sets: [{ id: "s1", type: "working", reps: 6, weightKg: 100, rir: 2, completedAt: new Date(Date.now() - 2 * 86400000).toISOString() }] }] };
+  const pecDeck = exerciseById.get("pec-deck") ?? exercises.find((item) => /pec deck|chest fly|fly machine/i.test(item.name) && item.equipment.some((gear) => /machine/i.test(gear)));
+  assert.ok(pecDeck, "A machine chest fly exists in the library");
+  const estimate = planner.estimateLoadFromSimilarExercises(pecDeck, [benchDone], [12, 15], 2);
+  assert.ok(estimate, "A fly gets a starting load from bench press history");
+  assert.equal(estimate.sourceExerciseId, "bench-press");
+  assert.ok(estimate.weightKg > 20 && estimate.weightKg < 60, `Conservative fly estimate from a 100 kg bench: ${estimate.weightKg} kg`);
+  assert.equal(planner.estimateLoadFromSimilarExercises(pecDeck, [], [12, 15], 2), undefined, "Nothing similar logged: no estimate");
+
+  // Exploring (load not known yet) makes the first correction bigger than usual.
+  const fly = { id: "fly", exerciseId: pecDeck.id, plannedSets: 3, targetRepRange: [12, 15], targetRir: 2, trainingFocus: "hypertrophy", recommendedWeightKg: 40, sets: [{ id: "f1", type: "working", reps: 15, weightKg: 40, rir: 4, rpe: 6, feedback: { difficulty: 1 }, completedAt: new Date().toISOString() }] };
+  const normal = planner.buildDeterministicNextSetSuggestion(pecDeck, fly, undefined, { bias: 0 });
+  const exploring = planner.buildDeterministicNextSetSuggestion(pecDeck, fly, undefined, { bias: 0, exploring: true });
+  assert.ok(exploring.recommendedWeightKg > normal.recommendedWeightKg, `Exploring jumps further (${exploring.recommendedWeightKg} vs ${normal.recommendedWeightKg} kg)`);
+  console.log("Workout polish domain tests passed.");
+}

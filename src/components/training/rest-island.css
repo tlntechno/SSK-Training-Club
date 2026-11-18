@@ -111,3 +111,7 @@
   .training-app .training-rest-island,
   .training-app .training-rest-island * { animation: none !important; transition: none !important; }
 }
+
+/* Right after a save the island confirms it in place of the label (no toast on top of the timer). */
+.training-app .training-rest-island__saved { display: inline-flex; align-items: center; gap: 5px; color: var(--sp-accent); animation: training-island-saved 260ms ease both; }
+@keyframes training-island-saved { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }

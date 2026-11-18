@@ -1065,6 +1065,11 @@ exercises.forEach((item, index) => { exercises[index] = enrichExercise(item); })
 const legacyMobility = exercises.find((item) => item.id === "mobility");
 if (legacyMobility) { legacyMobility.name = "Mobility - unspecified"; legacyMobility.legacyOnly = true; }
 exercises.push(...expandedExercises.filter((item) => !exercises.some((existing) => existing.id === item.id)));
+// Done one side at a time: logged per side (one set covers both sides and counts as one hard set).
+for (const id of ["split-squat", "single-arm-cable-row", "pallof-press", "kettlebell-reverse-lunge", "step-up", "reverse-lunge", "lateral-lunge", "bulgarian-split-squat", "single-leg-romanian-deadlift", "single-arm-dumbbell-row", "single-leg-calf-raise", "side-plank", "suitcase-carry"]) {
+  const item = exercises.find((exercise) => exercise.id === id);
+  if (item) item.eachSide = true;
+}
 
 const seededExercises = [...exercises];
 const baseExerciseById = new Map(seededExercises.map((exercise) => [exercise.id, exercise]));

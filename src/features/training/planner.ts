@@ -672,10 +672,15 @@ const PAIN_STOP_REASON = "Pain was flagged on this set. Stop this movement for t
  * Calibration from the user's thumbs feedback on past suggestions: bias > 0 means suggestions have felt too light
  * (progress a bit more), < 0 too heavy (progress less). Range -3..3. Safety limits are never relaxed by it.
  */
-export interface NextSetCalibration { bias: number }
+/**
+ * `bias`: the user's feedback on past suggestions (-3..3). `exploring`: the right load is not known yet (new
+ * exercise, or a load estimated from a similar lift, in its first sets), so corrections are made in bigger steps.
+ */
+export interface NextSetCalibration { bias: number; exploring?: boolean }
 
 export function buildDeterministicNextSetSuggestion(exercise: Exercise, entry: ExerciseEntry, readiness?: ReadinessCheckIn, calibration?: NextSetCalibration): NextSetCoachResponse {
   const bias = Math.max(-3, Math.min(3, calibration?.bias ?? 0));
+  const exploring = calibration?.exploring === true;
   const illness = buildIllnessPolicy(readiness ?? {});
   if (illness.active) {
     const stopTraining = illness.restOnly || readiness?.pain === true || entry.sets.some((set) => set.pain) ||
@@ -883,7 +888,8 @@ export function buildDeterministicNextSetSuggestion(exercise: Exercise, entry: E
     const reserveAgrees = typeof lastSet.rir === "number" && lastSet.rir >= 3 && !highEffort && !missed && !pain;
     if (reduce) {
       const severe = feedback.difficulty === 5;
-      if (typeof lastWeight === "number" && typeof recommendedWeightKg === "number") recommendedWeightKg = roundLoad(Math.min(recommendedWeightKg, lastWeight * (severe ? 0.9 : 0.95)));
+      // While the load is still being found, cut deeper so the next set lands closer.
+      if (typeof lastWeight === "number" && typeof recommendedWeightKg === "number") recommendedWeightKg = roundLoad(Math.min(recommendedWeightKg, lastWeight * (severe ? (exploring ? 0.82 : 0.9) : (exploring ? 0.9 : 0.95))));
       if (assistanceMode && typeof lastAssistance === "number") recommendedAssistanceKg = Math.max(recommendedAssistanceKg ?? lastAssistance, lastAssistance + (severe ? 5 : 2.5));
       targetReps = targetLow;
       targetRir = Math.max(targetRir, severe ? 4 : 3);
@@ -894,7 +900,7 @@ export function buildDeterministicNextSetSuggestion(exercise: Exercise, entry: E
       // "Easy" (1) progresses unless the logged set contradicts it; "Moderate" (2) also needs logged reserve to agree.
       const cleanSet = !highEffort && !missed && !pain && feedback.capacity !== "same" && feedback.repQuality !== "mixed";
       const allowProgress = cleanSet && !sorenessLimited && (feedback.difficulty === 1 ? (lastSet.rir ?? 2) >= 2 : feedback.difficulty === 2 && reserveAgrees);
-      const step = allowProgress && typeof lastWeight === "number" ? getFeedbackLoadStep(exercise, focus, nextType, feedback.difficulty, lastWeight, reserve, bias) : { increaseKg: 0, reason: "" };
+      const step = allowProgress && typeof lastWeight === "number" ? getFeedbackLoadStep(exercise, focus, nextType, feedback.difficulty, lastWeight, reserve, bias, exploring) : { increaseKg: 0, reason: "" };
       if (step.increaseKg > 0) feedbackProgression = step;
       if (typeof lastWeight === "number" && typeof recommendedWeightKg === "number") {
         recommendedWeightKg = step.increaseKg > 0 ? Math.max(recommendedWeightKg, lastWeight + step.increaseKg) : Math.min(recommendedWeightKg, lastWeight);
@@ -1412,6 +1418,49 @@ function getRecentExerciseSummary(exerciseId: string, workouts: WorkoutSession[]
   };
 }
 
+type EquipmentClass = "barbell" | "machine" | "dumbbell" | "cable" | "kettlebell" | "other";
+function equipmentClass(exercise: Exercise): EquipmentClass {
+  const gear = exercise.equipment.join(" ").toLowerCase();
+  if (/barbell|trap bar|rack|smith/.test(gear)) return "barbell";
+  if (/machine|deck|press station|leg press|hack/.test(gear)) return "machine";
+  if (/cable|rope|straight bar/.test(gear)) return "cable";
+  if (/dumbbell/.test(gear)) return "dumbbell";
+  if (/kettlebell/.test(gear)) return "kettlebell";
+  return "other";
+}
+// Rough strength transfer between equipment types (total load): a cable or kettlebell moves less than a barbell.
+const EQUIPMENT_FACTOR: Record<EquipmentClass, number> = { barbell: 1, machine: 0.95, dumbbell: 0.75, cable: 0.6, kettlebell: 0.55, other: 0 };
+
+/**
+ * A starting load for an exercise without its own history, estimated from the most similar lift the user has
+ * logged (shared prime movers, same pattern, equipment and isolation adjusted), on the conservative side. Pec deck
+ * from bench press, for example. Undefined when nothing similar is logged or the gear is not loadable.
+ */
+export function estimateLoadFromSimilarExercises(exercise: Exercise, workouts: WorkoutSession[], targetRepRange: [number, number], targetRir: number) {
+  const targetClass = equipmentClass(exercise);
+  if (EQUIPMENT_FACTOR[targetClass] === 0 || exercise.category === "cardio") return undefined;
+  const isolation = !exercise.mainLift && ["armIsolation", "shoulderIsolation"].includes(exercise.movementPattern);
+  let best: { source: Exercise; estimate: number; score: number } | undefined;
+  for (const candidate of exercises) {
+    if (candidate.id === exercise.id || candidate.category === "cardio") continue;
+    const shared = candidate.primaryMuscles.filter((muscle) => exercise.primaryMuscles.includes(muscle)).length;
+    const score = shared * 2 + (candidate.movementPattern === exercise.movementPattern ? 3 : 0);
+    if (shared === 0 || score < 2 || EQUIPMENT_FACTOR[equipmentClass(candidate)] === 0) continue;
+    const samples = getExerciseHistorySamples(workouts, candidate.id, 12).filter((sample) => !sample.set.pain && typeof sample.set.weightKg === "number" && sample.set.weightKg > 0 && sample.set.reps > 0 && sample.set.type !== "warmup");
+    if (!samples.length) continue;
+    const e1rm = Math.max(...samples.map((sample) => estimateOneRepMax(sample.set.weightKg ?? 0, sample.set.reps + Math.max(0, sample.set.rir ?? 2))));
+    // Compound to isolation (or a different pattern) transfers only part of the strength.
+    const patternFactor = candidate.movementPattern === exercise.movementPattern ? (candidate.mainLift && !exercise.mainLift ? 0.75 : 1) : candidate.mainLift && (isolation || !exercise.mainLift) ? 0.5 : 0.7;
+    const estimate = e1rm * (EQUIPMENT_FACTOR[targetClass] / EQUIPMENT_FACTOR[equipmentClass(candidate)]) * patternFactor;
+    if (!best || score > best.score || (score === best.score && estimate > best.estimate)) best = { source: candidate, estimate, score };
+  }
+  if (!best) return undefined;
+  const reps = Math.round((targetRepRange[0] + targetRepRange[1]) / 2);
+  const weightKg = roundLoad((best.estimate / (1 + (reps + targetRir) / 30)) * 0.9);
+  if (!weightKg || weightKg <= 0) return undefined;
+  return { weightKg, sourceExerciseId: best.source.id, reason: `Estimated from your ${best.source.name.toLowerCase()}: start around ${weightKg} kg and adjust after the first set.` };
+}
+
 export function supportsAssistanceLogging(exercise?: Exercise) {
   if (exercise?.personalLoadSetup?.assisted === true) return true;
   const name = (exercise ? getBaseExercise(exercise.id)?.name ?? exercise.name : "").toLowerCase();
@@ -1426,7 +1475,13 @@ export function supportsPerHandLogging(exercise?: Exercise) {
 
 /** One arm/leg at a time, per the user's own exercise setup: kg and reps are per side, never converted. */
 export function logsPerSide(exercise?: Exercise) {
-  return exercise?.personalLoadSetup?.unilateral === true;
+  // The user's own setup wins; otherwise movements done one side at a time log per side.
+  return exercise?.personalLoadSetup?.unilateral ?? exercise?.eachSide === true;
+}
+
+/** The drop of a drop set: about half the top-set load, rounded to a loadable step. */
+export function dropSetLoad(topWeightKg: number | undefined) {
+  return typeof topWeightKg === "number" && topWeightKg > 0 ? roundLoad(topWeightKg * 0.5) : undefined;
 }
 
 /**
@@ -1654,7 +1709,7 @@ function getPlannedSetCount(exercise: Exercise, option: AdaptivePlanOption, prot
  * explosive/endurance a single step at most, and prehab/recovery never (they stay light on purpose).
  * Today's readiness/soreness load ceiling is applied afterwards by the caller.
  */
-function getFeedbackLoadStep(exercise: Exercise, focus: TrainingFocus | undefined, setType: SetEntry["type"], difficulty: number, weightKg: number, reserve: number, bias = 0) {
+function getFeedbackLoadStep(exercise: Exercise, focus: TrainingFocus | undefined, setType: SetEntry["type"], difficulty: number, weightKg: number, reserve: number, bias = 0, exploring = false) {
   const unit = getPracticalLoadStep(exercise, weightKg);
   const easy = difficulty === 1;
   const extraReserve = Math.max(0, reserve - 3);
@@ -1668,8 +1723,9 @@ function getFeedbackLoadStep(exercise: Exercise, focus: TrainingFocus | undefine
       : { increaseKg: 0, reason: "Hold the load; this block is about speed and quality, not grinding heavier." };
   }
   const strength = focus === "strength" || (!focus && exercise.mainLift);
-  // Thumbs feedback scales the jump (bias -3..3 -> x0.55..x1.45); the minimum steps and safety limits still apply.
-  const percent = (strength ? (easy ? 0.1 : 0.05) : (easy ? 0.05 : 0.025)) * (1 + bias * 0.15);
+  // Feedback scales the jump (bias -3..3 -> x0.4..x1.6), and an unknown load ("exploring") roughly doubles it so
+  // the right weight is found in a set or two. Minimum steps and safety limits still apply.
+  const percent = Math.min(0.25, (strength ? (easy ? 0.1 : 0.05) : (easy ? 0.05 : 0.025)) * (1 + bias * 0.2) * (exploring ? 2.2 : 1));
   const minimumSteps = strength ? (easy ? 2 : 1) : 1;
   const steps = Math.max(minimumSteps, Math.round((weightKg * (percent + extraReserve * 0.025)) / unit));
   const increaseKg = steps * unit;
@@ -2217,8 +2273,8 @@ function applyConservativeDropset(entries: ExerciseEntry[], exerciseMap: Map<str
     return {
       ...entry,
       plannedSetTypes,
-      notes: `${entry.notes ?? ""} Last set is an optional dropset: reduce load, stop before form breaks, and skip it if fatigue is high.`.trim(),
-      progressionRule: `${entry.progressionRule ?? "Use the target reps and RIR today."} Last set dropset is optional; do not turn it into failure work.`
+      notes: `${entry.notes ?? ""} Last set is a drop set: the top set at working weight, then straight into about half the weight with no rest. Skip the drop if fatigue is high.`.trim(),
+      progressionRule: `${entry.progressionRule ?? "Use the target reps and RIR today."} The drop is optional; stop before form breaks rather than grinding to failure.`
     };
   });
 }
@@ -2387,7 +2443,12 @@ export function buildPersonalizedWorkoutDraft(input: BuildPersonalizedWorkoutDra
     const protectedHits = [...exercise.primaryMuscles, ...exercise.secondaryMuscles].filter((muscle) => protectedSet.has(muscle));
     const recentProtectedHits = protectedHits.filter((muscle) => input.recentMuscleRecovery?.protectedMuscles.includes(muscle));
     const priority: NonNullable<ExerciseEntry["musclePriority"]> = protectedHits.length > 0 ? "protected" : primaryGapHits.length > 0 || secondaryGapHits.length > 0 ? "gap" : index === 0 && exercise.mainLift ? "anchor" : "maintenance";
-    const load = recommendNextWeight(exercise, targetRepRange, input.option, input.readiness, summary, trainingFocus, targetRir, effort.zone, input.trainingContext);
+    const ownLoad = recommendNextWeight(exercise, targetRepRange, input.option, input.readiness, summary, trainingFocus, targetRir, effort.zone, input.trainingContext);
+    // No history of its own: estimate from the most similar logged lift instead of "choose by feel".
+    const similar = ownLoad.recommendedWeightKg === undefined && summary.trend === "new" && !supportsAssistanceLogging(exercise) && trainingFocus !== "prehab"
+      ? estimateLoadFromSimilarExercises(exercise, input.workouts, targetRepRange, targetRir)
+      : undefined;
+    const load = similar ? { ...ownLoad, recommendedWeightKg: similar.weightKg, weightReason: similar.reason } : ownLoad;
     const contextTrend = getContextTrend(input.trainingContext, exercise.id);
     const gapText = formatMuscles([...primaryGapHits, ...secondaryGapHits]);
     const protectedText = formatMuscles(protectedHits);
@@ -2432,6 +2493,7 @@ export function buildPersonalizedWorkoutDraft(input: BuildPersonalizedWorkoutDra
       recommendedAssistanceKg: typeof loadPreference?.assistanceKg === "number" ? roundLoad(loadPreference.assistanceKg + assistanceIncrease) : undefined,
       loadMode: loadPreference?.loadMode,
       weightReason: load.weightReason,
+      ...(similar ? { loadSource: "similar" as const, loadSourceExerciseId: similar.sourceExerciseId } : typeof ownLoad.recommendedWeightKg === "number" ? { loadSource: "history" as const } : {}),
       targetRir,
       targetRpe,
       intensityZone: effort.zone,

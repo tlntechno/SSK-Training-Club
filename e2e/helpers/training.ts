@@ -257,7 +257,7 @@ export async function openDashboardSignals(page: Page) {
 
 export async function openPlanDetails(page: Page) {
   await openTodayPlan(page);
-  await openDetails(page.locator(".training-inner-disclosure:not(.training-note-disclosure)").filter({ hasText: "More" }).first());
+  await openDetails(page.locator(".training-inner-disclosure:not(.training-note-disclosure)").filter({ hasText: "Why this plan" }).first());
 }
 
 /**

@@ -1,0 +1,37 @@
+/* Workout screen polish (design feedback 2026-11-18): close the set editor, drop sets, warm-up prompt, per side. */
+.training-app .training-set-composer__header { grid-template-columns: 48px minmax(0, 1fr) auto auto; }
+.training-app .training-set-composer__close { display: grid; place-items: center; width: 36px; height: 36px; min-height: 36px; padding: 0; border: 0 !important; border-radius: 50%; background: rgb(var(--sp-ink-rgb) / 0.08); color: var(--sp-muted); }
+.training-app .training-set-composer__close:hover { background: rgb(var(--sp-ink-rgb) / 0.14); color: var(--sp-ink); }
+
+/* Drop set: the drop sits right under the top set, in the same card. */
+.training-app .training-drop-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(84px, 0.6fr) minmax(70px, 0.5fr); align-items: end; gap: 8px; padding: 12px; border-radius: 16px; background: rgb(var(--sp-accent-rgb) / 0.08); box-shadow: inset 0 0 0 1px rgb(var(--sp-accent-rgb) / 0.22); }
+.training-app .training-drop-row__label { display: grid; gap: 2px; align-self: center; color: var(--sp-ink); font-size: 14px; font-weight: 650; }
+.training-app .training-drop-row__label svg { color: var(--sp-accent); }
+.training-app .training-drop-row__label small { color: var(--sp-muted); font-size: 11.5px; font-weight: 500; line-height: 1.35; }
+.training-app .training-drop-row__skip { grid-column: 1 / -1; justify-self: start; min-height: 32px; padding: 0 2px; border: 0 !important; background: transparent !important; color: var(--sp-link); font-size: 13px; font-weight: 600; }
+
+/* First set: an easy way to turn it into a warm-up. */
+.training-app .training-warmup-prompt { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 0 14px; border: 0 !important; border-radius: 14px; background: rgb(var(--sp-ink-rgb) / 0.05) !important; color: var(--sp-muted); font-size: 13px; font-weight: 500; text-align: left; }
+.training-app .training-warmup-prompt svg { flex-shrink: 0; color: var(--sp-accent); }
+.training-app .training-warmup-prompt strong { margin-left: auto; color: var(--sp-link); font-weight: 650; white-space: nowrap; }
+
+/* Exercise rating: thumbs down / up / double up (no choice = neutral). Specific enough to beat the chip styles. */
+.training-app.training-glass .training-exercise-preferences.training-thumbs { display: flex; align-items: center; gap: 8px; }
+.training-app.training-glass .training-exercise-preferences.training-thumbs button { display: grid; place-items: center; width: 44px; height: 44px; min-height: 44px; padding: 0; border: 0 !important; border-radius: 50%; background: rgb(var(--sp-ink-rgb) / 0.08); box-shadow: inset 0 0 0 1.5px rgb(var(--sp-ink-rgb) / 0.16); color: var(--sp-ink); transition: transform 140ms ease, background-color 160ms ease; }
+.training-app.training-glass .training-exercise-preferences.training-thumbs button:active { transform: scale(0.92); }
+.training-app.training-glass .training-exercise-preferences.training-thumbs button[aria-pressed="true"] { background: var(--sp-ink); box-shadow: none; color: var(--sp-bg); }
+.training-app.training-glass .training-exercise-preferences.training-thumbs button[data-choice="avoid"][aria-pressed="true"] { background: rgb(var(--sp-ink-rgb) / 0.22); color: var(--sp-ink); }
+.training-app .training-thumbs__double { position: relative; display: block; width: 26px; height: 20px; }
+.training-app .training-thumbs__double svg { position: absolute; top: 1px; }
+.training-app .training-thumbs__double svg:first-child { left: 0; opacity: 0.55; }
+.training-app .training-thumbs__double svg:last-child { left: 9px; }
+.training-app .training-thumbs__caption { margin-left: 4px; color: var(--sp-muted); font-size: 13px; font-weight: 500; }
+
+/* Preview chip on the exercise card. */
+.training-app .training-focus-row .training-preview-chip span { padding: 0; background: none; color: inherit; font-size: inherit; letter-spacing: 0; text-transform: none; }
+.training-app .training-focus-row .training-preview-chip { display: inline-flex; align-items: center; gap: 5px; min-height: 28px; margin-left: auto; padding: 0 10px; border: 0 !important; border-radius: 10px; background: rgb(var(--sp-ink-rgb) / 0.08) !important; color: var(--sp-link); font-size: 12px; font-weight: 650; }
+.training-app .training-focus-row .training-preview-chip[aria-pressed="true"] { background: rgb(var(--sp-accent-rgb) / 0.16) !important; color: var(--sp-accent); }
+.training-app .training-personal-exercise__note { margin: 0 0 4px; color: var(--sp-muted); font-size: 12.5px; }
+.training-app .training-load-estimate { display: block; margin-top: 4px; color: var(--sp-link) !important; font-size: 12px; font-weight: 500 !important; }
+.training-app.training-glass .training-exercise-preferences.training-thumbs { display: flex; grid-template-columns: none; }
+.training-app.training-glass .training-exercise-preferences.training-thumbs button { flex: 0 0 44px; max-width: 44px; }

@@ -23,6 +23,8 @@ test.beforeEach(async ({ page }) => {
 test("kettlebell AMRAP: template, Done through the circuit, pause, finish, save with the result", async ({ page }) => {
   await page.getByTestId("build-workout").click();
   const builder = page.getByTestId("workout-builder");
+  // Guided start: what are you up for, then a starting point.
+  await builder.getByTestId("builder-goal-amrap").click();
   await builder.getByTestId("builder-template-kb-amrap-20-beginner").click();
   await expect(builder.locator(".training-builder-row")).toHaveCount(7);
   await expect(builder).toContainText("Beginner bell: 8–12 kg");
@@ -76,7 +78,9 @@ test("kettlebell AMRAP: template, Done through the circuit, pause, finish, save 
 test("sets & reps: search, adjust, start in the guided workout, and save for later", async ({ page }) => {
   await page.getByTestId("build-workout").click();
   const builder = page.getByTestId("workout-builder");
-  await builder.getByTestId("builder-add-exercise").click();
+  await builder.getByTestId("builder-goal-lift").click();
+  await expect(builder.getByTestId("builder-template-lift-upper-push-pull")).toBeVisible();
+  await builder.getByTestId("builder-from-scratch").click();
   await builder.getByTestId("builder-search").fill("crush");
   await builder.getByRole("button", { name: "Add Kettlebell crush press" }).click();
   await builder.getByTestId("builder-search").fill("bent-over");
@@ -100,4 +104,5 @@ test("sets & reps: search, adjust, start in the guided workout, and save for lat
   await page.locator('nav[aria-label="Training app sections"]').getByRole("button", { name: "Today", exact: true }).click();
   await page.getByTestId("build-workout").click();
   await expect(page.getByTestId("workout-builder").getByRole("button", { name: /^Bell pull & push/ })).toBeVisible();
+  // ...and on Today, by the plan.
 });

@@ -107,7 +107,8 @@ export function formatSetSummary(set: SetEntry, emptyLoad: "bodyweight" | "load"
       : typeof set.weightKg === "number" ? `${set.weightKg} kg` : emptyLoad === "bodyweight" ? "bodyweight" : emptyLoad === "assistance" ? "assistance not set" : "load not set";
   // Rating-only mode keeps reps left out of the set log (the rating line shows how it felt).
   const rir = effortLanguage === "ratingOnly" ? "" : ` · ${typeof set.rir === "number" ? formatReserve(set.rir, effortLanguage) : effortLanguage === "technical" ? "RIR not set" : "reps left not set"}`;
-  return `${load} x ${set.reps}${set.perSide ? " per side" : ""}${rir}${set.pain ? " · pain flagged" : ""}`;
+  const drop = set.drop ? ` → ${typeof set.drop.weightKg === "number" ? `${set.drop.weightKg} kg` : "drop"} x ${set.drop.reps}` : "";
+  return `${load} x ${set.reps}${set.perSide ? " per side" : ""}${drop}${rir}${set.pain ? " · pain flagged" : ""}`;
 }
 
 /** The parts of a logged strength set for the two-line set row: "40 kg x 6" plus reps left and the pain flag. */

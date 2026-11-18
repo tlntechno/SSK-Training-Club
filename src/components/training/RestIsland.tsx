@@ -53,7 +53,7 @@ function useIslandTop(island: React.RefObject<HTMLElement | null>) {
  * Floating rest timer: a liquid-glass capsule at the top (time, progress ring, set). Tap to open it into a card with
  * Pause/Resume, +30 sec, Skip rest and Done; tap outside or Escape closes it. Skip is never permanently visible.
  */
-export function RestIsland({ timer, remainingSec, alertStatus, onPause, onSkip, onAddThirty, onDone }: {
+export function RestIsland({ timer, remainingSec, alertStatus, onPause, onSkip, onAddThirty, onDone, savedNote }: {
   timer: ActiveRestTimer;
   remainingSec: number;
   alertStatus: string;
@@ -61,6 +61,8 @@ export function RestIsland({ timer, remainingSec, alertStatus, onPause, onSkip, 
   onSkip: () => void;
   onAddThirty: () => void;
   onDone: () => void;
+  /** Briefly replaces the label right after a save ("Set 2 saved"), instead of a separate toast. */
+  savedNote?: string;
 }) {
   const [expanded, setExpanded] = useState(false);
   const islandRef = useRef<HTMLElement | null>(null);
@@ -105,7 +107,7 @@ export function RestIsland({ timer, remainingSec, alertStatus, onPause, onSkip, 
       <button type="button" className="training-rest-island__head" onClick={() => setExpanded((current) => !current)} aria-expanded={expanded} aria-label={`${expanded ? "Hide" : "Show"} rest controls, ${formatRestTime(remainingSec)} left for ${label}`}>
         {ring(expanded ? 52 : 30, expanded ? 4 : 3)}
         <span className="training-rest-island__time" aria-live="off">{done ? "Go" : formatRestTime(remainingSec)}</span>
-        <span className="training-rest-island__label">{paused ? "Paused · " : ""}{label}</span>
+        {savedNote && !expanded ? <span key="saved" className="training-rest-island__label training-rest-island__saved" role="status"><Check size={13} aria-hidden="true" />{savedNote}</span> : <span className="training-rest-island__label">{paused ? "Paused · " : ""}{label}</span>}
         <ChevronUp className="training-rest-island__chevron" size={16} aria-hidden="true" />
       </button>
       <div className="training-rest-island__body" aria-hidden={!expanded} inert={!expanded}>

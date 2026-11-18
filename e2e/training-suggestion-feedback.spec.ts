@@ -28,8 +28,8 @@ test("comma decimals, easy sets progress, Skip and thumbs feedback on suggestion
   await page.getByTestId("next-set-skip").click();
   await expect(suggestion).toHaveCount(0);
   const survey = page.getByTestId("suggestion-survey");
-  await expect(survey).toContainText("Was the suggestion right?");
-  await survey.getByRole("button", { name: "Not a good suggestion" }).click();
+  // Skipping means the suggestion missed, so the coach asks straight away what was off.
+  await expect(survey).toContainText("What was off?");
   await survey.getByRole("button", { name: "Too light", exact: true }).click();
   await expect(survey).toContainText("Thanks");
   const votes = await page.evaluate(() => JSON.parse(localStorage.getItem("ssk-training-suggestion-feedback") ?? "[]"));

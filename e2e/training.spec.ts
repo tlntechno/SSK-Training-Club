@@ -533,9 +533,8 @@ test.describe("Adaptive AI Training Coach", () => {
     const preview = prebuiltWorkoutPreview(page);
     await expect(preview).toBeVisible();
     await expect(preview).not.toContainText(/Bench press|Incline dumbbell press|Overhead press|Lateral raise|Rear delt fly/);
-    const warningsPanel = page.locator(".training-inner-disclosure").filter({ hasText: "More" }).first();
-    await openPlanDetails(page);
-    await expect(warningsPanel).toContainText(/Local pain: avoid shoulder pressing/i);
+    // Warnings sit in plain sight under the plan, not inside the details.
+    await expect(page.locator(".training-plan-warnings")).toContainText(/Local pain: avoid shoulder pressing/i);
   });
 
   test("return-ramp fixture shows re-entry copy and avoids heavy lower anchors", async ({ page }) => {
@@ -895,9 +894,9 @@ test.describe("Adaptive AI Training Coach", () => {
     await gotoTab(page, "Dashboard");
     await openTodayPlan(page);
     await openPlanDetails(page);
-    const more = page.locator(".training-inner-disclosure").filter({ hasText: "More" });
-    await expect(more).toContainText("Rationale and warnings");
-    await expect(more).toContainText("Up next");
+    const more = page.locator(".training-inner-disclosure").filter({ hasText: "Why this plan" });
+    await expect(more).toContainText("Why");
+    await expect(more).not.toContainText("Up next");
     await expect(more).not.toContainText(/Sauna:|Cold:|Hydrate/);
     const otherStarts = more.locator(".training-plan-sidebar__body .training-start-options");
     await expect(otherStarts).toBeVisible();

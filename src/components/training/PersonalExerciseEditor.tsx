@@ -19,10 +19,10 @@ export function PersonalExerciseEditor({ exercise, definition, onSave }: {
   };
   return (
     <section className="training-personal-exercise" aria-label="Personal exercise definition">
-      <p>Personal exercise · saved here and synced between your devices when signed in. Included in JSON backups.</p>
       {!editing && (definition?.assisted || definition?.unilateral) ? <p className="training-personal-exercise__current">Your setup: {[definition.assisted ? "assisted (kg = assistance)" : "", definition.unilateral ? "one side at a time (per-side kg and reps)" : ""].filter(Boolean).join(" · ")}</p> : null}
       {!editing ? <button type="button" className="training-ghost-button" onClick={() => { setDraft(makePersonalExerciseDefinition(exercise, definition?.loggingNotes, definition ?? {})); setError(""); setEditing(true); }}>Edit exercise</button> : (
         <form onSubmit={(event) => { event.preventDefault(); if (isPersonalExerciseDefinition(draft)) void persist(draft); }}>
+          <p className="training-personal-exercise__note">Your own version of this exercise: saved here, synced between your devices when signed in, and included in JSON backups.</p>
           <label>Exercise name<input required maxLength={160} value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} /></label>
           <label>Technique cues · one per line<textarea maxLength={30000} value={draft.techniqueCues.join("\n")} onChange={(event) => setDraft({ ...draft, techniqueCues: event.target.value.split("\n") })} /></label>
           <label>How I log this exercise<textarea maxLength={2000} value={draft.loggingNotes} placeholder="For example: one arm at a time; 12 reps per arm; record the cable stack shown." onChange={(event) => setDraft({ ...draft, loggingNotes: event.target.value })} /></label>
