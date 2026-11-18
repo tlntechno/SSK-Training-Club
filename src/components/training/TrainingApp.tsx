@@ -183,7 +183,16 @@ type LibraryExerciseRouteResult = {
   message?: string;
 };
 
-type TrainingAccountUser = { id: string; email?: string; name?: string; owner: boolean; via: "account" | "accessCode" };
+type TrainingAccountUser = {
+  id: string;
+  email?: string;
+  name?: string;
+  owner: boolean;
+  /** Only admins set their own daily AI limit; everyone else gets the limit their account has on the server. */
+  admin?: boolean;
+  ai?: { limit: number; usedToday: number; approved: boolean };
+  via: "account" | "accessCode";
+};
 type TrainingAuthState =
   | { status: "checking"; configured?: boolean; message?: string; providers?: SignInProviders }
   | { status: "authenticated"; configured: true; message?: string; user?: TrainingAccountUser; providers?: SignInProviders }
@@ -552,6 +561,16 @@ function readinessPlanKey(checkIn: ReadinessCheckIn) {
 
 function shouldShowTopNotice(message: string) {
   return /offline|failed|unavailable|IndexedDB|kept in memory|not configured|sign in to sync|reset failed/i.test(message);
+}
+
+/** The daily AI limit set by the account (non-admins), or null when the user sets their own (admins, access code). */
+function accountAiLimit(authState: TrainingAuthState) {
+  if (authState.status !== "authenticated" || authState.user?.admin !== false) return null;
+  return authState.user.ai?.limit ?? 3;
+}
+
+function effectiveAiDailyLimit(config: CoachProviderConfig, authState: TrainingAuthState) {
+  return Math.max(1, accountAiLimit(authState) ?? config.dailyRequestLimit ?? 3);
 }
 
 async function fetchTrainingAuthStatus(): Promise<TrainingAuthState> {
@@ -1866,7 +1885,7 @@ export function TrainingApp() {
         mode: data.coachProviderConfig.mode,
         deterministic,
         timeoutMs,
-        dailyLimit: data.coachProviderConfig.dailyRequestLimit ?? 3,
+        dailyLimit: effectiveAiDailyLimit(data.coachProviderConfig, authState),
         readDailyCount: () => readDailyAiRequestCount(trainingNow),
         incrementDailyCount: () => incrementDailyAiRequestCount(trainingNow),
         post: (body, signal) => fetch("/api/training/next-set", { method: "POST", headers: { "Content-Type": "application/json" }, body, signal }),
@@ -2260,7 +2279,7 @@ export function TrainingApp() {
       return;
     }
 
-    const dailyLimit = Math.max(1, data.coachProviderConfig.dailyRequestLimit ?? 3);
+    const dailyLimit = effectiveAiDailyLimit(data.coachProviderConfig, authState);
     const todayAiRequests = readDailyAiRequestCount(trainingNow);
     if (todayAiRequests >= dailyLimit) {
       setAiCoachNotice(`Daily AI draft limit reached (${dailyLimit}).`);
@@ -2339,7 +2358,7 @@ export function TrainingApp() {
       return;
     }
 
-    const dailyLimit = Math.max(1, data.coachProviderConfig.dailyRequestLimit ?? 3);
+    const dailyLimit = effectiveAiDailyLimit(data.coachProviderConfig, authState);
     const todayAiRequests = readDailyAiRequestCount(trainingNow);
     if (todayAiRequests >= dailyLimit) {
       setWorkoutAiNotice(`Daily AI draft limit reached (${dailyLimit}).`);
@@ -2425,7 +2444,7 @@ export function TrainingApp() {
     setCoachChatMessages((current) => [...current, userMessage]);
     setCoachChatNotice(null);
 
-    const dailyLimit = Math.max(1, data.coachProviderConfig.dailyRequestLimit ?? 3);
+    const dailyLimit = effectiveAiDailyLimit(data.coachProviderConfig, authState);
     const todayAiRequests = readDailyAiRequestCount(trainingNow);
     if (data.coachProviderConfig.mode !== "rulesOnly" && todayAiRequests >= dailyLimit) {
       setCoachChatMessages((current) => [
@@ -2495,7 +2514,7 @@ export function TrainingApp() {
       return;
     }
 
-    const dailyLimit = Math.max(1, data.coachProviderConfig.dailyRequestLimit ?? 3);
+    const dailyLimit = effectiveAiDailyLimit(data.coachProviderConfig, authState);
     const todayAiRequests = readDailyAiRequestCount(trainingNow);
     if (todayAiRequests >= dailyLimit) {
       setLibraryAiNotice(`Daily AI limit reached (${dailyLimit}).`);
@@ -3765,7 +3784,7 @@ function ProfileScreen({
           <TrainingDisclosure
             eyebrow="AI coach"
             title="Model and limits"
-            summary={`${getCoachProviderName(providerDraft.mode)} · ${providerDraft.dailyRequestLimit ?? 3} plans a day · cost estimates`}
+            summary={`${getCoachProviderName(providerDraft.mode)} · ${accountAiLimit(authState) ?? providerDraft.dailyRequestLimit ?? 3} AI requests a day · cost estimates`}
             className="training-provider-panel training-setting-row"
             icon={<Sparkles size={18} />}
             open={configureAi}
@@ -3795,10 +3814,18 @@ function ProfileScreen({
                 </select>
                 <small>{COACH_MODELS.find((model) => model.mode === providerDraft.mode)?.description}</small>
               </label>
-              <label>
-                Daily AI request limit
-                <input inputMode="numeric" value={providerDraft.dailyRequestLimit ?? 3} onChange={(event) => setProviderDraft({ ...providerDraft, dailyRequestLimit: Number(event.target.value) || 3 })} />
-              </label>
+              {accountAiLimit(authState) === null ? (
+                <label>
+                  Daily AI request limit
+                  <input inputMode="numeric" value={providerDraft.dailyRequestLimit ?? 3} onChange={(event) => setProviderDraft({ ...providerDraft, dailyRequestLimit: Number(event.target.value) || 3 })} />
+                </label>
+              ) : (
+                <div className="training-provider-panel__status" data-testid="ai-limit-locked">
+                  <span className="training-label">Daily AI request limit</span>
+                  <strong>{accountAiLimit(authState)} a day</strong>
+                  <p>Set by your account. Only an admin can change it.</p>
+                </div>
+              )}
               <label>
                 AI time limit (seconds)
                 <input type="number" inputMode="numeric" min={AI_TIMEOUT_MIN_MS / 1000} max={AI_TIMEOUT_MAX_MS / 1000} step={5} value={(providerDraft.timeoutMs ?? AI_TIMEOUT_DEFAULT_MS) / 1000} onChange={(event) => setProviderDraft({ ...providerDraft, timeoutMs: Number(event.target.value) * 1000 || AI_TIMEOUT_DEFAULT_MS })} />

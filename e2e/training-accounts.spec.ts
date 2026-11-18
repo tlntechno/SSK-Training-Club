@@ -44,11 +44,14 @@ test("email link: sign in creates an account, the app opens signed in, and sign-
   const sync = await page.evaluate(async () => (await fetch("/api/training/sync")).json());
   expect(sync.ok).toBe(true);
 
-  // AI access: a new account is on the daily trial until the owner approves it, and cannot approve itself.
+  // AI access: a new account is on the daily trial until an admin approves it, and cannot approve itself or become admin.
+  expect(status.user).toMatchObject({ admin: false, ai: { limit: 3 } });
   const access = await page.evaluate(async () => (await fetch("/api/training/accounts")).json());
-  expect(access).toMatchObject({ owner: false, ai: { approved: false, limit: 3, usedToday: 0 } });
-  const selfApprove = await page.evaluate(async (userId) => (await fetch("/api/training/accounts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ userId, approved: true }) })).status, status.user.id);
-  expect(selfApprove).toBe(403);
+  expect(access).toMatchObject({ admin: false, ai: { approved: false, limit: 3, usedToday: 0 } });
+  for (const change of [{ approved: true }, { admin: true }]) {
+    const selfChange = await page.evaluate(async ([userId, body]) => (await fetch("/api/training/accounts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ userId, ...body }) })).status, [status.user.id, change] as const);
+    expect(selfChange).toBe(403);
+  }
   const accountDialog = page.getByTestId("account-switch");
   if (await accountDialog.isVisible().catch(() => false)) await accountDialog.getByRole("button", { name: /It.s mine/ }).click();
   await page.locator('nav[aria-label="Training app sections"]').getByRole("button", { name: "Profile", exact: true }).click();
@@ -57,6 +60,10 @@ test("email link: sign in creates an account, the app opens signed in, and sign-
   await expect(aiAccess).toContainText("3 of 3 AI requests left today");
   await aiAccess.locator("summary").click();
   await expect(aiAccess).toContainText("New accounts get 3 AI requests a day. Once your account is approved you get 20.");
+  // Non-admins see their limit but can't edit it.
+  await page.locator(".training-provider-panel > summary").click();
+  await expect(page.getByTestId("ai-limit-locked")).toContainText("3 a day");
+  await expect(page.getByLabel("Daily AI request limit")).toHaveCount(0);
 
   await page.evaluate(async () => { await fetch("/api/training/auth/logout", { method: "POST" }); });
   const after = await page.evaluate(async () => (await fetch("/api/training/auth/status")).json());

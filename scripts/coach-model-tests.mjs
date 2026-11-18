@@ -158,7 +158,7 @@ for (const previewOnly of [false, true]) {
   const nextServer = { NextResponse: { json: (body, init) => ({ body, status: init?.status ?? 200 }) } };
   const quota = load("src/features/training/aiQuota.ts", { "next/server": nextServer, "./accountStore": memoryStore }, { process: { env: {} } });
   const plain = (value) => JSON.parse(JSON.stringify(value));
-  const friend = { id: "friend", owner: false, via: "account" };
+  const friend = { id: "friend", owner: false, admin: false, via: "account" };
   const day = new Date("2026-11-18T10:00:00Z");
   for (let index = 0; index < 3; index += 1) assert.equal((await quota.consumeAiQuota(friend, day)).ok, true, "trial requests are allowed");
   assert.deepEqual(plain(await quota.consumeAiQuota(friend, day)), { ok: false, limit: 3, approved: false }, "the 4th request on a trial account is refused");
@@ -168,9 +168,12 @@ for (const previewOnly of [false, true]) {
   assert.deepEqual(plain(await quota.consumeAiQuota(friend, day)), { ok: true, remaining: 16 }, "approval lifts the same day's limit to 20");
   await quota.setAccountApproved("friend", false);
   assert.equal((await quota.consumeAiQuota(friend, day)).ok, false, "moving back to trial restores the trial limit");
-  assert.deepEqual(plain(await quota.consumeAiQuota({ id: "owner", owner: true, via: "accessCode" }, day)), { ok: true }, "the owner is not limited");
+  assert.deepEqual(plain(await quota.consumeAiQuota({ id: "owner", owner: true, admin: true, via: "accessCode" }, day)), { ok: true }, "the owner is not limited");
+  await quota.setAccountAdmin("helper", true, day);
+  assert.equal(await quota.isAccountAdmin("helper"), true, "the admin flag is stored per account");
+  for (let index = 0; index < 25; index += 1) assert.equal((await quota.consumeAiQuota({ id: "helper", owner: false, admin: true, via: "account" }, day)).ok, true, "admins set their own limit");
 
-  const accounts = [{ id: "friend", email: "friend@example.com" }, { id: "me", email: "owner@example.com" }];
+  const accounts = [{ id: "friend", email: "friend@example.com" }, { id: "helper", email: "helper@example.com" }, { id: "me", email: "owner@example.com" }];
   const routeFor = (user) => load("src/app/api/training/accounts/route.ts", {
     "next/server": nextServer,
     "@/features/training/aiQuota": quota,
@@ -178,12 +181,17 @@ for (const previewOnly of [false, true]) {
     "@/features/training/serverAuth": { trainingAuthConfigured: () => true, getTrainingUser: async () => user, unauthorizedTrainingResponse: () => ({ status: 401 }), authNotConfiguredResponse: () => ({ status: 503 }) }
   }, { process: { env: { TRAINING_OWNER_EMAIL: "Owner@example.com" } } });
   const post = (route, body) => route.POST({ json: async () => body });
-  assert.equal((await post(routeFor(friend), { userId: "friend", approved: true })).status, 403, "only the owner can approve");
-  const ownerRoute = routeFor({ id: "me", email: "owner@example.com", owner: true, via: "account" });
+  assert.equal((await post(routeFor(friend), { userId: "friend", approved: true })).status, 403, "a non-admin can't approve");
+  assert.equal((await post(routeFor(friend), { userId: "friend", admin: true })).status, 403, "a non-admin can't make itself admin");
+  const helperRoute = routeFor({ id: "helper", email: "helper@example.com", owner: false, admin: true, via: "account" });
+  assert.equal((await post(helperRoute, { userId: "helper", admin: false })).status, 403, "admins can't change their own access");
+  assert.equal((await post(helperRoute, { userId: "friend", approved: false })).body.ai.limit, 3, "an admin can approve or move accounts back to trial");
+  const ownerRoute = routeFor({ id: "me", email: "owner@example.com", owner: true, admin: true, via: "account" });
   assert.equal((await post(ownerRoute, { userId: "nobody", approved: true })).status, 404);
   assert.equal((await post(ownerRoute, { userId: "friend", approved: true })).body.ai.limit, 20);
   const list = (await ownerRoute.GET({})).body;
-  assert.deepEqual(plain(list.accounts).map((account) => [account.email, account.approved]), [["friend@example.com", true]], "the owner sees other accounts, not their own");
+  assert.deepEqual(plain(list.accounts).map((account) => [account.email, account.approved, account.admin]), [["friend@example.com", true, false], ["helper@example.com", false, true]], "admins see other accounts, not their own");
+  assert.equal((await post(ownerRoute, { userId: "helper", admin: false })).body.admin, false, "admin can be removed");
   assert.equal((await routeFor(friend).GET({})).body.ai.limit, 20, "an account sees its own allowance");
 }
 console.log("Coach model tests passed: registry, routing, fallback, polling, cancellation, rejected-draft presentation, AI access per account (stubbed only).");
