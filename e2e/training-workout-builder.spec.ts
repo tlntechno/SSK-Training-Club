@@ -92,8 +92,9 @@ test("sets & reps: search, adjust, start in the guided workout, and save for lat
 
   const workout = page.getByTestId("workout-screen");
   await expect(workout).toBeVisible();
-  await expect(page.locator(".training-workout-heading")).toContainText("Bell pull & push");
-  await expect(page.locator(".training-flow-timeline").getByRole("button", { name: /Kettlebell bent-over row/ })).toBeVisible();
+  const briefing = page.getByTestId("session-briefing");
+  await expect(briefing.getByRole("heading", { name: "Bell pull & push" })).toBeVisible();
+  await expect(briefing.locator(".training-briefing__plan")).toContainText("Kettlebell bent-over row");
 
   // Saved workouts come back as templates in the builder.
   await page.locator('nav[aria-label="Training app sections"]').getByRole("button", { name: "Today", exact: true }).click();

@@ -46,7 +46,7 @@
 .training-app.training-glass .training-label { color: var(--g-muted); font-weight: 600; letter-spacing: 0.1em; }
 
 /* ---------- Floating glass ---------- */
-.training-app.training-glass :is(.training-navigation__main, .training-rest-float, .training-checkin-dialog, .training-ai-preparation, .momentum-celebration) {
+.training-app.training-glass :is(.training-navigation__main, .training-rest-float, .training-checkin-dialog, .training-ai-preparation, .momentum-celebration, .training-floating-action, .training-more-below) {
   background: var(--g-body-float) !important;
   box-shadow: var(--g-depth);
   -webkit-backdrop-filter: var(--g-blur);
@@ -60,7 +60,7 @@
   border-radius: var(--g-r-card);
 }
 /* Specular rim (masked gradient ring). */
-.training-app.training-glass :is(.training-navigation__main, .training-rest-float, .training-checkin-dialog, .training-ai-preparation, .momentum-celebration)::before {
+.training-app.training-glass :is(.training-navigation__main, .training-rest-float, .training-checkin-dialog, .training-ai-preparation, .momentum-celebration, .training-floating-action, .training-more-below)::before {
   content: "";
   position: absolute;
   inset: 0;

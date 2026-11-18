@@ -78,13 +78,11 @@
 .training-app .training-builder-results button[aria-pressed="true"] { background: rgb(var(--sp-accent-rgb) / 0.078); }
 .training-app .training-builder-results button[aria-pressed="true"] i { background: var(--sp-accent); color: var(--sp-on-accent); }
 
-/* Floating "done picking" check (bottom right, follows the scroll). Flat mint with a lifting shadow; the count
+/* Floating "done picking" check: a FloatingAction (round, liquid glass) at the bottom right of the picker; the count
    badge pops when an exercise is added. */
-.training-app .training-builder-fab { position: sticky; bottom: max(16px, env(safe-area-inset-bottom)); z-index: 3; display: flex; justify-content: flex-end; margin-top: -4px; pointer-events: none; }
-.training-app .training-builder-fab button { position: relative; display: grid; place-items: center; width: 64px; height: 64px; min-height: 64px; padding: 0; border: 0; border-radius: 50%; background: var(--sp-accent); color: var(--sp-on-accent); box-shadow: 0 14px 30px #000000a6, 0 3px 8px #00000066; pointer-events: auto; transition: transform 140ms ease, background-color 160ms ease; animation: training-builder-fab-in 360ms cubic-bezier(0.34, 1.4, 0.64, 1) both; }
-.training-app .training-builder-fab button:hover { background: var(--sp-accent-hover); }
+.training-app .training-floating-action.training-builder-fab { z-index: 3; margin-top: -4px; }
+.training-app .training-builder-fab button { position: relative; }
 .training-app .training-builder-fab button:active { transform: scale(0.94); }
-.training-app .training-builder-fab button span { position: absolute; top: -4px; right: -4px; display: grid; place-items: center; min-width: 24px; height: 24px; padding: 0 6px; border-radius: 12px; background: var(--sp-bg-raised); box-shadow: 0 0 0 2px var(--sp-accent); color: var(--sp-accent); font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; animation: training-builder-badge 320ms cubic-bezier(0.34, 1.56, 0.64, 1) both; }
-@keyframes training-builder-fab-in { from { opacity: 0; transform: scale(0.6); } to { opacity: 1; transform: none; } }
+.training-app .training-builder-fab button span { position: absolute; top: -6px; right: -6px; display: grid; place-items: center; min-width: 24px; height: 24px; padding: 0 6px; border-radius: 12px; background: var(--sp-bg-raised); box-shadow: 0 0 0 2px var(--sp-accent); color: var(--sp-accent); font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; animation: training-builder-badge 320ms cubic-bezier(0.34, 1.56, 0.64, 1) both; }
 @keyframes training-builder-badge { from { transform: scale(0.4); } to { transform: none; } }
-@media (prefers-reduced-motion: reduce) { .training-app .training-builder-fab button, .training-app .training-builder-fab button span { animation: none; transition: none; } }
+@media (prefers-reduced-motion: reduce) { .training-app .training-builder-fab button span { animation: none; } }

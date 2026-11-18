@@ -2,10 +2,11 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type TouchEvent as ReactTouchEvent } from "react";
 import { formatEffortTarget, reserveFromRating, useEffortLanguage } from "./effortLanguage";
-import { AlertTriangle, ArrowLeft, Check, LoaderCircle, ChevronDown, Gauge, ThumbsDown, ThumbsUp, Brain, CheckCircle2, CircleHelp, Ellipsis, Eye, EyeOff, Plus, PlayCircle, RotateCcw, ShieldAlert, Shuffle, Trash2, Unlink } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Check, LoaderCircle, ChevronDown, Gauge, ThumbsDown, ThumbsUp, Brain, CheckCircle2, CircleHelp, Ellipsis, Eye, EyeOff, Plus, RotateCcw, ShieldAlert, Shuffle, Trash2, Unlink } from "lucide-react";
 import { buildWorkoutTiming, buildWorkoutWarmupPlan, estimateWorkoutDuration, getEntryRestRecommendation, logsPerSide, resolveEntryLoadMode, supportsAssistanceLogging, supportsPerHandLogging } from "@/features/training/planner";
 import { countsTowardPlannedWork, getPlannedWorkSetCount } from "@/features/training/setSemantics";
 import { exerciseById } from "@/features/training/seed";
+import { SessionBriefingCard } from "./SessionBriefingCard";
 import { muscleLabels } from "@/features/training/types";
 import type { CoachDraftResponse, Exercise, ExerciseEntry, ExercisePreviewResponse, NextSetCoachResponse, SetEntry, SetType, WorkoutSession } from "@/features/training/types";
 import { CoachChatPanel } from "./CoachChatPanel";
@@ -1057,17 +1058,7 @@ export function GuidedWorkoutScreen({
           ) : null}
 
           {flow.phase === "idle" ? (
-            <section className="training-flow-hero">
-              <div>
-                <span className="training-label">Ready</span>
-                <h3>{workout.sessionType} · {estimateWorkoutDuration(workout)} min</h3>
-                <p>{workout.exercises.length} exercises planned.</p>
-              </div>
-              <button type="button" className="training-primary-button" onClick={startWorkout}>
-                <PlayCircle size={18} />
-                Start workout
-              </button>
-            </section>
+            <SessionBriefingCard workout={workout} durationMin={estimateWorkoutDuration(workout)} warmup={warmupPlan} effortLanguage={effortLanguage} warning={workoutConstraint} onStart={startWorkout} />
           ) : null}
 
           {flow.phase === "warmup" ? (

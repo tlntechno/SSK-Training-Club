@@ -50,6 +50,7 @@ const tsc = spawnSync(
     join(rootDir, "src", "features", "training", "adaptiveCoach.ts"),
     join(rootDir, "src", "features", "training", "customWorkout.ts"),
     join(rootDir, "src", "features", "training", "profileSetup.ts"),
+    join(rootDir, "src", "features", "training", "sessionBriefing.ts"),
     join(rootDir, "src", "features", "training", "progressSummary.ts"),
     join(rootDir, "src", "features", "training", "aiCoach.ts"),
     join(rootDir, "src", "features", "training", "aiCosts.ts"),
@@ -2290,6 +2291,35 @@ console.log("Training domain tests passed: scoring, adaptations, history integri
   const doneAfter = { ...doneBefore, id: "w-after", date: "2026-11-19T08:00:00Z", blockId: "hypertrophy" };
   assert.equal(deriveActiveCycleBlock(saved, [doneAfter, doneBefore]), "hypertrophy", "After the first workout the cycle continues from the chosen block");
   console.log("Training setup wizard domain tests passed.");
+}
+
+{
+  // Pre-workout briefing (design feedback 2026-11-18).
+  const { buildSessionBriefing } = require(join(buildDir, "sessionBriefing.js"));
+  const entry = (id, exerciseId, extra = {}) => ({ id, exerciseId, plannedSets: 3, targetRepRange: [6, 8], sets: [], ...extra });
+  const briefing = buildSessionBriefing({
+    id: "brief", date: now.toISOString(), title: "Do planned Upper Strength", sessionType: "upper strength", blockId: "cutRecomp", completed: false,
+    exercises: [
+      entry("e1", "bench-press", { targetRir: 2, recommendedWeightKg: 97.5, musclePriority: "anchor", whyIncluded: "Main press for the block." }),
+      entry("e2", "lat-pulldown", { targetRir: 3, supersetGroupId: "s1" }),
+      entry("e3", "face-pull", { targetRir: 3, targetRepRange: [15, 15], supersetGroupId: "s1", musclePriority: "protected" }),
+      entry("e4", "leg-extension", { skipped: true })
+    ]
+  });
+  assert.equal(briefing.title, "Upper strength", "Planner wording 'Do planned …' becomes a plain title");
+  assert.equal(briefing.blockName, "Cut / Recomp");
+  assert.equal(briefing.why, "Main press for the block.");
+  assert.equal(briefing.exerciseCount, 3, "Skipped exercises are left out");
+  assert.equal(briefing.workingSets, 9);
+  assert.deepEqual(briefing.effortRange, [2, 3]);
+  assert.equal(briefing.items.length, 2, "A superset is one line");
+  assert.equal(briefing.items[0].detail, "3 × 6–8 · 97.5 kg");
+  assert.equal(briefing.items[0].role, "main");
+  assert.equal(briefing.items[1].role, "superset");
+  assert.match(briefing.items[1].name, / \+ /);
+  assert.ok(briefing.focusMuscles.length > 0 && briefing.focusMuscles.length <= 4);
+  assert.equal(buildSessionBriefing({ id: "b2", date: now.toISOString(), title: "Bell pull & push", sessionType: "full body", blockId: "strength", completed: false, exercises: [] }).title, "Bell pull & push", "Own titles stay as written");
+  console.log("Session briefing domain tests passed.");
 }
 
 {

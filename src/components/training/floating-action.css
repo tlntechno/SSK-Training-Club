@@ -1,0 +1,88 @@
+/*
+ * FloatingAction: placement and the concentric button inside. The glass itself (body, blur, depth, specular rim)
+ * comes from the shared floating-glass rules in glass.css, so it always matches the tab bar and the rest panel.
+ */
+.training-app .training-floating-action {
+  --fa-pad: 8px;
+  --fa-radius: var(--g-r-panel, 28px);
+  z-index: 60;
+  box-sizing: border-box;
+  display: flex;
+  gap: 8px;
+  padding: var(--fa-pad);
+  border-radius: var(--fa-radius);
+  animation: training-floating-action-in 420ms cubic-bezier(0.2, 0.9, 0.25, 1) 120ms both;
+}
+.training-app .training-floating-action > :is(button, a) {
+  flex: 1;
+  min-height: 54px;
+  border-radius: calc(var(--fa-radius) - var(--fa-pad)) !important;
+  box-shadow: none;
+}
+
+/* Dock: same width and height above the tab bar as the rest panel. */
+.training-app .training-floating-action--dock {
+  position: fixed;
+  left: 50%;
+  bottom: calc(max(12px, env(safe-area-inset-bottom)) + 78px);
+  width: min(470px, calc(100% - 32px));
+  translate: -50% 0;
+}
+@media (min-width: 900px) {
+  .training-app .training-floating-action--dock { bottom: max(16px, env(safe-area-inset-bottom)); }
+}
+/* Workout focus mode hides the tab bar, so the dock drops to the bottom edge. */
+.training-app[data-workout-active="true"] .training-floating-action--dock { bottom: calc(max(12px, env(safe-area-inset-bottom)) + 4px); }
+
+/* Round: a small glass ring around one icon button. */
+.training-app .training-floating-action--round {
+  --fa-pad: 6px;
+  --fa-radius: 999px;
+  position: sticky;
+  bottom: max(16px, env(safe-area-inset-bottom));
+  width: max-content;
+  margin-left: auto;
+}
+.training-app .training-floating-action--round > :is(button, a) {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 58px;
+  height: 58px;
+  min-height: 58px;
+  padding: 0;
+}
+
+/* "More below" hint: a small round glass button with a bouncing chevron (glass from glass.css). */
+.training-app .training-more-below {
+  z-index: 61;
+  display: grid;
+  place-items: center;
+  width: 31px;
+  height: 31px;
+  min-height: 31px;
+  padding: 0;
+  border-radius: 50%;
+  color: var(--sp-ink, #f2ece4);
+  opacity: 0;
+  scale: 0.8;
+  pointer-events: none;
+  transition: opacity 220ms ease, scale 260ms cubic-bezier(0.34, 1.4, 0.64, 1), visibility 0s linear 260ms;
+  visibility: hidden;
+}
+.training-app .training-more-below[data-visible="true"] { opacity: 1; scale: 1; pointer-events: auto; visibility: visible; transition-delay: 0s; }
+/* Small to the eye, comfortable to tap: an invisible ring widens the hit area to about 47 px. */
+.training-app .training-more-below::after { content: ""; position: absolute; inset: -8px; border-radius: 50%; }
+.training-app .training-more-below svg { position: relative; z-index: 2; animation: training-more-below-bounce 2.6s ease-in-out infinite; }
+/* Attached: centred 12 px above a dock (dock = 54 px button + 2 x 8 px pad = 70 px tall). */
+.training-app .training-more-below--attached { --dock-bottom: calc(max(12px, env(safe-area-inset-bottom)) + 78px); position: fixed; left: 50%; bottom: calc(var(--dock-bottom) + 82px); translate: -50% 0; }
+@media (min-width: 900px) { .training-app .training-more-below--attached { --dock-bottom: max(16px, env(safe-area-inset-bottom)); } }
+.training-app[data-workout-active="true"] .training-more-below--attached { --dock-bottom: calc(max(12px, env(safe-area-inset-bottom)) + 4px); }
+.training-app .training-more-below--floating { position: fixed; left: 50%; bottom: max(20px, calc(env(safe-area-inset-bottom) + 12px)); translate: -50% 0; }
+@keyframes training-more-below-bounce { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(2px); } }
+
+@keyframes training-floating-action-in { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .training-app .training-floating-action { animation: none; }
+  .training-app .training-more-below svg { animation: none; }
+}

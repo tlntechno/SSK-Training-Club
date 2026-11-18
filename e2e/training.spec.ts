@@ -1276,13 +1276,17 @@ test.describe("Adaptive AI Training Coach", () => {
     })));
     await page.reload();
     await gotoTab(page, "Workout");
+    // Before the start the briefing shows the plan (the header and Tools appear once the workout starts).
+    const briefing = page.getByTestId("session-briefing");
+    await expect(briefing).toContainText("2 exercises");
+    await expect(briefing).not.toContainText("999");
+    await page.getByRole("button", { name: "Start workout", exact: true }).click();
     await expect(page.locator(".training-workout-heading")).toContainText(/2 exercises.*estimated \d+ min/);
     await expect(page.locator(".training-workout-heading")).not.toContainText("999");
     await openDetails(page.locator("header.training-workout-heading > .training-workout-tools"));
     await expect(page.getByRole("definition")).toHaveCount(4);
     await expect(page.getByLabel("Planned time breakdown")).toContainText("Changeovers");
     await page.screenshot({ path: testInfo.outputPath("workout-time-breakdown.png") });
-    await page.getByRole("button", { name: "Start workout", exact: true }).click();
     await page.getByRole("button", { name: "I'm done with warmup" }).click();
     await logExerciseSet(page, "Bench press", { weightKg: 60, reps: 6, rir: 3 });
     const timerDuration = () => page.evaluate(() => JSON.parse(localStorage.getItem("ssk-training-active-rest-timer") ?? "null")?.durationSec as number | undefined);
@@ -1470,9 +1474,9 @@ test.describe("Adaptive AI Training Coach", () => {
     await expect(page.getByText(/Incline dumbbell press/).first()).toBeVisible();
     await page.getByTestId("choose-workout").click();
     await expect(page.getByTestId("workout-screen")).toBeVisible();
-    await expect(page.locator(".training-workout-heading").getByRole("heading", { name: "AI Upper Strength" })).toBeVisible();
+    await expect(page.getByTestId("session-briefing").getByRole("heading", { name: "AI Upper Strength" })).toBeVisible();
     await expect(page.locator(".training-workout-heading")).toContainText("upper strength");
-    await expect(page.locator(".training-flow-timeline").getByRole("button", { name: /Incline dumbbell press/i })).toBeVisible();
+    await expect(page.getByTestId("session-briefing").locator(".training-briefing__plan")).toContainText(/Incline dumbbell press/i);
 
     await page.unroute("**/api/training/coach");
     await mockAiCoachFailure(page);
@@ -1667,7 +1671,7 @@ test.describe("Adaptive AI Training Coach", () => {
 
     await page.getByRole("button", { name: "Use AI plan anyway" }).click();
     await expect(page.getByTestId("workout-screen")).toBeVisible();
-    await expect(page.locator(".training-flow-timeline").getByRole("button", { name: /Incline dumbbell press/i })).toBeVisible();
+    await expect(page.getByTestId("session-briefing").locator(".training-briefing__plan")).toContainText(/Incline dumbbell press/i);
   });
 
   test("safety-blocked AI drafts stay visible without allowing them to start", async ({ page }, testInfo) => {

@@ -10,6 +10,7 @@ import { AdjustPlanSheet } from "./EffortIntentSlider";
 import type { AiProgressState } from "./trainingUiTypes";
 import "./ai-preparation.css";
 import { playDoneChime } from "./chime";
+import { MoreBelowHint } from "./MoreBelowHint";
 
 /**
  * Full-screen AI preparation. "working": heartbeat orb, live status, "taking into account" log. "done": the orb
@@ -95,6 +96,7 @@ export function AiWorkoutPreparation({ phase, progress, thinking, review, onCanc
         </div>
       </div>
       <button type="button" className="training-text-action training-ai-review__details" data-testid="ai-review-close" onClick={review.onClose}>See plan details</button>
+      <MoreBelowHint container={dialog} />
       {adjustOpen ? <AdjustPlanSheet initialIntent={review.effortIntent} busy={false} onClose={() => setAdjustOpen(false)} onSubmit={(intent, instructions) => { setAdjustOpen(false); review.onAdjust(intent, instructions); }} /> : null}
     </div> : null}
     {!done ? <>
