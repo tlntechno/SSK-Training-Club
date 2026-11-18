@@ -221,9 +221,6 @@ export function TrainingCoachDashboard({
 
   return (
     <section className="training-screen training-dashboard training-coach-dashboard" data-testid="adaptive-coach">
-      {sameDayWorkouts.length > 0 ? <section className="training-completion-receipt" tabIndex={-1} aria-label="Workout completed" data-testid="workout-completion-receipt">
-        <CheckCircle2 size={25} /><div><span className="training-label">Completed today</span>{sameDayWorkouts.map((session) => <p key={session.id}><strong>{session.title || session.sessionType.replace(/([a-z])([A-Z])/g, "$1 $2")}</strong><small>{session.format?.result ? `${formatAmrapResult(session.format)} · ` : session.durationMin ? `${session.durationMin} min · ` : ""}Workout and post-session check saved</small></p>)}</div>
-      </section> : null}
       {!showPlan ? (
         // Today: one full-bleed section with the gym behind it. One primary action, clear secondary actions.
         <section ref={heroRef} className="training-today-hero" aria-label="Today's training">
@@ -419,6 +416,9 @@ export function TrainingCoachDashboard({
         addonOption={addonOption}
         recoveryOption={recoveryOption}
         onAcceptOption={onAcceptRulesOption}
+        receipt={sameDayWorkouts.length > 0 ? <div className="training-completion-receipt" tabIndex={-1} role="group" aria-label="Workout completed" data-testid="workout-completion-receipt">
+          <CheckCircle2 size={22} /><div>{sameDayWorkouts.map((session) => <p key={session.id}><strong>{session.title || session.sessionType.replace(/([a-z])([A-Z])/g, "$1 $2")}</strong><small>{session.format?.result ? `${formatAmrapResult(session.format)} · ` : session.durationMin ? `${session.durationMin} min · ` : ""}Workout and post-session check saved</small></p>)}</div>
+        </div> : null}
       />
       <div className="training-home-support">
       {momentumPanel}
@@ -437,7 +437,8 @@ function DashboardTodayLog({
   sameDayRecovery,
   addonOption,
   recoveryOption,
-  onAcceptOption
+  onAcceptOption,
+  receipt
 }: {
   loggedTodayCount: number;
   todayLogSummary: string;
@@ -447,6 +448,8 @@ function DashboardTodayLog({
   addonOption?: AdaptivePlanOption;
   recoveryOption?: AdaptivePlanOption;
   onAcceptOption: (option: AdaptivePlanOption) => void;
+  /** The just-finished workout(s), shown under the heading without opening the panel. */
+  receipt?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
 
@@ -461,6 +464,7 @@ function DashboardTodayLog({
           <span className="training-label">Today so far</span>
           <h2>{loggedTodayCount} session{loggedTodayCount === 1 ? "" : "s"} done today</h2>
           <p>{todayLogSummary}</p>
+          {receipt}
         </div>
       </summary>
       <div className="training-disclosure-panel__body">

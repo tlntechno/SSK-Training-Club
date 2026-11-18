@@ -47,7 +47,8 @@ test("active set has a clear save, feedback follows saving, and completion stays
   await expect(receipt).toContainText("Workout and post-session check saved");
   await expect(receipt).toBeInViewport({ ratio: 1 });
   await expect(receipt).toBeFocused();
-  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  // It sits under "1 session done today", brought into view after finishing.
+  await expect(page.getByTestId("completed-today")).toContainText("Workout and post-session check saved");
   await info.attach("completion-transition.json", { contentType: "application/json", body: JSON.stringify(await receipt.evaluate((element) => {
     const rect = element.getBoundingClientRect();
     return { scrollY, top: rect.top, bottom: rect.bottom, focused: document.activeElement === element };
