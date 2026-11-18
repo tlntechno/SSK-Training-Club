@@ -136,7 +136,7 @@ export async function POST(request: NextRequest) {
     return unauthorizedTrainingResponse("Sign in to use AI next-set suggestions.");
   }
   const quota = await consumeAiQuota(trainingUser);
-  if (!quota.ok) return aiQuotaExceededResponse(quota.limit);
+  if (!quota.ok) return aiQuotaExceededResponse(quota.limit, quota.approved);
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);

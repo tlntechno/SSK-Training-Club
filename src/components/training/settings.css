@@ -58,4 +58,13 @@
 /* Accounts (2026-11-18): sign in from Settings, and the shared-device choice. */
 .training-app .training-account-signin { display: inline-flex; align-items: center; justify-content: center; min-height: 50px; text-decoration: none; }
 .training-app .training-account-signin__hint { margin: -4px 2px 4px; color: var(--sp-muted); font-size: 12.5px; }
+.training-app .training-ai-access__note { margin: 0; color: var(--sp-muted); font-size: 13.5px; line-height: 1.5; }
+.training-app .training-ai-access__list { display: grid; gap: 8px; margin: 12px 0 0; padding: 0; list-style: none; }
+.training-app .training-ai-access__list li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px 12px; padding: 12px 14px; border-radius: 16px; background: #ffffff0a; }
+.training-app .training-ai-access__list li > div { display: grid; gap: 3px; min-width: 0; }
+.training-app .training-ai-access__list strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.training-app .training-ai-access__list small { color: var(--sp-muted); font-size: 12.5px; }
+.training-app .training-ai-access__list button { grid-column: 1 / -1; min-height: 44px; }
+.training-app .training-ai-access__status { padding: 4px 10px; border-radius: 999px; background: rgb(var(--sp-warn-rgb, 240 180 90) / 0.16); color: var(--sp-warn, #f0b45a); font-size: 12px; font-weight: 650; }
+.training-app .training-ai-access__status.is-approved { background: rgb(var(--sp-accent-rgb, 245 154 92) / 0.16); color: var(--sp-accent); }
 .training-app .training-account-switch__actions { display: grid; gap: 10px; margin-top: 20px; }

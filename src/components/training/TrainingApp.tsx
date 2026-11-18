@@ -23,6 +23,7 @@ import {
   User,
   WifiOff
 } from "lucide-react";
+import { AccountAccessPanel } from "./AccountAccessPanel";
 import { CardioBars, MiniBarChart } from "./TrainingCharts";
 import { CoachChatPanel } from "./CoachChatPanel";
 import { AiCostSettings } from "./AiCostSettings";
@@ -3886,6 +3887,8 @@ function ProfileScreen({
               </div>
             )}
           </TrainingDisclosure>
+
+          {authState.status === "authenticated" ? <AccountAccessPanel /> : null}
 
           <TrainingDisclosure
             eyebrow="Local data"

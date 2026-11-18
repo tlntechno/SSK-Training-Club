@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { Adapter, AdapterAccount, AdapterUser, VerificationToken } from "next-auth/adapters";
-import { deleteAccountValue, readAccountValue, writeAccountValue } from "./accountStore";
+import { deleteAccountValue, listAccountKeys, readAccountValue, writeAccountValue } from "./accountStore";
 
 /**
  * Auth.js adapter on the account key-value store. Sessions are JWTs (no session table); the adapter keeps users,
@@ -20,7 +20,7 @@ export function sparkAuthAdapter(): Adapter {
   return {
     async createUser(user) {
       const created: AdapterUser = { ...user, id: randomUUID(), email: user.email.trim().toLowerCase() };
-      await writeAccountValue(userKey(created.id), toStored(created));
+      await writeAccountValue(userKey(created.id), { ...toStored(created), createdAt: new Date().toISOString() });
       await writeAccountValue(emailKey(created.email), created.id);
       return created;
     },
@@ -65,4 +65,25 @@ export function sparkAuthAdapter(): Adapter {
       return { identifier: stored.identifier, token, expires: new Date(stored.expires) };
     }
   };
+}
+
+export interface SparkAccountSummary {
+  id: string;
+  email: string;
+  name?: string;
+  createdAt?: string;
+}
+
+/** Every account, newest first (for the owner's approval list). */
+export async function listSparkAccounts(): Promise<SparkAccountSummary[]> {
+  const keys = await listAccountKeys("user:");
+  const users = await Promise.all(keys.map((key) => readAccountValue<StoredUser & { createdAt?: string }>(key)));
+  return users
+    .filter((user): user is StoredUser & { createdAt?: string } => Boolean(user?.id && user.email))
+    .map((user) => ({ id: user.id, email: user.email, name: user.name ?? undefined, createdAt: user.createdAt }))
+    .sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? ""));
+}
+
+export async function sparkAccountExists(id: string) {
+  return Boolean(await readAccountValue<StoredUser>(userKey(id)));
 }
