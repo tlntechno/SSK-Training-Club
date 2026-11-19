@@ -309,7 +309,10 @@ export async function openProfileDataTools(page: Page) {
   if (await toolsStep.isVisible()) {
     await toolsStep.click();
   }
-  await openDetails(page.locator(".training-data-panel").filter({ hasText: "Backup, restore, reset" }));
+  await openDetails(page.locator(".training-data-panel").filter({ hasText: "Delete my training data" }));
+  // Export, import and demo data are developer tools (owners use the admin console's backups).
+  const devTools = page.getByTestId("dev-data-tools");
+  if (await devTools.count()) await openDetails(devTools);
 }
 
 /** Profile → Settings → Sign-in and sync, where Sync now and Use server copy live. */
