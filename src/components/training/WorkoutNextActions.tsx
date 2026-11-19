@@ -1,4 +1,5 @@
-import { CheckCircle2, Copy, Ellipsis, Plus, Shuffle, SkipForward, TimerReset, Zap } from "lucide-react";
+import { useState } from "react";
+import { CheckCircle2, Copy, Ellipsis, Flag, Plus, Shuffle, SkipForward, TimerReset, Zap } from "lucide-react";
 import type { ExerciseEntry, WorkoutSession } from "@/features/training/types";
 import type { ReactNode } from "react";
 import { canSuggestNextSetForEntry, getEntryLabel, getEntryLoggedCount, getEntryWorkingRowCount, getSupersetEntries } from "./workoutUiUtils";
@@ -27,7 +28,10 @@ export function WorkoutNextActions({
   onMoveNext,
   onSkip,
   onSuggestNext,
-  onPostSession
+  onPostSession,
+  totalLoggedSets = 0,
+  onFinishEarly,
+  onEndWithoutSaving
 }: {
   workout: WorkoutSession;
   entry: ExerciseEntry;
@@ -55,7 +59,12 @@ export function WorkoutNextActions({
   onSkip: () => void;
   onSuggestNext: () => void;
   onPostSession: () => void;
+  /** Sets logged in the whole workout: finishing early saves them, or ends without saving when there are none. */
+  totalLoggedSets?: number;
+  onFinishEarly?: () => void;
+  onEndWithoutSaving?: () => void;
 }) {
+  const [confirmFinish, setConfirmFinish] = useState(false);
   const hasOpenSet = Boolean(expandedSetId);
   const lastSet = entry.sets.at(-1);
   const canSuggestNextSet = !isCardio && canSuggestNextSetForEntry(workout, entry);
@@ -98,6 +107,27 @@ export function WorkoutNextActions({
               </button>
             ) : null}
           </div>
+          {onFinishEarly ? (
+            <div className="training-finish-early" data-testid="finish-early">
+              {confirmFinish ? (
+                <>
+                  <p>{totalLoggedSets > 0
+                    ? `Finish now? Your ${totalLoggedSets} logged ${totalLoggedSets === 1 ? "set is" : "sets are"} saved; exercises you haven't logged are left out.`
+                    : "Nothing is logged yet, so there's nothing to save. End the workout and go back to Today?"}</p>
+                  <div className="training-card-actions">
+                    <button type="button" className="training-primary-button" data-testid="finish-early-confirm" onClick={() => { setConfirmFinish(false); if (totalLoggedSets > 0) onFinishEarly(); else onEndWithoutSaving?.(); }}>
+                      {totalLoggedSets > 0 ? "Finish workout" : "End workout"}
+                    </button>
+                    <button type="button" className="training-ghost-button" onClick={() => setConfirmFinish(false)}>Keep going</button>
+                  </div>
+                </>
+              ) : (
+                <button type="button" className="training-ghost-button" data-testid="finish-early-start" onClick={() => setConfirmFinish(true)}>
+                  <Flag size={17} />Finish workout now
+                </button>
+              )}
+            </div>
+          ) : null}
           {supportContent}
         </div>
       </details>

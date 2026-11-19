@@ -69,7 +69,14 @@ test("a new account: setup, opt-in habits, starting point test, coach learning c
   await flow.getByTestId("setup-next").click();
 
   await expect(flow).toHaveAttribute("data-step", "assessment");
-  await expect(flow.locator(".training-setup-test li")).toHaveCount(9);
+  // How the test works comes first, with a choice of time; what doesn't fit continues next time.
+  await expect(flow.getByRole("heading", { name: "How the starting point test works" })).toBeVisible();
+  await expect(flow.getByTestId("assessment-intro")).toContainText("Tap Warmup for one or two lighter sets");
+  await flow.getByRole("radio", { name: /^90/ }).click();
+  await expect(flow.getByTestId("assessment-today").locator("li")).toHaveCount(9);
+  await flow.getByRole("radio", { name: /^45/ }).click();
+  await expect(flow.getByTestId("assessment-later")).toBeVisible();
+  await flow.getByRole("radio", { name: /^90/ }).click();
   await expect(flow).toContainText("a week of Premium coach");
   await flow.getByTestId("onboarding-start-test").click();
   // Last step on browsers that can install Spark: how to put it on the home screen.

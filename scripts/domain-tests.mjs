@@ -74,7 +74,7 @@ const { countsTowardPerformance, countsTowardPlannedWork, getCompletedPlannedWor
 const { buildTrainingContext, deriveActiveCycleBlock, nextTrainingBlock, trainingBlockTargets } = require(join(buildDir, "trainingContext.js"));
 const { buildDeterministicNextSetSuggestion, buildPersonalizedWorkoutDraft, buildSetTargetSnapshot, buildWeeklyPlan, buildWorkoutWarmupPlan, createManualExerciseEntry, estimateWorkoutDuration, generateWarmupSets, getRecentAssistancePreference, recommendProgression, suggestRestRecommendation, suggestRestSeconds, supportsPerHandLogging } = require(join(buildDir, "planner.js"));
 const { buildTrainingDurationPolicy } = require(join(buildDir, "durationPolicy.js"));
-const { getCrossedRestAlertCue, getInitialRestAlertCue, getRestAlertSoundTiming, restAlertCues, restAlertSoundCues } = require(join(buildDir, "restAlertCues.js"));
+const { getCrossedRestAlertCue, getInitialRestAlertCue, getRestAlertSoundTiming, restAlertCues, restAlertSoundCues, restSoundClockAction } = require(join(buildDir, "restAlertCues.js"));
 const { isReadinessCheckInFresh, localDateKey } = require(join(buildDir, "readinessFreshness.js"));
 const { suggestSubstitutions } = require(join(buildDir, "substitutions.js"));
 const { buildAdaptiveCoachDecision, normalizeTrainingBackup } = require(join(buildDir, "adaptiveCoach.js"));
@@ -583,6 +583,13 @@ assert.deepEqual(restAlertSoundCues.map((cue) => [cue.id, cue.durationSec, cue.t
   ["completion-drum", 2.541458, "start-at-zero"]
 ], "Rest sounds preserve their measured durations and zero-point anchors");
 assert.equal(restAlertSoundCues[0].volumeScale, 0.7, "The long uplifter plays at 70% of the configured alert volume");
+// Design feedback 2026-11-19: alerts stayed silent, then all played at once after iOS suspended audio.
+assert.equal(restSoundClockAction({ scheduled: true, audioRunning: true, lagSec: 0.05, remainingSec: 40, needsReschedule: false }), "keep", "Sounds on time are kept");
+assert.equal(restSoundClockAction({ scheduled: true, audioRunning: false, lagSec: 0, remainingSec: 40, needsReschedule: false }), "cancel", "Suspended audio cancels the queued sounds so they can't all play later");
+assert.equal(restSoundClockAction({ scheduled: false, audioRunning: false, lagSec: 0, remainingSec: 30, needsReschedule: true }), "wait", "While audio is suspended nothing is scheduled");
+assert.equal(restSoundClockAction({ scheduled: false, audioRunning: true, lagSec: 0, remainingSec: 30, needsReschedule: true }), "reschedule", "Audio back: only what is still ahead is scheduled again");
+assert.equal(restSoundClockAction({ scheduled: true, audioRunning: true, lagSec: 3, remainingSec: 20, needsReschedule: false }), "reschedule", "A lagging audio clock is rebuilt from the real finish time");
+assert.equal(restSoundClockAction({ scheduled: false, audioRunning: true, lagSec: 0, remainingSec: 0.2, needsReschedule: true }), "wait", "Nothing is scheduled once the rest is over");
 assert.deepEqual(getRestAlertSoundTiming(restAlertSoundCues[0], 180), { delaySec: 170.4, offsetSec: 0 }, "The uplifter ends when a normal rest reaches zero");
 assert.deepEqual(getRestAlertSoundTiming(restAlertSoundCues[1], 180), { delaySec: 178.285729, offsetSec: 0 }, "The short riser ends when a normal rest reaches zero");
 assert.deepEqual(getRestAlertSoundTiming(restAlertSoundCues[2], 180), { delaySec: 180, offsetSec: 0 }, "The drum begins when rest reaches zero");

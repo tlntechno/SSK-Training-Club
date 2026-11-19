@@ -39,3 +39,12 @@
 .training-app .training-coach-learning__reward { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--sp-accent); font-size: 13px; font-weight: 650; }
 .training-app .training-assessment-note { display: grid; gap: 4px; margin-bottom: 10px; padding: 12px 14px; border-radius: 14px; background: rgb(var(--sp-accent-rgb, 245 154 92) / 0.1); border: 1px solid rgb(var(--sp-accent-rgb, 245 154 92) / 0.3); }
 .training-app .training-assessment-note p { margin: 0; font-size: 13.5px; line-height: 1.45; }
+
+/* Sauna and cold quick log (design feedback 2026-11-19). */
+.training-app .training-sauna-cold { display: grid; gap: 10px; }
+.training-app .training-sauna-cold__row { display: grid; gap: 8px; }
+.training-app .training-sauna-cold__toggle { display: inline-flex; align-items: center; justify-content: flex-start; gap: 8px; min-height: 44px; padding: 0 14px; border: 1px solid rgb(var(--sp-ink-rgb) / 0.14); border-radius: 14px; background: none; color: var(--sp-muted); font-weight: 650; text-align: left; }
+.training-app .training-sauna-cold__toggle[aria-checked="true"] { border-color: rgb(var(--sp-accent-rgb) / 0.6); background: rgb(var(--sp-accent-rgb) / 0.12); color: var(--sp-ink); }
+.training-app .training-sauna-cold__chips { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.training-app .training-sauna-cold__chips button { min-height: 40px; padding: 0 4px; border: 1px solid rgb(var(--sp-ink-rgb) / 0.12); border-radius: 12px; background: none; color: var(--sp-ink); font-size: 13.5px; }
+.training-app .training-sauna-cold__chips button[aria-checked="true"] { border-color: var(--sp-accent); background: rgb(var(--sp-accent-rgb) / 0.16); }

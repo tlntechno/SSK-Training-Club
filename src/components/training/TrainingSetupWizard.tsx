@@ -21,8 +21,7 @@ import {
   type TrainingSetupAnswers
 } from "@/features/training/profileSetup";
 import { REWARD_CATALOG, addCatalogReward, removeMomentumReward } from "@/features/training/gamification";
-import { assessmentPatternLabels, buildAssessmentWorkout } from "@/features/training/assessment";
-import { exerciseById, exercises as exerciseCatalog } from "@/features/training/seed";
+import { AssessmentIntroContent, closestAssessmentMinutes } from "./AssessmentIntro";
 import type { AgeRange, GamificationState, TrainingBlockId, TrainingExperience, UserProfile } from "@/features/training/types";
 import { HabitPicker } from "./Momentum";
 import { InstallSparkCard, installCardApplies } from "./InstallSparkCard";
@@ -46,7 +45,7 @@ const EXPERIENCE_OPTIONS: { id: TrainingExperience; title: string; detail: strin
 ];
 
 export interface OnboardingBasics { name: string; heightCm: number; weightKg: number; ageRange?: AgeRange; experience?: TrainingExperience }
-export interface OnboardingResult { basics: OnboardingBasics; gamification: GamificationState; startAssessment: boolean }
+export interface OnboardingResult { basics: OnboardingBasics; gamification: GamificationState; startAssessment: boolean; assessmentMinutes: number }
 
 /** The first-login extras (accounts, user request 2026-11-19): basics, Momentum habits, and the starting point test. */
 export interface OnboardingOptions {
@@ -55,11 +54,6 @@ export interface OnboardingOptions {
   onFinish: (answers: TrainingSetupAnswers, result: OnboardingResult) => void;
 }
 
-/** Unique ids for the starting point test preview (each list item needs its own key). */
-const previewIds = () => {
-  let count = 0;
-  return (prefix: string) => `${prefix}-preview-${++count}`;
-};
 const validHeight = (value: number) => value >= 120 && value <= 240;
 const validWeight = (value: number) => value >= 35 && value <= 300;
 
@@ -123,15 +117,14 @@ export function TrainingSetupWizard({ profile, activeBlockId, onClose, onSave, o
   const basicsReady = validHeight(basics.heightCm) && validWeight(basics.weightKg);
   const canContinue = step === "focus" ? answers.focus.length > 0 : step === "basics" ? basicsReady : true;
   const [installStep, setInstallStep] = useState<boolean | null>(null);
-  const complete = (startAssessment: boolean) => onboarding?.onFinish(answers, { basics, gamification: momentum ?? onboarding.gamification, startAssessment });
+  const [testMinutes, setTestMinutes] = useState(() => closestAssessmentMinutes(answersFromProfile(profile).sessionMin));
+  const complete = (startAssessment: boolean) => onboarding?.onFinish(answers, { basics, gamification: momentum ?? onboarding.gamification, startAssessment, assessmentMinutes: testMinutes });
   // Last step: put Spark on the home screen, when this device can (user request 2026-11-19).
   const finish = (startAssessment: boolean) => {
     if (installCardApplies()) setInstallStep(startAssessment);
     else complete(startAssessment);
   };
-  const testPreview = step === "assessment"
-    ? buildAssessmentWorkout({ trainingLocation: answers.location, limitationAreas: answers.limitations, cardioPreferences: [...(answers.running ? ["running" as const] : []), ...(answers.crosstrainer ? ["crosstrainer" as const] : [])], runsPerWeek: answers.running ? answers.runsPerWeek : 0 }, exerciseCatalog, { blockId: activeBlockId, newId: previewIds() })
-    : null;
+  const testProfile = { trainingLocation: answers.location, limitationAreas: answers.limitations, cardioPreferences: [...(answers.running ? ["running" as const] : []), ...(answers.crosstrainer ? ["crosstrainer" as const] : [])], runsPerWeek: answers.running ? answers.runsPerWeek : 0, preferredSessionMin: answers.sessionMin };
   const progress = (index + 1) / STEPS.length;
 
   return <dialog ref={dialog} className="training-setup-wizard" aria-labelledby="setup-question" data-testid={onboarding ? "onboarding" : "setup-wizard"} data-step={step} onCancel={(event) => { event.preventDefault(); onClose(); }}>
@@ -253,14 +246,8 @@ export function TrainingSetupWizard({ profile, activeBlockId, onClose, onSave, o
         </> : null}
       </Question> : null}
 
-      {step === "assessment" && testPreview ? <Question eyebrow="Starting point test" title="Let the coach learn how strong you are" hint="One full-body session, about an hour with the warm-up. You ramp up each lift and do one set of 6-10 reps, stopping with 2 reps left. No maxing out. Then 6 minutes of steady cardio.">
-        <ol className="training-setup-test" aria-label="What the test includes">
-          {testPreview.exercises.map((entry) => {
-            const exercise = exerciseById.get(entry.exerciseId);
-            const pattern = exercise?.movementPattern ?? "";
-            return <li key={entry.id}><strong>{exercise?.name ?? entry.exerciseId}</strong><small>{exercise?.category === "cardio" ? "Fitness: 6 minutes, steady" : assessmentPatternLabels[pattern] ?? ""}</small></li>;
-          })}
-        </ol>
+      {step === "assessment" ? <Question eyebrow="Starting point test" title="How the starting point test works" hint="It lets the coach learn how strong and fit you are. Pick how long you have; what doesn't fit today continues next time.">
+        <AssessmentIntroContent profile={testProfile} cardioNeeded continuing={false} minutes={testMinutes} onMinutes={setTestMinutes} />
         <p className="training-setup-wizard__hint">After the test and a couple of normal sessions the coach knows your starting point. Get there for +150 Momentum points and a week of Premium coach.</p>
       </Question> : null}
 

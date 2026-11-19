@@ -17,6 +17,7 @@ import {
   KeyRound,
   LogOut,
   Save,
+  Snowflake,
   Sparkles,
   Trash2,
   Upload,
@@ -82,6 +83,7 @@ import { ACCOUNT_TIERS, CALIBRATION_REWARD_DAYS, CALIBRATION_REWARD_POINTS, type
 import { getCoachCalibration } from "@/features/training/coachCalibration";
 import { buildAssessmentWorkout } from "@/features/training/assessment";
 import { CoachLearningCard } from "./CoachLearningCard";
+import { AssessmentIntroDialog } from "./AssessmentIntro";
 import type { OnboardingResult } from "./TrainingSetupWizard";
 import { CALIBRATION_COMPLETION_ID, awardCalibrationPoints, addMomentumQuest, addMomentumReward, completeMomentumQuest, completionIdForQuest, getMomentumTotals, redeemMomentumReward, undoMomentumQuest } from "@/features/training/gamification";
 import { buildSetPrescriptionSnapshot, getExerciseHistorySamples } from "@/features/training/loadPrescription";
@@ -96,6 +98,7 @@ import {
   getRestAlertSoundTiming,
   restAlertCues,
   restAlertSoundCues,
+  restSoundClockAction,
   type RestAlertCue,
   type RestAlertSoundCue
 } from "@/features/training/restAlertCues";
@@ -704,6 +707,10 @@ export function TrainingApp() {
   const restSoundSourcesRef = useRef<Array<{ source: AudioBufferSourceNode; timing: RestAlertSoundCue["timing"] }>>([]);
   const restSoundScheduleVersionRef = useRef(0);
   const restCuesPlayedRef = useRef<Set<string>>(new Set());
+  // Where the scheduled rest sounds are anchored: wall clock vs audio clock at scheduling time. If the audio clock stops
+  // (iOS suspends audio on interruptions) the sounds would all play late and at once; see checkRestSoundClock.
+  const restSoundAnchorRef = useRef<{ wall: number; audio: number } | null>(null);
+  const restSoundNeedsRescheduleRef = useRef(false);
   const previousRestRemainingRef = useRef<number | null>(null);
   const restAlertScheduledIdRef = useRef<string | null>(null);
   const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null);
@@ -862,6 +869,7 @@ export function TrainingApp() {
 
   const cancelRestSoundSequence = (preserveCompletion = false) => {
     restSoundScheduleVersionRef.current += 1;
+    if (!preserveCompletion) restSoundAnchorRef.current = null;
     restSoundSourcesRef.current = restSoundSourcesRef.current.filter(({ source, timing }) => {
       if (preserveCompletion && timing === "start-at-zero") return true;
       try {
@@ -874,8 +882,10 @@ export function TrainingApp() {
     });
   };
 
-  const scheduleRestSoundSequence = async (remainingSec: number) => {
+  const scheduleRestSoundSequence = async (remainingAtCallSec: number) => {
     cancelRestSoundSequence();
+    // Waiting for audio to unlock can take until the next tap on iOS: work from the finish time, not a stale number.
+    const finishAt = Date.now() + remainingAtCallSec * 1000;
     if (devicePreferencesRef.current.restAlertStyle === "voice") return false;
     const scheduleVersion = restSoundScheduleVersionRef.current;
     const configuredVolume = devicePreferencesRef.current.alertVolume / 100;
@@ -883,6 +893,8 @@ export function TrainingApp() {
 
     const context = restAudioContextRef.current;
     if (!context || context.state !== "running" || !await loadRestSoundBuffers(context) || scheduleVersion !== restSoundScheduleVersionRef.current) return false;
+    const remainingSec = (finishAt - Date.now()) / 1000;
+    if (remainingSec <= 0.5) return false;
 
     for (const cue of restAlertSoundCues) {
       const buffer = restSoundBuffersRef.current.get(cue.id);
@@ -903,15 +915,43 @@ export function TrainingApp() {
       }, { once: true });
       source.start(context.currentTime + timing.delaySec, timing.offsetSec);
     }
+    restSoundAnchorRef.current = { wall: Date.now(), audio: context.currentTime };
+    restSoundNeedsRescheduleRef.current = false;
     return true;
+  };
+
+  /**
+   * Keeps the rest sounds on time (design feedback 2026-11-19: alerts sometimes stayed silent, then all played at
+   * once). Scheduled sounds follow the audio clock, which stops while iOS suspends audio. When the clock has stopped
+   * or fallen behind real time, the sequence is cancelled and only what is still ahead is scheduled again; nothing
+   * that was missed plays late.
+   */
+  const checkRestSoundClock = (remainingSec: number) => {
+    const context = restAudioContextRef.current;
+    const anchor = restSoundAnchorRef.current;
+    if (!context || document.visibilityState !== "visible") return;
+    const action = restSoundClockAction({
+      scheduled: Boolean(anchor),
+      audioRunning: context.state === "running",
+      lagSec: anchor ? (Date.now() - anchor.wall) / 1000 - (context.currentTime - anchor.audio) : 0,
+      remainingSec,
+      needsReschedule: restSoundNeedsRescheduleRef.current
+    });
+    if (action === "keep" || action === "wait") return;
+    cancelRestSoundSequence();
+    restSoundNeedsRescheduleRef.current = action === "cancel";
+    if (action === "reschedule") void scheduleRestSoundSequence(remainingSec);
   };
 
   const playRestBeep = async (remaining: number) => {
     if (devicePreferencesRef.current.restAlertStyle === "voice") return false;
     const configuredVolume = devicePreferencesRef.current.alertVolume / 100;
+    const issuedAt = Date.now();
     if (configuredVolume <= 0 || !await unlockRestAudio()) {
       return false;
     }
+    // A beep that waited for audio to come back (until the next tap on iOS) is skipped, never played late.
+    if (Date.now() - issuedAt > 500) return false;
 
     const context = restAudioContextRef.current;
     if (!context || context.state !== "running") return false;
@@ -1341,6 +1381,7 @@ export function TrainingApp() {
         }
       }
       previousRestRemainingRef.current = remainingExact;
+      if (devicePreferencesRef.current.restAlertsEnabled) checkRestSoundClock(remainingExact);
       setActiveRestTimer((current) => {
         if (!current || current.status !== "running") {
           return current;
@@ -1515,6 +1556,7 @@ export function TrainingApp() {
   // First login (accounts, user request 2026-11-19): once the account's server copy has been checked, a brand-new
   // account gets the setup flow. Accounts that already have training data never see it.
   const [onboardingOpen, setOnboardingOpen] = useState(false);
+  const [assessmentIntroOpen, setAssessmentIntroOpen] = useState(false);
   const onboardingShownRef = useRef(false);
   const accountSignedIn = authState.status === "authenticated" && authState.user?.via === "account";
   const syncSettled = accountSignedIn && accountCheck === "ok" && (syncState.status === "synced" || syncState.status === "error");
@@ -1888,8 +1930,11 @@ export function TrainingApp() {
         return entry;
       }
 
+      // Planned types describe the work sets. A warm-up only comes from the Warmup button, never from the plan, and
+      // never once a work set exists (design feedback 2026-11-19: planned warm-ups kept coming back).
       const plannedWorkCount = entry.sets.filter((set) => set.type !== "warmup").length;
-      const plannedType = !initial?.type && type === "working" ? entry.plannedSetTypes?.[plannedWorkCount] : undefined;
+      const plannedWorkTypes = entry.plannedSetTypes?.filter((planned) => planned !== "warmup");
+      const plannedType = !initial?.type && type === "working" ? plannedWorkTypes?.[plannedWorkCount] : undefined;
       const resolvedType = initial?.type ?? plannedType ?? type;
       // The user's exercise setup decides what the kg field means (assistance vs load) for new sets.
       const loadMode = resolveEntryLoadMode(entry, exercise);
@@ -2232,8 +2277,17 @@ export function TrainingApp() {
   };
 
   /** The starting point test: a fixed full-body session that measures strength per pattern and fitness. */
-  const startAssessmentWorkout = (profile: UserProfile = data.profile) => {
-    const workout = buildAssessmentWorkout(profile, exercises, { blockId: activeBlockId, now: trainingNow, newId });
+  const startAssessmentWorkout = (profile: UserProfile = data.profile, minutes?: number) => {
+    // Continues where the test left off (design feedback 2026-11-19): only the movements still unknown, and the
+    // cardio test only if fitness isn't measured yet. `minutes` is what the user has today.
+    const workout = buildAssessmentWorkout(profile, exercises, {
+      blockId: activeBlockId,
+      now: trainingNow,
+      newId,
+      minutes,
+      patterns: calibration?.assessmentStarted ? calibration.testPatternsLeft : undefined,
+      cardioNeeded: !calibration?.fitnessDone
+    });
     setDraftWorkout({ ...workout, sessionSlot: todaysReadiness.sessionSlot ?? inferSessionSlot(trainingNow) });
     if (activeRestTimer) void cancelRestNotification(activeRestTimer);
     setActiveRestTimer(null);
@@ -2265,7 +2319,7 @@ export function TrainingApp() {
     const switching = answers.switchToBlock && answers.switchToBlock !== activeBlockId ? answers.switchToBlock : null;
     if (switching) setActiveBlockId(switching);
     if (result.startAssessment) {
-      startAssessmentWorkout(profile);
+      startAssessmentWorkout(profile, result.assessmentMinutes);
     } else {
       setDraftWorkout(createPersonalizedDraftFromData({ ...data, profile }, switching ?? activeBlockId, undefined, now));
       setNotice("You're set up. Do the starting point test next time you train, or start it from Today.");
@@ -3089,7 +3143,7 @@ export function TrainingApp() {
                 setupDone={Boolean(data.profile.setupCompletedAt)}
                 fullAccess={authState.status !== "authenticated" || authState.user?.admin !== false}
                 onFinishSetup={() => setOnboardingOpen(true)}
-                onStartTest={() => startAssessmentWorkout()}
+                onStartTest={() => setAssessmentIntroOpen(true)}
               />
             ) : null}
             momentumPanel={data.gamification.preferences.momentumOff ? null : <MomentumTodayPanel state={data.gamification} now={trainingNow} onToggle={(questId) => void toggleMomentumQuest(questId)} />}
@@ -3113,6 +3167,7 @@ export function TrainingApp() {
             onSavePersonalExercise={persistPersonalExerciseDefinition}
             key={draftWorkout.id}
             workout={draftWorkout}
+            knownExerciseIds={new Set(data.workouts.filter((item) => item.completed && item.id !== draftWorkout.id).flatMap((item) => item.exercises.filter((entry) => entry.sets.some((set) => set.completedAt)).map((entry) => entry.exerciseId)))}
             exercisePreferences={data.profile.exercisePreferences}
             onExercisePreference={(id, value) => void persistProfile({ ...data.profile, updatedAt: new Date().toISOString(), exercisePreferences: { ...data.profile.exercisePreferences, [id]: value } })}
             onLogCardio={saveQuickCardio}
@@ -3222,9 +3277,19 @@ export function TrainingApp() {
           onSelect={handleExercisePickerSelect}
         />
       ) : null}
+      {assessmentIntroOpen && calibration ? (
+        <AssessmentIntroDialog
+          profile={data.profile}
+          patterns={calibration.assessmentStarted ? calibration.testPatternsLeft : undefined}
+          cardioNeeded={!calibration.fitnessDone}
+          continuing={calibration.assessmentStarted}
+          onClose={() => setAssessmentIntroOpen(false)}
+          onStart={(minutes) => { setAssessmentIntroOpen(false); startAssessmentWorkout(data.profile, minutes); }}
+        />
+      ) : null}
       <InstallSparkAutoSheet
         eligible={activeTab === "dashboard" && data.workouts.some((workout) => workout.completed)}
-        blocked={onboardingOpen || typeof accountCheck === "object" || Boolean(momentumCelebration) || Boolean(builderState) || Boolean(exercisePicker)}
+        blocked={onboardingOpen || assessmentIntroOpen || typeof accountCheck === "object" || Boolean(momentumCelebration) || Boolean(builderState) || Boolean(exercisePicker)}
       />
       {onboardingOpen && typeof accountCheck !== "object" ? (
         <TrainingSetupWizard
@@ -4158,7 +4223,7 @@ function QuickLogPanel({
       <summary>
         <div>
           <span className="training-label">Quick logs</span>
-          <h2>Cardio, sauna/cold, body metrics</h2>
+          <h2>Cardio, sauna and cold, body metrics</h2>
           <p>Fast manual entries when you need them.</p>
         </div>
       </summary>
@@ -4169,26 +4234,8 @@ function QuickLogPanel({
         </article>
 
         <article>
-          <h3>Sauna/cold</h3>
-          <button
-            type="button"
-            onClick={() =>
-              onSaveRecovery({
-                id: newId("recovery"),
-                date: new Date().toISOString(),
-                sauna: { temperatureC: 80, durationMin: 30, rounds: 3 },
-                cold: { durationSeconds: 45, timing: "between rounds" },
-                contrastCycles: 3,
-                subjectiveFeeling: "good",
-                hydrationReminderDone: true,
-                dizzinessOrHeadache: false,
-                sleepImpact: "same"
-              })
-            }
-          >
-            <Flame size={17} />
-            Log 80C / 30 min
-          </button>
+          <h3>Sauna and cold</h3>
+          <SaunaColdLogForm onSave={onSaveRecovery} />
         </article>
 
         <article>
@@ -4225,6 +4272,51 @@ function QuickLogPanel({
         </article>
       </div>
     </details>
+  );
+}
+
+const SAUNA_MINUTES = [10, 15, 20, 30] as const;
+const COLD_SECONDS = [30, 60, 120, 180] as const;
+const coldLabel = (seconds: number) => (seconds < 60 ? `${seconds} s` : `${seconds / 60} min`);
+
+/**
+ * Sauna and cold (design feedback 2026-11-19: the one-tap "80C / 30 min" preset was unclear). Pick what you did and
+ * for how long; the button says exactly what gets logged.
+ */
+function SaunaColdLogForm({ onSave }: { onSave: (session: RecoverySession) => void }) {
+  const [sauna, setSauna] = useState(true);
+  const [saunaMin, setSaunaMin] = useState<number>(15);
+  const [cold, setCold] = useState(false);
+  const [coldSec, setColdSec] = useState<number>(60);
+  const summary = [sauna ? `${saunaMin} min sauna` : "", cold ? `${coldLabel(coldSec)} cold` : ""].filter(Boolean).join(" + ");
+  return (
+    <div className="training-sauna-cold" data-testid="sauna-cold-form">
+      <div className="training-sauna-cold__row">
+        <button type="button" role="switch" aria-checked={sauna} className="training-sauna-cold__toggle" onClick={() => setSauna(!sauna)}><Flame size={16} aria-hidden="true" />Sauna</button>
+        {sauna ? <div className="training-sauna-cold__chips" role="radiogroup" aria-label="Sauna minutes">{SAUNA_MINUTES.map((minutes) => <button key={minutes} type="button" role="radio" aria-checked={saunaMin === minutes} onClick={() => setSaunaMin(minutes)}>{minutes} min</button>)}</div> : null}
+      </div>
+      <div className="training-sauna-cold__row">
+        <button type="button" role="switch" aria-checked={cold} className="training-sauna-cold__toggle" onClick={() => setCold(!cold)}><Snowflake size={16} aria-hidden="true" />Cold shower or plunge</button>
+        {cold ? <div className="training-sauna-cold__chips" role="radiogroup" aria-label="Cold time">{COLD_SECONDS.map((seconds) => <button key={seconds} type="button" role="radio" aria-checked={coldSec === seconds} onClick={() => setColdSec(seconds)}>{coldLabel(seconds)}</button>)}</div> : null}
+      </div>
+      <button
+        type="button"
+        disabled={!sauna && !cold}
+        onClick={() => onSave({
+          id: newId("recovery"),
+          date: new Date().toISOString(),
+          ...(sauna ? { sauna: { temperatureC: 80, durationMin: saunaMin, rounds: 1 } } : {}),
+          ...(cold ? { cold: { durationSeconds: coldSec, timing: sauna ? "after sauna" as const : "standalone" as const } } : {}),
+          subjectiveFeeling: "good",
+          hydrationReminderDone: true,
+          dizzinessOrHeadache: false,
+          sleepImpact: "same"
+        })}
+      >
+        <Save size={17} />
+        {summary ? `Log ${summary}` : "Pick sauna or cold"}
+      </button>
+    </div>
   );
 }
 

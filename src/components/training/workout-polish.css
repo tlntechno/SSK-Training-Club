@@ -36,3 +36,36 @@
 .training-app.training-glass .training-exercise-preferences.training-thumbs { display: flex; grid-template-columns: none; }
 .training-app.training-glass .training-exercise-preferences.training-thumbs button { flex: 0 0 44px; max-width: 44px; }
 .training-app .training-set-composer__header .training-set-coach { display: inline-flex; align-items: center; gap: 5px; color: var(--sp-accent) !important; }
+
+/* Finish the workout early (design feedback 2026-11-19). */
+.training-app .training-finish-early { display: grid; gap: 8px; margin-top: 10px; padding-top: 10px; border-top: 1px solid rgb(var(--sp-ink-rgb) / 0.08); }
+.training-app .training-finish-early p { margin: 0; color: var(--sp-muted); font-size: 13.5px; line-height: 1.45; }
+.training-app .training-finish-early > button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; }
+
+/* "How did you like that exercise?" (user request 2026-11-19). */
+.training-first-rating { position: fixed; inset: auto 0 0 0; width: 100%; max-width: 520px; margin: 0 auto; padding: 0; border: 0; background: transparent; color: var(--sp-ink); overflow: visible; }
+.training-first-rating::backdrop { background: rgb(8 6 5 / 0.55); backdrop-filter: blur(4px); }
+.training-first-rating > section { display: grid; gap: 12px; padding: 20px 16px calc(16px + env(safe-area-inset-bottom)); border: 1px solid #ffffff1c; border-bottom: 0; border-radius: 26px 26px 0 0; background: linear-gradient(180deg, #241c17, #16120f); box-shadow: 0 -18px 48px rgb(0 0 0 / 0.45); }
+.training-first-rating[open] > section { animation: training-first-rating-in 300ms cubic-bezier(0.2, 0.9, 0.25, 1.05); }
+.training-first-rating h2 { margin: 0; font-size: 22px; line-height: 1.2; }
+.training-first-rating p { margin: 0; color: var(--sp-muted); font-size: 14px; line-height: 1.45; }
+.training-first-rating__choices { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.training-first-rating__choices button { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 10px; min-height: 64px; padding: 10px 12px; border: 1px solid rgb(var(--sp-ink-rgb) / 0.12); border-radius: 16px; background: rgb(var(--sp-ink-rgb) / 0.04); color: var(--sp-ink); text-align: left; }
+.training-first-rating__choices button span { display: grid; gap: 2px; min-width: 0; }
+.training-first-rating__choices small { color: var(--sp-muted); font-size: 12px; }
+.training-first-rating__choices [data-choice="love"] svg, .training-first-rating__choices [data-choice="like"] svg { color: var(--sp-accent); }
+.training-first-rating__choices [data-choice="avoid"] svg { color: var(--sp-danger-soft); }
+.training-first-rating__skip { justify-self: center; min-height: 44px; padding: 0 16px; border: 0; background: none; color: var(--sp-muted); font-weight: 600; }
+@keyframes training-first-rating-in { from { transform: translateY(100%); } to { transform: none; } }
+@media (min-width: 560px) { .training-first-rating { inset: 0; margin: auto; height: fit-content; } .training-first-rating > section { border-bottom: 1px solid #ffffff1c; border-radius: 26px; } }
+@media (prefers-reduced-motion: reduce) { .training-first-rating[open] > section { animation: none; } }
+
+/* Post-session: sauna or cold after this? (design feedback 2026-11-19). */
+.training-app .training-post-choice { display: grid; gap: 8px; grid-column: 1 / -1; }
+.training-app .training-post-choice > span { font-weight: 650; }
+.training-app .training-post-choice > div { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.training-app .training-post-choice button { min-height: 46px; border: 1px solid rgb(var(--sp-ink-rgb) / 0.14); border-radius: 14px; background: none; color: var(--sp-ink); font-weight: 650; }
+.training-app .training-post-choice button[aria-checked="true"] { border-color: var(--sp-accent); background: rgb(var(--sp-accent-rgb) / 0.16); }
+.training-app .training-post-choice small { color: var(--sp-muted); font-size: 12.5px; line-height: 1.4; }
+.training-app .training-post-session .training-post-choice button { border: 1px solid rgb(var(--sp-ink-rgb) / 0.16); background: rgb(var(--sp-ink-rgb) / 0.04); }
+.training-app .training-post-session .training-post-choice button[aria-checked="true"] { border-color: var(--sp-accent); background: rgb(var(--sp-accent-rgb) / 0.16); }

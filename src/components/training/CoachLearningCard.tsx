@@ -32,7 +32,7 @@ export function CoachLearningCard({ calibration, setupDone, fullAccess, onFinish
       {!setupDone ? (
         <button type="button" className="training-primary-button" data-testid="finish-setup" onClick={onFinishSetup}><ClipboardList size={17} />Finish your setup</button>
       ) : !calibration.assessmentDone ? (
-        <button type="button" className="training-primary-button" data-testid="start-assessment" onClick={onStartTest}>Start the starting point test</button>
+        <button type="button" className="training-primary-button" data-testid="start-assessment" onClick={onStartTest}>{calibration.assessmentStarted ? "Continue the starting point test" : "Start the starting point test"}</button>
       ) : null}
       <details className="training-coach-learning__details">
         <summary>What the coach still needs</summary>

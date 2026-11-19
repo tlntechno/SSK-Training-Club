@@ -1,0 +1,29 @@
+/* How the starting point test works (design feedback 2026-11-19). */
+.training-assessment-intro { display: grid; gap: 14px; }
+.training-assessment-intro__how { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; counter-reset: how; }
+.training-assessment-intro__how li { position: relative; padding: 10px 12px 10px 46px; border-radius: 14px; background: rgb(var(--sp-ink-rgb, 242 236 228) / 0.05); color: var(--sp-muted, #aaa095); font-size: 14px; line-height: 1.45; counter-increment: how; }
+.training-assessment-intro__how li::before { content: counter(how); position: absolute; left: 12px; top: 10px; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: rgb(var(--sp-accent-rgb, 245 154 92) / 0.18); color: var(--sp-accent, #f59a5c); font-size: 12.5px; font-weight: 800; }
+.training-assessment-intro__how strong { color: var(--sp-ink, #f2ece4); }
+.training-assessment-intro__subhead { margin: 4px 0 0; font-size: 16px; }
+.training-assessment-intro__times { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; }
+.training-assessment-intro__times button { display: grid; gap: 0; min-height: 52px; padding: 6px 0; border: 1px solid rgb(var(--sp-ink-rgb, 242 236 228) / 0.12); border-radius: 14px; background: none; color: var(--sp-ink, #f2ece4); }
+.training-assessment-intro__times button[aria-checked="true"] { border-color: var(--sp-accent, #f59a5c); background: rgb(var(--sp-accent-rgb, 245 154 92) / 0.16); }
+.training-assessment-intro__times strong { font-size: 16px; }
+.training-assessment-intro__times small { color: var(--sp-muted, #aaa095); font-size: 11px; }
+.training-assessment-intro__plan { display: grid; gap: 10px; padding: 12px 14px; border-radius: 16px; background: rgb(var(--sp-ink-rgb, 242 236 228) / 0.05); }
+.training-assessment-intro__plan ul { display: grid; gap: 4px; margin: 6px 0 0; padding: 0; list-style: none; }
+.training-assessment-intro__plan li { display: flex; justify-content: space-between; gap: 10px; font-size: 14px; }
+.training-assessment-intro__plan li small { color: var(--sp-muted, #aaa095); font-size: 12.5px; text-align: right; }
+.training-assessment-intro__later p, .training-assessment-intro__all { margin: 4px 0 0; color: var(--sp-muted, #aaa095); font-size: 13.5px; }
+
+.training-assessment-dialog { width: min(560px, calc(100% - 24px)); max-height: min(92dvh, 860px); margin: auto; padding: 0; border: 1px solid #ffffff1c; border-radius: 24px; background: #17130f; color: var(--sp-ink, #f2ece4); overflow: auto; }
+.training-assessment-dialog::backdrop { background: rgb(8 6 5 / 0.62); backdrop-filter: blur(6px); }
+.training-assessment-dialog[open] { animation: training-assessment-in 260ms cubic-bezier(0.2, 0.9, 0.25, 1); }
+.training-assessment-dialog > header { position: sticky; top: 0; z-index: 1; display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 18px 18px 10px; background: #17130f; }
+.training-assessment-dialog > header h2 { margin: 4px 0 0; font-size: 22px; line-height: 1.2; }
+.training-assessment-dialog > .training-assessment-intro { padding: 0 18px; }
+.training-assessment-dialog > footer { position: sticky; bottom: 0; padding: 14px 18px calc(14px + env(safe-area-inset-bottom)); background: linear-gradient(180deg, transparent, #17130f 30%); }
+.training-assessment-dialog > footer .training-primary-button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 52px; }
+.training-assessment-dialog__close { display: grid; place-items: center; flex: 0 0 auto; width: 40px; height: 40px; padding: 0; border: 0; border-radius: 12px; background: #ffffff12; color: inherit; }
+@keyframes training-assessment-in { from { transform: translateY(16px); opacity: 0; } to { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .training-assessment-dialog[open] { animation: none; } }

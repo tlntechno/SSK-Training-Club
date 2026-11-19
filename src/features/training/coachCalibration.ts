@@ -37,10 +37,14 @@ export interface CoachCalibration {
   unmappedPatterns: MovementPattern[];
   unconfirmedPatterns: MovementPattern[];
   assessmentDone: boolean;
+  /** At least one starting point test session is done; the rest of the test continues with `testPatternsLeft`. */
+  assessmentStarted: boolean;
+  testPatternsLeft: MovementPattern[];
+  fitnessDone: boolean;
 }
 
 export interface CalibrationInput {
-  profile: Pick<UserProfile, "heightCm" | "weightKg" | "trainingLocation" | "limitationAreas">;
+  profile: Pick<UserProfile, "heightCm" | "weightKg" | "trainingLocation" | "limitationAreas" | "preferredSessionMin">;
   workouts: WorkoutSession[];
   cardio: CardioSession[];
   readiness: ReadinessCheckIn[];
@@ -57,7 +61,7 @@ export function getCoachCalibration(input: CalibrationInput, catalog: Exercise[]
     return Number.isFinite(time) && time >= since && time <= now.getTime() + 86_400_000;
   };
   const completed = input.workouts.filter((workout) => workout.completed);
-  const assessmentWorkoutDone = completed.some((workout) => workout.purpose === "assessment");
+  const assessmentStarted = completed.some((workout) => workout.purpose === "assessment");
 
   const daysByPattern = ratedPatternDays(completed, byId, now);
   const workoutCardio = completed.some((workout) => workout.exercises.some((entry) => byId.get(entry.exerciseId)?.category === "cardio" && entry.sets.some((set) => recent(set.completedAt ?? workout.completedAt ?? workout.date) && isRatedCardioSet(set))));
@@ -67,8 +71,9 @@ export function getCoachCalibration(input: CalibrationInput, catalog: Exercise[]
   const unmappedPatterns = patterns.filter((pattern) => !daysByPattern.get(pattern)?.size);
   const mainPatterns = CONFIRM_PATTERNS.filter((pattern) => patterns.includes(pattern));
   const unconfirmedPatterns = mainPatterns.filter((pattern) => (daysByPattern.get(pattern)?.size ?? 0) < 2);
-  // The test exists to measure every pattern; a training history that already does that counts as done.
-  const assessmentDone = assessmentWorkoutDone || (unmappedPatterns.length === 0 && unconfirmedPatterns.length === 0);
+  // The test can be split over several sessions (design feedback 2026-11-19): it is done once every pattern is
+  // measured. A training history that already measures and confirms every pattern counts as done too.
+  const assessmentDone = unmappedPatterns.length === 0 && (assessmentStarted || unconfirmedPatterns.length === 0);
   const fitnessDone = workoutCardio || input.cardio.some((session) => recent(session.date) && isRatedCardioSession(session));
   const checkIns = input.readiness.filter((checkIn) => recent(checkIn.date)).length;
   const basicsDone = input.profile.heightCm > 0 && input.profile.weightKg > 0;
@@ -77,7 +82,14 @@ export function getCoachCalibration(input: CalibrationInput, catalog: Exercise[]
   const confirmedShare = mainPatterns.length ? (mainPatterns.length - unconfirmedPatterns.length) / mainPatterns.length : 1;
   const checkInShare = Math.min(checkIns, CALIBRATION_CHECK_INS) / CALIBRATION_CHECK_INS;
   const items: CalibrationItem[] = [
-    { id: "assessment", label: "Starting point test", weight: 25, progress: assessmentDone ? 1 : 0, done: assessmentDone, detail: assessmentWorkoutDone ? "Done" : assessmentDone ? "Covered by your training history" : "One full-body session, about an hour" },
+    {
+      id: "assessment", label: "Starting point test", weight: 25, progress: assessmentDone ? 1 : assessmentStarted ? mappedShare : 0, done: assessmentDone,
+      detail: assessmentDone
+        ? assessmentStarted ? "Done" : "Covered by your training history"
+        : assessmentStarted
+          ? `${unmappedPatterns.length} of ${patterns.length} movements left. It continues next time you train`
+          : "One full-body session, or split over a few shorter ones"
+    },
     {
       id: "strength", label: "Strength in every muscle group", weight: 35, progress: mappedShare, done: unmappedPatterns.length === 0,
       detail: unmappedPatterns.length ? `${patterns.length - unmappedPatterns.length} of ${patterns.length} measured. Still to log: ${unmappedPatterns.map((pattern) => assessmentPatternLabels[pattern].split(" (")[0].toLowerCase()).join(", ")}` : `All ${patterns.length} movement patterns measured`
@@ -96,16 +108,22 @@ export function getCoachCalibration(input: CalibrationInput, catalog: Exercise[]
   const allDone = items.every((item) => item.done);
 
   // One workout ticks off several items at once, so the estimate is the largest need, not the sum.
-  const assessmentNeed = assessmentDone ? 0 : 1;
-  const mappingNeed = assessmentDone ? Math.ceil(unmappedPatterns.length / PATTERNS_PER_SESSION) : 0;
+  // The test's remaining movements take as many sessions as the user's usual session length allows (about 6 minutes
+  // a lift after an 8-minute warm-up); the main patterns then need one more day to confirm.
+  const testPerSession = Math.max(1, Math.floor(((input.profile.preferredSessionMin ?? 60) - 8) / 6));
   const confirmNeed = Math.ceil(unconfirmedPatterns.length / PATTERNS_PER_SESSION);
+  const trainingNeed = assessmentDone
+    ? Math.max(Math.ceil(unmappedPatterns.length / PATTERNS_PER_SESSION), confirmNeed)
+    : Math.max(1, Math.ceil(unmappedPatterns.length / testPerSession)) + (confirmNeed > 0 ? 1 : 0);
   const checkInNeed = Math.max(0, CALIBRATION_CHECK_INS - checkIns);
-  const workoutsLeft = allDone ? 0 : Math.max(assessmentNeed + Math.max(mappingNeed, confirmNeed), checkInNeed, fitnessDone ? 0 : 1);
+  const workoutsLeft = allDone ? 0 : Math.max(trainingNeed, checkInNeed, fitnessDone ? 0 : 1);
 
   const nextStep = allDone
     ? "The coach knows your starting point. Plans and weights now build on your own numbers."
     : !assessmentDone
-      ? "Do the starting point test next time you train."
+      ? assessmentStarted
+        ? `Continue the starting point test: ${unmappedPatterns.length} ${unmappedPatterns.length === 1 ? "movement" : "movements"} left.`
+        : "Do the starting point test next time you train."
       : !basicsDone
         ? "Add your height and weight in Profile."
         : unmappedPatterns.length
@@ -116,7 +134,7 @@ export function getCoachCalibration(input: CalibrationInput, catalog: Exercise[]
               ? "Log a steady cardio piece with time, distance or watts, and effort."
               : "Do a check-in before your next workout.";
 
-  return { percent: allDone ? 100 : Math.min(percent, 99), level: allDone ? "calibrated" : "learning", workoutsLeft, items, nextStep, unmappedPatterns, unconfirmedPatterns, assessmentDone };
+  return { percent: allDone ? 100 : Math.min(percent, 99), level: allDone ? "calibrated" : "learning", workoutsLeft, items, nextStep, unmappedPatterns, unconfirmedPatterns, assessmentDone, assessmentStarted, testPatternsLeft: assessmentDone ? [] : unmappedPatterns, fitnessDone };
 }
 
 export function workoutsLeftLabel(calibration: Pick<CoachCalibration, "workoutsLeft" | "level">) {
