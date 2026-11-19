@@ -3,6 +3,12 @@ const nextConfig = {
   images: {
     formats: ["image/avif", "image/webp"]
   },
+  // The install manifest needs its own media type; Netlify otherwise serves .webmanifest as octet-stream.
+  async headers() {
+    return [
+      { source: "/training-manifest.webmanifest", headers: [{ key: "Content-Type", value: "application/manifest+json; charset=utf-8" }] }
+    ];
+  },
   async redirects() {
     return [
       { source: "/hem", destination: "/ssk", permanent: true },
