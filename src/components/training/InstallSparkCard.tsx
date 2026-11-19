@@ -324,7 +324,15 @@ export function InstallSparkBanner({ eligible }: { eligible: boolean }) {
   const mounted = useMounted();
   const [open, setOpen] = useState(false);
   const [dismissed, setDismissed] = useState(false);
+  const [justHidden, setJustHidden] = useState(false);
+  useEffect(() => {
+    if (!justHidden) return;
+    const timer = window.setTimeout(() => setJustHidden(false), 6000);
+    return () => window.clearTimeout(timer);
+  }, [justHidden]);
   if (!mounted || !eligible || !installContextApplies(context)) return null;
+  // After hiding it, say where it lives so it can be found again.
+  if (justHidden) return <p className="training-install-banner training-install-banner--note" role="status" data-testid="install-banner-hidden">Hidden. You can add Spark to your Home Screen any time from Profile → Settings.</p>;
   if (!open && (dismissed || readDismissed())) return null;
   return (
     <>
@@ -333,11 +341,11 @@ export function InstallSparkBanner({ eligible }: { eligible: boolean }) {
           <i aria-hidden="true"><Download size={16} /></i>
           <span>For the best experience, add Spark to your Home Screen</span>
         </button>
-        <button type="button" className="training-install-banner__close" aria-label="Hide this tip" data-testid="install-banner-close" onClick={() => { writeDismissed(); setDismissed(true); }}>
+        <button type="button" className="training-install-banner__close" aria-label="Hide this tip" data-testid="install-banner-close" onClick={() => { writeDismissed(); setDismissed(true); setJustHidden(true); }}>
           <X size={16} aria-hidden="true" />
         </button>
       </div>
-      <InstallSparkSheet open={open} onClose={() => { setOpen(false); if (readDismissed()) setDismissed(true); }} />
+      <InstallSparkSheet open={open} onClose={() => { setOpen(false); if (readDismissed()) { setDismissed(true); setJustHidden(true); } }} />
     </>
   );
 }

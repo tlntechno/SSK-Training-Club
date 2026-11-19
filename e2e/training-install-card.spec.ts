@@ -81,6 +81,7 @@ test("Not now is remembered on this device; Profile can still open it", async ({
   await sheet(page).getByTestId("install-not-now").click();
   await expect(sheet(page)).toHaveCount(0);
   await expect(banner(page)).toHaveCount(0);
+  await expect(page.getByTestId("install-banner-hidden")).toContainText("Profile → Settings");
   expect(await page.evaluate(() => localStorage.getItem("spark-install-card-dismissed"))).toBe("1");
   await page.reload();
   await expect(page.getByTestId("adaptive-coach")).toBeVisible();
@@ -91,6 +92,17 @@ test("Not now is remembered on this device; Profile can still open it", async ({
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByTestId("install-spark-setting").click();
   await expect(sheet(page)).toBeVisible();
+});
+
+test("hiding the banner with its close button says where to find it", async ({ page }) => {
+  await browserOffersInstall(page);
+  await importBackup(page, "demo-strength-ready-user");
+  await banner(page).getByTestId("install-banner-close").click({ timeout: 10_000 });
+  await expect(page.getByTestId("install-banner-hidden")).toHaveText("Hidden. You can add Spark to your Home Screen any time from Profile → Settings.");
+  await page.reload();
+  await expect(page.getByTestId("adaptive-coach")).toBeVisible();
+  await expect(banner(page)).toHaveCount(0);
+  await expect(page.getByTestId("install-banner-hidden")).toHaveCount(0);
 });
 
 test.describe("running installed", () => {
