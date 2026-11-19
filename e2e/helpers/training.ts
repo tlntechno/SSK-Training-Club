@@ -312,6 +312,13 @@ export async function openProfileDataTools(page: Page) {
   await openDetails(page.locator(".training-data-panel").filter({ hasText: "Backup, restore, reset" }));
 }
 
+/** Profile → Settings → Sign-in and sync, where Sync now and Use server copy live. */
+export async function openSyncPanel(page: Page) {
+  const settings = page.getByRole("button", { name: "Settings", exact: true });
+  if (await settings.isVisible()) await settings.click();
+  await openDetails(page.locator(".training-sync-panel"));
+}
+
 async function setRange(page: Page, testId: string, value: number) {
   const input = page.getByTestId(testId);
   await input.focus();

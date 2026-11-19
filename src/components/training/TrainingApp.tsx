@@ -1290,7 +1290,7 @@ export function TrainingApp() {
         }
 
         if (record?.backup && hasMeaningfulTrainingData(data) && syncContentHash(record.backup) !== syncContentHash(data)) {
-          setSyncState({ status: "error", message: "This device and the server have different histories. Choose which copy to use in Profile > Tools; neither has been overwritten." });
+          setSyncState({ status: "error", message: "This device and the server have different histories. Choose which copy to use in Profile → Settings → Sign-in and sync; neither has been overwritten." });
           return;
         }
         if (record?.backup && !hasMeaningfulTrainingData(data)) {
@@ -1782,6 +1782,7 @@ export function TrainingApp() {
         lastSyncHashRef.current = syncContentHash(remote.backup);
         syncReadyRef.current = true;
         setSyncState({ status: "synced", message: "Server history restored.", lastSyncedAt: remote.updatedAt });
+        setNotice("Server history restored.");
       }
     } catch { if (!syncResetInProgressRef.current && generation === syncGenerationRef.current) setSyncState({ status: "error", message: "Could not restore the server copy. Local history is unchanged." }); }
   };
@@ -2978,6 +2979,8 @@ export function TrainingApp() {
       lastSyncHashRef.current = syncContentHash(cleared);
       personalPublishedRef.current = personalCommitRef.current;
       importPublishedRef.current = importCommitRef.current;
+      // A cleared browser starts on Today; otherwise the tab effect writes the old tab back before the reload.
+      setActiveTab("dashboard");
       setData(cleared);
       await clearTrainingRuntimeState();
       await deleteTrainingDatabase();
