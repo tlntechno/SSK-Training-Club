@@ -1353,6 +1353,13 @@ assert.equal(HABIT_CATALOG.length >= 7, true, "The habit catalog offers the old 
   assert.equal(removed.quests.find((quest) => quest.id === "momentum-no-candy").enabled, false, "A removed habit is switched off, not deleted");
   assert.equal(setHabitEnabled(removed, "noCandy", true, now).quests.filter((quest) => quest.id === "momentum-no-candy").length, 1, "Switching a habit back on reuses it");
   assert.equal(removeMomentumQuest(earned, "momentum-workout").quests.find((quest) => quest.id === "momentum-workout").enabled, true, "Core training quests can't be removed");
+  // A habit tap counts even when the activation date is later than today (it used to be silently ignored).
+  const tapDay = new Date("2026-06-16T20:00:00Z");
+  const future = { ...setHabitEnabled(momentumState, "noCandy", true, now), activatedAt: "2026-06-20T08:00:00.000Z" };
+  const tapped = completeMomentumQuest(future, "momentum-no-candy", tapDay);
+  assert.equal(tapped.awarded, 10, "A habit tap before the activation day still earns its points");
+  assert.ok(new Date(tapped.state.activatedAt).getTime() <= tapDay.getTime(), "The activation date moves back to the tap");
+  assert.equal(completeMomentumQuest(future, "momentum-workout", tapDay, "workout-1").awarded, 0, "Work logged before Momentum existed still earns nothing");
   const calibrated = awardCalibrationPoints(momentumState, 150, now);
   assert.equal(calibrated.awarded, 150, "Calibrating the coach awards its Momentum points");
   assert.equal(awardCalibrationPoints(calibrated.state, 150, now).awarded, 0, "The calibration points are awarded once");

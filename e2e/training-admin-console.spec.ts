@@ -91,6 +91,13 @@ test("the owner sees accounts and usage, and gives an account a plan and a Premi
   await consolePage.getByRole("button", { name: "Free", exact: true }).click();
   await expect(consolePage.getByTestId("admin-user-row")).toHaveCount(0);
 
+  // AI costs per request and session, per model (moved here from the app's settings).
+  await consolePage.getByRole("navigation", { name: "Console sections" }).getByRole("button", { name: /AI usage/ }).click();
+  const costs = consolePage.getByTestId("admin-ai-costs");
+  await expect(costs).toContainText("GPT-6 Luna");
+  await costs.getByRole("radio", { name: "GPT-6.1 Sol" }).click();
+  await expect(costs.getByTestId("ai-cost-estimates")).toContainText("GPT-6.1 Sol");
+
   // System status never shows secret values.
   await consolePage.getByRole("navigation", { name: "Console sections" }).getByRole("button", { name: /System/ }).click();
   await expect(consolePage.locator(".admin-status li")).toHaveCount(6);

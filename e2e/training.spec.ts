@@ -111,7 +111,7 @@ test.describe("Adaptive AI Training Coach", () => {
     await completeReadinessCheckIn(page, { sleep: 5, soreness: 1, focus: 5, stress: 1, pain: false, time: 45 });
     await expect(page.locator('.training-workout-choice[data-choice-id="ai"]')).toBeVisible();
     await page.getByRole("button", { name: "Set up AI coach", exact: true }).click();
-    await expect(page.getByLabel("AI model")).toBeVisible();
+    await expect(page.getByTestId("ai-turn-on")).toBeVisible();
   });
 
   test("a scheduled cardio fallback contains cardio, not a mislabeled strength session", async ({ page }) => {
@@ -375,7 +375,7 @@ test.describe("Adaptive AI Training Coach", () => {
     await expect(page.getByLabel("Name optional")).toHaveValue("E2E Fresh User");
   });
 
-  test("current AI models show live cost estimates and preserve Sol selection", async ({ page }, testInfo) => {
+  test("one switch turns the AI coach on, and the chosen model (Sol) is kept", async ({ page }, testInfo) => {
     let requestedMode: string | undefined;
     const completed = await readAiFixture("ai-success-response");
     await page.route("**/api/training/coach", async (route) => {
@@ -386,25 +386,20 @@ test.describe("Adaptive AI Training Coach", () => {
     await gotoTab(page, "Profile");
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await openDetails(page.locator(".training-provider-panel"));
-    const model = page.getByLabel("AI model", { exact: true });
-    await expect(model.locator("option")).toHaveCount(4);
-    await expect(model).toContainText("GPT-6 Luna");
-    await expect(model).toContainText("GPT-6.1 Sol");
-    await expect(model).toContainText("GPT-6 Astra");
-    await model.selectOption("aiAssistSol");
-    const costs = page.getByTestId("ai-cost-estimates");
-    await expect(costs).toContainText("GPT-6.1 Sol");
-    const session = costs.getByLabel("Estimated sample session cost");
-    const previousTotal = await session.innerText();
-    await costs.getByLabel("Generated workout count", { exact: true }).fill("2");
-    await expect(session).not.toHaveText(previousTotal);
-    await page.getByRole("button", { name: "Save coach engine", exact: true }).click();
-    await costs.screenshot({ path: testInfo.outputPath("ai-model-cost-settings.png") });
+    // One switch turns the AI coach on; picking a model saves right away. Costs live in the admin console.
+    const turnOn = page.getByTestId("ai-turn-on");
+    if (await turnOn.isVisible().catch(() => false)) await turnOn.click();
+    const model = page.getByRole("radiogroup", { name: "AI model" });
+    await expect(model.getByRole("radio")).toHaveText([/GPT-6 Luna/, /GPT-6\.1 Sol/, /GPT-6 Astra/]);
+    await model.getByRole("radio", { name: /GPT-6\.1 Sol/ }).click();
+    await expect(model.getByRole("radio", { name: /GPT-6\.1 Sol/ })).toHaveAttribute("aria-checked", "true");
+    await expect(page.getByTestId("ai-cost-estimates")).toHaveCount(0);
+    await page.getByTestId("ai-coach-hero").screenshot({ path: testInfo.outputPath("ai-coach-settings.png") });
     await page.reload();
     await gotoTab(page, "Profile");
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await openDetails(page.locator(".training-provider-panel"));
-    await expect(model).toHaveValue("aiAssistSol");
+    await expect(page.getByRole("radiogroup", { name: "AI model" }).getByRole("radio", { name: /GPT-6\.1 Sol/ })).toHaveAttribute("aria-checked", "true");
     await gotoTab(page, "Dashboard");
     await openTodayPlan(page);
     await page.getByTestId("generate-ai-plan").click();

@@ -93,3 +93,56 @@
 .training-app .training-plan__admin-row { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .training-app .training-plan__admin-row label { display: grid; gap: 4px; color: var(--sp-muted); font-size: 12.5px; }
 .training-app .training-plan__admin-row select, .training-app .training-plan__admin-row input { min-height: 44px; }
+
+/* AI coach: one clear switch that feels like turning something on (design feedback 2026-11-19). */
+.training-app .training-ai-hero {
+  position: relative; isolation: isolate; overflow: hidden; display: grid; gap: 16px; padding: 20px 18px 18px;
+  border: 1px solid rgb(var(--sp-ink-rgb) / 0.1); border-radius: 22px;
+  background: linear-gradient(160deg, rgb(var(--sp-accent-rgb) / 0.10) 0%, rgb(var(--sp-ink-rgb) / 0.03) 55%), rgb(var(--sp-ink-rgb) / 0.03);
+}
+.training-app .training-ai-hero__glow {
+  position: absolute; z-index: -1; inset: -40% -30% auto auto; width: 260px; height: 260px; border-radius: 50%;
+  background: radial-gradient(circle, rgb(var(--sp-accent-rgb) / 0.35) 0%, transparent 65%); filter: blur(10px); opacity: 0.55;
+  transition: opacity 600ms ease, transform 600ms ease;
+}
+.training-app .training-ai-hero[data-state="on"] { border-color: rgb(var(--sp-accent-rgb) / 0.45); }
+.training-app .training-ai-hero[data-state="on"] .training-ai-hero__glow { opacity: 1; animation: training-ai-breathe 4.5s ease-in-out infinite; }
+@keyframes training-ai-breathe { 0%, 100% { transform: scale(1); opacity: 0.85; } 50% { transform: scale(1.12); opacity: 1; } }
+.training-app .training-ai-hero__head { display: grid; grid-template-columns: 48px minmax(0, 1fr); align-items: center; gap: 14px; }
+.training-app .training-ai-hero__head > i { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 15px; background: rgb(var(--sp-accent-rgb) / 0.16); color: var(--sp-accent); transition: background 300ms ease, color 300ms ease, box-shadow 300ms ease; }
+.training-app .training-ai-hero[data-state="on"] .training-ai-hero__head > i { background: var(--sp-accent); color: #1a120c; box-shadow: 0 0 0 6px rgb(var(--sp-accent-rgb) / 0.14), 0 8px 24px rgb(var(--sp-accent-rgb) / 0.35); }
+.training-app .training-ai-hero h4 { margin: 4px 0 0; font-size: 22px; font-weight: 600; letter-spacing: -0.015em; line-height: 1.2; }
+.training-app .training-ai-hero__perks { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.training-app .training-ai-hero__perks li { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 10px; align-items: start; }
+.training-app .training-ai-hero__perks svg { margin-top: 2px; color: var(--sp-accent); }
+.training-app .training-ai-hero__perks span { display: grid; gap: 1px; color: var(--sp-muted); font-size: 13px; line-height: 1.4; }
+.training-app .training-ai-hero__perks strong { color: var(--sp-ink); font-size: 14.5px; font-weight: 600; }
+.training-app .training-ai-hero__cta { display: inline-flex; align-items: center; justify-content: center; gap: 10px; min-height: 54px; font-size: 16.5px; }
+.training-app .training-ai-hero__on { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; padding: 6px 6px 6px 14px; border-radius: 14px; background: rgb(var(--sp-ink-rgb) / 0.06); }
+.training-app .training-ai-hero__live { display: inline-flex; align-items: center; gap: 10px; font-size: 14px; font-weight: 600; }
+.training-app .training-ai-hero__live > span:first-child { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--sp-accent); box-shadow: 0 0 0 0 rgb(var(--sp-accent-rgb) / 0.6); animation: training-ai-live 2s ease-out infinite; }
+@keyframes training-ai-live { 0% { box-shadow: 0 0 0 0 rgb(var(--sp-accent-rgb) / 0.55); } 100% { box-shadow: 0 0 0 10px rgb(var(--sp-accent-rgb) / 0); } }
+.training-app .training-ai-hero__off { min-height: 40px; padding: 0 14px; border: 0 !important; border-radius: 10px; background: transparent !important; box-shadow: none; color: var(--sp-muted); font-size: 13.5px; font-weight: 600; }
+.training-app .training-ai-hero__plan { margin: 0; color: var(--sp-muted); font-size: 12.5px; line-height: 1.4; }
+.training-app .training-ai-models { display: grid; gap: 8px; margin-top: 12px; }
+.training-app .training-ai-models button {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 60px; padding: 10px 14px;
+  border: 1px solid rgb(var(--sp-ink-rgb) / 0.08) !important; border-radius: 16px; background: rgb(var(--sp-ink-rgb) / 0.04) !important; color: var(--sp-ink); text-align: left; box-shadow: none;
+}
+.training-app .training-ai-models button > span { display: grid; gap: 2px; min-width: 0; }
+.training-app .training-ai-models small { color: var(--sp-muted); font-size: 12.5px; line-height: 1.35; }
+.training-app .training-ai-models em { flex: none; padding: 4px 9px; border-radius: 999px; background: rgb(var(--sp-ink-rgb) / 0.07); color: var(--sp-muted); font-size: 11.5px; font-style: normal; font-weight: 650; }
+.training-app .training-ai-models [aria-checked="true"] { border-color: rgb(var(--sp-accent-rgb) / 0.6) !important; background: rgb(var(--sp-accent-rgb) / 0.10) !important; }
+.training-app .training-ai-models [aria-checked="true"] em { background: var(--sp-accent); color: #1a120c; }
+.training-app .training-ai-advanced { margin-top: 14px; }
+.training-app .training-ai-advanced__note { margin: 0; color: var(--sp-muted); font-size: 13px; line-height: 1.45; }
+@media (prefers-reduced-motion: reduce) {
+  .training-app .training-ai-hero[data-state="on"] .training-ai-hero__glow, .training-app .training-ai-hero__live > span:first-child { animation: none; }
+}
+.training-app .training-ai-hero__cta svg { flex: none; color: currentColor; opacity: 1; }
+.training-app .training-ai-hero__off { flex: none; white-space: nowrap; }
+.training-app .training-ai-hero[data-state="on"] { gap: 14px; }
+.training-app .training-ai-hero[data-state="on"] .training-ai-hero__head > i svg { color: #1a120c; stroke: #1a120c; opacity: 1; }
+.training-app .training-ai-hero__live strong { white-space: nowrap; }
+/* Momentum settings: the same switch rows as Settings. */
+.training-app .momentum-settings { display: grid; gap: 8px; }
