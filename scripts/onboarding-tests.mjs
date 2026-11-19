@@ -129,6 +129,20 @@ assert.equal(calibration.workoutsLeftLabel({ level: "learning", workoutsLeft: 1 
   assert.match(partial.items.find((item) => item.id === "assessment").detail, /5 of 8 movements left/);
 }
 
+// "Mostly log my own sets" (user decision 2026-11-19): no test item, learning only from logged workouts, a longer estimate.
+{
+  const own = calibration.getCoachCalibration({ profile: { ...profile, calibrationMode: "ownTraining" }, workouts: [], cardio: [], readiness: [] }, catalog, now);
+  assert.equal(own.ownTraining, true);
+  assert.equal(own.items.some((item) => item.id === "assessment"), false, "no starting point test item");
+  assert.equal(own.items.reduce((sum, item) => sum + item.weight, 0), 100, "the weights still add up to 100");
+  assert.ok(own.workoutsLeft > empty.workoutsLeft, "learning from own training takes longer than the test");
+  assert.match(own.nextStep, /Train as usual and log weight, reps and reps left/);
+  const ownDone = calibration.getCoachCalibration({ profile: { ...profile, calibrationMode: "ownTraining" }, workouts: [confirm, { ...logTest(day(4)), purpose: undefined }], cardio: [], readiness: [checkIn(day(3, 9)), checkIn(day(1, 9)), checkIn(day(0, 9))] }, catalog, now);
+  assert.equal(ownDone.level, "calibrated", "own training reaches 100% once every pattern is measured and confirmed");
+  const switched = calibration.getCoachCalibration({ profile: { ...profile, calibrationMode: "ownTraining" }, workouts: [logTest(day(2))], cardio: [], readiness: [] }, catalog, now);
+  assert.equal(switched.ownTraining, false, "doing the test after all switches back to the test path");
+}
+
 // A warm-up or a set without effort teaches nothing; old sets fall out of the window.
 assert.equal(basics.isRatedSet({ type: "warmup", reps: 8, rir: 2, weightKg: 40 }, byId.get("bench-press")), false);
 assert.equal(basics.isRatedSet({ type: "working", reps: 8, weightKg: 40 }, byId.get("bench-press")), false);

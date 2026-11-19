@@ -2310,7 +2310,8 @@ export function TrainingApp() {
       weightKg: result.basics.weightKg,
       ...(result.basics.ageRange ? { ageRange: result.basics.ageRange } : {}),
       ...(result.basics.experience ? { experience: result.basics.experience } : {}),
-      setupCompletedAt: now.toISOString()
+      setupCompletedAt: now.toISOString(),
+      calibrationMode: result.ownTraining ? "ownTraining" : "assessment"
     };
     setOnboardingOpen(false);
     await persistProfile(profile);
@@ -2322,7 +2323,9 @@ export function TrainingApp() {
       startAssessmentWorkout(profile, result.assessmentMinutes);
     } else {
       setDraftWorkout(createPersonalizedDraftFromData({ ...data, profile }, switching ?? activeBlockId, undefined, now));
-      setNotice("You're set up. Do the starting point test next time you train, or start it from Today.");
+      setNotice(result.ownTraining
+        ? "You're set up. Train as usual and log your sets; the coach learns from them."
+        : "You're set up. Do the starting point test next time you train, or start it from Today.");
     }
   };
 

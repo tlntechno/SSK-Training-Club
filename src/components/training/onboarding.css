@@ -48,3 +48,4 @@
 .training-app .training-sauna-cold__chips { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
 .training-app .training-sauna-cold__chips button { min-height: 40px; padding: 0 4px; border: 1px solid rgb(var(--sp-ink-rgb) / 0.12); border-radius: 12px; background: none; color: var(--sp-ink); font-size: 13.5px; }
 .training-app .training-sauna-cold__chips button[aria-checked="true"] { border-color: var(--sp-accent); background: rgb(var(--sp-accent-rgb) / 0.16); }
+.training-app .training-coach-learning__optional-test { justify-self: start; min-height: 40px; padding: 0; border: 0; background: none; box-shadow: none; color: var(--sp-link); font-size: 14px; font-weight: 650; text-align: left; text-decoration: underline; text-underline-offset: 3px; }

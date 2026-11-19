@@ -14,6 +14,8 @@ export const CALIBRATION_CHECK_INS = 3;
 export const CONFIRM_PATTERNS: MovementPattern[] = ["squat", "hinge", "horizontalPush", "horizontalPull"];
 /** A normal session covers about this many patterns. */
 const PATTERNS_PER_SESSION = 4;
+/** A self-chosen session isn't built to fill gaps, so it measures fewer new patterns. */
+const OWN_TRAINING_PATTERNS_PER_SESSION = 2;
 
 export type CalibrationItemId = "assessment" | "strength" | "confirmed" | "fitness" | "basics";
 
@@ -41,10 +43,12 @@ export interface CoachCalibration {
   assessmentStarted: boolean;
   testPatternsLeft: MovementPattern[];
   fitnessDone: boolean;
+  /** Learning only from the user's own training (no starting point test). */
+  ownTraining: boolean;
 }
 
 export interface CalibrationInput {
-  profile: Pick<UserProfile, "heightCm" | "weightKg" | "trainingLocation" | "limitationAreas" | "preferredSessionMin">;
+  profile: Pick<UserProfile, "heightCm" | "weightKg" | "trainingLocation" | "limitationAreas" | "preferredSessionMin" | "calibrationMode">;
   workouts: WorkoutSession[];
   cardio: CardioSession[];
   readiness: ReadinessCheckIn[];
@@ -78,10 +82,13 @@ export function getCoachCalibration(input: CalibrationInput, catalog: Exercise[]
   const checkIns = input.readiness.filter((checkIn) => recent(checkIn.date)).length;
   const basicsDone = input.profile.heightCm > 0 && input.profile.weightKg > 0;
 
+  // Own training (user decision 2026-11-19): no starting point test, the coach learns only from logged workouts. The
+  // test item drops out and its weight moves to strength, confirmation and fitness.
+  const ownTraining = input.profile.calibrationMode === "ownTraining" && !assessmentStarted;
   const mappedShare = (patterns.length - unmappedPatterns.length) / patterns.length;
   const confirmedShare = mainPatterns.length ? (mainPatterns.length - unconfirmedPatterns.length) / mainPatterns.length : 1;
   const checkInShare = Math.min(checkIns, CALIBRATION_CHECK_INS) / CALIBRATION_CHECK_INS;
-  const items: CalibrationItem[] = [
+  const allItems: CalibrationItem[] = [
     {
       id: "assessment", label: "Starting point test", weight: 25, progress: assessmentDone ? 1 : assessmentStarted ? mappedShare : 0, done: assessmentDone,
       detail: assessmentDone
@@ -91,19 +98,20 @@ export function getCoachCalibration(input: CalibrationInput, catalog: Exercise[]
           : "One full-body session, or split over a few shorter ones"
     },
     {
-      id: "strength", label: "Strength in every muscle group", weight: 35, progress: mappedShare, done: unmappedPatterns.length === 0,
+      id: "strength", label: "Strength in every muscle group", weight: ownTraining ? 50 : 35, progress: mappedShare, done: unmappedPatterns.length === 0,
       detail: unmappedPatterns.length ? `${patterns.length - unmappedPatterns.length} of ${patterns.length} measured. Still to log: ${unmappedPatterns.map((pattern) => assessmentPatternLabels[pattern].split(" (")[0].toLowerCase()).join(", ")}` : `All ${patterns.length} movement patterns measured`
     },
     {
-      id: "confirmed", label: "Strength confirmed on a second day", weight: 15, progress: confirmedShare, done: unconfirmedPatterns.length === 0,
+      id: "confirmed", label: "Strength confirmed on a second day", weight: ownTraining ? 20 : 15, progress: confirmedShare, done: unconfirmedPatterns.length === 0,
       detail: unconfirmedPatterns.length ? `${mainPatterns.length - unconfirmedPatterns.length} of ${mainPatterns.length} confirmed: ${unconfirmedPatterns.map((pattern) => assessmentPatternLabels[pattern].split(" (")[0].toLowerCase()).join(", ")} need another day` : "Squat, hinge, press and row confirmed"
     },
-    { id: "fitness", label: "Fitness level", weight: 15, progress: fitnessDone ? 1 : 0, done: fitnessDone, detail: fitnessDone ? "Measured" : "A steady cardio piece with time, distance or watts, and effort" },
+    { id: "fitness", label: "Fitness level", weight: ownTraining ? 20 : 15, progress: fitnessDone ? 1 : 0, done: fitnessDone, detail: fitnessDone ? "Measured" : "A steady cardio piece with time, distance or watts, and effort" },
     {
       id: "basics", label: "Body basics and check-ins", weight: 10, progress: (basicsDone ? 0.4 : 0) + 0.6 * checkInShare, done: basicsDone && checkIns >= CALIBRATION_CHECK_INS,
       detail: [basicsDone ? "Height and weight added" : "Add your height and weight", `${Math.min(checkIns, CALIBRATION_CHECK_INS)} of ${CALIBRATION_CHECK_INS} check-ins`].join(" · ")
     }
   ];
+  const items = allItems.filter((item) => !(ownTraining && item.id === "assessment"));
   const percent = Math.min(100, Math.round(items.reduce((total, item) => total + item.weight * item.progress, 0)));
   const allDone = items.every((item) => item.done);
 
@@ -112,7 +120,10 @@ export function getCoachCalibration(input: CalibrationInput, catalog: Exercise[]
   // a lift after an 8-minute warm-up); the main patterns then need one more day to confirm.
   const testPerSession = Math.max(1, Math.floor(((input.profile.preferredSessionMin ?? 60) - 8) / 6));
   const confirmNeed = Math.ceil(unconfirmedPatterns.length / PATTERNS_PER_SESSION);
-  const trainingNeed = assessmentDone
+  // Without the test, a normal session covers fewer of the missing patterns, so the estimate is longer.
+  const trainingNeed = ownTraining
+    ? Math.max(Math.ceil(unmappedPatterns.length / OWN_TRAINING_PATTERNS_PER_SESSION), confirmNeed + (unmappedPatterns.length ? 1 : 0))
+    : assessmentDone
     ? Math.max(Math.ceil(unmappedPatterns.length / PATTERNS_PER_SESSION), confirmNeed)
     : Math.max(1, Math.ceil(unmappedPatterns.length / testPerSession)) + (confirmNeed > 0 ? 1 : 0);
   const checkInNeed = Math.max(0, CALIBRATION_CHECK_INS - checkIns);
@@ -120,7 +131,11 @@ export function getCoachCalibration(input: CalibrationInput, catalog: Exercise[]
 
   const nextStep = allDone
     ? "The coach knows your starting point. Plans and weights now build on your own numbers."
-    : !assessmentDone
+    : ownTraining && !basicsDone
+      ? "Add your height and weight in Profile."
+      : ownTraining && unmappedPatterns.length
+      ? `Train as usual and log weight, reps and reps left. Still to learn: ${unmappedPatterns.slice(0, 3).map((pattern) => assessmentPatternLabels[pattern].split(" (")[0].toLowerCase()).join(", ")}${unmappedPatterns.length > 3 ? " and more" : ""}.`
+      : !assessmentDone && !ownTraining
       ? assessmentStarted
         ? `Continue the starting point test: ${unmappedPatterns.length} ${unmappedPatterns.length === 1 ? "movement" : "movements"} left.`
         : "Do the starting point test next time you train."
@@ -134,7 +149,7 @@ export function getCoachCalibration(input: CalibrationInput, catalog: Exercise[]
               ? "Log a steady cardio piece with time, distance or watts, and effort."
               : "Do a check-in before your next workout.";
 
-  return { percent: allDone ? 100 : Math.min(percent, 99), level: allDone ? "calibrated" : "learning", workoutsLeft, items, nextStep, unmappedPatterns, unconfirmedPatterns, assessmentDone, assessmentStarted, testPatternsLeft: assessmentDone ? [] : unmappedPatterns, fitnessDone };
+  return { percent: allDone ? 100 : Math.min(percent, 99), level: allDone ? "calibrated" : "learning", workoutsLeft, items, nextStep, unmappedPatterns, unconfirmedPatterns, assessmentDone, assessmentStarted, testPatternsLeft: assessmentDone ? [] : unmappedPatterns, fitnessDone, ownTraining };
 }
 
 export function workoutsLeftLabel(calibration: Pick<CoachCalibration, "workoutsLeft" | "level">) {

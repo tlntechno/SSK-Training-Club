@@ -39,6 +39,10 @@ test("a new account: setup, opt-in habits, starting point test, coach learning c
   await flow.getByRole("radio", { name: /Some experience/ }).click();
   await flow.getByTestId("setup-next").click();
 
+  // How to use Spark: guided (with the starting point test) or mostly logging your own sets.
+  await expect(flow).toHaveAttribute("data-step", "style");
+  await expect(flow).toContainText("Mostly log my own sets");
+  await flow.getByRole("radio", { name: /Guide me/ }).click();
   await expect(flow).toHaveAttribute("data-step", "focus");
   const stronger = flow.getByRole("button", { name: /Get stronger/ });
   if ((await stronger.getAttribute("aria-pressed")) !== "true") await stronger.click();
@@ -141,7 +145,7 @@ test.describe("iPhone Safari setup", () => {
     await flow.getByLabel("Height (cm)").fill("198");
     await flow.getByLabel("Weight (kg)").fill("112");
     // Through the remaining questions with their defaults.
-    for (let index = 0; index < 12 && (await flow.getAttribute("data-step")) !== "assessment"; index += 1) {
+    for (let index = 0; index < 16 && (await flow.getAttribute("data-step")) !== "assessment"; index += 1) {
       const next = flow.getByTestId("setup-next");
       if (await next.isVisible()) await next.click();
       else await flow.getByRole("radio").first().click();
@@ -158,3 +162,35 @@ test.describe("iPhone Safari setup", () => {
     await expect(flow).toBeHidden();
   });
 });
+
+test("mostly logging your own sets: no starting point test, and the coach says it learns from your training", async ({ page }) => {
+  await stubAi(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await newTestAccount(page);
+  const flow = page.getByTestId("onboarding");
+  await expect(flow).toBeVisible({ timeout: 15_000 });
+  await flow.getByLabel("Height (cm)").fill("198");
+  await flow.getByLabel("Weight (kg)").fill("112");
+  await flow.getByTestId("setup-next").click();
+  await flow.getByRole("radio", { name: /Mostly log my own sets/ }).click();
+  await expect(flow).toHaveAttribute("data-step", "focus");
+  for (let index = 0; index < 16 && (await flow.getAttribute("data-step")) !== "review"; index += 1) {
+    const next = flow.getByTestId("setup-next");
+    if (await next.isVisible()) await next.click();
+    else await flow.getByRole("radio").first().click();
+    await page.waitForTimeout(400);
+  }
+  await expect(flow).toHaveAttribute("data-step", "review");
+  await expect(flow.locator(".training-setup-summary")).toContainText("Mostly log my own sets");
+  await flow.getByTestId("setup-next").click();
+  const install = flow.getByTestId("onboarding-install");
+  if (await install.isVisible({ timeout: 1500 }).catch(() => false)) await flow.getByTestId("onboarding-install-continue").click();
+  await expect(flow).toBeHidden();
+  const learning = page.getByTestId("coach-learning");
+  await expect(learning).toContainText("Coach is learning from your training");
+  await expect(learning).toContainText("Train as usual and log weight, reps and reps left");
+  await expect(learning.getByTestId("start-assessment")).toHaveText("Want the coach to learn faster? Do the starting point test");
+  await learning.locator("summary").click();
+  await expect(learning).not.toContainText("Starting point test");
+});
+

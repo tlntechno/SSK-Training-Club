@@ -21,7 +21,7 @@ export function CoachLearningCard({ calibration, setupDone, fullAccess, onFinish
       <header>
         <i aria-hidden="true"><Brain size={20} /></i>
         <div>
-          <span className="training-label">Coach is learning you</span>
+          <span className="training-label">{calibration.ownTraining ? "Coach is learning from your training" : "Coach is learning you"}</span>
           <h2>{calibration.percent}% · {workoutsLeftLabel(calibration)}</h2>
         </div>
       </header>
@@ -31,6 +31,8 @@ export function CoachLearningCard({ calibration, setupDone, fullAccess, onFinish
       <p className="training-coach-learning__next"><strong>Next:</strong> {setupDone ? calibration.nextStep : "Finish your setup so the coach can plan around you."}</p>
       {!setupDone ? (
         <button type="button" className="training-primary-button" data-testid="finish-setup" onClick={onFinishSetup}><ClipboardList size={17} />Finish your setup</button>
+      ) : calibration.ownTraining ? (
+        <button type="button" className="training-coach-learning__optional-test" data-testid="start-assessment" onClick={onStartTest}>Want the coach to learn faster? Do the starting point test</button>
       ) : !calibration.assessmentDone ? (
         <button type="button" className="training-primary-button" data-testid="start-assessment" onClick={onStartTest}>{calibration.assessmentStarted ? "Continue the starting point test" : "Start the starting point test"}</button>
       ) : null}
