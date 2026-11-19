@@ -145,7 +145,7 @@ export async function POST(request: NextRequest) {
     logLibraryExerciseEvent("warn", "unauthorized", { requestId });
     return unauthorizedTrainingResponse("Sign in to use AI exercise creation.");
   }
-  const quota = await consumeAiQuota(trainingUser, body.mode);
+  const quota = await consumeAiQuota(trainingUser, body.mode, undefined, "library-exercise");
   if (!quota.ok) return aiQuotaExceededResponse(quota.limit, quota.approved, quota.tier);
   // The plan decides the model: a model it lacks, or has used up today, steps down to the next one.
   if (quota.mode) body.mode = quota.mode;

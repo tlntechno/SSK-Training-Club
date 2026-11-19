@@ -226,7 +226,7 @@ export async function POST(request: NextRequest) {
     return unauthorizedTrainingResponse("Sign in to generate AI training plans.");
   }
   if (!body.jobId && !body.cancelJobId) {
-    const quota = await consumeAiQuota(trainingUser, body.mode);
+    const quota = await consumeAiQuota(trainingUser, body.mode, undefined, "coach");
     if (!quota.ok) return aiQuotaExceededResponse(quota.limit, quota.approved, quota.tier);
     // The plan decides the model: a model it lacks, or has used up today, steps down to the next one.
     if (quota.mode) body.mode = quota.mode;

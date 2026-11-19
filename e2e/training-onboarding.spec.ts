@@ -131,41 +131,6 @@ test("a new account: setup, opt-in habits, starting point test, coach learning c
   expect(consoleErrors.filter((text) => !/503|Failed to load resource/.test(text))).toEqual([]);
 });
 
-test("an admin sees interest and gives an account a plan", async ({ browser }) => {
-  const code = await accessCode();
-  test.skip(!code, "Needs TRAINING_ACCESS_CODE for the owner's admin session.");
-  const userContext = await browser.newContext();
-  const user = await userContext.newPage();
-  await stubAi(user);
-  await newTestAccount(user);
-  const me = (await user.evaluate(async () => (await fetch("/api/training/auth/status")).json())).user;
-  await user.evaluate(async () => fetch("/api/training/plan/interest", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ tier: "pro" }) }));
-
-  const adminContext = await browser.newContext();
-  const admin = await adminContext.newPage();
-  await stubAi(admin);
-  await admin.goto("/training/sign-in");
-  const login = await admin.evaluate(async (accessCodeValue) => (await fetch("/api/training/auth/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: accessCodeValue }) })).status, code);
-  expect(login).toBe(200);
-  await admin.goto("/training");
-  const accountDialog = admin.getByTestId("account-switch");
-  if (await accountDialog.isVisible().catch(() => false)) await accountDialog.getByRole("button", { name: /It.s mine/ }).click();
-  await admin.locator('nav[aria-label="Training app sections"]').getByRole("button", { name: "Profile", exact: true }).click();
-  await admin.getByRole("button", { name: "Settings", exact: true }).click();
-  const panel = admin.getByTestId("your-plan");
-  await expect(panel).toContainText("Plans and accounts");
-  if (!(await panel.evaluate((element) => (element as HTMLDetailsElement).open))) await panel.locator("summary").click();
-  const row = panel.getByTestId("plan-account").filter({ hasText: me.email });
-  await expect(row.getByTestId("plan-interest")).toContainText("Wants Pro");
-  await row.getByLabel(`Plan for ${me.email}`).selectOption("pro");
-  await expect(row.locator(".training-ai-access__status")).toHaveText("Pro");
-
-  const status = await user.evaluate(async () => (await fetch("/api/training/auth/status")).json());
-  expect(status.user.ai).toMatchObject({ tier: "pro", limits: { aiAssistCheap: 20, aiAssistSol: 10, aiAssistQuality: 3 } });
-  await userContext.close();
-  await adminContext.close();
-});
-
 test.describe("iPhone Safari setup", () => {
   test.use({ userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1" });
   test("the last setup step shows how to add Spark to the Home Screen", async ({ page }) => {

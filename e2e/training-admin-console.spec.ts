@@ -1,0 +1,118 @@
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { expect, test, type Browser, type Page } from "@playwright/test";
+
+// The owner's admin console (user request 2026-11-19): only the owner gets in; everyone else gets a 404. Desktop
+// first. Accounts are made with the local-dev "New test account" button; no real AI calls.
+test.use({ baseURL: (process.env.PLAYWRIGHT_BASE_URL ?? `http://127.0.0.1:${process.env.E2E_PORT ?? 3100}`).replace("127.0.0.1", "localhost") });
+
+async function accessCode() {
+  if (process.env.TRAINING_ACCESS_CODE) return process.env.TRAINING_ACCESS_CODE;
+  const env = await readFile(join(process.cwd(), ".env.local"), "utf8").catch(() => "");
+  return env.match(/^TRAINING_ACCESS_CODE=(.*)$/m)?.[1]?.trim().replace(/^["']|["']$/g, "") ?? "";
+}
+
+async function newTestAccount(page: Page) {
+  await page.goto("/training");
+  await page.getByTestId("sign-in-screen").getByRole("button", { name: "Continue offline" }).click();
+  await page.getByTestId("dev-training-time").locator("summary").click();
+  await page.getByTestId("dev-new-account").click();
+  await page.waitForURL(/fresh=/);
+  return (await page.evaluate(async () => (await fetch("/api/training/auth/status")).json())).user as { id: string; email: string };
+}
+
+async function ownerPage(browser: Browser, code: string) {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await context.newPage();
+  await page.goto("/training/sign-in");
+  const status = await page.evaluate(async (value) => (await fetch("/api/training/auth/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: value }) })).status, code);
+  expect(status).toBe(200);
+  return { context, page };
+}
+
+test("everyone but the owner gets a 404, admins included", async ({ page }) => {
+  const anonymous = await page.goto("/training/admin");
+  expect(anonymous?.status()).toBe(404);
+  expect((await page.request.get("/api/training/admin")).status()).toBe(404);
+
+  await newTestAccount(page);
+  expect((await page.goto("/training/admin"))?.status()).toBe(404);
+  await expect(page.getByTestId("admin-console")).toHaveCount(0);
+  expect((await page.request.get("/api/training/admin")).status()).toBe(404);
+  expect((await page.request.post("/api/training/admin", { data: { action: "setTier", userId: "x", tier: "pro" } })).status()).toBe(404);
+});
+
+test("the owner sees accounts and usage, and gives an account a plan and a Premium week", async ({ browser }) => {
+  const code = await accessCode();
+  test.skip(!code, "Needs TRAINING_ACCESS_CODE for the owner's session.");
+  const userContext = await browser.newContext();
+  const user = await userContext.newPage();
+  await user.route(/\/api\/training\/(coach|coach-chat|next-set|library-exercise)(?:\?|$)/, (route) => route.fulfill({ status: 503, contentType: "application/json", body: "{}" }));
+  const me = await newTestAccount(user);
+  await user.evaluate(async () => fetch("/api/training/plan/interest", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ tier: "pro" }) }));
+
+  const { context, page } = await ownerPage(browser, code);
+  expect((await page.goto("/training/admin"))?.status()).toBe(200);
+  const consolePage = page.getByTestId("admin-console");
+  await expect(consolePage.getByRole("heading", { name: "Overview" })).toBeVisible();
+  for (const label of ["Accounts", "Active", "Workouts", "AI requests", "AI cost (est.)", "Plans"]) await expect(consolePage.locator(".admin-kpi").filter({ hasText: label }).first()).toBeVisible();
+  await expect(consolePage.getByRole("img", { name: /AI requests by model/ })).toBeVisible();
+
+  // Waitlist shows the request; Accounts opens the account.
+  await consolePage.getByRole("navigation", { name: "Console sections" }).getByRole("button", { name: /Waitlist/ }).click();
+  const waitRow = consolePage.locator("tr").filter({ hasText: me.email });
+  await expect(waitRow).toContainText("Pro");
+  await waitRow.getByRole("button", { name: "Open" }).click();
+  const panel = page.getByTestId("admin-user-panel");
+  await expect(panel).toContainText(me.email);
+  await expect(panel).toContainText("Wants pro");
+
+  await panel.getByLabel("Plan", { exact: true }).selectOption("pro");
+  await panel.getByRole("button", { name: "Save plan" }).click();
+  await expect(panel).toContainText("Plan set to Pro.");
+  await panel.getByRole("button", { name: "Give a Premium week" }).click();
+  await expect(panel).toContainText("Premium week started.");
+  await expect(consolePage.getByTestId("admin-user-row").filter({ hasText: me.email })).toContainText("Pro");
+
+  const status = await user.evaluate(async () => (await fetch("/api/training/auth/status")).json());
+  expect(status.user.ai).toMatchObject({ baseTier: "pro", limits: { aiAssistQuality: 3 } });
+  expect(status.user.ai.rewardUntil).toBeTruthy();
+
+  // An admin still can't open the console.
+  await panel.getByRole("button", { name: "Make admin" }).click();
+  await expect(panel).toContainText("Now an admin.");
+  expect((await user.evaluate(async () => (await fetch("/api/training/auth/status")).json())).user.admin).toBe(true);
+  expect((await user.request.get("/api/training/admin")).status()).toBe(404);
+  expect((await user.goto("/training/admin"))?.status()).toBe(404);
+
+  // Search and filters.
+  await consolePage.getByLabel("Search accounts").fill(me.email);
+  await expect(consolePage.getByTestId("admin-user-row")).toHaveCount(1);
+  await consolePage.getByRole("button", { name: "Free", exact: true }).click();
+  await expect(consolePage.getByTestId("admin-user-row")).toHaveCount(0);
+
+  // System status never shows secret values.
+  await consolePage.getByRole("navigation", { name: "Console sections" }).getByRole("button", { name: /System/ }).click();
+  await expect(consolePage.locator(".admin-status li")).toHaveCount(6);
+  expect(await consolePage.textContent()).not.toContain(code);
+
+  await userContext.close();
+  await context.close();
+});
+
+test("Settings no longer manages other accounts", async ({ browser }) => {
+  const code = await accessCode();
+  test.skip(!code, "Needs TRAINING_ACCESS_CODE for the owner's session.");
+  const { context, page } = await ownerPage(browser, code);
+  await page.route(/\/api\/training\/(coach|coach-chat|next-set|library-exercise)(?:\?|$)/, (route) => route.fulfill({ status: 503, contentType: "application/json", body: "{}" }));
+  await page.goto("/training");
+  const accountDialog = page.getByTestId("account-switch");
+  if (await accountDialog.isVisible().catch(() => false)) await accountDialog.getByRole("button", { name: /It.s mine/ }).click();
+  await page.locator('nav[aria-label="Training app sections"]').getByRole("button", { name: "Profile", exact: true }).click();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const plan = page.getByTestId("your-plan");
+  await expect(plan).toContainText("Admin · full AI access");
+  await expect(plan.getByTestId("plan-account")).toHaveCount(0);
+  await expect(page.getByRole("link", { name: /admin/i })).toHaveCount(0);
+  await context.close();
+});

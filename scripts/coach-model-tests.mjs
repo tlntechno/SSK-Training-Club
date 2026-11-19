@@ -157,7 +157,8 @@ for (const previewOnly of [false, true]) {
   };
   const nextServer = { NextResponse: { json: (body, init) => ({ body, status: init?.status ?? 200 }) } };
   const tiers = load("src/features/training/accountTiers.ts");
-  const quota = load("src/features/training/aiQuota.ts", { "next/server": nextServer, "./accountStore": memoryStore, "./accountTiers": tiers }, { process: { env: {} } });
+  const stats = load("src/features/training/adminStats.ts", { "./accountStore": memoryStore });
+  const quota = load("src/features/training/aiQuota.ts", { "next/server": nextServer, "./accountStore": memoryStore, "./accountTiers": tiers, "./adminStats": stats }, { process: { env: {} } });
   const plain = (value) => JSON.parse(JSON.stringify(value));
   const friend = { id: "friend", owner: false, admin: false, via: "account" };
   const day = new Date("2026-11-18T10:00:00Z");
@@ -231,5 +232,38 @@ for (const previewOnly of [false, true]) {
   assert.equal((await interestRoute(friend).POST({ json: async () => ({ tier: "pro" }) })).body.interest.tier, "pro", "an account can ask for a paid plan");
   assert.equal((await interestRoute(friend).POST({ json: async () => ({ tier: null }) })).body.interest, null, "and take it back");
   assert.equal((await interestRoute({ id: "owner", owner: true, admin: true, via: "accessCode" }).POST({ json: async () => ({ tier: "pro" }) })).status, 401, "the access code has no account to ask for");
+
+  // Admin console usage records (user request 2026-11-19): AI requests per model and route, visits once an hour.
+  const log = await stats.readAiDayLog("2026-11-18");
+  assert.ok(log.total > 0 && log.byModel.aiAssistSol >= 10 && log.byUser.friend > 0, "AI requests are logged per day, model and account");
+  assert.ok(log.byUser.helper >= 25 && log.byUser.owner >= 1, "admins and the owner are logged too (no limit, still counted)");
+  await quota.consumeAiQuota({ id: "logger", owner: false, admin: true, via: "account" }, "aiAssistSol", new Date("2026-11-17T10:00:00Z"), "coach-chat");
+  assert.deepEqual(plain((await stats.readAiDayLog("2026-11-17")).byRoute), { "coach-chat": 1 }, "the route is logged");
+  await stats.recordAccountSeen("friend", new Date("2026-11-18T10:00:00Z"));
+  await stats.recordAccountSeen("friend", new Date("2026-11-18T10:20:00Z"));
+  assert.equal((await stats.readAccountSeen("friend")).lastSeenAt, "2026-11-18T10:00:00.000Z", "a visit within the hour isn't written again");
+  await stats.recordAccountSeen("friend", new Date("2026-11-19T08:00:00Z"));
+  assert.deepEqual(plain((await stats.readAccountSeen("friend")).days), ["2026-11-18", "2026-11-19"], "active days are kept");
+  assert.deepEqual(plain(stats.lastDays(3, new Date("2026-11-19T12:00:00Z"))), ["2026-11-17", "2026-11-18", "2026-11-19"]);
+
+  // The admin console API is the owner's only: everyone else gets a 404.
+  const adminRoute = (user) => load("src/app/api/training/admin/route.ts", {
+    "next/server": nextServer,
+    "@/features/training/adminConsole": { buildAdminOverview: async () => ({ users: [] }) },
+    "@/features/training/aiQuota": quota,
+    "@/features/training/accountTiers": tiers,
+    "@/features/training/authAdapter": { sparkAccountExists: async (id) => accounts.some((account) => account.id === id) },
+    "@/features/training/serverAuth": { getTrainingUser: async () => user }
+  });
+  assert.equal((await adminRoute(null).GET({})).status, 404, "signed out: 404");
+  assert.equal((await adminRoute(friend).GET({})).status, 404, "an account: 404");
+  assert.equal((await adminRoute({ id: "helper", owner: false, admin: true, via: "account" }).GET({})).status, 404, "an admin: 404");
+  assert.equal((await adminRoute({ id: "helper", owner: false, admin: true, via: "account" }).POST({ json: async () => ({ action: "setTier", userId: "friend", tier: "pro" }) })).status, 404, "an admin can't act either");
+  const ownerAdmin = adminRoute({ id: "me", email: "owner@example.com", owner: true, admin: true, via: "account" });
+  assert.equal((await ownerAdmin.GET({})).status, 200, "the owner gets in");
+  assert.equal((await ownerAdmin.POST({ json: async () => ({ action: "setTier", userId: "me", tier: "free" }) })).status, 403, "not even the owner changes their own account");
+  assert.equal((await ownerAdmin.POST({ json: async () => ({ action: "setTier", userId: "friend", tier: "gold" }) })).status, 400);
+  assert.equal((await ownerAdmin.POST({ json: async () => ({ action: "giveRewardWeek", userId: "friend" }) })).status, 200);
+  assert.ok((await quota.calibrationReward("friend")).until, "the owner can give a Premium week");
 }
-console.log("Coach model tests passed: registry, routing, fallback, polling, cancellation, rejected-draft presentation, AI plans per account and model, plan interest (stubbed only).");
+console.log("Coach model tests passed: registry, routing, fallback, polling, cancellation, rejected-draft presentation, AI plans per account and model, plan interest, admin console access and usage logs (stubbed only).");
