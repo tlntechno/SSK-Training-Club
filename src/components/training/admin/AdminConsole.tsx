@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Activity, AlertTriangle, ArrowLeft, BarChart3, CheckCircle2, Crown, Gift, ListChecks, RefreshCw, Search, Server, Shield, Sparkles, Users, X } from "lucide-react";
+import { Activity, AlertTriangle, ArrowLeft, BarChart3, CheckCircle2, Crown, Download, Gift, ListChecks, RefreshCw, Search, Server, Shield, Sparkles, Upload, Users, X } from "lucide-react";
 import { ACCOUNT_TIERS, TIER_MODEL_LABELS, TIER_ORDER, type AccountTier, type TierModelMode } from "@/features/training/accountTiers";
 import type { AdminOverview, AdminUserRow } from "@/features/training/adminConsole";
 import { AdminBarChart, type ChartSeries } from "./AdminChart";
@@ -341,6 +341,7 @@ function UserPanel({ user, now, onClose, onAction }: { user: AdminUserRow; now: 
           <p className="admin-muted">Admins have no AI limit and set their own. Only you can open this console.</p>
         </div>
       )}
+      <BackupActions user={user} />
       {message ? <p className="admin-message" role="status">{message}</p> : null}
     </aside>
   );
@@ -393,6 +394,38 @@ function CostCalculator() {
       </div>
       <AiCostSettings mode={mode} />
     </section>
+  );
+}
+
+/** Download or restore an account's synced training data (moved here from the app's settings, 2026-11-19). */
+function BackupActions({ user }: { user: AdminUserRow }) {
+  const [status, setStatus] = useState("");
+  const [busy, setBusy] = useState(false);
+  const restore = async (file: File) => {
+    setStatus("");
+    let backup: unknown;
+    try { backup = JSON.parse(await file.text()); } catch { setStatus("That file isn't JSON."); return; }
+    if (!window.confirm(`Replace the synced training data for ${user.email} with ${file.name}? Download a backup first if you might want the current data back.`)) return;
+    setBusy(true);
+    try {
+      const response = await fetch("/api/training/admin/backup", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ userId: user.id, backup }) });
+      const body = (await response.json().catch(() => ({}))) as { ok?: boolean; message?: string; workouts?: number };
+      setStatus(response.ok && body.ok ? `Restored: ${body.workouts ?? 0} workouts. On a device with other data, choose Use server copy in Settings → Sign-in and sync.` : body.message ?? "Couldn't restore the backup.");
+    } finally { setBusy(false); }
+  };
+  return (
+    <div className="admin-actions" data-testid="admin-backup">
+      <h3>Backup</h3>
+      <p className="admin-muted">The account&apos;s synced training data as a JSON file: workouts, check-ins, profile, Momentum and settings.</p>
+      <div className="admin-button-row">
+        <a className="admin-button" href={`/api/training/admin/backup?userId=${encodeURIComponent(user.id)}`} download data-testid="admin-backup-download"><Download size={16} aria-hidden="true" />Download backup</a>
+        <label className="admin-button admin-file-button">
+          <Upload size={16} aria-hidden="true" />{busy ? "Restoring..." : "Restore from file"}
+          <input type="file" accept="application/json,.json" disabled={busy} data-testid="admin-backup-file" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void restore(file); }} />
+        </label>
+      </div>
+      {status ? <p className="admin-message" role="status">{status}</p> : null}
+    </div>
   );
 }
 

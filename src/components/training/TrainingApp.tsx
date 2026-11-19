@@ -841,7 +841,7 @@ export function TrainingApp() {
     try {
       await saveGamification(state);
     } catch {
-      setNotice("Momentum stayed in memory, but IndexedDB save failed.");
+      setNotice("Momentum couldn't be stored on this device. Keep Spark open; it stays until you close the app.");
     }
   };
 
@@ -1242,7 +1242,7 @@ export function TrainingApp() {
         const restoredTab = restoreTab(storedDraft);
         setActiveTab(restoredTab);
         if (restoredTab === "workout" && storedDraft) setChosenDraftId(storedDraft.id);
-        setNotice("IndexedDB unavailable, using in-memory fresh data for this session.");
+        setNotice("This browser can't store training data, so nothing is kept after you close Spark. Try another browser or turn off private mode.");
       });
 
     return () => {
@@ -1885,7 +1885,7 @@ export function TrainingApp() {
       await saveWorkout(workout);
       await saveGamification(momentum.state);
     } catch {
-      setNotice("Workout kept in memory, but IndexedDB save failed.");
+      setNotice("Workout couldn't be stored on this device. Keep Spark open; it stays until you close the app.");
     }
   };
 
@@ -2283,7 +2283,7 @@ export function TrainingApp() {
       await saveCardio(saved);
       await saveGamification(momentum.state);
     } catch {
-      setNotice("Cardio kept in memory, but IndexedDB save failed.");
+      setNotice("Your cardio log couldn't be stored on this device. Keep Spark open; it stays until you close the app.");
     }
   };
 
@@ -2308,7 +2308,7 @@ export function TrainingApp() {
       await saveRecovery(saved);
       await saveGamification(momentum.state);
     } catch {
-      setNotice("Recovery kept in memory, but IndexedDB save failed.");
+      setNotice("Your recovery log couldn't be stored on this device. Keep Spark open; it stays until you close the app.");
     }
   };
 
@@ -2323,7 +2323,7 @@ export function TrainingApp() {
     try {
       await saveBodyMetric(saved);
     } catch {
-      setNotice("Metric kept in memory, but IndexedDB save failed.");
+      setNotice("Your body measurement couldn't be stored on this device. Keep Spark open; it stays until you close the app.");
     }
   };
 
@@ -2340,7 +2340,7 @@ export function TrainingApp() {
     try {
       await saveProfile(profile);
     } catch {
-      setNotice("Profile kept in memory, but IndexedDB save failed.");
+      setNotice("Profile couldn't be stored on this device. Keep Spark open; it stays until you close the app.");
     }
   };
 
@@ -2438,7 +2438,7 @@ export function TrainingApp() {
       await saveReadinessCheckIn(saved);
       await saveGamification(momentum.state);
     } catch {
-      setNotice("Readiness kept in memory, but IndexedDB save failed.");
+      setNotice("Your check-in couldn't be stored on this device. Keep Spark open; it stays until you close the app.");
     }
   };
 
@@ -2457,7 +2457,7 @@ export function TrainingApp() {
     try {
       await saveCoachNote(saved);
     } catch {
-      setNotice("Coach note kept in memory, but IndexedDB save failed.");
+      setNotice("Coach note couldn't be stored on this device. Keep Spark open; it stays until you close the app.");
     }
   };
 
@@ -2472,7 +2472,7 @@ export function TrainingApp() {
     try {
       await saveCoachProviderConfig(saved);
     } catch {
-      setNotice("Provider settings kept in memory, but IndexedDB save failed.");
+      setNotice("Your AI coach setting couldn't be stored on this device. Keep Spark open; it stays until you close the app.");
     }
   };
 
@@ -3076,7 +3076,7 @@ export function TrainingApp() {
       setActiveTab("dashboard");
       setNotice("Demo data loaded for testing.");
     } catch {
-      setNotice("Demo data could not be loaded into IndexedDB.");
+      setNotice("Demo data couldn't be loaded on this device.");
     }
   };
 
@@ -4305,36 +4305,43 @@ function ProfileScreen({
           {authState.status === "authenticated" ? <AccountAccessPanel interest={authState.user?.interest ?? null} /> : null}
 
           <TrainingDisclosure
-            eyebrow="Local data"
-            title="Backup, restore, reset"
-            summary="Export, import, demo data, or clear this browser"
+            eyebrow="Your data"
+            title="Delete my training data"
+            summary={authState.status === "authenticated" ? "Removes it from this device and your account" : "Removes it from this browser"}
             className="training-data-panel training-setting-row"
-            icon={<Download size={18} />}
+            icon={<Trash2 size={18} />}
           >
-            <div className="training-card-actions training-card-actions--wide">
-              <button type="button" onClick={onExport}>
-                <Download size={17} />
-                Export JSON
-              </button>
-              <label className="training-file-button">
-                <Upload size={17} />
-                Import JSON
-                <input type="file" accept="application/json" onChange={(event) => event.target.files?.[0] && onImport(event.target.files[0])} />
-              </label>
-              <button
-                type="button"
-                data-testid="load-demo-data"
-                onClick={async () => {
-                  setDemoBusy(true);
-                  await onLoadDemoData();
-                  setDemoBusy(false);
-                }}
-                disabled={demoBusy}
-              >
-                <Copy size={17} />
-                {demoBusy ? "Loading demo..." : "Load demo data"}
-              </button>
-            </div>
+            <p className="training-muted-copy">Workouts, check-ins, Momentum and settings are deleted{authState.status === "authenticated" ? " here and from your account" : " from this browser"}. This can&apos;t be undone.</p>
+            {/* Backups, imports and demo data are owner tools in the admin console (2026-11-19); developers keep them here. */}
+            {isTrainingDevMode ? (
+              <details className="training-inner-disclosure training-dev-data-tools" data-testid="dev-data-tools">
+                <summary><span>Developer tools</span><small>Only in development</small></summary>
+                <div className="training-card-actions training-card-actions--wide">
+                  <button type="button" onClick={onExport}>
+                    <Download size={17} />
+                    Export JSON
+                  </button>
+                  <label className="training-file-button">
+                    <Upload size={17} />
+                    Import JSON
+                    <input type="file" accept="application/json" onChange={(event) => event.target.files?.[0] && onImport(event.target.files[0])} />
+                  </label>
+                  <button
+                    type="button"
+                    data-testid="load-demo-data"
+                    onClick={async () => {
+                      setDemoBusy(true);
+                      await onLoadDemoData();
+                      setDemoBusy(false);
+                    }}
+                    disabled={demoBusy}
+                  >
+                    <Copy size={17} />
+                    {demoBusy ? "Loading demo..." : "Load demo data"}
+                  </button>
+                </div>
+              </details>
+            ) : null}
             <div className="training-reset-box">
               <label>
                 Type DELETE to clear this browser

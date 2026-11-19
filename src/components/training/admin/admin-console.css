@@ -169,3 +169,6 @@
 .admin-costs .admin-segments { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .admin-costs .admin-segments [aria-checked="true"] { border-color: var(--sp-accent, #f59a5c); color: var(--sp-accent, #f59a5c); }
 .admin-costs .training-ai-costs { margin-top: 12px; }
+.admin-file-button { position: relative; cursor: pointer; }
+.admin-file-button input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+a.admin-button { display: inline-flex; align-items: center; gap: 6px; text-decoration: none; }
