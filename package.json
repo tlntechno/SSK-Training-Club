@@ -18,7 +18,7 @@
   "dependencies": {
     "@netlify/blobs": "^10.7.9",
     "lucide-react": "latest",
-    "next": "latest",
+    "next": "16.4.6",
     "next-auth": "5.0.0-beta.32",
     "nodemailer": "latest",
     "react": "latest",
@@ -35,7 +35,7 @@
     "@types/react-dom": "latest",
     "@types/web-push": "^3.6.4",
     "eslint": "latest",
-    "eslint-config-next": "latest",
+    "eslint-config-next": "16.4.6",
     "typescript": "latest"
   },
   "overrides": {
