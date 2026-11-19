@@ -6,7 +6,7 @@
  */
 import type { Exercise, TrainingExperience } from "./types";
 
-export const STARTING_LOAD_NOTE = "This is an estimate. Feel it out carefully and adjust if it's too light or too heavy.";
+export const STARTING_LOAD_NOTE = "This is an estimate. Feel it out carefully with a warm-up set and adjust if it's too light or too heavy.";
 
 /** Load as a share of body weight for about 8 reps with 2 left, for someone with some training experience. */
 const RATIO_BY_EXERCISE: Record<string, number> = {

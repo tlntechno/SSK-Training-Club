@@ -24,9 +24,20 @@ function useIslandTop(island: React.RefObject<HTMLElement | null>) {
       // scroll-margin-top carries the status-bar safe zone from CSS as a resolved px value.
       const safeTop = Number.parseFloat(getComputedStyle(el).scrollMarginTop) || 0;
       let next = safeTop + GAP;
-      for (const selector of [".training-navigation__top", ".training-workout-topbar"]) {
-        const rect = document.querySelector(selector)?.getBoundingClientRect();
-        if (rect && rect.height > 0 && rect.bottom > 0) next = Math.max(next, rect.bottom + GAP);
+      const nav = document.querySelector(".training-navigation__top")?.getBoundingClientRect();
+      if (nav && nav.height > 0 && nav.bottom > 0) next = Math.max(next, nav.bottom + GAP);
+      // The workout's back-arrow row has room in the middle: the island sits there, beside the arrow and "Saved",
+      // instead of below the row where it covered the workout title (Grok round 2). Below the row only if it won't fit.
+      const bar = document.querySelector(".training-workout-topbar");
+      const barRect = bar?.getBoundingClientRect();
+      if (bar && barRect && barRect.height > 0 && barRect.bottom > 0) {
+        const left = window.innerWidth / 2 - el.offsetWidth / 2;
+        const right = window.innerWidth / 2 + el.offsetWidth / 2;
+        const fits = Array.from(bar.children).every((child) => {
+          const rect = child.getBoundingClientRect();
+          return rect.width === 0 || rect.right + GAP <= left || rect.left - GAP >= right;
+        });
+        next = Math.max(next, fits ? barRect.top + barRect.height / 2 - el.offsetHeight / 2 : barRect.bottom + GAP);
       }
       const strip = document.querySelector(".training-flow-timeline")?.getBoundingClientRect();
       const height = el.offsetHeight;

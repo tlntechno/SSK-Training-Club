@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type TouchEvent as ReactTouchEvent } from "react";
 import { formatEffortTarget, reserveFromRating, useEffortLanguage } from "./effortLanguage";
 import { AlertTriangle, ArrowLeft, Check, Sparkles, CornerDownRight, Flame, LoaderCircle, ChevronDown, ChevronUp, Gauge, ThumbsDown, ThumbsUp, Brain, CheckCircle2, CircleHelp, Ellipsis, Eye, EyeOff, Plus, RotateCcw, ShieldAlert, Shuffle, Trash2, Unlink } from "lucide-react";
-import { buildSetTargetSnapshot, buildWorkoutTiming, dropSetLoad, buildWorkoutWarmupPlan, estimateWorkoutDuration, getEntryRestRecommendation, logsPerSide, resolveEntryLoadMode, supportsAssistanceLogging, supportsPerHandLogging } from "@/features/training/planner";
+import { buildPlannedWorkoutTiming, buildSetTargetSnapshot, dropSetLoad, buildWorkoutWarmupPlan, estimateWorkoutDuration, getEntryRestRecommendation, logsPerSide, resolveEntryLoadMode, supportsAssistanceLogging, supportsPerHandLogging } from "@/features/training/planner";
 import { countsTowardPlannedWork, getPlannedWorkSetCount } from "@/features/training/setSemantics";
 import { exerciseById } from "@/features/training/seed";
 import { SessionBriefingCard } from "./SessionBriefingCard";
@@ -300,7 +300,7 @@ export function GuidedWorkoutScreen({
   const allWorkDone = visibleEntries.every((entry) => getEntryLoggedCount(entry) >= entry.plannedSets);
   const firstFlowEntryId = flowUnits[0]?.entries[0]?.id;
   const warmupPlan = useMemo(() => buildWorkoutWarmupPlan(workout), [workout]);
-  const timing = useMemo(() => buildWorkoutTiming(workout), [workout]);
+  const timing = useMemo(() => buildPlannedWorkoutTiming(workout), [workout]);
   const workoutConstraint = workout.notes?.match(/(?:Re-entry rules active|Falling performance trend):[^.]+\./i)?.[0];
 
   useEffect(() => {

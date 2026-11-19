@@ -640,6 +640,18 @@ export function buildWorkoutTiming(workout: TimedWorkout, exerciseCatalog: Exerc
   return { warmupSeconds, workSeconds, restSeconds, transitionSeconds, totalSeconds, durationMin: Math.ceil(totalSeconds / 60) };
 }
 
+/**
+ * Timing for the workout as planned, ignoring what was logged so far (Grok round 2: the header estimate climbed from
+ * 48 to 60 minutes during the starting point test as real reps, warm-ups and rests came in). Only structural changes
+ * move it: added or removed exercises, and sets beyond the plan.
+ */
+export function buildPlannedWorkoutTiming(workout: TimedWorkout, exerciseCatalog: Exercise[] = exercises) {
+  return buildWorkoutTiming({
+    ...workout,
+    exercises: workout.exercises.map((entry) => ({ ...entry, plannedSets: Math.max(entry.plannedSets, entry.sets.filter(countsTowardPlannedWork).length), sets: [] }))
+  }, exerciseCatalog);
+}
+
 export function estimateWorkoutDuration(workout: TimedWorkout, exerciseCatalog: Exercise[] = exercises) {
   return buildWorkoutTiming(workout, exerciseCatalog).durationMin;
 }

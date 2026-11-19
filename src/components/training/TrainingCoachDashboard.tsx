@@ -48,6 +48,9 @@ interface TrainingCoachDashboardProps {
   readinessCheckIn: ReadinessCheckIn;
   coachNote: CoachNote;
   planOpen: boolean;
+  /** Open the check-in right away (asked for from the Workout picker). */
+  openCheckIn?: boolean;
+  onCheckInClosed?: () => void;
   onPlanOpen: (open: boolean) => void;
   activeWorkoutTitle?: string;
   onContinueWorkout: () => void;
@@ -91,6 +94,8 @@ export function TrainingCoachDashboard({
   readinessCheckIn,
   coachNote,
   planOpen,
+  openCheckIn = false,
+  onCheckInClosed,
   onPlanOpen,
   activeWorkoutTitle,
   onContinueWorkout,
@@ -129,7 +134,7 @@ export function TrainingCoachDashboard({
     window.addEventListener("resize", update);
     heroCleanup.current = () => { observer?.disconnect(); window.removeEventListener("resize", update); };
   }, []);
-  const [checkInOpen, setCheckInOpen] = useState(() => Boolean(readCheckInDraft(localDateKey(currentDate))));
+  const [checkInOpen, setCheckInOpen] = useState(() => openCheckIn || Boolean(readCheckInDraft(localDateKey(currentDate))));
   const [noteBody, setNoteBody] = useState(coachNote.body);
   const effortLanguage = useEffortLanguage();
   // AI preparation lives here (the plan studio remounts when a plan arrives): working while busy, then a short
@@ -204,6 +209,7 @@ export function TrainingCoachDashboard({
   const saveCheckIn = (checkIn: ReadinessCheckIn, generate: boolean) => {
     const saved = { ...checkIn, date: currentDate.toISOString() };
     setCheckInOpen(false);
+    onCheckInClosed?.();
     onPlanOpen(true);
     onSaveReadiness(saved);
     if (generate) onRefineWithAi(saved);
@@ -278,7 +284,7 @@ export function TrainingCoachDashboard({
         } : undefined}
         onCancel={onCancelAi}
       /> : null}
-      {checkInOpen ? <WorkoutCheckIn initial={readinessCheckIn} dayKey={currentDateKey} aiEnabled={aiEnabled} onClose={() => setCheckInOpen(false)} onSave={saveCheckIn} /> : null}
+      {checkInOpen ? <WorkoutCheckIn initial={readinessCheckIn} dayKey={currentDateKey} aiEnabled={aiEnabled} onClose={() => { setCheckInOpen(false); onCheckInClosed?.(); }} onSave={saveCheckIn} /> : null}
 
       <section className="training-recommendation-panel training-recommendation-panel--workflow" data-plan-state={hasFreshCheckIn ? "ready" : "waiting"} hidden={!showPlan}>
         <div className="training-recommendation-main">

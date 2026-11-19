@@ -38,7 +38,7 @@ export function SessionBriefingCard({ workout, durationMin, warmup, effortLangua
 
     <dl className="training-briefing__stats">
       <div><dt><Clock size={15} aria-hidden="true" />Time</dt><dd>{durationMin}<small> min</small></dd><span>done ≈ {doneBy}</span></div>
-      <div><dt><Dumbbell size={15} aria-hidden="true" />Work</dt><dd>{briefing.workingSets}<small> sets</small></dd><span>{briefing.exerciseCount} exercises</span></div>
+      <div><dt><Dumbbell size={15} aria-hidden="true" />Work</dt><dd>{briefing.workingSets}<small> {briefing.workingSets === 1 ? "set" : "sets"}</small></dd><span>{briefing.exerciseCount} {briefing.exerciseCount === 1 ? "exercise" : "exercises"}</span></div>
       {effort ? <div><dt><Gauge size={15} aria-hidden="true" />Effort</dt><dd>{effort}<small>{effortLanguage === "technical" ? " RIR" : " left"}</small></dd><span>{effortLanguage === "technical" ? "reps in reserve" : "in the tank"}</span></div> : null}
       {briefing.cardioMinutes ? <div><dt><Flame size={15} aria-hidden="true" />Cardio</dt><dd>{briefing.cardioMinutes}<small> min</small></dd><span>easy to moderate</span></div> : null}
     </dl>

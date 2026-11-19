@@ -60,7 +60,7 @@ export function LibraryScreen({
   const draftExercise = aiResponse?.exercise;
   const resultSummary = filtering
     ? `${filtered.length} match${filtered.length === 1 ? "" : "es"}${query.trim() ? ` for "${query.trim()}"` : ""}`
-    : `${visible.length} exercises available`;
+    : `${visible.length} ${visible.length === 1 ? "exercise" : "exercises"} available`;
 
   const submitAiPrompt = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
