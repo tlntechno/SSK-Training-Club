@@ -5,6 +5,9 @@ import { Activity, AlertTriangle, ArrowLeft, BarChart3, CheckCircle2, Crown, Gif
 import { ACCOUNT_TIERS, TIER_MODEL_LABELS, TIER_ORDER, type AccountTier, type TierModelMode } from "@/features/training/accountTiers";
 import type { AdminOverview, AdminUserRow } from "@/features/training/adminConsole";
 import { AdminBarChart, type ChartSeries } from "./AdminChart";
+import { AiCostSettings } from "../AiCostSettings";
+import { COACH_MODELS } from "@/features/training/coachModels";
+import type { CoachProviderMode } from "@/features/training/types";
 import "../palette.css";
 import "./admin-console.css";
 
@@ -372,7 +375,24 @@ function AiSection({ overview }: { overview: AdminOverview }) {
           {top.length ? <table className="admin-table admin-table--compact"><tbody>{top.map((user) => <tr key={user.id}><td>{user.name || user.email}</td><td>{planLabel(user)}</td><td className="is-num">{user.ai7d}</td></tr>)}</tbody></table> : <p className="admin-muted">No AI requests this week.</p>}
         </section>
       </div>
+      <CostCalculator />
     </div>
+  );
+}
+
+/** Price per request and per session for each model (moved here from the app's settings, 2026-11-19). */
+function CostCalculator() {
+  const [mode, setMode] = useState<CoachProviderMode>("aiAssistCheap");
+  return (
+    <section className="admin-card admin-costs" data-testid="admin-ai-costs">
+      <h3>What a request costs</h3>
+      <div className="admin-segments" role="radiogroup" aria-label="Model for the cost estimate">
+        {COACH_MODELS.map((model) => (
+          <button key={model.id} type="button" role="radio" aria-checked={mode === model.mode} className="admin-button" onClick={() => setMode(model.mode as CoachProviderMode)}>{model.label}</button>
+        ))}
+      </div>
+      <AiCostSettings mode={mode} />
+    </section>
   );
 }
 

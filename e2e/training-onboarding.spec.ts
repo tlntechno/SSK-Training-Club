@@ -111,6 +111,12 @@ test("a new account: setup, opt-in habits, starting point test, coach learning c
   // Only the habit picked in setup shows on Today.
   await expect(page.locator(".momentum-habits button")).toHaveCount(1);
   await expect(page.locator(".momentum-habits")).toContainText("8,000 steps");
+  // Tapping a habit on Today ticks it off, and a second tap undoes it.
+  const steps = page.locator(".momentum-habits button").first();
+  await steps.click();
+  await expect(steps).toHaveAttribute("aria-pressed", "true");
+  await steps.click();
+  await expect(steps).toHaveAttribute("aria-pressed", "false");
 
   // Saved to the account: setup done, profile filled in, and nothing that wasn't chosen.
   const sync = await page.evaluate(async () => (await fetch("/api/training/sync")).json());
@@ -131,7 +137,9 @@ test("a new account: setup, opt-in habits, starting point test, coach learning c
   expect(after.user.interest).toMatchObject({ tier: "premium" });
   // The model list only offers what the plan includes.
   await page.locator(".training-provider-panel > summary").click();
-  await expect(page.getByLabel("AI model").locator("option")).toHaveText(["Rules only", "GPT-6 Luna"]);
+  await page.getByTestId("ai-turn-on").click();
+  await expect(page.getByRole("radiogroup", { name: "AI model" }).getByRole("radio")).toHaveText([/GPT-6 Luna/]);
+  await expect(page.getByTestId("ai-turn-off")).toBeVisible();
   // Stubbed AI routes answer 503 on purpose; anything else in the console is a bug.
   expect(consoleErrors.filter((text) => !/503|Failed to load resource/.test(text))).toEqual([]);
 });
@@ -148,6 +156,8 @@ test.describe("iPhone Safari setup", () => {
     await flow.getByLabel("Weight (kg)").fill("112");
     // Through the remaining questions with their defaults.
     for (let index = 0; index < 16 && (await flow.getAttribute("data-step")) !== "assessment"; index += 1) {
+      // A new account picks its own focus (nothing is pre-checked).
+      if ((await flow.getAttribute("data-step")) === "focus" && (await flow.getByRole("button", { name: /Get stronger/ }).getAttribute("aria-pressed")) !== "true") await flow.getByRole("button", { name: /Get stronger/ }).click();
       const next = flow.getByTestId("setup-next");
       if (await next.isVisible()) await next.click();
       else await flow.getByRole("radio").first().click();
@@ -177,6 +187,7 @@ test("mostly logging your own sets: no starting point test, and the coach says i
   await flow.getByRole("radio", { name: /Mostly log my own sets/ }).click();
   await expect(flow).toHaveAttribute("data-step", "focus");
   for (let index = 0; index < 16 && (await flow.getAttribute("data-step")) !== "review"; index += 1) {
+    if ((await flow.getAttribute("data-step")) === "focus" && (await flow.getByRole("button", { name: /Get stronger/ }).getAttribute("aria-pressed")) !== "true") await flow.getByRole("button", { name: /Get stronger/ }).click();
     const next = flow.getByTestId("setup-next");
     if (await next.isVisible()) await next.click();
     else await flow.getByRole("radio").first().click();

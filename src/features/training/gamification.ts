@@ -191,12 +191,16 @@ function addComebackBonus(state: GamificationState, date: Date) {
 }
 
 export function completeMomentumQuest(state: GamificationState, questId: string, date = new Date(), sourceEntityId?: string) {
-  const quest = state.quests.find((item) => item.id === questId && item.enabled);
+  const enabledQuest = state.quests.find((item) => item.id === questId && item.enabled);
   const activationDate = new Date(state.activatedAt);
   const isBeforeActivationDay = !Number.isNaN(activationDate.getTime()) && localDateKey(date) < localDateKey(activationDate);
-  if (!quest || isBeforeActivationDay) {
+  // Work logged before Momentum existed earns nothing. A tap by the user always counts, even when the activation date
+  // ended up later than today (an account made with the dev clock moved ahead silently ignored every habit tap).
+  if (!enabledQuest || (isBeforeActivationDay && sourceEntityId)) {
     return { state, completion: undefined as MomentumCompletion | undefined, awarded: 0 };
   }
+  const quest = enabledQuest;
+  if (isBeforeActivationDay) state = { ...state, activatedAt: date.toISOString() };
 
   const id = completionIdForQuest(quest, date);
   if (state.completions.some((item) => item.id === id || (sourceEntityId && item.sourceEntityId === sourceEntityId && item.questId === questId))) {

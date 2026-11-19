@@ -164,3 +164,8 @@
   .admin-topbar h1 { font-size: 22px; }
   .admin-search { min-width: 0; width: 100%; }
 }
+
+/* AI cost calculator (moved from the app's settings). */
+.admin-costs .admin-segments { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.admin-costs .admin-segments [aria-checked="true"] { border-color: var(--sp-accent, #f59a5c); color: var(--sp-accent, #f59a5c); }
+.admin-costs .training-ai-costs { margin-top: 12px; }

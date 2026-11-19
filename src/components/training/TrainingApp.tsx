@@ -17,6 +17,8 @@ import {
   KeyRound,
   LogOut,
   Save,
+  Activity,
+  MessageCircle,
   Snowflake,
   Sparkles,
   Trash2,
@@ -28,7 +30,6 @@ import { AccountAccessPanel } from "./AccountAccessPanel";
 import { InstallSparkBanner, InstallSparkSettingRow } from "./InstallSparkCard";
 import { CardioBars, MiniBarChart } from "./TrainingCharts";
 import { CoachChatPanel } from "./CoachChatPanel";
-import { AiCostSettings } from "./AiCostSettings";
 import { ExercisePickerModal } from "./ExercisePickerModal";
 import { GuidedWorkoutScreen } from "./GuidedWorkoutScreen";
 import { CardioLogForm } from "./CardioFields";
@@ -454,6 +455,18 @@ function workoutLastActivity(workout: WorkoutSession) {
   return times.length ? new Date(Math.max(...times)) : null;
 }
 
+/**
+ * The tab to reopen after a reload. Reopening on the Workout tab means the user was looking at that workout, so it
+ * counts as picked and shows again instead of the workout picker.
+ */
+function restoreTab(storedDraft: WorkoutSession | null | undefined): Tab {
+  const tab = readStoredTab(Boolean(storedDraft));
+  if (tab === "workout" && storedDraft) {
+    try { localStorage.setItem(CHOSEN_DRAFT_KEY, storedDraft.id); } catch { /* storage unavailable */ }
+  }
+  return tab;
+}
+
 function readStoredTab(hasDraft: boolean): Tab {
   if (typeof localStorage === "undefined") {
     return "dashboard";
@@ -697,6 +710,7 @@ async function pushServerTrainingBackup(data: TrainingBackup, keepalive = false)
 
 export function TrainingApp() {
   const [data, setData] = useState<TrainingBackup | null>(null);
+  const [chosenDraftId, setChosenDraftId] = useState<string | null>(() => readChosenDraftId());
   const [authState, setAuthState] = useState<TrainingAuthState>({ status: "checking" });
   // Shared devices: a different account must choose what happens to the training log already on this device
   // before anything syncs (it could be someone else's).
@@ -1207,7 +1221,9 @@ export function TrainingApp() {
         const nextBlockId = storedDraft?.blockId ?? recommended;
         setActiveBlockId(nextBlockId);
         setDraftWorkout(storedDraft ?? createPersonalizedDraftFromData(loaded, nextBlockId, undefined, currentTrainingNow));
-        setActiveTab(readStoredTab(Boolean(storedDraft)));
+        const restoredTab = restoreTab(storedDraft);
+        setActiveTab(restoredTab);
+        if (restoredTab === "workout" && storedDraft) setChosenDraftId(storedDraft.id);
         setNotice("");
       })
       .catch(() => {
@@ -1223,7 +1239,9 @@ export function TrainingApp() {
         const nextBlockId = storedDraft?.blockId ?? recommended;
         setActiveBlockId(nextBlockId);
         setDraftWorkout(storedDraft ?? createPersonalizedDraftFromData(fallback, nextBlockId, undefined, currentTrainingNow));
-        setActiveTab(readStoredTab(Boolean(storedDraft)));
+        const restoredTab = restoreTab(storedDraft);
+        setActiveTab(restoredTab);
+        if (restoredTab === "workout" && storedDraft) setChosenDraftId(storedDraft.id);
         setNotice("IndexedDB unavailable, using in-memory fresh data for this session.");
       });
 
@@ -1613,7 +1631,6 @@ export function TrainingApp() {
   // account gets the setup flow. Accounts that already have training data never see it.
   const [onboardingOpen, setOnboardingOpen] = useState(false);
   const [assessmentIntroOpen, setAssessmentIntroOpen] = useState(false);
-  const [chosenDraftId, setChosenDraftId] = useState<string | null>(() => readChosenDraftId());
   const [staleDismissedId, setStaleDismissedId] = useState<string | null>(null);
   const [pendingCheckIn, setPendingCheckIn] = useState(false);
   const markWorkoutChosen = (id: string | null) => {
@@ -2450,7 +2467,7 @@ export function TrainingApp() {
     setAiCoachNotice(null);
     setWorkoutAiResponse(null);
     setWorkoutAiNotice(null);
-    setNotice(saved.mode === "rulesOnly" ? "Coach engine set to rules only." : "AI assist preference saved. It only runs through the server.");
+    setNotice(saved.mode === "rulesOnly" ? "AI coach off. Spark plans with its built-in coaching rules." : `Your AI coach is on, running on ${COACH_MODELS.find((model) => model.mode === saved.mode)?.label ?? "AI"}.`);
     try {
       await saveCoachProviderConfig(saved);
     } catch {
@@ -4006,6 +4023,26 @@ function ProfileScreen({
 }) {
   const [draft, setDraft] = useState(profile);
   const [providerDraft, setProviderDraft] = useState(providerConfig);
+  const aiOn = providerDraft.mode !== "rulesOnly";
+  const allowedModels = COACH_MODELS.filter((model) => planModelAllowed(authState, model.mode));
+  const firstAllowedMode = (allowedModels[0]?.mode ?? "aiAssistCheap") as CoachProviderConfig["mode"];
+  const aiDailyLimit = accountAiLimit(authState) ?? providerDraft.dailyRequestLimit ?? 3;
+  const modelLabel = COACH_MODELS.find((model) => model.mode === providerDraft.mode)?.label ?? "AI";
+  /** Turning the AI on or off, or picking a model, saves right away. */
+  const chooseCoachMode = (mode: CoachProviderConfig["mode"]) => {
+    const next: CoachProviderConfig = {
+      ...providerDraft,
+      mode,
+      dailyRequestLimit: mode === "rulesOnly" ? 0 : providerDraft.dailyRequestLimit && providerDraft.dailyRequestLimit > 0 ? providerDraft.dailyRequestLimit : 3,
+      timeoutMs: mode === "rulesOnly"
+        ? 0
+        : isBackgroundCoachMode(mode)
+          ? Math.max(providerDraft.timeoutMs ?? 0, AI_TIMEOUT_TERRA_DEFAULT_MS)
+          : providerDraft.timeoutMs && providerDraft.timeoutMs >= AI_TIMEOUT_MIN_MS ? providerDraft.timeoutMs : AI_TIMEOUT_DEFAULT_MS
+    };
+    setProviderDraft(next);
+    onSaveProvider(next);
+  };
   const [deletePhrase, setDeletePhrase] = useState("");
   const [resetBusy, setResetBusy] = useState(false);
   const [demoBusy, setDemoBusy] = useState(false);
@@ -4117,65 +4154,77 @@ function ProfileScreen({
           <h3 className="training-settings-group">AI coach</h3>
           <TrainingDisclosure
             eyebrow="AI coach"
-            title="Model and limits"
-            summary={`${getCoachProviderName(providerDraft.mode)} · ${accountAiLimit(authState) ?? providerDraft.dailyRequestLimit ?? 3} AI requests a day · cost estimates`}
+            title={aiOn ? "Your AI coach is on" : "Turn on your AI coach"}
+            summary={aiOn ? `${modelLabel} · ${aiDailyLimit} AI requests a day` : "Plans built around how you feel, next-set weights, answers mid-workout"}
             className="training-provider-panel training-setting-row"
             icon={<Sparkles size={18} />}
             open={configureAi}
           >
-            <div className="training-form-grid">
-              <label>
-                AI model
-                <select
-                  aria-label="AI model"
-                  value={providerDraft.mode}
-                  onChange={(event) => {
-                    const mode = event.target.value as CoachProviderConfig["mode"];
-                    setProviderDraft({
-                      ...providerDraft,
-                      mode,
-                      dailyRequestLimit: mode === "rulesOnly" ? 0 : providerDraft.dailyRequestLimit && providerDraft.dailyRequestLimit > 0 ? providerDraft.dailyRequestLimit : 3,
-                      timeoutMs: mode === "rulesOnly"
-                        ? 0
-                        : isBackgroundCoachMode(mode)
-                          ? Math.max(providerDraft.timeoutMs ?? 0, AI_TIMEOUT_TERRA_DEFAULT_MS)
-                          : providerDraft.timeoutMs && providerDraft.timeoutMs >= AI_TIMEOUT_MIN_MS ? providerDraft.timeoutMs : AI_TIMEOUT_DEFAULT_MS
-                    });
-                  }}
-                >
-                  <option value="rulesOnly">Rules only</option>
-                  {COACH_MODELS.filter((model) => planModelAllowed(authState, model.mode)).map((model) => <option key={model.id} value={model.mode}>{model.label}</option>)}
-                </select>
-                <small>{COACH_MODELS.find((model) => model.mode === providerDraft.mode)?.description}</small>
-              </label>
-              {accountAiLimit(authState) === null ? (
-                <label>
-                  Daily AI request limit
-                  <input inputMode="numeric" value={providerDraft.dailyRequestLimit ?? 3} onChange={(event) => setProviderDraft({ ...providerDraft, dailyRequestLimit: Number(event.target.value) || 3 })} />
-                </label>
-              ) : (
-                <div className="training-provider-panel__status" data-testid="ai-limit-locked">
-                  <span className="training-label">Daily AI request limit</span>
-                  <strong>{accountAiLimit(authState)} a day</strong>
-                  <p>Set by your {ACCOUNT_TIERS[authState.status === "authenticated" ? authState.user?.ai?.tier ?? "free" : "free"].label} plan. See Your plan for what each plan includes.</p>
+            {/* Design feedback 2026-11-19: simpler, and turning the AI on should feel like a thing. */}
+            <section className="training-ai-hero" data-state={aiOn ? "on" : "off"} data-testid="ai-coach-hero">
+              <span className="training-ai-hero__glow" aria-hidden="true" />
+              <div className="training-ai-hero__head">
+                <i aria-hidden="true"><Sparkles size={22} /></i>
+                <div>
+                  <span className="training-label">{aiOn ? "AI coach · on" : "AI coach · off"}</span>
+                  <h4>{aiOn ? "Coaching that thinks with you." : "Train with a coach that thinks."}</h4>
                 </div>
-              )}
-              <label>
-                AI time limit (seconds)
-                <input type="number" inputMode="numeric" min={AI_TIMEOUT_MIN_MS / 1000} max={AI_TIMEOUT_MAX_MS / 1000} step={5} value={(providerDraft.timeoutMs ?? AI_TIMEOUT_DEFAULT_MS) / 1000} onChange={(event) => setProviderDraft({ ...providerDraft, timeoutMs: Number(event.target.value) * 1000 || AI_TIMEOUT_DEFAULT_MS })} />
-              </label>
-              <div className="training-provider-panel__status">
-                <strong>{getCoachProviderName(providerDraft.mode)}</strong>
-                <p>The selected model handles workouts, next-set suggestions, chat, and exercise drafts. If it is unavailable, the app falls back to Luna or local planning.</p>
               </div>
-            </div>
-            <div className="training-card-actions training-card-actions--wide">
-              <button type="button" onClick={() => onSaveProvider(providerDraft)}>
-                <Save size={17} />
-                Save coach engine
-              </button>
-            </div>
-            <AiCostSettings mode={providerDraft.mode} />
+              {aiOn ? null : <ul className="training-ai-hero__perks">
+                <li><Activity size={16} aria-hidden="true" /><span><strong>Today&apos;s plan, built for today</strong>Around your sleep, soreness, time and recent sessions.</span></li>
+                <li><Dumbbell size={16} aria-hidden="true" /><span><strong>Your next set, worked out</strong>Weight, reps and rest from how the last set went.</span></li>
+                <li><MessageCircle size={16} aria-hidden="true" /><span><strong>Ask anything mid-workout</strong>Swaps, technique, whether to push or back off.</span></li>
+              </ul>}
+              {aiOn ? (
+                <div className="training-ai-hero__on">
+                  <span className="training-ai-hero__live"><span aria-hidden="true" /><span>Running on <strong>{modelLabel}</strong></span></span>
+                  <button type="button" className="training-ai-hero__off" data-testid="ai-turn-off" onClick={() => chooseCoachMode("rulesOnly")}>Turn off</button>
+                </div>
+              ) : (
+                <button type="button" className="training-primary-button training-primary-button--wide training-ai-hero__cta" data-testid="ai-turn-on" onClick={() => chooseCoachMode(firstAllowedMode)}>
+                  <Sparkles size={18} aria-hidden="true" />Turn on AI coach
+                </button>
+              )}
+              {accountAiLimit(authState) === null ? (
+                <p className="training-ai-hero__plan">Safety limits stay in charge: pain, fatigue and low readiness always win over the AI.</p>
+              ) : (
+                <p className="training-ai-hero__plan" data-testid="ai-limit-locked">{ACCOUNT_TIERS[authState.status === "authenticated" ? authState.user?.ai?.tier ?? "free" : "free"].label} plan: {accountAiLimit(authState)} a day. See Your plan for more.</p>
+              )}
+            </section>
+
+            {aiOn ? (
+              <div className="training-ai-models" role="radiogroup" aria-label="AI model">
+                {allowedModels.map((model) => (
+                  <button key={model.id} type="button" role="radio" aria-checked={providerDraft.mode === model.mode} data-testid={`ai-model-${model.mode}`} onClick={() => chooseCoachMode(model.mode)}>
+                    <span><strong>{model.label}</strong><small>{model.description}</small></span>
+                    <em>{model.mode === "aiAssistCheap" ? "Fast" : model.mode === "aiAssistSol" ? "Balanced" : "Deepest"}</em>
+                  </button>
+                ))}
+              </div>
+            ) : null}
+
+            <details className="training-inner-disclosure training-ai-advanced">
+              <summary><span>Advanced</span><small>Time limit and fallback</small></summary>
+              <div className="training-form-grid">
+                {accountAiLimit(authState) === null ? (
+                  <label>
+                    Daily AI request limit
+                    <input inputMode="numeric" value={providerDraft.dailyRequestLimit ?? 3} onChange={(event) => setProviderDraft({ ...providerDraft, dailyRequestLimit: Number(event.target.value) || 3 })} />
+                  </label>
+                ) : null}
+                <label>
+                  AI time limit (seconds)
+                  <input type="number" inputMode="numeric" min={AI_TIMEOUT_MIN_MS / 1000} max={AI_TIMEOUT_MAX_MS / 1000} step={5} value={(providerDraft.timeoutMs ?? AI_TIMEOUT_DEFAULT_MS) / 1000} onChange={(event) => setProviderDraft({ ...providerDraft, timeoutMs: Number(event.target.value) * 1000 || AI_TIMEOUT_DEFAULT_MS })} />
+                </label>
+                <p className="training-ai-advanced__note">If the AI is slow or unavailable, Spark falls back to Luna or its built-in coaching, so you always get a plan.</p>
+              </div>
+              <div className="training-card-actions training-card-actions--wide">
+                <button type="button" onClick={() => onSaveProvider(providerDraft)}>
+                  <Save size={17} />
+                  Save limits
+                </button>
+              </div>
+            </details>
           </TrainingDisclosure>
 
           <h3 className="training-settings-group">Account &amp; data</h3>
