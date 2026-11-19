@@ -20,6 +20,8 @@ export function SignInPageClient({ providers, checkEmail, error, unconfigured }:
       const response = await fetch("/api/training/auth/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code }) });
       const body = (await response.json()) as { authenticated?: boolean; message?: string };
       if (!response.ok || !body.authenticated) throw new Error(body.message ?? "Sign-in failed.");
+      // A full load on purpose: the app reads the new session cookie on start, so no client-side route change here.
+      // eslint-disable-next-line @next/next/no-location-assign-relative-destination
       window.location.assign("/training");
     }}
     footer={<Link className="training-signin__offline" href="/training">Back to Spark</Link>}

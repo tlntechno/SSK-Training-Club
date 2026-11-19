@@ -1,5 +1,3 @@
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { leaveWorkoutIfActive } from "./helpers/training";
 
@@ -9,12 +7,6 @@ test.use({ baseURL: (process.env.PLAYWRIGHT_BASE_URL ?? `http://127.0.0.1:${proc
 
 async function stubAi(page: Page) {
   await page.route(/\/api\/training\/(coach|coach-chat|next-set|library-exercise)(?:\?|$)/, (route) => route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ ok: false }) }));
-}
-
-async function accessCode() {
-  if (process.env.TRAINING_ACCESS_CODE) return process.env.TRAINING_ACCESS_CODE;
-  const env = await readFile(join(process.cwd(), ".env.local"), "utf8").catch(() => "");
-  return env.match(/^TRAINING_ACCESS_CODE=(.*)$/m)?.[1]?.trim().replace(/^["']|["']$/g, "") ?? "";
 }
 
 async function newTestAccount(page: Page) {
