@@ -17,3 +17,43 @@
 .training-install-card__toolbar-hint svg { animation: training-install-nudge 1.4s ease-in-out infinite; }
 @keyframes training-install-nudge { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(5px); } }
 @media (prefers-reduced-motion: reduce) { .training-install-card__toolbar-hint svg { animation: none; } }
+.training-install-card header img { width: 48px; height: 48px; }
+.training-install-card__step-word { font-size: 12.5px; font-weight: 750; letter-spacing: 0.01em; }
+.training-install-card__toolbar-hint.is-up svg { animation-name: training-install-nudge-up; }
+@keyframes training-install-nudge-up { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-5px); } }
+
+/* The bottom sheet: slides up over a dimmed, blurred page. */
+.training-install-sheet {
+  position: fixed; inset: auto 0 0 0; width: 100%; max-width: 520px; max-height: min(88dvh, 720px); margin: 0 auto; padding: 0;
+  border: 0; background: transparent; color: inherit; overflow: visible;
+}
+.training-install-sheet::backdrop { background: rgb(8 6 5 / 0.62); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); animation: training-install-fade 220ms ease-out; }
+.training-install-sheet[open] .training-install-sheet__panel { animation: training-install-rise 340ms cubic-bezier(0.2, 0.9, 0.25, 1.05); }
+.training-install-sheet__panel {
+  position: relative; max-height: min(88dvh, 720px); overflow-y: auto; margin: 0; padding: 12px 16px calc(16px + env(safe-area-inset-bottom));
+  border: 1px solid #ffffff1c; border-bottom: 0; border-radius: 26px 26px 0 0;
+  background: linear-gradient(180deg, #241c17 0%, #16120f 100%); box-shadow: 0 -18px 48px rgb(0 0 0 / 0.45);
+  color: var(--sp-text, #f2ece4); font-family: inherit;
+}
+.training-install-sheet__handle { justify-self: center; width: 40px; height: 5px; border-radius: 999px; background: #ffffff33; }
+.training-install-sheet .training-install-card__close { background: #ffffff12; }
+@keyframes training-install-rise { from { transform: translateY(100%); opacity: 0.6; } to { transform: translateY(0); opacity: 1; } }
+@keyframes training-install-fade { from { opacity: 0; } to { opacity: 1; } }
+@media (min-width: 560px) {
+  .training-install-sheet { inset: 0; margin: auto; height: fit-content; }
+  .training-install-sheet__panel { border-bottom: 1px solid #ffffff1c; border-radius: 26px; }
+  .training-install-sheet__handle { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .training-install-sheet[open] .training-install-sheet__panel, .training-install-sheet::backdrop { animation: none; }
+}
+
+/* Profile → Settings row. */
+.training-install-setting { display: grid; grid-template-columns: 40px minmax(0, 1fr); align-items: center; gap: 12px; width: 100%; text-align: left; cursor: pointer; }
+.training-install-setting > i { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; background: rgb(var(--sp-accent-rgb, 245 154 92) / 0.16); color: var(--sp-accent); }
+.training-install-setting > span { display: grid; gap: 2px; min-width: 0; }
+.training-install-setting small { color: var(--sp-muted, #aaa095); font-size: 12.5px; line-height: 1.35; }
+/* Step icons hold short words too ("Install"): a little wider than tall. */
+.training-install-card__steps li { grid-template-columns: 48px minmax(0, 1fr); }
+.training-install-card__step-icon { width: 48px; }
+.training-install-card__step-word { font-size: 11.5px; }
