@@ -1,17 +1,19 @@
 "use client";
 
-import { useEffect, useState, useSyncExternalStore } from "react";
-import { ArrowDown, Check, Copy, Download, ExternalLink, PlusSquare, X } from "lucide-react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { ArrowDown, ArrowUp, Check, Copy, Download, ExternalLink, Menu, MonitorDown, MoreHorizontal, MoreVertical, PlusSquare, Smartphone, X } from "lucide-react";
 import {
   detectInstallContext,
   getCapturedPrompt,
+  installContextApplies,
   installPromptVersion,
   isAndroid,
   isRunningStandalone,
   showInstallPrompt,
   subscribeInstallPrompt,
   wasInstalledThisSession,
-  type InstallContext
+  type InstallContext,
+  type InstallGuideId
 } from "@/features/training/installPrompt";
 import "./install-card.css";
 
@@ -24,15 +26,42 @@ function writeDismissed() {
   try { localStorage.setItem(INSTALL_CARD_DISMISSED_KEY, "1"); } catch { /* storage unavailable: hide for this visit only */ }
 }
 
-/** Whether the card has anything to offer on this device right now (used to add it as the last setup step). */
-export function installCardApplies() {
-  if (typeof window === "undefined" || wasInstalledThisSession()) return false;
-  const context = detectInstallContext({ userAgent: navigator.userAgent, standalone: isRunningStandalone(), hasPrompt: Boolean(getCapturedPrompt()), maxTouchPoints: navigator.maxTouchPoints });
-  return context !== "installed" && context !== "unsupported";
+function currentContext(): InstallContext {
+  if (typeof window === "undefined") return "unsupported";
+  if (wasInstalledThisSession()) return "installed";
+  return detectInstallContext({ userAgent: navigator.userAgent, standalone: isRunningStandalone(), hasPrompt: Boolean(getCapturedPrompt()), maxTouchPoints: navigator.maxTouchPoints });
 }
 
-/** Safari's Share button: a square with an arrow up out of it. */
-function SafariShareIcon({ size = 20 }: { size?: number }) {
+/** Whether there is anything to offer on this device right now (used to add it as the last setup step). */
+export function installCardApplies() {
+  return installContextApplies(currentContext());
+}
+
+/** The install context, kept current as the browser offers or uses its install prompt or the display mode changes. */
+function useInstallContext() {
+  useSyncExternalStore(subscribeInstallPrompt, installPromptVersion, () => 0);
+  const [, setStandaloneTick] = useState(0);
+  useEffect(() => {
+    const media = typeof window.matchMedia === "function" ? window.matchMedia("(display-mode: standalone)") : null;
+    const onChange = () => setStandaloneTick((tick) => tick + 1);
+    media?.addEventListener?.("change", onChange);
+    return () => media?.removeEventListener?.("change", onChange);
+  }, []);
+  return currentContext();
+}
+
+/** Mounted on the client (the install state exists only in the browser). */
+function useMounted() {
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setMounted(true), 0);
+    return () => window.clearTimeout(timer);
+  }, []);
+  return mounted;
+}
+
+/** The iOS Share button: a square with an arrow up out of it. */
+function ShareIcon({ size = 20 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d="M8.5 9H6.8A1.8 1.8 0 0 0 5 10.8v8.4A1.8 1.8 0 0 0 6.8 21h10.4a1.8 1.8 0 0 0 1.8-1.8v-8.4A1.8 1.8 0 0 0 17.2 9h-1.7" />
@@ -42,47 +71,122 @@ function SafariShareIcon({ size = 20 }: { size?: number }) {
   );
 }
 
-/**
- * Install Spark on the home screen (user request 2026-11-19). Shows the right path for the device: a one-tap install
- * where the browser offers it (Chrome, Edge), a three-step guide in iPhone Safari, and "open in your browser" with a
- * copy-link button inside apps like Gmail or Instagram. Hidden when Spark already runs installed, and once dismissed on
- * this device.
- */
-export function InstallSparkCard({ variant = "today", onDone }: {
-  /** "onboarding": the last step of setup, with a "Not now" that continues instead of a close button. */
-  variant?: "today" | "onboarding";
-  onDone?: () => void;
-}) {
-  useSyncExternalStore(subscribeInstallPrompt, installPromptVersion, () => 0);
-  const [ready, setReady] = useState(false);
-  const [dismissed, setDismissed] = useState(false);
-  const [standalone, setStandalone] = useState(false);
+const Word = ({ children }: { children: string }) => <span className="training-install-card__step-word">{children}</span>;
+
+interface GuideStep { icon: ReactNode; title: string; detail: string }
+interface InstallGuide { browser: string; title: string; steps: GuideStep[]; hint?: { direction: "up" | "down"; text: string } }
+
+/** Step-by-step install guides, one per browser, matching where each browser keeps its menu. */
+const GUIDES: Record<InstallGuideId, InstallGuide> = {
+  iosSafari: {
+    browser: "Safari", title: "Add Spark to your Home Screen",
+    steps: [
+      { icon: <ShareIcon />, title: "Tap Share", detail: "In the toolbar at the bottom (top on iPad). On newer iPhones it's in the ••• menu" },
+      { icon: <PlusSquare size={20} />, title: "Tap “Add to Home Screen”", detail: "Scroll down the share menu if you don't see it" },
+      { icon: <Word>Add</Word>, title: "Tap Add", detail: "Top right. Spark appears on your Home Screen" }
+    ],
+    hint: { direction: "down", text: "Share is down here" }
+  },
+  iosChrome: {
+    browser: "Chrome", title: "Add Spark to your Home Screen",
+    steps: [
+      { icon: <ShareIcon />, title: "Tap Share", detail: "In the address bar at the top right" },
+      { icon: <PlusSquare size={20} />, title: "Tap “Add to Home Screen”", detail: "Scroll down the share menu if you don't see it" },
+      { icon: <Word>Add</Word>, title: "Tap Add", detail: "Spark appears on your Home Screen" }
+    ],
+    hint: { direction: "up", text: "Share is up here" }
+  },
+  iosEdge: {
+    browser: "Edge", title: "Add Spark to your Home Screen",
+    steps: [
+      { icon: <MoreHorizontal size={20} />, title: "Tap the ••• menu", detail: "In the bar at the bottom of the screen" },
+      { icon: <ShareIcon />, title: "Tap Share, then “Add to Home Screen”", detail: "Scroll down the share menu if you don't see it" },
+      { icon: <Word>Add</Word>, title: "Tap Add", detail: "Spark appears on your Home Screen" }
+    ],
+    hint: { direction: "down", text: "The menu is down here" }
+  },
+  iosFirefox: {
+    browser: "Firefox", title: "Add Spark to your Home Screen",
+    steps: [
+      { icon: <Menu size={20} />, title: "Tap the ☰ menu", detail: "In the bar at the bottom of the screen" },
+      { icon: <ShareIcon />, title: "Tap Share, then “Add to Home Screen”", detail: "Scroll down the share menu if you don't see it" },
+      { icon: <Word>Add</Word>, title: "Tap Add", detail: "Spark appears on your Home Screen" }
+    ],
+    hint: { direction: "down", text: "The menu is down here" }
+  },
+  androidChrome: {
+    browser: "Chrome", title: "Install Spark",
+    steps: [
+      { icon: <MoreVertical size={20} />, title: "Tap the ⋮ menu", detail: "Top right, next to the address bar" },
+      { icon: <Smartphone size={20} />, title: "Tap “Add to home screen”", detail: "Some phones call it “Install app”" },
+      { icon: <Word>Install</Word>, title: "Tap Install", detail: "Spark appears with your other apps" }
+    ],
+    hint: { direction: "up", text: "The menu is up here" }
+  },
+  androidSamsung: {
+    browser: "Samsung Internet", title: "Install Spark",
+    steps: [
+      { icon: <Menu size={20} />, title: "Tap the ☰ menu", detail: "In the bar at the bottom of the screen" },
+      { icon: <PlusSquare size={20} />, title: "Tap “Add page to”", detail: "Then choose Home screen" },
+      { icon: <Word>Add</Word>, title: "Tap Add", detail: "Spark appears on your home screen" }
+    ],
+    hint: { direction: "down", text: "The menu is down here" }
+  },
+  androidFirefox: {
+    browser: "Firefox", title: "Install Spark",
+    steps: [
+      { icon: <MoreVertical size={20} />, title: "Tap the ⋮ menu", detail: "Next to the address bar" },
+      { icon: <Smartphone size={20} />, title: "Tap “Add app to Home screen”", detail: "Older versions call it “Install”" },
+      { icon: <Word>Add</Word>, title: "Tap Add", detail: "Spark appears on your home screen" }
+    ]
+  },
+  androidEdge: {
+    browser: "Edge", title: "Install Spark",
+    steps: [
+      { icon: <MoreHorizontal size={20} />, title: "Tap the ••• menu", detail: "In the bar at the bottom of the screen" },
+      { icon: <Smartphone size={20} />, title: "Tap “Add to phone”", detail: "Swipe the menu sideways if you don't see it" },
+      { icon: <Word>Install</Word>, title: "Tap Install", detail: "Spark appears with your other apps" }
+    ],
+    hint: { direction: "down", text: "The menu is down here" }
+  },
+  desktopChrome: {
+    browser: "Chrome", title: "Install Spark on this computer",
+    steps: [
+      { icon: <MonitorDown size={20} />, title: "Click the install icon", detail: "At the right end of the address bar" },
+      { icon: <MoreVertical size={20} />, title: "No icon? Open the ⋮ menu", detail: "Cast, save and share, then “Install page as app”" },
+      { icon: <Word>Install</Word>, title: "Click Install", detail: "Spark opens in its own window" }
+    ]
+  },
+  desktopEdge: {
+    browser: "Edge", title: "Install Spark on this computer",
+    steps: [
+      { icon: <MonitorDown size={20} />, title: "Click “App available”", detail: "The icon at the right end of the address bar" },
+      { icon: <MoreHorizontal size={20} />, title: "No icon? Open the ••• menu", detail: "Apps, then “Install this site as an app”" },
+      { icon: <Word>Install</Word>, title: "Click Install", detail: "Spark opens in its own window" }
+    ]
+  },
+  macSafari: {
+    browser: "Safari", title: "Add Spark to your Dock",
+    steps: [
+      { icon: <Word>File</Word>, title: "Open the File menu", detail: "In the menu bar at the top of the screen" },
+      { icon: <PlusSquare size={20} />, title: "Choose “Add to Dock”", detail: "Or use Share in the toolbar" },
+      { icon: <Word>Add</Word>, title: "Click Add", detail: "Spark opens in its own window" }
+    ]
+  }
+};
+
+const isGuide = (context: InstallContext): context is InstallGuideId => context in GUIDES;
+
+export function installTitle(context: InstallContext) {
+  if (context === "prompt") return "Install Spark";
+  if (isGuide(context)) return GUIDES[context].title;
+  return typeof navigator !== "undefined" && isAndroid(navigator.userAgent) ? "Open Spark in Chrome" : "Open Spark in Safari";
+}
+
+/** The install instructions for the browser in use: one button, a guide, or "open in your browser". */
+function InstallSparkBody({ context, onInstalled }: { context: InstallContext; onInstalled?: () => void }) {
   const [copied, setCopied] = useState(false);
-
-  useEffect(() => {
-    // Read device state after mount (localStorage and display mode don't exist on the server).
-    const timer = window.setTimeout(() => {
-      setDismissed(variant === "today" && readDismissed());
-      setStandalone(isRunningStandalone());
-      setReady(true);
-    }, 0);
-    const media = typeof window.matchMedia === "function" ? window.matchMedia("(display-mode: standalone)") : null;
-    const onChange = () => setStandalone(isRunningStandalone());
-    media?.addEventListener?.("change", onChange);
-    return () => { window.clearTimeout(timer); media?.removeEventListener?.("change", onChange); };
-  }, [variant]);
-
-  if (!ready) return null;
-  const context: InstallContext = wasInstalledThisSession()
-    ? "installed"
-    : detectInstallContext({ userAgent: navigator.userAgent, standalone, hasPrompt: Boolean(getCapturedPrompt()), maxTouchPoints: navigator.maxTouchPoints });
-  if (context === "installed" || context === "unsupported" || dismissed) return null;
-
-  const dismiss = () => {
-    if (variant === "today") writeDismissed();
-    setDismissed(true);
-    onDone?.();
-  };
+  const android = isAndroid(navigator.userAgent);
   const copyLink = async () => {
     const url = `${window.location.origin}/training`;
     try {
@@ -95,79 +199,171 @@ export function InstallSparkCard({ variant = "today", onDone }: {
       field.style.opacity = "0";
       document.body.appendChild(field);
       field.select();
-      try { document.execCommand("copy"); } catch { /* the link is still shown below */ }
+      try { document.execCommand("copy"); } catch { /* the instructions still say where to go */ }
       field.remove();
     }
     setCopied(true);
   };
-  const android = isAndroid(navigator.userAgent);
+
+  if (context === "prompt") {
+    return (
+      <button type="button" className="training-primary-button training-install-card__action" data-testid="install-spark-button" onClick={() => void showInstallPrompt().then((outcome) => { if (outcome === "accepted") onInstalled?.(); })}>
+        <Download size={18} />Install Spark
+      </button>
+    );
+  }
+
+  if (isGuide(context)) {
+    const guide = GUIDES[context];
+    return (
+      <>
+        {guide.hint?.direction === "up" ? <p className="training-install-card__toolbar-hint is-up" aria-hidden="true"><ArrowUp size={18} /><span>{guide.hint.text}</span></p> : null}
+        <ol className="training-install-card__steps" data-testid="install-steps" data-browser={guide.browser}>
+          {guide.steps.map((step) => (
+            <li key={step.title}>
+              <span className="training-install-card__step-icon">{step.icon}</span>
+              <div><strong>{step.title}</strong><small>{step.detail}</small></div>
+            </li>
+          ))}
+        </ol>
+        {guide.hint?.direction === "down" ? <p className="training-install-card__toolbar-hint" aria-hidden="true"><ArrowDown size={18} /><span>{guide.hint.text}</span></p> : null}
+      </>
+    );
+  }
+
   const chromeIntent = `intent://${window.location.host}/training#Intent;scheme=https;package=com.android.chrome;end`;
-
   return (
-    <section className={`training-panel training-install-card training-install-card--${variant}`} data-testid="install-spark-card" data-context={context} aria-labelledby="install-spark-title">
-      <header>
-        {/* eslint-disable-next-line @next/next/no-img-element -- a small static app icon; image optimization would only add cost */}
-        <img src="/brand/spark/spark-app-icon-carbon-192.png" alt="" width={44} height={44} />
-        <div>
-          <span className="training-label">Spark on your home screen</span>
-          <h2 id="install-spark-title">
-            {context === "prompt" ? "Install Spark" : context === "iosSafari" ? "Add Spark to your Home Screen" : android ? "Open Spark in Chrome" : "Open Spark in Safari"}
-          </h2>
-        </div>
-        {variant === "today" ? <button type="button" className="training-install-card__close" aria-label="Dismiss install suggestion" onClick={dismiss}><X size={18} /></button> : null}
-      </header>
-      <p className="training-install-card__why">Opens full screen like an app, stays signed in, and is one tap away at the gym.</p>
-
-      {context === "prompt" ? (
-        <button type="button" className="training-primary-button training-install-card__action" data-testid="install-spark-button" onClick={() => void showInstallPrompt().then(() => undefined)}>
-          <Download size={18} />Install Spark
+    <>
+      <p className="training-install-card__note">
+        {context === "otherBrowser"
+          ? android ? "This browser can't install Spark. Open it in Chrome to add it to your home screen." : "This browser can't add Spark to the Home Screen. Copy the link and open it in Safari."
+          : android
+            ? "You're in an app's built-in browser, which can't install Spark. Open it in Chrome instead."
+            : "You're in an app's built-in browser, which can't add Spark to the Home Screen. Tap ••• or the share menu and choose Open in Safari, or copy the link."}
+      </p>
+      <div className="training-install-card__buttons">
+        {android ? <a className="training-primary-button training-install-card__action" href={chromeIntent} data-testid="install-open-browser"><ExternalLink size={18} />Open in Chrome</a> : null}
+        <button type="button" className={android ? "training-ghost-button training-install-card__action" : "training-primary-button training-install-card__action"} data-testid="install-copy-link" onClick={() => void copyLink()}>
+          {copied ? <Check size={18} /> : <Copy size={18} />}{copied ? "Link copied" : "Copy link"}
         </button>
-      ) : null}
+      </div>
+      {copied ? <p className="training-install-card__note" role="status">Paste it into {android ? "Chrome" : "Safari"}&apos;s address bar, then add Spark from there.</p> : null}
+    </>
+  );
+}
 
-      {context === "iosSafari" ? (
-        <>
-          <ol className="training-install-card__steps" data-testid="install-ios-steps">
-            <li>
-              <span className="training-install-card__step-icon"><SafariShareIcon /></span>
-              <div><strong>Tap Share</strong><small>In Safari&apos;s toolbar at the bottom of the screen (top on iPad)</small></div>
-            </li>
-            <li>
-              <span className="training-install-card__step-icon"><PlusSquare size={20} /></span>
-              <div><strong>Tap &ldquo;Add to Home Screen&rdquo;</strong><small>Scroll down the share menu if you don&apos;t see it</small></div>
-            </li>
-            <li>
-              <span className="training-install-card__step-icon training-install-card__step-icon--text">Add</span>
-              <div><strong>Tap Add</strong><small>Top right. Spark appears on your Home Screen</small></div>
-            </li>
-          </ol>
-          <p className="training-install-card__toolbar-hint" aria-hidden="true"><ArrowDown size={18} /><span>Share is down here</span></p>
-        </>
-      ) : null}
+function InstallSparkHeader({ context, titleId, onClose }: { context: InstallContext; titleId: string; onClose?: () => void }) {
+  return (
+    <header>
+      {/* eslint-disable-next-line @next/next/no-img-element -- a small static app icon; image optimization would only add cost */}
+      <img src="/brand/spark/spark-app-icon-carbon-192.png" alt="" width={48} height={48} />
+      <div>
+        <span className="training-label">{isGuide(context) ? `In ${GUIDES[context].browser}` : "Spark on your home screen"}</span>
+        <h2 id={titleId}>{installTitle(context)}</h2>
+      </div>
+      {onClose ? <button type="button" className="training-install-card__close" aria-label="Dismiss install suggestion" onClick={onClose}><X size={18} /></button> : null}
+    </header>
+  );
+}
 
-      {context === "inAppBrowser" || context === "iosOtherBrowser" ? (
-        <>
-          <p className="training-install-card__note">
-            {context === "iosOtherBrowser"
-              ? "On iPhone, only Safari can add Spark to the Home Screen. Copy the link and open it in Safari."
-              : android
-                ? "You're in an app's built-in browser, which can't install Spark. Open it in Chrome instead."
-                : "You're in an app's built-in browser, which can't add Spark to the Home Screen. Tap ••• or the share menu and choose Open in Safari, or copy the link."}
-          </p>
-          <div className="training-install-card__buttons">
-            {android && context === "inAppBrowser" ? (
-              <a className="training-primary-button training-install-card__action" href={chromeIntent} data-testid="install-open-browser"><ExternalLink size={18} />Open in Chrome</a>
-            ) : null}
-            <button type="button" className={android && context === "inAppBrowser" ? "training-ghost-button training-install-card__action" : "training-primary-button training-install-card__action"} data-testid="install-copy-link" onClick={() => void copyLink()}>
-              {copied ? <Check size={18} /> : <Copy size={18} />}{copied ? "Link copied" : "Copy link"}
-            </button>
-          </div>
-          {copied ? <p className="training-install-card__note" role="status">Paste it into {android ? "Chrome" : "Safari"}&apos;s address bar, then add Spark from there.</p> : null}
-        </>
-      ) : null}
+const WHY = "Opens full screen like an app, stays signed in, and is one tap away at the gym.";
 
-      {variant === "onboarding" ? (
-        <button type="button" className="training-ghost-button training-install-card__action" data-testid="install-not-now" onClick={dismiss}>Not now</button>
-      ) : null}
+/**
+ * Install Spark as a bottom sheet that slides up (user request 2026-11-19), only when Spark isn't installed and the
+ * browser has some way to install it. "Not now", the close button and tapping outside remember the choice on this
+ * device unless `remember` is false (opened on purpose from Profile).
+ */
+export function InstallSparkSheet({ open, remember = true, onClose }: { open: boolean; remember?: boolean; onClose: () => void }) {
+  const context = useInstallContext();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const applies = installContextApplies(context);
+  const visible = open && applies;
+
+  useEffect(() => {
+    const element = dialog.current;
+    if (visible && element && !element.open) element.showModal();
+  }, [visible]);
+  useEffect(() => {
+    // Installed while open (appinstalled, or accepted in the browser's dialog): nothing left to do.
+    if (open && !applies) onClose();
+  }, [applies, onClose, open]);
+
+  if (!visible) return null;
+  const close = () => {
+    if (remember) writeDismissed();
+    onClose();
+  };
+  return (
+    <dialog
+      ref={dialog}
+      className="training-install-sheet"
+      data-testid="install-spark-sheet"
+      data-context={context}
+      aria-labelledby="install-spark-sheet-title"
+      onCancel={(event) => { event.preventDefault(); close(); }}
+      onClick={(event) => { if (event.target === event.currentTarget) close(); }}
+    >
+      <section className="training-install-card training-install-sheet__panel">
+        <span className="training-install-sheet__handle" aria-hidden="true" />
+        <InstallSparkHeader context={context} titleId="install-spark-sheet-title" onClose={close} />
+        <p className="training-install-card__why">{WHY}</p>
+        <InstallSparkBody context={context} onInstalled={onClose} />
+        <button type="button" className="training-ghost-button training-install-card__action" data-testid="install-not-now" onClick={close}>Not now</button>
+      </section>
+    </dialog>
+  );
+}
+
+/**
+ * Today: offers the install sheet once, a moment after the first completed workout, when Spark isn't installed and
+ * the user hasn't said no on this device. `blocked` holds it back while another dialog is open.
+ */
+export function InstallSparkAutoSheet({ eligible, blocked = false }: { eligible: boolean; blocked?: boolean }) {
+  const context = useInstallContext();
+  const [open, setOpen] = useState(false);
+  const [offered, setOffered] = useState(false);
+  const applies = installContextApplies(context);
+
+  useEffect(() => {
+    if (!eligible || blocked || offered || !applies) return;
+    const timer = window.setTimeout(() => {
+      setOffered(true);
+      if (!readDismissed()) setOpen(true);
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [applies, blocked, eligible, offered]);
+
+  return <InstallSparkSheet open={open} onClose={() => setOpen(false)} />;
+}
+
+/** Profile → Settings: install Spark any time (also after "Not now"). Hidden when installed or not possible. */
+export function InstallSparkSettingRow() {
+  const context = useInstallContext();
+  const mounted = useMounted();
+  const [open, setOpen] = useState(false);
+  if (!mounted || !installContextApplies(context)) return null;
+  return (
+    <>
+      <button type="button" className="training-panel training-install-setting" data-testid="install-spark-setting" onClick={() => setOpen(true)}>
+        <i aria-hidden="true"><Download size={18} /></i>
+        <span><span className="training-label">App</span><strong>{installTitle(context)}</strong><small>{WHY}</small></span>
+      </button>
+      <InstallSparkSheet open={open} remember={false} onClose={() => setOpen(false)} />
+    </>
+  );
+}
+
+/** The last setup step: the same instructions inline, with "Not now" continuing setup. */
+export function InstallSparkCard({ onDone }: { variant?: "onboarding"; onDone?: () => void }) {
+  const context = useInstallContext();
+  const mounted = useMounted();
+  if (!mounted || !installContextApplies(context)) return null;
+  return (
+    <section className="training-panel training-install-card training-install-card--onboarding" data-testid="install-spark-card" data-context={context} aria-labelledby="install-spark-title">
+      <InstallSparkHeader context={context} titleId="install-spark-title" />
+      <p className="training-install-card__why">{WHY}</p>
+      <InstallSparkBody context={context} onInstalled={onDone} />
+      <button type="button" className="training-ghost-button training-install-card__action" data-testid="install-not-now" onClick={onDone}>Not now</button>
     </section>
   );
 }

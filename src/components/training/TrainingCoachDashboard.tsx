@@ -65,8 +65,6 @@ interface TrainingCoachDashboardProps {
   coachChat?: ReactNode;
   momentumPanel: ReactNode;
   quickLog: ReactNode;
-  /** "Install Spark" once the first workout is done (hidden when installed or dismissed). */
-  installCard?: ReactNode;
   /** "Coach is learning you" until the coach is calibrated, and the finish-setup prompt. */
   learningPanel?: ReactNode;
 }
@@ -108,7 +106,6 @@ export function TrainingCoachDashboard({
   coachChat,
   momentumPanel,
   quickLog,
-  installCard,
   learningPanel
 }: TrainingCoachDashboardProps) {
   // An unsaved check-in draft from today (for example after a reload) reopens the dialog until it is saved or closed.
@@ -421,7 +418,6 @@ export function TrainingCoachDashboard({
         </div> : null}
       />
       {learningPanel}
-      {installCard}
       <div className="training-home-support">
       {momentumPanel}
       {coachChat}

@@ -80,6 +80,10 @@ test("a new account: setup, opt-in habits, starting point test, coach learning c
   await expect(flow.locator(".training-setup-test li")).toHaveCount(9);
   await expect(flow).toContainText("a week of Premium coach");
   await flow.getByTestId("onboarding-start-test").click();
+  // Last step on browsers that can install Spark: how to put it on the home screen.
+  await expect(flow.getByTestId("onboarding-install")).toBeVisible();
+  await expect(flow.getByTestId("onboarding-install")).toContainText(/Install Spark/);
+  await flow.getByTestId("onboarding-install-continue").click();
   await expect(flow).toBeHidden();
 
   // The test runs in the normal guided workout, with its instructions visible once started.
@@ -183,7 +187,8 @@ test.describe("iPhone Safari setup", () => {
     await flow.getByTestId("onboarding-test-later").click();
     const install = flow.getByTestId("onboarding-install");
     await expect(install).toBeVisible();
-    await expect(install.getByTestId("install-ios-steps").locator("li")).toHaveCount(3);
+    await expect(install.getByTestId("install-steps").locator("li")).toHaveCount(3);
+    await expect(install.getByTestId("install-steps")).toHaveAttribute("data-browser", "Safari");
     await expect(install.getByRole("button", { name: "Dismiss install suggestion" })).toHaveCount(0);
     await flow.getByTestId("onboarding-install-continue").click();
     await expect(flow).toBeHidden();

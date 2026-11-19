@@ -24,7 +24,7 @@ import {
   WifiOff
 } from "lucide-react";
 import { AccountAccessPanel } from "./AccountAccessPanel";
-import { InstallSparkCard } from "./InstallSparkCard";
+import { InstallSparkAutoSheet, InstallSparkSettingRow } from "./InstallSparkCard";
 import { CardioBars, MiniBarChart } from "./TrainingCharts";
 import { CoachChatPanel } from "./CoachChatPanel";
 import { AiCostSettings } from "./AiCostSettings";
@@ -3083,7 +3083,6 @@ export function TrainingApp() {
                 onCancel={() => void cancelAiRequest("chat")}
               />
             }
-            installCard={data.workouts.some((workout) => workout.completed) ? <InstallSparkCard /> : null}
             learningPanel={calibration && (calibration.level === "learning" || !data.profile.setupCompletedAt) && (data.profile.setupCompletedAt || accountSignedIn) ? (
               <CoachLearningCard
                 calibration={calibration}
@@ -3223,6 +3222,10 @@ export function TrainingApp() {
           onSelect={handleExercisePickerSelect}
         />
       ) : null}
+      <InstallSparkAutoSheet
+        eligible={activeTab === "dashboard" && data.workouts.some((workout) => workout.completed)}
+        blocked={onboardingOpen || typeof accountCheck === "object" || Boolean(momentumCelebration) || Boolean(builderState) || Boolean(exercisePicker)}
+      />
       {onboardingOpen && typeof accountCheck !== "object" ? (
         <TrainingSetupWizard
           profile={data.profile}
@@ -4064,6 +4067,7 @@ function ProfileScreen({
             )}
           </TrainingDisclosure>
 
+          <InstallSparkSettingRow />
           {authState.status === "authenticated" ? <AccountAccessPanel interest={authState.user?.interest ?? null} /> : null}
 
           <TrainingDisclosure

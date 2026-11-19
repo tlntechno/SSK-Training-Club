@@ -116,6 +116,13 @@ async function waitForTrainingApp(page: Page) {
   await expect(coach).toBeVisible();
 }
 
+/** Lets the "Install Spark" sheet show in this test (other tests start with it dismissed). */
+export async function allowInstallSheet(page: Page) {
+  await page.addInitScript(() => {
+    (window as unknown as { __sparkInstallSheetTest?: boolean }).__sparkInstallSheetTest = true;
+  });
+}
+
 export async function clearTrainingData(page: Page) {
   await page.goto("/training");
   await page.evaluate(
@@ -128,6 +135,8 @@ export async function clearTrainingData(page: Page) {
       });
 
       localStorage.clear();
+      // The install sheet would cover unrelated tests; specs about it opt in with allowInstallSheet().
+      if (!(window as unknown as { __sparkInstallSheetTest?: boolean }).__sparkInstallSheetTest) localStorage.setItem("spark-install-card-dismissed", "1");
 
       if ("caches" in window) {
         const keys = await caches.keys();
@@ -145,6 +154,8 @@ export async function importBackup(page: Page, fixture: FixtureName | TrainingFi
   await page.goto("/training");
   await page.evaluate(
     async ({ backup: importedBackup, dbName, dbVersion, storeNames }) => {
+      // The install sheet would cover unrelated tests; specs about it opt in with allowInstallSheet().
+      if (!(window as unknown as { __sparkInstallSheetTest?: boolean }).__sparkInstallSheetTest) localStorage.setItem("spark-install-card-dismissed", "1");
       await new Promise<void>((resolve, reject) => {
         const deleteRequest = indexedDB.deleteDatabase(dbName);
         deleteRequest.onsuccess = () => resolve();
