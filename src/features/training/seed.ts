@@ -22,7 +22,7 @@ import type {
   UserProfile,
   WorkoutSession
 } from "./types";
-import { createDefaultGamificationState } from "./gamification";
+import { REWARD_CATALOG, addCatalogReward, createDefaultGamificationState, setHabitEnabled } from "./gamification";
 import { createDefaultCoachNote, createDefaultCoachProviderConfig, createDefaultReadinessCheckIn } from "./adaptiveCoach";
 
 type ExerciseSeed = {
@@ -1201,7 +1201,7 @@ export function createDemoData(now = new Date()): TrainingBackup {
   const coachNotes: CoachNote[] = [createDefaultCoachNote(now)];
   const coachProviderConfig: CoachProviderConfig = createDefaultCoachProviderConfig(now);
 
-  return { version: 3, exportedAt: now.toISOString(), profile, workouts, cardio, recovery, metrics, readiness, coachNotes, coachProviderConfig, customExercises: [], gamification: createDefaultGamificationState(now) };
+  return { version: 3, exportedAt: now.toISOString(), profile, workouts, cardio, recovery, metrics, readiness, coachNotes, coachProviderConfig, customExercises: [], gamification: demoGamification(now) };
 }
 
 export function getBlock(blockId: TrainingBlockId) {
@@ -1210,4 +1210,12 @@ export function getBlock(blockId: TrainingBlockId) {
 
 export function getExercise(exerciseId: string) {
   return exerciseById.get(exerciseId);
+}
+
+/** The demo shows habits and rewards switched on, so every Momentum screen has something in it. */
+function demoGamification(now: Date) {
+  let state = createDefaultGamificationState(now);
+  for (const key of ["lowMobile", "noCandy", "noPorn"] as const) state = setHabitEnabled(state, key, true, now);
+  for (const reward of REWARD_CATALOG) state = addCatalogReward(state, reward.id, now);
+  return state;
 }

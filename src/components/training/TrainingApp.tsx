@@ -58,6 +58,7 @@ import "./training-premium.css";
 // Liquid-glass layer (branch liquid-glass); imported after the workout screen styles so it wins ties.
 import "./glass.css";
 import "./settings.css";
+import "./onboarding.css";
 import { TrainingHeatmap } from "./TrainingHeatmap";
 import { TrainingPwaRegistrar } from "./TrainingPwaRegistrar";
 import type {
@@ -77,7 +78,12 @@ import {
 import { clearStoredWorkoutFlow, clearWorkoutFlow, readWorkoutFlow } from "./workoutFlowStorage";
 import { buildAdaptiveCoachDecision, getTodaysCoachNote, getTodaysReadiness, normalizeTrainingBackup } from "@/features/training/adaptiveCoach";
 import { COACH_MODELS, getCoachProviderName, getStoredCoachModel, isBackgroundCoachMode } from "@/features/training/coachModels";
-import { addMomentumQuest, addMomentumReward, completeMomentumQuest, completionIdForQuest, getMomentumTotals, redeemMomentumReward, undoMomentumQuest } from "@/features/training/gamification";
+import { ACCOUNT_TIERS, CALIBRATION_REWARD_DAYS, CALIBRATION_REWARD_POINTS, type AccountAllowance, type AccountTier, type TierModelMode } from "@/features/training/accountTiers";
+import { getCoachCalibration } from "@/features/training/coachCalibration";
+import { buildAssessmentWorkout } from "@/features/training/assessment";
+import { CoachLearningCard } from "./CoachLearningCard";
+import type { OnboardingResult } from "./TrainingSetupWizard";
+import { CALIBRATION_COMPLETION_ID, awardCalibrationPoints, addMomentumQuest, addMomentumReward, completeMomentumQuest, completionIdForQuest, getMomentumTotals, redeemMomentumReward, undoMomentumQuest } from "@/features/training/gamification";
 import { buildSetPrescriptionSnapshot, getExerciseHistorySamples } from "@/features/training/loadPrescription";
 import { validateNextSetCoachResponse } from "@/features/training/aiCoach";
 import { buildDeterministicNextSetSuggestion, buildPersonalizedWorkoutDraft, buildSetTargetSnapshot, buildWeeklyPlan, createManualExerciseEntry, dropSetLoad, estimateWorkoutDuration, getDefaultWorkoutEntries, getEntryRestRecommendation, getWorkoutRestAfterSet, logsPerSide, recommendTrainingBlock, resolveEntryLoadMode, suggestRestRecommendation } from "@/features/training/planner";
@@ -191,7 +197,8 @@ type TrainingAccountUser = {
   owner: boolean;
   /** Only admins set their own daily AI limit; everyone else gets the limit their account has on the server. */
   admin?: boolean;
-  ai?: { limit: number; usedToday: number; approved: boolean };
+  ai?: AccountAllowance;
+  interest?: { tier: AccountTier; at: string } | null;
   via: "account" | "accessCode";
 };
 type TrainingAuthState =
@@ -570,6 +577,12 @@ function accountAiLimit(authState: TrainingAuthState) {
   return authState.user.ai?.limit ?? 3;
 }
 
+/** Models a non-admin's plan includes; admins and access-code sign-ins can pick any model. */
+function planModelAllowed(authState: TrainingAuthState, mode: string) {
+  if (authState.status !== "authenticated" || authState.user?.admin !== false || !authState.user.ai?.limits) return true;
+  return (authState.user.ai.limits[mode as TierModelMode] ?? 0) > 0;
+}
+
 function effectiveAiDailyLimit(config: CoachProviderConfig, authState: TrainingAuthState) {
   return Math.max(1, accountAiLimit(authState) ?? config.dailyRequestLimit ?? 3);
 }
@@ -729,8 +742,8 @@ export function TrainingApp() {
   }, []);
   const trainingNow = useMemo(() => devTrainingNow ?? wallClock, [devTrainingNow, wallClock]);
 
-  const celebrateMomentum = (before: TrainingBackup["gamification"], after: TrainingBackup["gamification"], points: number, title: string) => {
-    if (points <= 0) return;
+  const celebrateMomentum = (before: TrainingBackup["gamification"], after: TrainingBackup["gamification"], points: number, title: string, force = false) => {
+    if (points <= 0 || (after.preferences.momentumOff && !force)) return;
     const previousLevel = getMomentumTotals(before).level.name;
     const nextTotals = getMomentumTotals(after);
     const milestone = previousLevel !== nextTotals.level.name ? `${nextTotals.level.name} unlocked` : undefined;
@@ -1499,6 +1512,61 @@ export function TrainingApp() {
     void orientation?.lock?.("portrait-primary").catch(() => undefined);
   }, [activeTab, devicePreferences.portraitLockEnabled]);
 
+  // First login (accounts, user request 2026-11-19): once the account's server copy has been checked, a brand-new
+  // account gets the setup flow. Accounts that already have training data never see it.
+  const [onboardingOpen, setOnboardingOpen] = useState(false);
+  const onboardingShownRef = useRef(false);
+  const accountSignedIn = authState.status === "authenticated" && authState.user?.via === "account";
+  const syncSettled = accountSignedIn && accountCheck === "ok" && (syncState.status === "synced" || syncState.status === "error");
+  useEffect(() => {
+    if (!data || !syncSettled || data.profile.setupCompletedAt) return;
+    // Deferred a tick, like the account check above, so the state change happens outside the effect body.
+    const timer = window.setTimeout(() => {
+      if (hasMeaningfulTrainingData(data)) {
+        const profile = { ...data.profile, setupCompletedAt: new Date().toISOString() };
+        setData((current) => (current ? { ...current, profile } : current));
+        void saveProfile(profile).catch(() => undefined);
+        return;
+      }
+      if (onboardingShownRef.current) return;
+      onboardingShownRef.current = true;
+      setOnboardingOpen(true);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [data, syncSettled]);
+
+  // "Coach is learning you" and its one-time reward: Momentum points, and for accounts on a plan a Premium week.
+  const calibration = useMemo(() => (data ? getCoachCalibration(data, exercises, trainingNow) : null), [data, trainingNow]);
+  useEffect(() => {
+    if (!data || calibration?.level !== "calibrated") return;
+    if (data.gamification.completions.some((item) => item.id === CALIBRATION_COMPLETION_ID)) return;
+    const result = awardCalibrationPoints(data.gamification, CALIBRATION_REWARD_POINTS, new Date());
+    if (!result.awarded) return;
+    const timer = window.setTimeout(() => {
+      void saveMomentumState(result.state);
+      celebrateMomentum(data.gamification, result.state, result.awarded, "Coach calibrated", true);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [calibration?.level, data]);
+  const rewardAttemptsRef = useRef(0);
+  const rewardInFlightRef = useRef(false);
+  useEffect(() => {
+    const user = authState.status === "authenticated" ? authState.user : undefined;
+    if (calibration?.level !== "calibrated" || !user || user.via !== "account" || user.admin !== false || user.ai?.rewardEarned) return;
+    if (syncState.status !== "synced" || rewardInFlightRef.current || rewardAttemptsRef.current >= 3) return;
+    rewardInFlightRef.current = true;
+    rewardAttemptsRef.current += 1;
+    void fetch("/api/training/plan/calibration-reward", { method: "POST" })
+      .then(async (response) => {
+        const body = (await response.json().catch(() => null)) as { ok?: boolean; granted?: boolean } | null;
+        if (!response.ok || !body?.ok) return;
+        if (body.granted) setNotice(`Premium coach unlocked for ${CALIBRATION_REWARD_DAYS} days. Enjoy the sharper plans.`);
+        setAuthState(await fetchTrainingAuthStatus());
+      })
+      .catch(() => undefined)
+      .finally(() => { rewardInFlightRef.current = false; });
+  }, [authState, calibration?.level, syncState]);
+
   if (!data || !plan || !weeklyCardio || !todaysReadiness || !todaysCoachNote || !adaptiveDecision) {
     return (
       <main id="main-content" tabIndex={-1} className="training-app training-app--loading">
@@ -1518,6 +1586,21 @@ export function TrainingApp() {
     setSyncState({ status: "syncing", message: "Signing in and checking server copy..." });
     syncReadyRef.current = false;
     setNotice("");
+  };
+
+  /** Local development only: this browser's copy is cleared and a brand-new account signs in, then setup starts. */
+  const startNewTestAccount = async () => {
+    if (activeRestTimer) await cancelRestNotification(activeRestTimer);
+    await clearTrainingRuntimeState();
+    await deleteTrainingDatabase().catch(() => undefined);
+    try { localStorage.removeItem(ACCOUNT_KEY_STORAGE); } catch { /* storage unavailable */ }
+    setStoredOfflineMode(false);
+    const result = await accountSignIn("dev-account", { redirect: false });
+    if (result?.error) {
+      setNotice("Couldn't create a test account. Is the dev server running in development mode?");
+      return;
+    }
+    window.location.replace(`/training?fresh=${Date.now()}`);
   };
 
   const continueOffline = () => {
@@ -2146,6 +2229,47 @@ export function TrainingApp() {
     if (switching) setActiveBlockId(switching);
     if (untouched) setDraftWorkout(createPersonalizedDraftFromData({ ...data, profile }, switching ?? activeBlockId, undefined, now));
     setNotice(switching ? `Setup saved. You're now in ${BLOCK_EXPLAINERS[switching].name}.` : "Setup saved. Your coach plans with your new answers.");
+  };
+
+  /** The starting point test: a fixed full-body session that measures strength per pattern and fitness. */
+  const startAssessmentWorkout = (profile: UserProfile = data.profile) => {
+    const workout = buildAssessmentWorkout(profile, exercises, { blockId: activeBlockId, now: trainingNow, newId });
+    setDraftWorkout({ ...workout, sessionSlot: todaysReadiness.sessionSlot ?? inferSessionSlot(trainingNow) });
+    if (activeRestTimer) void cancelRestNotification(activeRestTimer);
+    setActiveRestTimer(null);
+    setWorkoutAiResponse(null);
+    setWorkoutAiNotice(null);
+    setNextSetSuggestions({});
+    clearWorkoutFlow();
+    setActiveTab("workout");
+    window.scrollTo({ top: 0, behavior: "instant" });
+    setNotice("Starting point test is ready. Ramp up each lift, then one set stopping with 2 reps left.");
+  };
+
+  /** First-login setup finished: profile, body weight, Momentum choices, then the test now or later. */
+  const finishOnboarding = async (answers: TrainingSetupAnswers, result: OnboardingResult) => {
+    const now = devTrainingNow ?? new Date();
+    const profile: UserProfile = {
+      ...applySetupAnswers(data.profile, answers, now),
+      name: result.basics.name.trim() || data.profile.name,
+      heightCm: result.basics.heightCm,
+      weightKg: result.basics.weightKg,
+      ...(result.basics.ageRange ? { ageRange: result.basics.ageRange } : {}),
+      ...(result.basics.experience ? { experience: result.basics.experience } : {}),
+      setupCompletedAt: now.toISOString()
+    };
+    setOnboardingOpen(false);
+    await persistProfile(profile);
+    await saveMomentumState(result.gamification);
+    await saveQuickMetric({ id: newId("metric"), date: now.toISOString(), weightKg: result.basics.weightKg });
+    const switching = answers.switchToBlock && answers.switchToBlock !== activeBlockId ? answers.switchToBlock : null;
+    if (switching) setActiveBlockId(switching);
+    if (result.startAssessment) {
+      startAssessmentWorkout(profile);
+    } else {
+      setDraftWorkout(createPersonalizedDraftFromData({ ...data, profile }, switching ?? activeBlockId, undefined, now));
+      setNotice("You're set up. Do the starting point test next time you train, or start it from Today.");
+    }
   };
 
   const persistReadiness = async (checkIn: ReadinessCheckIn) => {
@@ -2913,6 +3037,7 @@ export function TrainingApp() {
             onChange={setTrainingTimeForDev}
             onShiftDay={shiftTrainingDayForDev}
             onSetSlot={setTrainingSlotForDev}
+            onNewTestAccount={process.env.NODE_ENV !== "production" ? () => void startNewTestAccount() : undefined}
           />
         ) : null}
 
@@ -2959,7 +3084,16 @@ export function TrainingApp() {
               />
             }
             installCard={data.workouts.some((workout) => workout.completed) ? <InstallSparkCard /> : null}
-            momentumPanel={<MomentumTodayPanel state={data.gamification} now={trainingNow} onToggle={(questId) => void toggleMomentumQuest(questId)} />}
+            learningPanel={calibration && (calibration.level === "learning" || !data.profile.setupCompletedAt) && (data.profile.setupCompletedAt || accountSignedIn) ? (
+              <CoachLearningCard
+                calibration={calibration}
+                setupDone={Boolean(data.profile.setupCompletedAt)}
+                fullAccess={authState.status !== "authenticated" || authState.user?.admin !== false}
+                onFinishSetup={() => setOnboardingOpen(true)}
+                onStartTest={() => startAssessmentWorkout()}
+              />
+            ) : null}
+            momentumPanel={data.gamification.preferences.momentumOff ? null : <MomentumTodayPanel state={data.gamification} now={trainingNow} onToggle={(questId) => void toggleMomentumQuest(questId)} />}
             quickLog={<QuickLogPanel onSaveCardio={saveQuickCardio} onSaveRecovery={saveQuickRecovery} onSaveMetric={saveQuickMetric} />}
           />
         ) : null}
@@ -3089,6 +3223,15 @@ export function TrainingApp() {
           onSelect={handleExercisePickerSelect}
         />
       ) : null}
+      {onboardingOpen && typeof accountCheck !== "object" ? (
+        <TrainingSetupWizard
+          profile={data.profile}
+          activeBlockId={activeBlockId}
+          onClose={() => { setOnboardingOpen(false); setNotice("Setup saved for later. Finish it from Today when you're ready."); }}
+          onSave={() => undefined}
+          onboarding={{ gamification: data.gamification, now: trainingNow, onFinish: (answers, result) => void finishOnboarding(answers, result) }}
+        />
+      ) : null}
       {typeof accountCheck === "object" && authState.status === "authenticated" ? (
         <AccountSwitchDialog
           email={authState.user?.email}
@@ -3123,13 +3266,16 @@ function DevTrainingTimePanel({
   isOverridden,
   onChange,
   onShiftDay,
-  onSetSlot
+  onSetSlot,
+  onNewTestAccount
 }: {
   value: Date;
   isOverridden: boolean;
   onChange: (date: Date | null) => void;
   onShiftDay: (days: number) => void;
   onSetSlot: (hour: number) => void;
+  /** Local development only: sign in as a brand-new account to try the first-login setup. */
+  onNewTestAccount?: () => void;
 }) {
   return (
     <details className="training-dev-time" data-testid="dev-training-time">
@@ -3153,6 +3299,7 @@ function DevTrainingTimePanel({
         <button type="button" onClick={() => onSetSlot(13)}>Midday</button>
         <button type="button" onClick={() => onSetSlot(18)}>Evening</button>
         <button type="button" onClick={() => onChange(null)}>Real time</button>
+        {onNewTestAccount ? <button type="button" data-testid="dev-new-account" onClick={onNewTestAccount}>New test account</button> : null}
       </div>
     </details>
   );
@@ -3812,7 +3959,7 @@ function ProfileScreen({
                   }}
                 >
                   <option value="rulesOnly">Rules only</option>
-                  {COACH_MODELS.map((model) => <option key={model.id} value={model.mode}>{model.label}</option>)}
+                  {COACH_MODELS.filter((model) => planModelAllowed(authState, model.mode)).map((model) => <option key={model.id} value={model.mode}>{model.label}</option>)}
                 </select>
                 <small>{COACH_MODELS.find((model) => model.mode === providerDraft.mode)?.description}</small>
               </label>
@@ -3825,7 +3972,7 @@ function ProfileScreen({
                 <div className="training-provider-panel__status" data-testid="ai-limit-locked">
                   <span className="training-label">Daily AI request limit</span>
                   <strong>{accountAiLimit(authState)} a day</strong>
-                  <p>Set by your account. Only an admin can change it.</p>
+                  <p>Set by your {ACCOUNT_TIERS[authState.status === "authenticated" ? authState.user?.ai?.tier ?? "free" : "free"].label} plan. See Your plan for what each plan includes.</p>
                 </div>
               )}
               <label>
@@ -3917,7 +4064,7 @@ function ProfileScreen({
             )}
           </TrainingDisclosure>
 
-          {authState.status === "authenticated" ? <AccountAccessPanel /> : null}
+          {authState.status === "authenticated" ? <AccountAccessPanel interest={authState.user?.interest ?? null} /> : null}
 
           <TrainingDisclosure
             eyebrow="Local data"

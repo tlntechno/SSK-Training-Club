@@ -1,5 +1,6 @@
 import NextAuth from "next-auth";
 import Google from "next-auth/providers/google";
+import Credentials from "next-auth/providers/credentials";
 import type { EmailConfig } from "next-auth/providers/email";
 import { sparkAuthAdapter } from "@/features/training/authAdapter";
 
@@ -18,6 +19,27 @@ const resendConfigured = Boolean(process.env.AUTH_RESEND_KEY);
 const devEmail = process.env.NODE_ENV !== "production" && !resendConfigured;
 
 export const authProviders = { google: googleConfigured, email: resendConfigured || devEmail };
+
+/**
+ * Local development only (user request 2026-11-19): "New test account" signs in as a brand-new account in one tap, so
+ * the first-login setup can be tried again and again. Never registered in production builds (Netlify included).
+ */
+const devAccounts = process.env.NODE_ENV !== "production";
+const devAccountProvider = Credentials({
+  id: "dev-account",
+  name: "New test account",
+  credentials: {},
+  async authorize() {
+    const stamp = new Date();
+    const user = await sparkAuthAdapter().createUser!({
+      id: "",
+      email: `dev-${stamp.getTime()}@spark.local`,
+      name: `Test ${stamp.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", second: "2-digit" })}`,
+      emailVerified: stamp
+    });
+    return { id: user.id, email: user.email, name: user.name };
+  }
+});
 
 function signInEmail(url: string) {
   return {
@@ -88,7 +110,8 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
   trustHost: true,
   providers: [
     ...(googleConfigured ? [Google] : []),
-    ...(authProviders.email ? [emailProvider] : [])
+    ...(authProviders.email ? [emailProvider] : []),
+    ...(devAccounts ? [devAccountProvider] : [])
   ],
   pages: { signIn: "/training/sign-in", verifyRequest: "/training/sign-in?check=email", error: "/training/sign-in" },
   callbacks: {

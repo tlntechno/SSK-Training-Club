@@ -44,22 +44,28 @@ test("email link: sign in creates an account, the app opens signed in, and sign-
   const sync = await page.evaluate(async () => (await fetch("/api/training/sync")).json());
   expect(sync.ok).toBe(true);
 
-  // AI access: a new account is on the daily trial until an admin approves it, and cannot approve itself or become admin.
-  expect(status.user).toMatchObject({ admin: false, ai: { limit: 3 } });
+  // Plans: a new account is on Free until an admin gives it a plan, and cannot change its own plan or become admin.
+  expect(status.user).toMatchObject({ admin: false, ai: { tier: "free", limit: 3 } });
   const access = await page.evaluate(async () => (await fetch("/api/training/accounts")).json());
-  expect(access).toMatchObject({ admin: false, ai: { approved: false, limit: 3, usedToday: 0 } });
-  for (const change of [{ approved: true }, { admin: true }]) {
+  expect(access).toMatchObject({ admin: false, ai: { tier: "free", approved: false, limit: 3, usedToday: 0 } });
+  for (const change of [{ approved: true }, { tier: "pro" }, { admin: true }]) {
     const selfChange = await page.evaluate(async ([userId, body]) => (await fetch("/api/training/accounts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ userId, ...body }) })).status, [status.user.id, change] as const);
     expect(selfChange).toBe(403);
   }
   const accountDialog = page.getByTestId("account-switch");
   if (await accountDialog.isVisible().catch(() => false)) await accountDialog.getByRole("button", { name: /It.s mine/ }).click();
+  // A brand-new account gets the first-login setup; it can be finished later.
+  const onboarding = page.getByTestId("onboarding");
+  await expect(onboarding).toBeVisible({ timeout: 15_000 });
+  await onboarding.getByRole("button", { name: "Finish setup later" }).click();
+  await expect(onboarding).toBeHidden();
+  await expect(page.getByTestId("finish-setup")).toBeVisible();
   await page.locator('nav[aria-label="Training app sections"]').getByRole("button", { name: "Profile", exact: true }).click();
   await page.getByRole("button", { name: "Settings", exact: true }).click();
-  const aiAccess = page.locator(".training-ai-access");
-  await expect(aiAccess).toContainText("3 of 3 AI requests left today");
+  const aiAccess = page.getByTestId("your-plan");
+  await expect(aiAccess).toContainText("Free · 3 of 3 AI requests left today");
   await aiAccess.locator("summary").click();
-  await expect(aiAccess).toContainText("New accounts get 3 AI requests a day. Once your account is approved you get 20.");
+  await expect(aiAccess).toContainText("GPT-6 Luna0 of 3 used today");
   // Non-admins see their limit but can't edit it.
   await page.locator(".training-provider-panel > summary").click();
   await expect(page.getByTestId("ai-limit-locked")).toContainText("3 a day");

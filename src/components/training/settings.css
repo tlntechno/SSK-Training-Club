@@ -71,3 +71,25 @@
 .training-app .training-ai-access__status { padding: 4px 10px; border-radius: 999px; background: rgb(var(--sp-warn-rgb, 240 180 90) / 0.16); color: var(--sp-warn, #f0b45a); font-size: 12px; font-weight: 650; }
 .training-app .training-ai-access__status.is-approved { background: rgb(var(--sp-accent-rgb, 245 154 92) / 0.16); color: var(--sp-accent); }
 .training-app .training-account-switch__actions { display: grid; gap: 10px; margin-top: 20px; }
+
+/* Your plan (user decision 2026-11-19): plan, today's AI use per model, plan comparison, admin plan controls. */
+.training-app .training-plan__reward { margin: 0 0 10px; padding: 10px 12px; border-radius: 14px; background: rgb(var(--sp-accent-rgb, 245 154 92) / 0.14); color: var(--sp-accent); font-size: 13.5px; font-weight: 650; }
+.training-app .training-plan__usage { display: grid; gap: 6px; margin: 0 0 10px; padding: 0; list-style: none; }
+.training-app .training-plan__usage li { display: flex; justify-content: space-between; gap: 12px; padding: 10px 12px; border-radius: 14px; background: #ffffff0a; font-size: 13.5px; }
+.training-app .training-plan__usage strong { font-weight: 650; }
+.training-app .training-plan__grid { display: grid; gap: 10px; margin-top: 14px; }
+.training-app .training-plan__card { display: grid; gap: 8px; padding: 14px; border-radius: 18px; background: #ffffff08; border: 1px solid #ffffff14; }
+.training-app .training-plan__card.is-current { border-color: rgb(var(--sp-accent-rgb, 245 154 92) / 0.6); }
+.training-app .training-plan__card header { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.training-app .training-plan__card header strong { font-size: 16px; }
+.training-app .training-plan__card header span { color: var(--sp-muted); font-size: 12.5px; }
+.training-app .training-plan__card p { margin: 0; color: var(--sp-muted); font-size: 13.5px; }
+.training-app .training-plan__card ul { margin: 0; padding-left: 18px; font-size: 13.5px; line-height: 1.5; }
+.training-app .training-plan__card > button { min-height: 44px; }
+.training-app .training-plan__current { justify-self: start; padding: 4px 10px; border-radius: 999px; background: rgb(var(--sp-accent-rgb, 245 154 92) / 0.16); color: var(--sp-accent); font-size: 12px; font-weight: 650; }
+.training-app .training-plan__asked { display: grid; gap: 8px; font-size: 13.5px; }
+.training-app .training-plan__asked button { min-height: 44px; }
+.training-app .training-plan__interest { grid-column: 1 / -1; margin: 0; color: var(--sp-accent); font-size: 12.5px; font-weight: 600; }
+.training-app .training-plan__admin-row { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.training-app .training-plan__admin-row label { display: grid; gap: 4px; color: var(--sp-muted); font-size: 12.5px; }
+.training-app .training-plan__admin-row select, .training-app .training-plan__admin-row input { min-height: 44px; }

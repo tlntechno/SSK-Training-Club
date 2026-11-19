@@ -411,6 +411,17 @@ test.describe("Adaptive AI Training Coach", () => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     const momentum = page.locator(".momentum-today");
     await expect(momentum).toBeVisible();
+    // Habits and rewards are opt-in (user decision 2026-11-19): a fresh start has none until they are picked.
+    await expect(momentum.locator(".momentum-habits button")).toHaveCount(0);
+    await expect(momentum).toContainText("Want daily habits too? Pick them in Momentum.");
+    await gotoTab(page, "Progress");
+    await page.getByRole("button", { name: "Rewards", exact: true }).click();
+    const picker = page.getByTestId("momentum-habit-picker");
+    for (const box of await picker.getByRole("checkbox").all()) await expect(box).not.toBeChecked();
+    await picker.getByRole("checkbox", { name: /No candy/ }).check();
+    await picker.getByRole("checkbox", { name: /No porn/ }).check();
+    await page.getByRole("button", { name: /Gaming night, guilt-free/ }).click();
+    await gotoTab(page, "Today");
     await momentum.getByRole("button", { name: /No candy/ }).click();
     await expect(page.locator(".momentum-celebration")).toContainText("+10 points");
     await expect(page.locator(".momentum-celebration")).toHaveCSS("animation-name", "none");
@@ -448,6 +459,8 @@ test.describe("Adaptive AI Training Coach", () => {
     await page.getByRole("button", { name: "Rewards", exact: true }).click();
     const rewards = page.getByTestId("momentum-rewards");
     await expect(rewards).toContainText("160 XP · 160 spendable points");
+    await expect(rewards).toContainText("No rewards yet.");
+    await rewards.getByRole("button", { name: /Gaming night, guilt-free · 150 pts/ }).click();
     page.once("dialog", (dialog) => dialog.accept());
     await rewards.getByRole("button", { name: "150 pts" }).click();
     await expect(page.locator(".momentum-celebration")).toContainText("Gaming night, guilt-free");

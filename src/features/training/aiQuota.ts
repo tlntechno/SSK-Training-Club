@@ -1,30 +1,37 @@
 import { NextResponse } from "next/server";
 import { deleteAccountValue, readAccountValue, writeAccountValue } from "./accountStore";
+import { ACCOUNT_TIERS, CALIBRATION_REWARD_DAYS, asTierModelMode, higherTier, isAccountTier, pickTierModel, tierModelLimits, type AccountTier, type TierModelLimits, type TierModelMode } from "./accountTiers";
 import type { TrainingUser } from "./serverAuth";
 
 /**
- * Server-side daily AI budget per account (open sign-up, user decisions 2026-11-18). Admins (the owner, plus accounts
+ * Server-side daily AI budget per account, by plan (user decisions 2026-11-18/19). Admins (the owner, plus accounts
  * with the admin flag in the accounts store) are not limited here: their in-app daily limit applies, and only they can
- * change it. New accounts get TRAINING_AI_TRIAL_LIMIT requests per UTC day until an admin approves them; approved
- * accounts get TRAINING_AI_DAILY_LIMIT.
+ * change it. Everyone else gets their plan's requests per model per UTC day (see accountTiers.ts). An account with no
+ * stored plan is Free, or Premium if it was approved before plans existed. Earning the coach calibration reward gives
+ * Premium for 7 days on top of the stored plan.
  */
-function limitFromEnv(name: string, fallback: number) {
-  const raw = process.env[name];
-  const value = raw === undefined || raw.trim() === "" ? Number.NaN : Number(raw);
-  return Number.isFinite(value) && value >= 0 ? Math.floor(value) : fallback;
-}
-
-export function aiDailyLimit() {
-  return limitFromEnv("TRAINING_AI_DAILY_LIMIT", 20);
-}
-
-export function aiTrialLimit() {
-  return limitFromEnv("TRAINING_AI_TRIAL_LIMIT", 3);
-}
-
 const approvalKey = (userId: string) => `ai-approved:${userId}`;
 const adminKey = (userId: string) => `account-admin:${userId}`;
-const usageKey = (userId: string, now: Date) => `ai-quota:${userId}:${now.toISOString().slice(0, 10)}`;
+const tierKey = (userId: string) => `account-tier:${userId}`;
+const rewardKey = (userId: string) => `ai-premium-reward:${userId}`;
+const interestKey = (userId: string) => `tier-interest:${userId}`;
+const usageKey = (userId: string, now: Date, mode: TierModelMode) => `ai-quota:${userId}:${now.toISOString().slice(0, 10)}:${mode}`;
+
+export interface StoredTier { tier: AccountTier; grantedBy?: string; grantedAt: string; until?: string }
+export interface CalibrationReward { grantedAt: string; until: string }
+export interface TierInterest { tier: AccountTier; at: string }
+
+const env = () => process.env as Record<string, string | undefined>;
+
+/** Luna requests a day on Premium (kept for older callers and the accounts panel). */
+export function aiDailyLimit() {
+  return tierModelLimits("premium", env()).aiAssistCheap;
+}
+
+/** Luna requests a day on Free. */
+export function aiTrialLimit() {
+  return tierModelLimits("free", env()).aiAssistCheap;
+}
 
 export async function isAccountApproved(userId: string) {
   return Boolean(await readAccountValue<{ approvedAt: string }>(approvalKey(userId)));
@@ -45,26 +52,88 @@ export async function setAccountAdmin(userId: string, admin: boolean, now = new 
   else await deleteAccountValue(adminKey(userId));
 }
 
-export async function aiUsageToday(userId: string, now = new Date()) {
-  return (await readAccountValue<number>(usageKey(userId, now))) ?? 0;
+/** Set an account's plan. Free clears both the plan and the old approval, so the account really is Free. */
+export async function setAccountTier(userId: string, tier: AccountTier, options: { grantedBy?: string; until?: string } = {}, now = new Date()) {
+  if (tier === "free") {
+    await deleteAccountValue(tierKey(userId));
+    await deleteAccountValue(approvalKey(userId));
+    return;
+  }
+  const value: StoredTier = { tier, grantedAt: now.toISOString(), ...(options.grantedBy ? { grantedBy: options.grantedBy } : {}), ...(options.until ? { until: options.until } : {}) };
+  await writeAccountValue(tierKey(userId), value);
 }
 
+export async function calibrationReward(userId: string) {
+  return readAccountValue<CalibrationReward>(rewardKey(userId));
+}
+
+/** Gives the 7-day Premium reward once per account. Returns the reward and whether this call granted it. */
+export async function grantCalibrationReward(userId: string, now = new Date()) {
+  const existing = await calibrationReward(userId);
+  if (existing) return { reward: existing, granted: false };
+  const reward: CalibrationReward = { grantedAt: now.toISOString(), until: new Date(now.getTime() + CALIBRATION_REWARD_DAYS * 24 * 60 * 60 * 1000).toISOString() };
+  await writeAccountValue(rewardKey(userId), reward);
+  return { reward, granted: true };
+}
+
+export async function tierInterest(userId: string) {
+  return readAccountValue<TierInterest>(interestKey(userId));
+}
+
+export async function setTierInterest(userId: string, tier: AccountTier | null, now = new Date()) {
+  if (tier) await writeAccountValue(interestKey(userId), { tier, at: now.toISOString() } satisfies TierInterest);
+  else await deleteAccountValue(interestKey(userId));
+}
+
+/** The plan in effect now: the stored plan (or the old approval), raised to Premium during an active reward week. */
+export async function accountTier(userId: string, now = new Date()) {
+  const [stored, approved, reward] = await Promise.all([readAccountValue<StoredTier>(tierKey(userId)), isAccountApproved(userId), calibrationReward(userId)]);
+  const storedActive = stored && isAccountTier(stored.tier) && (!stored.until || stored.until > now.toISOString()) ? stored : null;
+  const baseTier: AccountTier = storedActive?.tier ?? (approved ? "premium" : "free");
+  const rewardActive = reward && reward.until > now.toISOString() ? reward : null;
+  const tier = rewardActive ? higherTier(baseTier, "premium") : baseTier;
+  return { tier, baseTier, approved: baseTier !== "free", tierUntil: storedActive?.until ?? null, rewardUntil: rewardActive?.until ?? null, rewardEarned: Boolean(reward) };
+}
+
+async function usageByModel(userId: string, now: Date): Promise<TierModelLimits> {
+  const [cheap, sol, astra] = await Promise.all((["aiAssistCheap", "aiAssistSol", "aiAssistQuality"] as const).map(async (mode) => (await readAccountValue<number>(usageKey(userId, now, mode))) ?? 0));
+  return { aiAssistCheap: cheap, aiAssistSol: sol, aiAssistQuality: astra };
+}
+
+/** An account's plan and today's AI use. `limit` and `usedToday` are totals over all models. */
 export async function aiAllowance(userId: string, now = new Date()) {
-  const approved = await isAccountApproved(userId);
-  return { approved, limit: approved ? aiDailyLimit() : aiTrialLimit(), usedToday: await aiUsageToday(userId, now) };
+  const plan = await accountTier(userId, now);
+  const limits = tierModelLimits(plan.tier, env());
+  const used = await usageByModel(userId, now);
+  const total = (values: TierModelLimits) => values.aiAssistCheap + values.aiAssistSol + values.aiAssistQuality;
+  return { ...plan, limits, used, limit: total(limits), usedToday: total(used) };
 }
 
-export async function consumeAiQuota(user: TrainingUser, now = new Date()): Promise<{ ok: true; remaining?: number } | { ok: false; limit: number; approved: boolean }> {
-  if (user.owner || user.admin) return { ok: true };
-  const { approved, limit, usedToday } = await aiAllowance(user.id, now);
-  if (usedToday >= limit) return { ok: false, limit, approved };
-  await writeAccountValue(usageKey(user.id, now), usedToday + 1);
-  return { ok: true, remaining: limit - usedToday - 1 };
+export async function aiUsageToday(userId: string, now = new Date()) {
+  return (await aiAllowance(userId, now)).usedToday;
 }
 
-export function aiQuotaExceededResponse(limit: number, approved = true) {
-  const message = approved
-    ? `You have used today's ${limit} AI requests. The coach keeps planning with its built-in rules until tomorrow.`
-    : `New accounts get ${limit} AI requests a day until approved, and you've used today's. The coach keeps planning with its built-in rules until tomorrow.`;
+export type AiQuotaResult =
+  | { ok: true; mode: TierModelMode | undefined; downgraded?: boolean; remaining?: number }
+  | { ok: false; limit: number; approved: boolean; tier: AccountTier };
+
+/**
+ * Counts one AI request and picks its model. Admins keep the model they asked for. Everyone else gets the requested
+ * model if their plan has requests left on it, otherwise the next model down; with nothing left the request is refused.
+ */
+export async function consumeAiQuota(user: TrainingUser, requestedMode?: unknown, now = new Date()): Promise<AiQuotaResult> {
+  if (user.owner || user.admin) return { ok: true, mode: requestedMode === undefined ? undefined : asTierModelMode(requestedMode) };
+  const allowance = await aiAllowance(user.id, now);
+  const requested = asTierModelMode(requestedMode);
+  const mode = pickTierModel(requested, allowance.limits, allowance.used);
+  if (!mode) return { ok: false, limit: allowance.limit, approved: allowance.approved, tier: allowance.tier };
+  await writeAccountValue(usageKey(user.id, now, mode), allowance.used[mode] + 1);
+  return { ok: true, mode, downgraded: mode !== requested, remaining: allowance.limits[mode] - allowance.used[mode] - 1 };
+}
+
+export function aiQuotaExceededResponse(limit: number, approved = true, tier: AccountTier = approved ? "premium" : "free") {
+  const message = tier === "free"
+    ? `The Free plan includes ${limit} AI requests a day, and you've used today's. The coach keeps planning with its built-in rules until tomorrow. Premium and Pro include more.`
+    : `You have used today's ${limit} AI requests on ${ACCOUNT_TIERS[tier].label}. The coach keeps planning with its built-in rules until tomorrow.`;
   return NextResponse.json({ ok: false, quotaExceeded: true, message }, { status: 429 });
 }

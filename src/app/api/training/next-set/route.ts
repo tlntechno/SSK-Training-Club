@@ -135,8 +135,10 @@ export async function POST(request: NextRequest) {
     logNextSetEvent("warn", "unauthorized", { requestId });
     return unauthorizedTrainingResponse("Sign in to use AI next-set suggestions.");
   }
-  const quota = await consumeAiQuota(trainingUser);
-  if (!quota.ok) return aiQuotaExceededResponse(quota.limit, quota.approved);
+  const quota = await consumeAiQuota(trainingUser, body.mode);
+  if (!quota.ok) return aiQuotaExceededResponse(quota.limit, quota.approved, quota.tier);
+  // The plan decides the model: a model it lacks, or has used up today, steps down to the next one.
+  if (quota.mode) body.mode = quota.mode;
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);

@@ -255,6 +255,8 @@ export function friendlyCoachDraftValidationMessage(issue: string) {
       return "AI suggested too much work for a low day, so the prebuilt plan stayed active.";
     case "low_day_too_aggressive":
       return "AI pushed the low-day intensity too high, so the prebuilt plan stayed active.";
+    case "learning_too_aggressive":
+      return "AI went heavier than the coach allows before it knows your starting point, so the prebuilt plan stayed active.";
     case "protected_muscle_loaded":
       return "AI tried to load a muscle that needs recovery, so the prebuilt plan stayed active.";
     case "recent_exercise_repeated":
@@ -711,6 +713,28 @@ function getWorkoutDraftReviewIssue(value: unknown, catalogById: Map<string, Coa
   return null;
 }
 
+/** Limits while the coach is still learning the user's starting point (user request 2026-11-19). */
+function learningLimits(trainingContext?: TrainingContext) {
+  const calibration = trainingContext?.calibration;
+  if (!calibration || (calibration.startingPointKnown && calibration.unmappedPatterns.length === 0)) return undefined;
+  return {
+    startingPointKnown: calibration.startingPointKnown,
+    prioritizePatterns: calibration.unmappedPatterns,
+    limitedPatterns: calibration.startingPointKnown ? calibration.unmappedPatterns : "all",
+    minimumRir: 2,
+    maximumRpe: 8,
+    noHeavyIntensity: true
+  };
+}
+
+/** Whether an AI entry breaks the learning limits: heavy, under RIR 2 or over RPE 8 on a pattern without data. */
+function learningLimitBroken(trainingContext: TrainingContext | undefined, exercise: Pick<CoachExerciseCatalogItem, "category" | "movementPattern">, entry: Pick<ExerciseEntry, "intensityZone" | "targetRir" | "targetRpe">) {
+  const limits = learningLimits(trainingContext);
+  if (!limits || exercise.category === "cardio" || exercise.category === "mobility" || exercise.category === "recovery") return false;
+  if (limits.limitedPatterns !== "all" && !limits.limitedPatterns.includes(exercise.movementPattern)) return false;
+  return entry.intensityZone === "heavy" || (typeof entry.targetRir === "number" && entry.targetRir < limits.minimumRir) || (typeof entry.targetRpe === "number" && entry.targetRpe > limits.maximumRpe);
+}
+
 export function buildCoachPlanningLimits(localDraft?: WorkoutSession, availableExerciseCatalog?: CoachExerciseCatalogItem[], recentMuscleRecovery?: RecentMuscleRecoverySummary, trainingContext?: TrainingContext) {
   const catalogById = buildCatalogById(availableExerciseCatalog);
   const localTotalSets = localDraft?.exercises.reduce((total, entry) => total + entry.plannedSets, 0) ?? 0;
@@ -736,6 +760,7 @@ export function buildCoachPlanningLimits(localDraft?: WorkoutSession, availableE
     protectedMuscleEffort: { maximumRpe: 7, maximumSets: 2, noHeavyIntensity: true },
     returnRamp: trainingContext?.returnRamp,
     hardCardioCovered: trainingContext?.cardio.hardCardioCovered === true,
+    learning: learningLimits(trainingContext),
     exerciseCeilings: localDraft?.exercises.map((entry) => ({ exerciseId: entry.exerciseId, maximumLoadKg: entry.recommendedWeightKg ?? null, minimumAssistanceKg: entry.recommendedAssistanceKg ?? null, minimumRir: entry.targetRir ?? null, maximumSets: entry.whyReduced || trainingContext?.returnRamp.active ? entry.plannedSets : 5, maximumRpe: entry.intensityZone === "easy" || entry.intensityZone === "recovery" ? (entry.targetRpe ?? 7) + 0.5 : 10 })) ?? [],
     instructions: [
       "Choose only catalog exercises not in excludedExerciseIds. Keep completed false and every sets array empty.",
@@ -748,6 +773,7 @@ export function buildCoachPlanningLimits(localDraft?: WorkoutSession, availableE
       "During returnRamp do not add sets to existing exercises, or prescribe heavy main lifts; respect its targetRirFloor.",
       "Active illness requires recovery sessionType, recovery intensity, only illness.allowedExerciseIds, no positive loads, and its duration, RPE, RIR, exercise and set limits. Rest-only requires an empty exercises array.",
       "Specify restSeconds per exercise (null uses the local default). Include every planned set and each cardio bout; use rep ranges as minutes for cardio. Supersets alternate legs and use full rest between rounds, not after each leg.",
+      "While learning is set the coach doesn't know the user's starting point yet: include learning.prioritizePatterns first where they fit today, use a test-style top set (6-10 reps at RIR 2-3) for them, and keep learning.minimumRir and no heavy intensity for learning.limitedPatterns (all strength work when startingPointKnown is false). No aggressive progression and no block switches until then.",
       "Duration is calculated locally from reps, sets, rest, warmup and transitions. Do not add a full final-set rest before unrelated muscles; setup happens during the transition rest. Time and total-volume preferences can be reviewed by the user; pain, illness, recovery and load limits cannot be overridden."
     ]
   };
@@ -823,6 +849,7 @@ function getWorkoutDraftSafetyIssue(
     if (trainingContext?.pain.avoidPatterns.includes(exercise.movementPattern) && !exercise.goals.includes("prehab") && !exercise.goals.includes("recovery")) {
       return "protected_muscle_loaded";
     }
+    if (learningLimitBroken(trainingContext, exercise, candidate)) return "learning_too_aggressive";
 
     if (trainingContext?.returnRamp.active) {
       if (exercise.mainLift && (candidate.intensityZone === "heavy" || (candidate.targetRpe ?? 7) > 7.5 || (candidate.targetRir ?? 3) < trainingContext.returnRamp.targetRirFloor)) {

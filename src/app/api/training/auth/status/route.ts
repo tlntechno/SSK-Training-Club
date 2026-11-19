@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { authProviders } from "@/auth";
-import { aiAllowance } from "@/features/training/aiQuota";
+import { aiAllowance, tierInterest } from "@/features/training/aiQuota";
 import { accessCodeConfigured, accountsConfigured, getTrainingUser, trainingAuthConfigured } from "@/features/training/serverAuth";
 
 export const runtime = "nodejs";
@@ -16,7 +16,7 @@ export async function GET(request: NextRequest) {
     configured: trainingAuthConfigured(),
     authenticated: Boolean(user),
     user: user
-      ? { id: user.id, email: user.email, name: user.name, image: user.image, owner: user.owner, admin: user.admin, via: user.via, ...(user.admin ? {} : { ai: await aiAllowance(user.id) }) }
+      ? { id: user.id, email: user.email, name: user.name, image: user.image, owner: user.owner, admin: user.admin, via: user.via, ...(user.admin ? {} : { ai: await aiAllowance(user.id), interest: await tierInterest(user.id) }) }
       : null,
     providers: {
       google: accountsConfigured() && authProviders.google,

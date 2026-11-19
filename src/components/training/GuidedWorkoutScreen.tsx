@@ -1231,6 +1231,13 @@ export function GuidedWorkoutScreen({
                 isCardio={activeIsCardio}
                 dockInFloat={dockInFloat}
                 supportContent={(
+                  <>
+                  {workout.purpose === "assessment" && activeEntry.notes ? (
+                    <section className="training-assessment-note" data-testid="assessment-note" aria-label="Test instructions">
+                      <span className="training-label">Starting point test</span>
+                      {activeEntry.notes.split(/(?=How hard:|Avoid:|Log:)/).map((line) => <p key={line}>{line.trim()}</p>)}
+                    </section>
+                  ) : null}
                   <details className="training-exercise-guidance">
                     <summary>
                       <span>Coach details</span>
@@ -1254,6 +1261,7 @@ export function GuidedWorkoutScreen({
                       ) : null}
                     </div>
                   </details>
+                  </>
                 )}
                 onStartSet={() => startUserSet(activeEntry)}
                 onAddExtraSet={() => startUserSet(activeEntry)}

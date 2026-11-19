@@ -24,6 +24,13 @@ function writeDismissed() {
   try { localStorage.setItem(INSTALL_CARD_DISMISSED_KEY, "1"); } catch { /* storage unavailable: hide for this visit only */ }
 }
 
+/** Whether the card has anything to offer on this device right now (used to add it as the last setup step). */
+export function installCardApplies() {
+  if (typeof window === "undefined" || wasInstalledThisSession()) return false;
+  const context = detectInstallContext({ userAgent: navigator.userAgent, standalone: isRunningStandalone(), hasPrompt: Boolean(getCapturedPrompt()), maxTouchPoints: navigator.maxTouchPoints });
+  return context !== "installed" && context !== "unsupported";
+}
+
 /** Safari's Share button: a square with an arrow up out of it. */
 function SafariShareIcon({ size = 20 }: { size?: number }) {
   return (

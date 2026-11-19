@@ -81,7 +81,7 @@ const { buildAdaptiveCoachDecision, normalizeTrainingBackup } = require(join(bui
 const { formatCardioType } = require(join(buildDir, "types.js"));
 const { createFreshTrainingData } = require(join(buildDir, "storage.js"));
 const { estimateAiCost, estimateAiSessionCost, formatAiCostRange } = require(join(buildDir, "aiCosts.js"));
-const { createDefaultGamificationState, completeMomentumQuest, getMomentumTotals, redeemMomentumReward } = require(join(buildDir, "gamification.js"));
+const { createDefaultGamificationState, completeMomentumQuest, getMomentumTotals, redeemMomentumReward, normalizeGamificationState, setHabitEnabled, removeMomentumQuest, addCatalogReward, awardCalibrationPoints, HABIT_CATALOG } = require(join(buildDir, "gamification.js"));
 const { getContextualLoadCeiling, getExerciseHistorySamples, selectContextualLoadReference } = require(join(buildDir, "loadPrescription.js"));
 const { buildRulesCoachChatResponse, buildRulesFallbackResponse, COACH_CHAT_RESPONSE_SCHEMA, friendlyCoachDraftValidationMessage, getCoachDraftValidationIssue, getCoachModelForMode, sanitizeCoachChatRequest, sanitizeCoachDraftRequest, sanitizeNextSetCoachRequest, validateCoachAdviceResponse, validateCoachChatResponse, validateCoachDraftResponse, validateNextSetCoachResponse, validateReviewableRejectedCoachDraftResponse, NEXT_SET_RESPONSE_SCHEMA, TRAINING_COACH_RESPONSE_SCHEMA } = require(join(buildDir, "aiCoach.js"));
 
@@ -1330,6 +1330,27 @@ assert.equal(fresh.coachProviderConfig.mode, "rulesOnly", "Fresh local data keep
 assert.equal(fresh.coachProviderConfig.enabled, false, "Fresh local data keeps AI assist off");
 
 let momentumState = createDefaultGamificationState(now);
+// Habits are opt-in per account (user decision 2026-11-19): a new account has only the training quests and no rewards.
+assert.deepEqual(momentumState.quests.map((quest) => quest.systemKey), ["checkIn", "workout", "workoutLog", "cardio", "recovery"], "A new account starts with training quests only");
+assert.equal(momentumState.rewards.length, 0, "A new account starts without rewards");
+assert.equal(normalizeGamificationState(momentumState, now).quests.some((quest) => quest.category === "habit"), false, "Normalizing never adds habits back");
+const ownerStyle = setHabitEnabled(setHabitEnabled(momentumState, "noCandy", true, now), "noPorn", true, now);
+assert.deepEqual(normalizeGamificationState(ownerStyle, now).quests.filter((quest) => quest.enabled && quest.category === "habit").map((quest) => quest.id), ["momentum-no-candy", "momentum-no-porn"], "Stored habits are kept exactly as they are");
+assert.equal(normalizeGamificationState({ ...momentumState, quests: momentumState.quests.filter((quest) => quest.id !== "momentum-cardio") }, now).quests.some((quest) => quest.id === "momentum-cardio"), true, "A missing core training quest is filled in");
+assert.equal(HABIT_CATALOG.length >= 7, true, "The habit catalog offers the old habits and a few neutral ones");
+{
+  const withHabit = setHabitEnabled(momentumState, "noCandy", true, now);
+  const earned = completeMomentumQuest(withHabit, "momentum-no-candy", new Date("2026-06-16T20:00:00Z")).state;
+  const removed = removeMomentumQuest(earned, "momentum-no-candy");
+  assert.equal(getMomentumTotals(removed).lifetimeXp, getMomentumTotals(earned).lifetimeXp, "Removing a habit keeps the points it earned");
+  assert.equal(removed.quests.find((quest) => quest.id === "momentum-no-candy").enabled, false, "A removed habit is switched off, not deleted");
+  assert.equal(setHabitEnabled(removed, "noCandy", true, now).quests.filter((quest) => quest.id === "momentum-no-candy").length, 1, "Switching a habit back on reuses it");
+  assert.equal(removeMomentumQuest(earned, "momentum-workout").quests.find((quest) => quest.id === "momentum-workout").enabled, true, "Core training quests can't be removed");
+  const calibrated = awardCalibrationPoints(momentumState, 150, now);
+  assert.equal(calibrated.awarded, 150, "Calibrating the coach awards its Momentum points");
+  assert.equal(awardCalibrationPoints(calibrated.state, 150, now).awarded, 0, "The calibration points are awarded once");
+}
+momentumState = addCatalogReward(momentumState, "reward-gaming-night", now);
 const firstMomentumAward = completeMomentumQuest(momentumState, "momentum-workout", new Date("2026-06-16T10:00:00Z"), "workout:one");
 momentumState = firstMomentumAward.state;
 assert.equal(firstMomentumAward.awarded, 40, "The first workout completion awards its fixed daily Momentum points");

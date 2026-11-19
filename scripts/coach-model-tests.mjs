@@ -147,7 +147,7 @@ for (const previewOnly of [false, true]) {
   assert.equal(result.body.modelUsed, models.COACH_MODEL_SOL);
   assert.equal(result.body.error.code, "validation_rejected");
 }
-// AI access per account (user decision 2026-11-18): new accounts get a trial limit until the owner approves them.
+// AI access per account by plan (user decisions 2026-11-18/19): Free 3 Luna, Premium 20 Luna + 10 Sol, Pro adds 3 Astra.
 {
   const values = new Map();
   const memoryStore = {
@@ -156,42 +156,80 @@ for (const previewOnly of [false, true]) {
     deleteAccountValue: async (key) => { values.delete(key); }
   };
   const nextServer = { NextResponse: { json: (body, init) => ({ body, status: init?.status ?? 200 }) } };
-  const quota = load("src/features/training/aiQuota.ts", { "next/server": nextServer, "./accountStore": memoryStore }, { process: { env: {} } });
+  const tiers = load("src/features/training/accountTiers.ts");
+  const quota = load("src/features/training/aiQuota.ts", { "next/server": nextServer, "./accountStore": memoryStore, "./accountTiers": tiers }, { process: { env: {} } });
   const plain = (value) => JSON.parse(JSON.stringify(value));
   const friend = { id: "friend", owner: false, admin: false, via: "account" };
   const day = new Date("2026-11-18T10:00:00Z");
-  for (let index = 0; index < 3; index += 1) assert.equal((await quota.consumeAiQuota(friend, day)).ok, true, "trial requests are allowed");
-  assert.deepEqual(plain(await quota.consumeAiQuota(friend, day)), { ok: false, limit: 3, approved: false }, "the 4th request on a trial account is refused");
-  assert.match(quota.aiQuotaExceededResponse(3, false).body.message, /until approved/);
-  assert.equal((await quota.consumeAiQuota(friend, new Date("2026-11-19T10:00:00Z"))).ok, true, "the trial resets the next day");
+
+  // Free: Sol and Astra requests step down to Luna; 3 a day.
+  assert.deepEqual(plain(await quota.consumeAiQuota(friend, "aiAssistQuality", day)), { ok: true, mode: "aiAssistCheap", downgraded: true, remaining: 2 }, "Free runs an Astra request on Luna");
+  for (let index = 0; index < 2; index += 1) assert.equal((await quota.consumeAiQuota(friend, "aiAssistCheap", day)).ok, true, "Free requests are allowed");
+  assert.deepEqual(plain(await quota.consumeAiQuota(friend, "aiAssistCheap", day)), { ok: false, limit: 3, approved: false, tier: "free" }, "the 4th request on Free is refused");
+  assert.match(quota.aiQuotaExceededResponse(3, false, "free").body.message, /Free plan includes 3/);
+  assert.equal((await quota.consumeAiQuota(friend, "aiAssistCheap", new Date("2026-11-19T10:00:00Z"))).ok, true, "Free resets the next day");
+
+  // The old approval still means Premium.
   await quota.setAccountApproved("friend", true, day);
-  assert.deepEqual(plain(await quota.consumeAiQuota(friend, day)), { ok: true, remaining: 16 }, "approval lifts the same day's limit to 20");
-  await quota.setAccountApproved("friend", false);
-  assert.equal((await quota.consumeAiQuota(friend, day)).ok, false, "moving back to trial restores the trial limit");
-  assert.deepEqual(plain(await quota.consumeAiQuota({ id: "owner", owner: true, admin: true, via: "accessCode" }, day)), { ok: true }, "the owner is not limited");
+  assert.equal((await quota.accountTier("friend", day)).tier, "premium", "an account approved before plans existed is Premium");
+  assert.deepEqual(plain(await quota.consumeAiQuota(friend, "aiAssistSol", day)), { ok: true, mode: "aiAssistSol", downgraded: false, remaining: 9 }, "Premium runs Sol");
+  assert.equal((await quota.consumeAiQuota(friend, "aiAssistQuality", day)).mode, "aiAssistSol", "Premium steps Astra down to Sol");
+  for (let index = 0; index < 8; index += 1) await quota.consumeAiQuota(friend, "aiAssistSol", day);
+  assert.equal((await quota.consumeAiQuota(friend, "aiAssistSol", day)).mode, "aiAssistCheap", "used-up Sol steps down to Luna");
+  const premiumAllowance = await quota.aiAllowance("friend", day);
+  assert.deepEqual(plain(premiumAllowance.used), { aiAssistCheap: 4, aiAssistSol: 10, aiAssistQuality: 0 }, "usage is counted per model (3 Free Luna earlier today, then 1 after Sol ran out)");
+  assert.equal(premiumAllowance.limit, 30, "the total is the sum over models");
+
+  // Pro adds Astra; Free clears plan and approval.
+  await quota.setAccountTier("friend", "pro", { grantedBy: "owner@example.com" }, day);
+  assert.equal((await quota.consumeAiQuota(friend, "aiAssistQuality", day)).mode, "aiAssistQuality", "Pro runs Astra");
+  await quota.setAccountTier("friend", "free", {}, day);
+  assert.equal((await quota.accountTier("friend", day)).tier, "free", "setting Free clears the old approval too");
+  await quota.setAccountTier("friend", "premium", { until: "2026-11-20T00:00:00.000Z" }, day);
+  assert.equal((await quota.accountTier("friend", new Date("2026-11-21T10:00:00Z"))).tier, "free", "a plan with an end date ends");
+
+  // The calibration reward: Premium for 7 days, once.
+  const rookie = { id: "rookie", owner: false, admin: false, via: "account" };
+  const first = await quota.grantCalibrationReward("rookie", day);
+  assert.equal(first.granted, true, "the calibration reward is granted");
+  assert.equal((await quota.grantCalibrationReward("rookie", day)).granted, false, "the calibration reward is granted once");
+  assert.equal((await quota.accountTier("rookie", new Date("2026-11-24T10:00:00Z"))).tier, "premium", "the reward week raises Free to Premium");
+  assert.equal((await quota.accountTier("rookie", new Date("2026-11-26T10:00:00Z"))).tier, "free", "the reward week ends after 7 days");
+  assert.equal((await quota.consumeAiQuota(rookie, "aiAssistSol", new Date("2026-11-20T10:00:00Z"))).mode, "aiAssistSol", "the reward week includes Sol");
+
+  assert.deepEqual(plain(await quota.consumeAiQuota({ id: "owner", owner: true, admin: true, via: "accessCode" }, "aiAssistQuality", day)), { ok: true, mode: "aiAssistQuality" }, "the owner is not limited and keeps the chosen model");
   await quota.setAccountAdmin("helper", true, day);
   assert.equal(await quota.isAccountAdmin("helper"), true, "the admin flag is stored per account");
-  for (let index = 0; index < 25; index += 1) assert.equal((await quota.consumeAiQuota({ id: "helper", owner: false, admin: true, via: "account" }, day)).ok, true, "admins set their own limit");
+  for (let index = 0; index < 25; index += 1) assert.equal((await quota.consumeAiQuota({ id: "helper", owner: false, admin: true, via: "account" }, "aiAssistCheap", day)).ok, true, "admins set their own limit");
 
   const accounts = [{ id: "friend", email: "friend@example.com" }, { id: "helper", email: "helper@example.com" }, { id: "me", email: "owner@example.com" }];
+  const serverAuthFor = (user) => ({ trainingAuthConfigured: () => true, getTrainingUser: async () => user, unauthorizedTrainingResponse: () => ({ status: 401 }), authNotConfiguredResponse: () => ({ status: 503 }) });
   const routeFor = (user) => load("src/app/api/training/accounts/route.ts", {
     "next/server": nextServer,
     "@/features/training/aiQuota": quota,
+    "@/features/training/accountTiers": tiers,
     "@/features/training/authAdapter": { listSparkAccounts: async () => accounts, sparkAccountExists: async (id) => accounts.some((account) => account.id === id) },
-    "@/features/training/serverAuth": { trainingAuthConfigured: () => true, getTrainingUser: async () => user, unauthorizedTrainingResponse: () => ({ status: 401 }), authNotConfiguredResponse: () => ({ status: 503 }) }
+    "@/features/training/serverAuth": serverAuthFor(user)
   }, { process: { env: { TRAINING_OWNER_EMAIL: "Owner@example.com" } } });
   const post = (route, body) => route.POST({ json: async () => body });
-  assert.equal((await post(routeFor(friend), { userId: "friend", approved: true })).status, 403, "a non-admin can't approve");
-  assert.equal((await post(routeFor(friend), { userId: "friend", admin: true })).status, 403, "a non-admin can't make itself admin");
+  for (const change of [{ tier: "pro" }, { approved: true }, { admin: true }]) assert.equal((await post(routeFor(friend), { userId: "friend", ...change })).status, 403, "a non-admin can't change its own plan or admin");
   const helperRoute = routeFor({ id: "helper", email: "helper@example.com", owner: false, admin: true, via: "account" });
-  assert.equal((await post(helperRoute, { userId: "helper", admin: false })).status, 403, "admins can't change their own access");
-  assert.equal((await post(helperRoute, { userId: "friend", approved: false })).body.ai.limit, 3, "an admin can approve or move accounts back to trial");
+  assert.equal((await post(helperRoute, { userId: "helper", tier: "pro" })).status, 403, "admins can't change their own plan");
+  assert.equal((await post(helperRoute, { userId: "friend", tier: "free" })).body.ai.tier, "free", "an admin sets another account's plan");
   const ownerRoute = routeFor({ id: "me", email: "owner@example.com", owner: true, admin: true, via: "account" });
-  assert.equal((await post(ownerRoute, { userId: "nobody", approved: true })).status, 404);
-  assert.equal((await post(ownerRoute, { userId: "friend", approved: true })).body.ai.limit, 20);
+  assert.equal((await post(ownerRoute, { userId: "nobody", tier: "pro" })).status, 404);
+  assert.equal((await post(ownerRoute, { userId: "friend", tier: "pro", until: "2026-12-31" })).body.ai.tierUntil, "2026-12-31T00:00:00.000Z", "a plan can have an end date");
+  await quota.setTierInterest("friend", "premium", day);
   const list = (await ownerRoute.GET({})).body;
-  assert.deepEqual(plain(list.accounts).map((account) => [account.email, account.approved, account.admin]), [["friend@example.com", true, false], ["helper@example.com", false, true]], "admins see other accounts, not their own");
+  assert.deepEqual(plain(list.accounts).map((account) => [account.email, account.baseTier, account.admin, account.interest?.tier ?? null]), [["friend@example.com", "pro", false, "premium"], ["helper@example.com", "free", true, null]], "admins see other accounts with plan and interest, not their own");
   assert.equal((await post(ownerRoute, { userId: "helper", admin: false })).body.admin, false, "admin can be removed");
-  assert.equal((await routeFor(friend).GET({})).body.ai.limit, 20, "an account sees its own allowance");
+  assert.equal((await routeFor(friend).GET({})).body.ai.tier, "pro", "an account sees its own plan");
+
+  // Interest in a paid plan.
+  const interestRoute = (user) => load("src/app/api/training/plan/interest/route.ts", { "next/server": nextServer, "@/features/training/aiQuota": quota, "@/features/training/accountTiers": tiers, "@/features/training/serverAuth": serverAuthFor(user) });
+  assert.equal((await interestRoute(friend).POST({ json: async () => ({ tier: "free" }) })).status, 400, "interest is only for paid plans");
+  assert.equal((await interestRoute(friend).POST({ json: async () => ({ tier: "pro" }) })).body.interest.tier, "pro", "an account can ask for a paid plan");
+  assert.equal((await interestRoute(friend).POST({ json: async () => ({ tier: null }) })).body.interest, null, "and take it back");
+  assert.equal((await interestRoute({ id: "owner", owner: true, admin: true, via: "accessCode" }).POST({ json: async () => ({ tier: "pro" }) })).status, 401, "the access code has no account to ask for");
 }
-console.log("Coach model tests passed: registry, routing, fallback, polling, cancellation, rejected-draft presentation, AI access per account (stubbed only).");
+console.log("Coach model tests passed: registry, routing, fallback, polling, cancellation, rejected-draft presentation, AI plans per account and model, plan interest (stubbed only).");

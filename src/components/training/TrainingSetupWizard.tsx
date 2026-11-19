@@ -20,23 +20,65 @@ import {
   suggestBlockForFocus,
   type TrainingSetupAnswers
 } from "@/features/training/profileSetup";
-import type { TrainingBlockId, UserProfile } from "@/features/training/types";
+import { REWARD_CATALOG, addCatalogReward, removeMomentumReward } from "@/features/training/gamification";
+import { assessmentPatternLabels, buildAssessmentWorkout } from "@/features/training/assessment";
+import { exerciseById, exercises as exerciseCatalog } from "@/features/training/seed";
+import type { AgeRange, GamificationState, TrainingBlockId, TrainingExperience, UserProfile } from "@/features/training/types";
+import { HabitPicker } from "./Momentum";
+import { InstallSparkCard, installCardApplies } from "./InstallSparkCard";
 import "./setup-wizard.css";
 
-type StepId = "focus" | "weight" | "schedule" | "layout" | "location" | "extras" | "limits" | "variety" | "review";
-const STEPS: StepId[] = ["focus", "weight", "schedule", "layout", "location", "extras", "limits", "variety", "review"];
+type StepId = "basics" | "focus" | "weight" | "schedule" | "layout" | "location" | "extras" | "limits" | "variety" | "momentum" | "review" | "assessment";
+const SETUP_STEPS: StepId[] = ["focus", "weight", "schedule", "layout", "location", "extras", "limits", "variety", "review"];
+const ONBOARDING_STEPS: StepId[] = ["basics", "focus", "weight", "schedule", "layout", "location", "extras", "limits", "variety", "momentum", "review", "assessment"];
+
+const AGE_OPTIONS: { id: AgeRange; title: string }[] = [
+  { id: "under25", title: "<25" },
+  { id: "25to34", title: "25-34" },
+  { id: "35to44", title: "35-44" },
+  { id: "45to54", title: "45-54" },
+  { id: "55plus", title: "55+" }
+];
+const EXPERIENCE_OPTIONS: { id: TrainingExperience; title: string; detail: string }[] = [
+  { id: "new", title: "New to strength training", detail: "Less than a year, or a long break" },
+  { id: "some", title: "Some experience", detail: "1-3 years of fairly regular training" },
+  { id: "experienced", title: "Several years", detail: "You know the main lifts well" }
+];
+
+export interface OnboardingBasics { name: string; heightCm: number; weightKg: number; ageRange?: AgeRange; experience?: TrainingExperience }
+export interface OnboardingResult { basics: OnboardingBasics; gamification: GamificationState; startAssessment: boolean }
+
+/** The first-login extras (accounts, user request 2026-11-19): basics, Momentum habits, and the starting point test. */
+export interface OnboardingOptions {
+  gamification: GamificationState;
+  now: Date;
+  onFinish: (answers: TrainingSetupAnswers, result: OnboardingResult) => void;
+}
+
+/** Unique ids for the starting point test preview (each list item needs its own key). */
+const previewIds = () => {
+  let count = 0;
+  return (prefix: string) => `${prefix}-preview-${++count}`;
+};
+const validHeight = (value: number) => value >= 120 && value <= 240;
+const validWeight = (value: number) => value >= 35 && value <= 300;
 
 /**
  * Training setup wizard (user request 2026-11-18): full-screen, one question per step with tappable cards and a
  * progress bar. Nothing is saved until "Save my setup" on the last step; the block switch is only a suggestion.
  */
-export function TrainingSetupWizard({ profile, activeBlockId, onClose, onSave }: {
+export function TrainingSetupWizard({ profile, activeBlockId, onClose, onSave, onboarding }: {
   profile: UserProfile;
   activeBlockId: TrainingBlockId;
   onClose: () => void;
   onSave: (answers: TrainingSetupAnswers) => void;
+  /** First login: adds the basics, Momentum and starting point test steps, and finishes through onFinish. */
+  onboarding?: OnboardingOptions;
 }) {
+  const STEPS = onboarding ? ONBOARDING_STEPS : SETUP_STEPS;
   const [answers, setAnswers] = useState<TrainingSetupAnswers>(() => answersFromProfile(profile));
+  const [basics, setBasics] = useState<OnboardingBasics>(() => ({ name: profile.name ?? "", heightCm: profile.heightCm || 0, weightKg: profile.weightKg || 0, ageRange: profile.ageRange, experience: profile.experience }));
+  const [momentum, setMomentum] = useState<GamificationState | null>(() => onboarding?.gamification ?? null);
   const [index, setIndex] = useState(0);
   const [direction, setDirection] = useState<"forward" | "back">("forward");
   const [returnToReview, setReturnToReview] = useState(false);
@@ -60,7 +102,7 @@ export function TrainingSetupWizard({ profile, activeBlockId, onClose, onSave }:
   const next = () => {
     if (returnToReview) {
       setReturnToReview(false);
-      go(STEPS.length - 1);
+      go(STEPS.indexOf("review"));
     } else {
       go(index + 1);
     }
@@ -78,20 +120,55 @@ export function TrainingSetupWizard({ profile, activeBlockId, onClose, onSave }:
   };
 
   const suggested = suggestBlockForFocus(answers.focus, answers.weight);
-  const canContinue = step !== "focus" || answers.focus.length > 0;
+  const basicsReady = validHeight(basics.heightCm) && validWeight(basics.weightKg);
+  const canContinue = step === "focus" ? answers.focus.length > 0 : step === "basics" ? basicsReady : true;
+  const [installStep, setInstallStep] = useState<boolean | null>(null);
+  const complete = (startAssessment: boolean) => onboarding?.onFinish(answers, { basics, gamification: momentum ?? onboarding.gamification, startAssessment });
+  // Last step: put Spark on the home screen, when this device can (user request 2026-11-19).
+  const finish = (startAssessment: boolean) => {
+    if (installCardApplies()) setInstallStep(startAssessment);
+    else complete(startAssessment);
+  };
+  const testPreview = step === "assessment"
+    ? buildAssessmentWorkout({ trainingLocation: answers.location, limitationAreas: answers.limitations, cardioPreferences: [...(answers.running ? ["running" as const] : []), ...(answers.crosstrainer ? ["crosstrainer" as const] : [])], runsPerWeek: answers.running ? answers.runsPerWeek : 0 }, exerciseCatalog, { blockId: activeBlockId, newId: previewIds() })
+    : null;
   const progress = (index + 1) / STEPS.length;
 
-  return <dialog ref={dialog} className="training-setup-wizard" aria-labelledby="setup-question" data-testid="setup-wizard" data-step={step} onCancel={(event) => { event.preventDefault(); onClose(); }}>
+  return <dialog ref={dialog} className="training-setup-wizard" aria-labelledby="setup-question" data-testid={onboarding ? "onboarding" : "setup-wizard"} data-step={step} onCancel={(event) => { event.preventDefault(); onClose(); }}>
     <header className="training-setup-wizard__top">
-      <button type="button" className="training-setup-wizard__icon" aria-label={index === 0 ? "Close the setup" : "Previous question"} onClick={back}>{index === 0 ? <X size={20} /> : <ArrowLeft size={20} />}</button>
+      <button type="button" className="training-setup-wizard__icon" aria-label={index === 0 ? (onboarding ? "Finish setup later" : "Close the setup") : "Previous question"} onClick={back}>{index === 0 ? <X size={20} /> : <ArrowLeft size={20} />}</button>
       <div className="training-setup-wizard__progress" role="progressbar" aria-label="Setup progress" aria-valuemin={1} aria-valuemax={STEPS.length} aria-valuenow={index + 1} aria-valuetext={`Step ${index + 1} of ${STEPS.length}`}>
         <i style={{ transform: `scaleX(${progress})` }} />
       </div>
       <span className="training-setup-wizard__count">{index + 1}/{STEPS.length}</span>
-      {index > 0 ? <button type="button" className="training-setup-wizard__icon" aria-label="Close the setup" onClick={onClose}><X size={20} /></button> : null}
+      {index > 0 ? <button type="button" className="training-setup-wizard__icon" aria-label={onboarding ? "Finish setup later" : "Close the setup"} onClick={onClose}><X size={20} /></button> : null}
     </header>
 
-    <div key={step} className="training-setup-wizard__body" data-direction={direction}>
+    {installStep !== null ? <div className="training-setup-wizard__body" data-testid="onboarding-install">
+      <Question eyebrow="Last step" title="Keep Spark one tap away" hint="Add it to your home screen so it opens full screen at the gym, like an app.">
+        <InstallSparkCard variant="onboarding" onDone={() => complete(installStep)} />
+      </Question>
+    </div> : null}
+    {installStep === null ? <div key={step} className="training-setup-wizard__body" data-direction={direction}>
+      {step === "basics" ? <Question eyebrow="Welcome to Spark" title="First, a little about you" hint="The coach uses this to pick starting weights and to read your progress. Only you can see it.">
+        <div className="training-setup-basics">
+          <label><span>Your name <small>optional</small></span><input value={basics.name} maxLength={60} autoComplete="given-name" onChange={(event) => setBasics({ ...basics, name: event.target.value })} placeholder="What should the coach call you?" /></label>
+          <div className="training-setup-basics__pair">
+            <label><span>Height (cm)</span><input inputMode="numeric" value={basics.heightCm || ""} onChange={(event) => setBasics({ ...basics, heightCm: Number(event.target.value.replace(/[^0-9]/g, "")) || 0 })} placeholder="180" aria-invalid={basics.heightCm > 0 && !validHeight(basics.heightCm)} /></label>
+            <label><span>Weight (kg)</span><input inputMode="decimal" value={basics.weightKg || ""} onChange={(event) => setBasics({ ...basics, weightKg: Number(event.target.value.replace(",", ".").replace(/[^0-9.]/g, "")) || 0 })} placeholder="80" aria-invalid={basics.weightKg > 0 && !validWeight(basics.weightKg)} /></label>
+          </div>
+          {(basics.heightCm > 0 && !validHeight(basics.heightCm)) || (basics.weightKg > 0 && !validWeight(basics.weightKg)) ? <p className="training-setup-basics__error" role="alert">Check the numbers: height 120-240 cm, weight 35-300 kg.</p> : null}
+        </div>
+        <h3 className="training-setup-subquestion">Your age</h3>
+        <div className="training-setup-chips" role="radiogroup" aria-label="Your age">
+          {AGE_OPTIONS.map((option) => <button key={option.id} type="button" role="radio" aria-checked={basics.ageRange === option.id} onClick={() => setBasics({ ...basics, ageRange: option.id })}><strong>{option.title}</strong></button>)}
+        </div>
+        <h3 className="training-setup-subquestion">Training experience</h3>
+        <div className="training-setup-cards">
+          {EXPERIENCE_OPTIONS.map((option) => <Card key={option.id} radio title={option.title} detail={option.detail} selected={basics.experience === option.id} onClick={() => setBasics({ ...basics, experience: option.id })} />)}
+        </div>
+      </Question> : null}
+
       {step === "focus" ? <Question eyebrow="Your focus" title="What's your main focus right now?" hint={`Pick up to ${MAX_FOCUS}. The first one leads.`}>
         <div className="training-setup-cards">
           {FOCUS_OPTIONS.map((option) => {
@@ -161,8 +238,35 @@ export function TrainingSetupWizard({ profile, activeBlockId, onClose, onSave }:
         </div>
       </Question> : null}
 
+      {step === "momentum" && momentum ? <Question eyebrow="Momentum" title="Want points for good days?" hint="Momentum gives points for check-ins, workouts, cardio and recovery. You can spend them on rewards you pick. Habits are optional: tick only the ones you want.">
+        <Toggle label="Use Momentum" detail="Points and a small celebration when you finish things" checked={!momentum.preferences.momentumOff} onChange={(value) => setMomentum({ ...momentum, preferences: { ...momentum.preferences, momentumOff: !value } })} />
+        {!momentum.preferences.momentumOff ? <>
+          <h3 className="training-setup-subquestion">Daily habits <small>optional</small></h3>
+          <HabitPicker state={momentum} now={onboarding?.now ?? new Date()} onChange={setMomentum} />
+          <h3 className="training-setup-subquestion">Rewards to earn <small>optional</small></h3>
+          <div className="training-setup-cards">
+            {REWARD_CATALOG.map((reward) => {
+              const on = momentum.rewards.some((item) => item.id === reward.id && item.enabled);
+              return <Card key={reward.id} title={reward.title} detail={`${reward.cost} points${reward.repeatable ? "" : " · one time"}`} selected={on} onClick={() => setMomentum(on ? removeMomentumReward(momentum, reward.id) : addCatalogReward(momentum, reward.id, onboarding?.now))} />;
+            })}
+          </div>
+        </> : null}
+      </Question> : null}
+
+      {step === "assessment" && testPreview ? <Question eyebrow="Starting point test" title="Let the coach learn how strong you are" hint="One full-body session, about an hour with the warm-up. You ramp up each lift and do one set of 6-10 reps, stopping with 2 reps left. No maxing out. Then 6 minutes of steady cardio.">
+        <ol className="training-setup-test" aria-label="What the test includes">
+          {testPreview.exercises.map((entry) => {
+            const exercise = exerciseById.get(entry.exerciseId);
+            const pattern = exercise?.movementPattern ?? "";
+            return <li key={entry.id}><strong>{exercise?.name ?? entry.exerciseId}</strong><small>{exercise?.category === "cardio" ? "Fitness: 6 minutes, steady" : assessmentPatternLabels[pattern] ?? ""}</small></li>;
+          })}
+        </ol>
+        <p className="training-setup-wizard__hint">After the test and a couple of normal sessions the coach knows your starting point. Get there for +150 Momentum points and a week of Premium coach.</p>
+      </Question> : null}
+
       {step === "review" ? <Question eyebrow="Your setup" title="Here's how Spark will coach you" hint="Tap Edit to change an answer. Nothing is saved until you save.">
         <dl className="training-setup-summary">
+          {onboarding ? <SummaryRow label="You" value={[basics.name, `${basics.heightCm} cm`, `${basics.weightKg} kg`, AGE_OPTIONS.find((option) => option.id === basics.ageRange)?.title, EXPERIENCE_OPTIONS.find((option) => option.id === basics.experience)?.title].filter(Boolean).join(" · ")} onEdit={() => edit("basics")} /> : null}
           <SummaryRow label="Focus" value={answers.focus.map((id) => FOCUS_OPTIONS.find((option) => option.id === id)?.title).join(", ") || "Not set"} onEdit={() => edit("focus")} />
           <SummaryRow label="Weight" value={WEIGHT_OPTIONS.find((option) => option.id === answers.weight)?.title ?? ""} onEdit={() => edit("weight")} />
           <SummaryRow label="Schedule" value={`${answers.daysPerWeek} days a week · ${answers.sessionMin === 90 ? "90+" : answers.sessionMin} min${answers.twoSessionDays ? " · some doubles" : ""}`} onEdit={() => edit("schedule")} />
@@ -171,6 +275,7 @@ export function TrainingSetupWizard({ profile, activeBlockId, onClose, onSave }:
           <SummaryRow label="Also" value={[answers.running ? `running ${answers.runsPerWeek}×/week` : "", answers.crosstrainer ? "crosstrainer" : "", answers.kettlebellCircuits ? "kettlebell circuits" : "", answers.sauna ? "sauna" : "", answers.cold ? "cold showers" : ""].filter(Boolean).join(", ") || "Nothing else"} onEdit={() => edit("extras")} />
           <SummaryRow label="Go easy on" value={answers.limitations.map((id) => limitationLabels[id]).join(", ") || "Nothing"} onEdit={() => edit("limits")} />
           <SummaryRow label="Variety" value={VARIETY_OPTIONS.find((option) => option.id === answers.variety)?.title ?? ""} onEdit={() => edit("variety")} />
+          {onboarding && momentum ? <SummaryRow label="Momentum" value={momentum.preferences.momentumOff ? "Off" : [`${momentum.quests.filter((quest) => quest.enabled && quest.category === "habit").length} habits`, `${momentum.rewards.filter((reward) => reward.enabled).length} rewards`].join(" · ")} onEdit={() => edit("momentum")} /> : null}
         </dl>
 
         <section className="training-setup-block" aria-label="Training block">
@@ -191,10 +296,19 @@ export function TrainingSetupWizard({ profile, activeBlockId, onClose, onSave }:
           </details>
         </section>
       </Question> : null}
-    </div>
+    </div> : null}
 
     <footer className="training-setup-wizard__footer">
-      {step === "review"
+      {installStep !== null
+        ? <button type="button" className="training-setup-wizard__primary" data-testid="onboarding-install-continue" onClick={() => complete(installStep)}>{installStep ? "Start the test" : "Done"}<ArrowRight size={20} /></button>
+        : step === "assessment"
+        ? <div className="training-setup-wizard__choices">
+          <button type="button" className="training-setup-wizard__primary" data-testid="onboarding-start-test" onClick={() => finish(true)}><Check size={20} />Start the test now</button>
+          <button type="button" className="training-setup-wizard__secondary" data-testid="onboarding-test-later" onClick={() => finish(false)}>Do it next time I train</button>
+        </div>
+        : step === "review" && onboarding
+        ? <button type="button" className="training-setup-wizard__primary" data-testid="setup-next" onClick={() => go(index + 1)}>Looks good<ArrowRight size={20} /></button>
+        : step === "review"
         ? <button type="button" className="training-setup-wizard__primary" data-testid="setup-save" onClick={() => onSave(answers)}><Check size={20} />Save my setup</button>
         : <button type="button" className="training-setup-wizard__primary" data-testid="setup-next" disabled={!canContinue} onClick={next}>
           {returnToReview ? "Back to summary" : step === "limits" && answers.limitations.length === 0 && !answers.limitationNote.trim() ? "Nothing to avoid" : "Next"}<ArrowRight size={20} />
