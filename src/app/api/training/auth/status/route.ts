@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { authProviders } from "@/auth";
 import { aiAllowance, tierInterest } from "@/features/training/aiQuota";
+import { recordAccountSeen } from "@/features/training/adminStats";
 import { accessCodeConfigured, accountsConfigured, getTrainingUser, trainingAuthConfigured } from "@/features/training/serverAuth";
 
 export const runtime = "nodejs";
@@ -11,6 +12,8 @@ export const runtime = "nodejs";
  */
 export async function GET(request: NextRequest) {
   const user = await getTrainingUser(request);
+  // When accounts last opened the app, for the owner's admin console. Never blocks sign-in.
+  if (user) await recordAccountSeen(user.id).catch(() => undefined);
   return NextResponse.json({
     ok: true,
     configured: trainingAuthConfigured(),

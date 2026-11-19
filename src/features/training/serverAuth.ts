@@ -70,6 +70,24 @@ export async function getTrainingUser(request: NextRequest): Promise<TrainingUse
   return isTrainingSessionValid(request) ? { id: "owner", owner: true, admin: true, via: "accessCode" } : null;
 }
 
+/**
+ * The app owner, for server components (no request object): the account whose email is TRAINING_OWNER_EMAIL, or the
+ * access-code session. Null for everyone else, admins included.
+ */
+export async function getTrainingOwnerFromCookies(): Promise<TrainingUser | null> {
+  if (accountsConfigured()) {
+    const { auth } = await import("@/auth");
+    const session = await auth();
+    const email = session?.user?.email?.toLowerCase();
+    const ownerEmail = process.env.TRAINING_OWNER_EMAIL?.trim().toLowerCase();
+    if (session?.user?.id && email && ownerEmail && email === ownerEmail) {
+      return { id: session.user.id, email, name: session.user.name ?? undefined, owner: true, admin: true, via: "account" };
+    }
+  }
+  const { cookies } = await import("next/headers");
+  return isTrainingSessionCookieValid((await cookies()).get(COOKIE_NAME)?.value) ? { id: "owner", owner: true, admin: true, via: "accessCode" } : null;
+}
+
 export function verifyTrainingAccessCode(code: string) {
   const expected = accessCode();
   return Boolean(expected && safeEqual(code, expected));
@@ -83,11 +101,15 @@ export function createTrainingSessionCookie() {
 }
 
 export function isTrainingSessionValid(request: NextRequest) {
+  return isTrainingSessionCookieValid(request.cookies.get(COOKIE_NAME)?.value);
+}
+
+/** The owner's access-code session cookie, checked by value (also used where only next/headers cookies exist). */
+export function isTrainingSessionCookieValid(cookie: string | undefined) {
   if (!accessCodeConfigured()) {
     return false;
   }
 
-  const cookie = request.cookies.get(COOKIE_NAME)?.value;
   if (!cookie) {
     return false;
   }

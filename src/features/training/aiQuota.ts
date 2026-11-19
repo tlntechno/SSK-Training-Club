@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { deleteAccountValue, readAccountValue, writeAccountValue } from "./accountStore";
 import { ACCOUNT_TIERS, CALIBRATION_REWARD_DAYS, asTierModelMode, higherTier, isAccountTier, pickTierModel, tierModelLimits, type AccountTier, type TierModelLimits, type TierModelMode } from "./accountTiers";
 import type { TrainingUser } from "./serverAuth";
+import { logAiRequest, type AiRoute } from "./adminStats";
 
 /**
  * Server-side daily AI budget per account, by plan (user decisions 2026-11-18/19). Admins (the owner, plus accounts
@@ -121,13 +122,19 @@ export type AiQuotaResult =
  * Counts one AI request and picks its model. Admins keep the model they asked for. Everyone else gets the requested
  * model if their plan has requests left on it, otherwise the next model down; with nothing left the request is refused.
  */
-export async function consumeAiQuota(user: TrainingUser, requestedMode?: unknown, now = new Date()): Promise<AiQuotaResult> {
-  if (user.owner || user.admin) return { ok: true, mode: requestedMode === undefined ? undefined : asTierModelMode(requestedMode) };
+export async function consumeAiQuota(user: TrainingUser, requestedMode?: unknown, now = new Date(), route?: AiRoute): Promise<AiQuotaResult> {
+  // Usage for the owner's admin console; never blocks or fails the request.
+  const log = (mode: TierModelMode) => logAiRequest({ userId: user.id, mode, route }, now).catch(() => undefined);
+  if (user.owner || user.admin) {
+    await log(asTierModelMode(requestedMode));
+    return { ok: true, mode: requestedMode === undefined ? undefined : asTierModelMode(requestedMode) };
+  }
   const allowance = await aiAllowance(user.id, now);
   const requested = asTierModelMode(requestedMode);
   const mode = pickTierModel(requested, allowance.limits, allowance.used);
   if (!mode) return { ok: false, limit: allowance.limit, approved: allowance.approved, tier: allowance.tier };
   await writeAccountValue(usageKey(user.id, now, mode), allowance.used[mode] + 1);
+  await log(mode);
   return { ok: true, mode, downgraded: mode !== requested, remaining: allowance.limits[mode] - allowance.used[mode] - 1 };
 }
 
@@ -136,4 +143,11 @@ export function aiQuotaExceededResponse(limit: number, approved = true, tier: Ac
     ? `The Free plan includes ${limit} AI requests a day, and you've used today's. The coach keeps planning with its built-in rules until tomorrow. Premium and Pro include more.`
     : `You have used today's ${limit} AI requests on ${ACCOUNT_TIERS[tier].label}. The coach keeps planning with its built-in rules until tomorrow.`;
   return NextResponse.json({ ok: false, quotaExceeded: true, message }, { status: 429 });
+}
+
+/** The owner gives an account a Premium week by hand (admin console). Replaces any reward week in progress. */
+export async function giveRewardWeek(userId: string, now = new Date()) {
+  const reward: CalibrationReward = { grantedAt: now.toISOString(), until: new Date(now.getTime() + CALIBRATION_REWARD_DAYS * 24 * 60 * 60 * 1000).toISOString() };
+  await writeAccountValue(rewardKey(userId), reward);
+  return reward;
 }
