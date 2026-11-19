@@ -1293,6 +1293,7 @@ test.describe("Adaptive AI Training Coach", () => {
         { id: "timing-legs", exerciseId: "leg-extension", plannedSets: 1, targetRepRange: [10, 10], targetRir: 3, targetRpe: 7, trainingFocus: "hypertrophy", restSeconds: 90, sets: [] }
       ]
     })));
+    await page.evaluate(() => localStorage.setItem("spark-chosen-workout", "timing-check"));
     await page.reload();
     await gotoTab(page, "Workout");
     // Before the start the briefing shows the plan (the header and Tools appear once the workout starts).

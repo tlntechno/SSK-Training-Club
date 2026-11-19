@@ -106,7 +106,7 @@ function liftNote(exercise: Exercise) {
   if (isBodyweight(exercise)) {
     return "What to do: one easy practice set (tap Warmup), then one test set. How hard: stop when 2 more clean reps would be possible. Avoid: grinding or bouncing reps. Log: the reps you did and how many you had left (RIR).";
   }
-  return "What to do: warm up with the Warmup button (light for 8-10 reps, then medium for 5), then one test set. How hard: pick a weight you can lift 6-10 times and stop when 2 more reps would be possible. Avoid: going to failure or maxing out today. Log: the weight, the reps, and how many reps you had left (RIR).";
+  return "What to do: warm up with the Warmup button (light for 8-10 reps, then medium for 5). The warm-ups also test the suggested weight: if the medium set felt very easy or hard, adjust before the test set. Then one test set. How hard: pick a weight you can lift 6-10 times and stop when 2 more reps would be possible. Avoid: going to failure or maxing out today. Log: the weight, the reps, and how many reps you had left (RIR).";
 }
 
 /** Minutes the test takes: the general warm-up, each lift (warm-up sets, test set, rest) and the cardio test. */

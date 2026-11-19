@@ -92,7 +92,12 @@ export function TrainingSetupWizard({ profile, activeBlockId, onClose, onSave, o
   const [draft] = useState(() => (onboarding ? readSetupDraft() : null));
   const [trainingStyle, setTrainingStyle] = useState<"guided" | "logging">(() => draft?.trainingStyle ?? "guided");
   const STEPS = onboarding ? ONBOARDING_STEPS.filter((id) => !(trainingStyle === "logging" && id === "assessment")) : SETUP_STEPS;
-  const [answers, setAnswers] = useState<TrainingSetupAnswers>(() => draft?.answers ?? answersFromProfile(profile));
+  const [answers, setAnswers] = useState<TrainingSetupAnswers>(() => {
+    if (draft?.answers) return draft.answers;
+    const initial = answersFromProfile(profile);
+    // A new account picks its own focus (Grok round 2: "Move better" arrived pre-checked and led the plan).
+    return onboarding && !profile.focusAreas?.length ? { ...initial, focus: [] } : initial;
+  });
   const [basics, setBasics] = useState<OnboardingBasics>(() => draft?.basics ?? ({ name: profile.name ?? "", heightCm: profile.heightCm || 0, weightKg: profile.weightKg || 0, ageRange: profile.ageRange, experience: profile.experience }));
   const [momentum, setMomentum] = useState<GamificationState | null>(() => draft?.momentum ?? onboarding?.gamification ?? null);
   const [index, setIndex] = useState(() => Math.max(0, Math.min((draft?.index ?? 0), ONBOARDING_STEPS.length - 1)));

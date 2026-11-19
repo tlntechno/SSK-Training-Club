@@ -35,6 +35,7 @@ async function browserOffersInstall(page: Page, outcome: "accepted" | "dismissed
 }
 
 const sheet = (page: Page) => page.getByTestId("install-spark-sheet");
+const banner = (page: Page) => page.getByTestId("install-spark-banner");
 
 test.beforeEach(async ({ page }) => {
   await allowInstallSheet(page);
@@ -42,14 +43,19 @@ test.beforeEach(async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
 });
 
-test("the sheet waits for the first workout, then Install Spark opens the browser's install dialog", async ({ page }) => {
+test("a quiet banner after the first workout opens the sheet, and Install Spark opens the browser's install dialog", async ({ page }) => {
   await browserOffersInstall(page);
   await importBackup(page, "fresh-user");
-  await page.waitForTimeout(2000);
-  await expect(sheet(page)).toHaveCount(0);
+  await page.waitForTimeout(1500);
+  await expect(banner(page)).toHaveCount(0);
 
   await importBackup(page, "demo-strength-ready-user");
-  await expect(sheet(page)).toBeVisible({ timeout: 10_000 });
+  // Nothing pops up by itself: a slim banner on Today, and the sheet only on tap.
+  await expect(banner(page)).toContainText("For the best experience, add Spark to your Home Screen", { timeout: 10_000 });
+  await page.waitForTimeout(1500);
+  await expect(sheet(page)).toHaveCount(0);
+  await banner(page).getByTestId("install-banner-open").click();
+  await expect(sheet(page)).toBeVisible();
   expect(await page.evaluate(() => (window as unknown as { __defaultPrevented: boolean }).__defaultPrevented)).toBe(true);
   await expect(sheet(page)).toHaveAttribute("data-context", "prompt");
   await expect(sheet(page).getByRole("heading", { name: "Install Spark" })).toBeVisible();
@@ -61,22 +67,25 @@ test("the sheet waits for the first workout, then Install Spark opens the browse
 test("the sheet closes when the app gets installed", async ({ page }) => {
   await browserOffersInstall(page, "dismissed");
   await importBackup(page, "demo-strength-ready-user");
-  await expect(sheet(page)).toBeVisible({ timeout: 10_000 });
+  await banner(page).getByTestId("install-banner-open").click({ timeout: 10_000 });
+  await expect(sheet(page)).toBeVisible();
   await page.evaluate(() => window.dispatchEvent(new Event("appinstalled")));
   await expect(sheet(page)).toHaveCount(0);
+  await expect(banner(page)).toHaveCount(0);
 });
 
 test("Not now is remembered on this device; Profile can still open it", async ({ page }) => {
   await browserOffersInstall(page);
   await importBackup(page, "demo-strength-ready-user");
-  await expect(sheet(page)).toBeVisible({ timeout: 10_000 });
+  await banner(page).getByTestId("install-banner-open").click({ timeout: 10_000 });
   await sheet(page).getByTestId("install-not-now").click();
   await expect(sheet(page)).toHaveCount(0);
+  await expect(banner(page)).toHaveCount(0);
   expect(await page.evaluate(() => localStorage.getItem("spark-install-card-dismissed"))).toBe("1");
   await page.reload();
   await expect(page.getByTestId("adaptive-coach")).toBeVisible();
-  await page.waitForTimeout(2500);
-  await expect(sheet(page)).toHaveCount(0);
+  await page.waitForTimeout(1500);
+  await expect(banner(page)).toHaveCount(0);
 
   await page.locator('nav[aria-label="Training app sections"]').getByRole("button", { name: "Profile", exact: true }).click();
   await page.getByRole("button", { name: "Settings", exact: true }).click();
@@ -92,8 +101,8 @@ test.describe("running installed", () => {
     });
     await browserOffersInstall(page);
     await importBackup(page, "demo-strength-ready-user");
-    await page.waitForTimeout(2500);
-    await expect(sheet(page)).toHaveCount(0);
+    await page.waitForTimeout(1500);
+    await expect(banner(page)).toHaveCount(0);
     await page.locator('nav[aria-label="Training app sections"]').getByRole("button", { name: "Profile", exact: true }).click();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await expect(page.getByTestId("install-spark-setting")).toHaveCount(0);
@@ -114,7 +123,7 @@ for (const guide of guides) {
     test.use({ userAgent: guide.ua });
     test(`shows the ${guide.browser} steps`, async ({ page }) => {
       await importBackup(page, "demo-strength-ready-user");
-      await expect(sheet(page)).toBeVisible({ timeout: 10_000 });
+      await banner(page).getByTestId("install-banner-open").click({ timeout: 10_000 });
       await expect(sheet(page)).toHaveAttribute("data-context", guide.context);
       await expect(sheet(page).getByRole("heading", { name: guide.title })).toBeVisible();
       await expect(sheet(page)).toContainText(`In ${guide.browser}`);
@@ -122,8 +131,11 @@ for (const guide of guides) {
       await expect(steps).toHaveCount(3);
       await expect(steps.nth(0)).toHaveText(guide.first);
       if (guide.hint) await expect(sheet(page)).toContainText(guide.hint);
-      const box = await sheet(page).locator(".training-install-sheet__panel").boundingBox();
-      expect(box && box.x >= 0 && box.x + box.width <= 390 && box.y + box.height <= 845).toBe(true);
+      // Measured after the slide-up animation settles.
+      await expect.poll(async () => {
+        const box = await sheet(page).locator(".training-install-sheet__panel").boundingBox();
+        return Boolean(box && box.x >= 0 && box.x + box.width <= 390 && box.y + box.height <= 845);
+      }).toBe(true);
     });
   });
 }
@@ -133,7 +145,8 @@ test.describe("an app's built-in browser", () => {
   test("asks to open Spark in Safari and copies the link", async ({ page, context }) => {
     await context.grantPermissions(["clipboard-read", "clipboard-write"]).catch(() => undefined);
     await importBackup(page, "demo-strength-ready-user");
-    await expect(sheet(page)).toHaveAttribute("data-context", "inAppBrowser", { timeout: 10_000 });
+    await banner(page).getByTestId("install-banner-open").click({ timeout: 10_000 });
+    await expect(sheet(page)).toHaveAttribute("data-context", "inAppBrowser");
     await expect(sheet(page).getByRole("heading", { name: "Open Spark in Safari" })).toBeVisible();
     await sheet(page).getByTestId("install-copy-link").click();
     await expect(sheet(page).getByTestId("install-copy-link")).toHaveText("Link copied");
@@ -144,8 +157,8 @@ test.describe("Firefox on a computer", () => {
   test.use({ userAgent: UA.desktopFirefox });
   test("can't install, so nothing is shown", async ({ page }) => {
     await importBackup(page, "demo-strength-ready-user");
-    await page.waitForTimeout(2500);
-    await expect(sheet(page)).toHaveCount(0);
+    await page.waitForTimeout(1500);
+    await expect(banner(page)).toHaveCount(0);
   });
 });
 

@@ -29,6 +29,8 @@ function restSeconds(entry: WorkoutSession["exercises"][number]) {
 }
 
 /** One planned exercise as a row card, like a logged set: name on top, prescription as badges underneath. */
+const exerciseCountLabel = (count: number) => `${count} ${count === 1 ? "exercise" : "exercises"}`;
+
 export function PlanPreviewRow({ entry, index }: { entry: WorkoutSession["exercises"][number]; index: number }) {
   const effortLanguage = useEffortLanguage();
   const exercise = exerciseById.get(entry.exerciseId);
@@ -136,7 +138,7 @@ export function AiWorkoutStudio({ response, busy, notice, enabled, recommended, 
             <div className="training-ai-personalization"><span><Clock3 size={15} />{recommended.estimatedDurationMin} min</span><span><Dumbbell size={15} />{recommended.sessionType}</span><span><ShieldCheck size={15} />{recommended.intensity}</span></div>
             {enabled ? <button type="button" data-testid="generate-ai-plan" className="training-ai-launch" onClick={onGenerate} disabled={busy}><Sparkles size={21} /><span><strong>{busy ? "Building your workout" : "Generate AI plan"}</strong></span><ChevronRight size={21} /></button> : <button type="button" className="training-ai-launch" onClick={onConfigureAi}><Sparkles size={21} /><strong>Set up AI coach</strong><ChevronRight size={21} /></button>}
           </> : <>
-            <div className="training-workout-choice__meta"><span>{choice.preview?.sessionType ?? choice.workout?.sessionType ?? choice.option.sessionType}</span>{!choice.preview ? <span><Clock3 size={14} />{choice.workout ? estimateWorkoutDuration(choice.workout) : choice.option.estimatedDurationMin} min</span> : null}<span><Dumbbell size={14} />{choice.preview ? `${choice.preview.exercises.length} exercises` : choice.workout ? `${choice.workout.exercises.length} exercises` : choice.option.intensity}</span></div>
+            <div className="training-workout-choice__meta"><span>{choice.preview?.sessionType ?? choice.workout?.sessionType ?? choice.option.sessionType}</span>{!choice.preview ? <span><Clock3 size={14} />{choice.workout ? estimateWorkoutDuration(choice.workout) : choice.option.estimatedDurationMin} min</span> : null}<span><Dumbbell size={14} />{choice.preview ? exerciseCountLabel(choice.preview.exercises.length) : choice.workout ? exerciseCountLabel(choice.workout.exercises.length) : choice.option.intensity}</span></div>
             {choice.source === "ai" && response?.rejectedDraftIssue ? <div className="training-card-review" role="note"><ShieldAlert size={17} /><span><strong>{response.previewOnly ? "Review only" : "Your choice, with a tradeoff"}</strong>{response.message}</span></div> : null}
             <div className="training-recommendation-actions" data-testid={choice.option.id === recommended.id && selected === index ? `adaptive-option-${recommended.id}` : undefined}>
               <button type="button" className="training-primary-button training-primary-button--wide training-choose-workout" data-testid={selected === index ? "choose-workout" : undefined} disabled={busy || (choice.source === "ai" && previewOnly)} onClick={() => onChoose(choice.option, choice.source)}>

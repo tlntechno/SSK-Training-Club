@@ -315,25 +315,31 @@ export function InstallSparkSheet({ open, remember = true, onClose }: { open: bo
 }
 
 /**
- * Today: offers the install sheet once, a moment after the first completed workout, when Spark isn't installed and
- * the user hasn't said no on this device. `blocked` holds it back while another dialog is open.
+ * Today: a slim, quiet banner instead of a sheet that pops up by itself (Pontus, 2026-11-19). Shown after the first
+ * completed workout when Spark isn't installed and the user hasn't said no on this device. Tapping it opens the full
+ * install sheet; the close button, or "Not now" in the sheet, hides it on this device.
  */
-export function InstallSparkAutoSheet({ eligible, blocked = false }: { eligible: boolean; blocked?: boolean }) {
+export function InstallSparkBanner({ eligible }: { eligible: boolean }) {
   const context = useInstallContext();
+  const mounted = useMounted();
   const [open, setOpen] = useState(false);
-  const [offered, setOffered] = useState(false);
-  const applies = installContextApplies(context);
-
-  useEffect(() => {
-    if (!eligible || blocked || offered || !applies) return;
-    const timer = window.setTimeout(() => {
-      setOffered(true);
-      if (!readDismissed()) setOpen(true);
-    }, 1200);
-    return () => window.clearTimeout(timer);
-  }, [applies, blocked, eligible, offered]);
-
-  return <InstallSparkSheet open={open} onClose={() => setOpen(false)} />;
+  const [dismissed, setDismissed] = useState(false);
+  if (!mounted || !eligible || !installContextApplies(context)) return null;
+  if (!open && (dismissed || readDismissed())) return null;
+  return (
+    <>
+      <div className="training-install-banner" data-testid="install-spark-banner">
+        <button type="button" className="training-install-banner__open" data-testid="install-banner-open" onClick={() => setOpen(true)}>
+          <i aria-hidden="true"><Download size={16} /></i>
+          <span>For the best experience, add Spark to your Home Screen</span>
+        </button>
+        <button type="button" className="training-install-banner__close" aria-label="Hide this tip" data-testid="install-banner-close" onClick={() => { writeDismissed(); setDismissed(true); }}>
+          <X size={16} aria-hidden="true" />
+        </button>
+      </div>
+      <InstallSparkSheet open={open} onClose={() => { setOpen(false); if (readDismissed()) setDismissed(true); }} />
+    </>
+  );
 }
 
 /** Profile → Settings: install Spark any time (also after "Not now"). Hidden when installed or not possible. */

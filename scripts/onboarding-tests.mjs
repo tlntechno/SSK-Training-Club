@@ -81,7 +81,7 @@ for (const trainingLocation of ["fullGym", "homeGym", "varies"]) {
   const planner = load("src/features/training/planner.ts");
   const leg = startingLoad.estimateStartingLoad(byId.get("leg-press"), { weightKg: 110, experience: "some" });
   assert.ok(leg && leg.weightKg >= 80 && leg.weightKg <= 140 && leg.weightKg % 5 === 0, `leg press estimate is sane and on a 5 kg step (${leg?.weightKg})`);
-  assert.match(leg.reason, /This is an estimate. Feel it out carefully and adjust if it's too light or too heavy./);
+  assert.match(leg.reason, /This is an estimate. Feel it out carefully with a warm-up set and adjust/);
   const bench = startingLoad.estimateStartingLoad(byId.get("bench-press"), { weightKg: 110, experience: "new" });
   assert.ok(bench.weightKg >= 20 && bench.weightKg % 2.5 === 0 && bench.weightKg < 50, `a new lifter's bench estimate stays light (${bench.weightKg})`);
   assert.ok(startingLoad.estimateStartingLoad(byId.get("bench-press"), { weightKg: 110, experience: "experienced" }).weightKg > bench.weightKg, "more experience, higher estimate");
@@ -95,6 +95,15 @@ for (const trainingLocation of ["fullGym", "homeGym", "varies"]) {
   const before = planner.estimateWorkoutDuration(test, catalog);
   const withWarmups = { ...test, exercises: test.exercises.map((entry, index) => index === 0 ? { ...entry, sets: [{ id: "w1", type: "warmup", reps: 10, weightKg: 40, pain: false, completedAt: now.toISOString() }, { id: "w2", type: "warmup", reps: 5, weightKg: 80, pain: false, completedAt: now.toISOString() }] } : entry) };
   assert.ok(Math.abs(planner.estimateWorkoutDuration(withWarmups, catalog) - before) <= 2, "logging the planned warm-ups barely changes the estimate");
+  // The header shows the planned estimate: one warm-up and one longer test set per lift (Grok round 2) leave it alone.
+  const plannedBefore = planner.buildPlannedWorkoutTiming(test, catalog).durationMin;
+  const allLogged = { ...test, exercises: test.exercises.map((entry) => ({ ...entry, sets: [
+    { id: `${entry.id}-w`, type: "warmup", reps: 8, weightKg: 20, pain: false, restSeconds: 90, completedAt: now.toISOString() },
+    { id: `${entry.id}-t`, type: "working", reps: 11, weightKg: 60, rir: 2, pain: false, restSeconds: 210, completedAt: now.toISOString() }
+  ] })) };
+  assert.equal(planner.buildPlannedWorkoutTiming(allLogged, catalog).durationMin, plannedBefore, "the planned estimate stays put while logging");
+  const extraSet = { ...allLogged, exercises: allLogged.exercises.map((entry, index) => index === 0 ? { ...entry, sets: [...entry.sets, { id: "x", type: "working", reps: 8, weightKg: 60, pain: false, completedAt: now.toISOString() }] } : entry) };
+  assert.ok(planner.buildPlannedWorkoutTiming(extraSet, catalog).durationMin >= plannedBefore, "a set beyond the plan can add time");
 }
 
 // Calibration: empty -> after the test -> calibrated.

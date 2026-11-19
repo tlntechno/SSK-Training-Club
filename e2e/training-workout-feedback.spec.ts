@@ -14,6 +14,13 @@ async function setUpNewUser(page: Page) {
   await importBackup(page, backup);
 }
 
+/** After a reload the app may already be on the Workout tab (the tab bar hides during a workout). */
+async function openWorkoutTabIfShown(page: Page) {
+  await expect(page.getByTestId("stale-workout").or(page.getByTestId("adaptive-coach")).or(page.getByTestId("workout-screen")).first()).toBeVisible();
+  const tab = page.locator('nav[aria-label="Training app sections"]').getByRole("button", { name: "Workout", exact: true });
+  if (await tab.isVisible().catch(() => false)) await tab.click();
+}
+
 async function openMore(page: Page) {
   const tools = page.locator("details.training-workout-tools").filter({ has: page.locator("> summary", { hasText: "More" }) }).filter({ visible: true }).first();
   if (!(await tools.evaluate((element) => (element as HTMLDetailsElement).open))) await tools.locator("> summary").click();
@@ -56,7 +63,7 @@ test("the starting point test: explained first, split by time, real test sets, a
   await expect(legPress.locator(".training-exercise-card__top")).toContainText("1 set ·");
   // A first-timer gets an estimated starting weight, clearly labelled as one.
   await expect(legPress.locator(".training-exercise-recommendation")).toContainText(/~\d+ kg/);
-  await expect(legPress.getByTestId("load-estimate-note")).toHaveText("This is an estimate. Feel it out carefully and adjust if it's too light or too heavy.");
+  await expect(legPress.getByTestId("load-estimate-note")).toHaveText("This is an estimate. Feel it out carefully with a warm-up set and adjust if it's too light or too heavy.");
 
   // Set 1 is a working set unless the user taps Warmup; after a working set the next set is never a warm-up.
   // Rest alerts are off for a new user: no alert calls go to the server, and the timer's bell turns them on.
@@ -109,6 +116,7 @@ test("the starting point test: explained first, split by time, real test sets, a
 test("ending a workout with nothing logged goes back to Today without saving", async ({ page }) => {
   await setUpNewUser(page);
   await page.locator('nav[aria-label="Training app sections"]').getByRole("button", { name: "Workout", exact: true }).click();
+  await page.getByTestId("workout-picker").getByTestId("picker-start-recommended").click();
   await page.getByRole("button", { name: "Start workout" }).click();
   await page.locator("section.training-warmup-guide").getByRole("button", { name: /Skip warmup/ }).click();
   const more = await openMore(page);
@@ -133,4 +141,62 @@ test("sauna and cold: pick what you did and for how long", async ({ page }) => {
   await form.getByRole("switch", { name: /Sauna/ }).click();
   await form.getByRole("button", { name: "Log 20 min sauna + 1 min cold" }).click();
   await expect(page.getByTestId("completed-today")).toContainText(/Sauna and cold/);
+});
+
+// Pontus 2026-11-19: the Workout tab with nothing in progress lets you choose, instead of opening a draft nobody picked.
+test("the Workout tab with nothing in progress shows the workout picker", async ({ page }) => {
+  await setUpNewUser(page);
+  const nav = page.locator('nav[aria-label="Training app sections"]');
+  await nav.getByRole("button", { name: "Workout", exact: true }).click();
+  const picker = page.getByTestId("workout-picker");
+  await expect(picker.getByRole("heading", { name: "What are we doing today?" })).toBeVisible();
+  await expect(picker.getByTestId("picker-plan-with-coach")).toContainText("Check in and get a plan");
+  await expect(picker.getByTestId("picker-build")).toBeVisible();
+  await expect(page.getByTestId("workout-screen")).toHaveCount(0);
+
+  // "Check in and get a plan" opens the check-in on Today.
+  await picker.getByTestId("picker-plan-with-coach").click();
+  await expect(page.getByTestId("adaptive-coach")).toBeVisible();
+  await expect(page.locator(".training-checkin-dialog, [data-testid='workout-check-in']").first()).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  // A picked workout opens straight away and stays picked when you come back to the tab.
+  await nav.getByRole("button", { name: "Workout", exact: true }).click();
+  await picker.getByTestId("picker-start-recommended").click();
+  await expect(page.getByTestId("workout-screen")).toBeVisible();
+  await nav.getByRole("button", { name: "Today", exact: true }).click();
+  await nav.getByRole("button", { name: "Workout", exact: true }).click();
+  await expect(page.getByTestId("workout-screen")).toBeVisible();
+  await expect(picker).toHaveCount(0);
+});
+
+test("a workout left open for hours asks to start fresh, keep going, or save what was logged", async ({ page }) => {
+  await setUpNewUser(page);
+  await page.locator('nav[aria-label="Training app sections"]').getByRole("button", { name: "Workout", exact: true }).click();
+  await page.getByTestId("picker-start-recommended").click();
+  await page.getByRole("button", { name: "Start workout" }).click();
+  await page.locator("section.training-warmup-guide").getByRole("button", { name: /Skip warmup/ }).click();
+  const firstCard = page.locator(".training-exercise-card").first();
+  await expect(firstCard).toBeVisible();
+
+  // Pretend the workout was started five hours ago and nothing happened since.
+  await page.evaluate(() => {
+    const old = new Date(Date.now() - 5 * 3600000).toISOString();
+    const flow = JSON.parse(localStorage.getItem("ssk-training-workout-flow") ?? "{}");
+    localStorage.setItem("ssk-training-workout-flow", JSON.stringify({ ...flow, startedAt: old, lastUpdatedAt: old }));
+  });
+  await page.reload();
+  await openWorkoutTabIfShown(page);
+  const stale = page.getByTestId("stale-workout");
+  await expect(stale.getByRole("heading", { name: "You still have a workout open" })).toBeVisible();
+  await expect(stale).toContainText("with nothing logged");
+  await expect(stale.getByTestId("stale-save-logged")).toHaveCount(0);
+
+  await stale.getByTestId("stale-keep-going").click();
+  await expect(page.getByTestId("workout-screen")).toBeVisible();
+
+  await page.reload();
+  await openWorkoutTabIfShown(page);
+  await page.getByTestId("stale-start-fresh").click();
+  await expect(page.getByTestId("workout-picker")).toBeVisible();
 });
