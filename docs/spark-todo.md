@@ -10,7 +10,21 @@ Today "Your plan" is one row among the settings. Make the plan a clear part of P
 - One tap to compare plans and to say "I'm interested" (the waitlist already exists in the admin console).
 - Keep it calm: no pushy upsell, no nagging. It's a training app first.
 
+## AI coach on from the start, with a welcome (2026-11-19, preferred)
+
+Better than any "free" label: new accounts start with the AI coach already on (Luna, within the Free plan's 3 requests
+a day), so there is nothing to switch on and nothing that looks like a sign-up.
+
+- A one-time welcome after setup: "You're on Free. Your AI coach is on: 3 plans or suggestions a day. Just train."
+- A light, friendly line about higher limits, e.g. "Want more? Lots of people are asking for higher limits. Join the
+  list in Your plan." (ties into the waitlist; never blocks anything).
+- Turn off stays in Settings for anyone who wants rules only.
+- Check: AI rules still apply (safety limits win, no real AI calls in E2E), and the daily quota falls back to the
+  built-in coach quietly when it runs out.
+
 ## Make it obvious that turning on the AI coach is free (2026-11-19)
+
+If the coach stays off by default for some accounts:
 
 Worry: "Turn on AI coach" looks like the kind of button that asks for a card or an email. Make "free" impossible to miss:
 
