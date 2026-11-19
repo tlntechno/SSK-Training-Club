@@ -6,6 +6,7 @@ import { getContextualLoadCeiling, getExerciseHistorySamples, getSorenessLoadAdj
 import { countsTowardPerformance, countsTowardPlannedWork } from "./setSemantics";
 import { exercises, getBlock, getExercise, getBaseExercise } from "./seed";
 import { limitationPenalty, locationAllowsExercise } from "./profileSetup";
+import { estimateStartingLoad } from "./startingLoad";
 import { buildIllnessPolicy, deriveActiveCycleBlock, isGlobalPerformanceConcern, recentExposureBlocksExercise } from "./trainingContext";
 import { muscleLabels, normalizeSetFeedback } from "./types";
 import type {
@@ -484,7 +485,7 @@ export function buildWorkoutWarmupPlan(workout: Pick<WorkoutSession, "sessionTyp
   };
 }
 
-type TimedWorkout = Pick<WorkoutSession, "sessionType" | "exercises">;
+type TimedWorkout = Pick<WorkoutSession, "sessionType" | "exercises"> & Partial<Pick<WorkoutSession, "purpose">>;
 interface WorkoutTimingSet {
   entry: ExerciseEntry;
   exercise: Exercise;
@@ -623,8 +624,32 @@ export function buildWorkoutTiming(workout: TimedWorkout, exerciseCatalog: Exerc
   }
   // The warmup plan already includes a first-lift ramp; explicit ramp sets replace that allowance.
   if (warmupPlan.steps.some((step) => step.tool === "ramp")) warmupSeconds -= Math.min(180, firstRampSeconds);
+  // The starting point test asks for warm-up sets before each test set without planning them (Grok round 1: the
+  // estimate grew from 28 to 53 minutes as they were logged). Count the ones not logged yet: two per loaded lift,
+  // one per bodyweight move, about 75 seconds each with the short rest.
+  if (workout.purpose === "assessment") {
+    for (const entry of workout.exercises) {
+      const exercise = exerciseCatalog.find((item) => item.id === entry.exerciseId);
+      if (!exercise || exercise.category === "cardio" || entry.skipped) continue;
+      const bodyweight = exercise.equipment.every((item) => /bodyweight|mat|foam roller|pull-up bar|parallel bars|dip bars/i.test(item));
+      const logged = entry.sets.filter((set) => set.type === "warmup").length;
+      warmupSeconds += Math.max(0, (bodyweight ? 1 : 2) - logged) * 75;
+    }
+  }
   const totalSeconds = warmupSeconds + workSeconds + restSeconds + transitionSeconds;
   return { warmupSeconds, workSeconds, restSeconds, transitionSeconds, totalSeconds, durationMin: Math.ceil(totalSeconds / 60) };
+}
+
+/**
+ * Timing for the workout as planned, ignoring what was logged so far (Grok round 2: the header estimate climbed from
+ * 48 to 60 minutes during the starting point test as real reps, warm-ups and rests came in). Only structural changes
+ * move it: added or removed exercises, and sets beyond the plan.
+ */
+export function buildPlannedWorkoutTiming(workout: TimedWorkout, exerciseCatalog: Exercise[] = exercises) {
+  return buildWorkoutTiming({
+    ...workout,
+    exercises: workout.exercises.map((entry) => ({ ...entry, plannedSets: Math.max(entry.plannedSets, entry.sets.filter(countsTowardPlannedWork).length), sets: [] }))
+  }, exerciseCatalog);
 }
 
 export function estimateWorkoutDuration(workout: TimedWorkout, exerciseCatalog: Exercise[] = exercises) {
@@ -2448,7 +2473,13 @@ export function buildPersonalizedWorkoutDraft(input: BuildPersonalizedWorkoutDra
     const similar = ownLoad.recommendedWeightKg === undefined && summary.trend === "new" && !supportsAssistanceLogging(exercise) && trainingFocus !== "prehab"
       ? estimateLoadFromSimilarExercises(exercise, input.workouts, targetRepRange, targetRir)
       : undefined;
-    const load = similar ? { ...ownLoad, recommendedWeightKg: similar.weightKg, weightReason: similar.reason } : ownLoad;
+    // Nothing logged to go on at all: a conservative estimate from body weight and experience (Grok round 1).
+    const estimate = ownLoad.recommendedWeightKg === undefined && !similar && summary.trend === "new" && !supportsAssistanceLogging(exercise) && trainingFocus !== "prehab"
+      ? estimateStartingLoad(exercise, input.profile, { reps: Math.round((targetRepRange[0] + targetRepRange[1]) / 2), rir: targetRir, zone: effort.zone })
+      : undefined;
+    const load = similar
+      ? { ...ownLoad, recommendedWeightKg: similar.weightKg, weightReason: similar.reason }
+      : estimate ? { ...ownLoad, recommendedWeightKg: estimate.weightKg, weightReason: estimate.reason } : ownLoad;
     const contextTrend = getContextTrend(input.trainingContext, exercise.id);
     const gapText = formatMuscles([...primaryGapHits, ...secondaryGapHits]);
     const protectedText = formatMuscles(protectedHits);
@@ -2493,7 +2524,7 @@ export function buildPersonalizedWorkoutDraft(input: BuildPersonalizedWorkoutDra
       recommendedAssistanceKg: typeof loadPreference?.assistanceKg === "number" ? roundLoad(loadPreference.assistanceKg + assistanceIncrease) : undefined,
       loadMode: loadPreference?.loadMode,
       weightReason: load.weightReason,
-      ...(similar ? { loadSource: "similar" as const, loadSourceExerciseId: similar.sourceExerciseId } : typeof ownLoad.recommendedWeightKg === "number" ? { loadSource: "history" as const } : {}),
+      ...(similar ? { loadSource: "similar" as const, loadSourceExerciseId: similar.sourceExerciseId } : estimate ? { loadSource: "estimate" as const } : typeof ownLoad.recommendedWeightKg === "number" ? { loadSource: "history" as const } : {}),
       targetRir,
       targetRpe,
       intensityZone: effort.zone,

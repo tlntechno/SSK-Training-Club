@@ -1,0 +1,30 @@
+/* Workout tab with nothing in progress, and the "still open from earlier" prompt (Pontus, 2026-11-19). */
+.training-app .training-workout-picker { display: grid; gap: 10px; padding-bottom: calc(120px + env(safe-area-inset-bottom)); }
+.training-app .training-workout-picker__head { display: grid; gap: 6px; margin-bottom: 6px; }
+.training-app .training-workout-picker__head h1 { margin: 0; font-size: 30px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.12; }
+.training-app .training-workout-picker__head p { margin: 0; color: var(--sp-muted); font-size: 15px; }
+.training-app .training-workout-picker__option {
+  display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; align-items: center; gap: 12px; width: 100%; min-height: 72px;
+  padding: 12px 14px; border: 1px solid rgb(var(--sp-ink-rgb) / 0.08) !important; border-radius: 18px;
+  background: rgb(var(--sp-ink-rgb) / 0.05) !important; color: var(--sp-ink); text-align: left; box-shadow: none;
+}
+.training-app .training-workout-picker__option > i { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 14px; background: rgb(var(--sp-accent-rgb) / 0.14); color: var(--sp-accent); }
+.training-app .training-workout-picker__option > span { display: grid; gap: 3px; min-width: 0; }
+.training-app .training-workout-picker__option strong { font-size: 16px; font-weight: 650; }
+.training-app .training-workout-picker__option small { color: var(--sp-muted); font-size: 13px; line-height: 1.35; }
+.training-app .training-workout-picker__option.is-primary { border-color: rgb(var(--sp-accent-rgb) / 0.45) !important; background: rgb(var(--sp-accent-rgb) / 0.12) !important; }
+.training-app .training-workout-picker__option.is-primary > i { background: var(--sp-accent); color: #1a120c; }
+.training-app .training-workout-picker__more { display: grid; gap: 8px; margin-top: 10px; }
+.training-app .training-workout-picker__more ul { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.training-app .training-workout-picker__more button {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 56px; padding: 10px 14px;
+  border: 0 !important; border-radius: 16px; background: rgb(var(--sp-ink-rgb) / 0.04) !important; color: var(--sp-ink); text-align: left;
+}
+.training-app .training-workout-picker__more button > span { display: grid; gap: 2px; min-width: 0; }
+.training-app .training-workout-picker__more small { color: var(--sp-muted); font-size: 12.5px; line-height: 1.35; }
+
+.training-app .training-stale-workout { display: grid; gap: 14px; padding: 20px 18px; border: 1px solid rgb(var(--sp-accent-rgb) / 0.35); border-radius: 22px; background: rgb(var(--sp-accent-rgb) / 0.08); }
+.training-app .training-stale-workout h1 { margin: 0; font-size: 24px; font-weight: 600; line-height: 1.2; }
+.training-app .training-stale-workout p { margin: 0; color: var(--sp-muted); font-size: 15px; line-height: 1.45; }
+.training-app .training-stale-workout__buttons { display: grid; gap: 8px; }
+.training-app .training-stale-workout__buttons button { min-height: 50px; }

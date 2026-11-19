@@ -17,6 +17,8 @@ import {
   KeyRound,
   LogOut,
   Save,
+  Activity,
+  MessageCircle,
   Snowflake,
   Sparkles,
   Trash2,
@@ -25,10 +27,9 @@ import {
   WifiOff
 } from "lucide-react";
 import { AccountAccessPanel } from "./AccountAccessPanel";
-import { InstallSparkAutoSheet, InstallSparkSettingRow } from "./InstallSparkCard";
+import { InstallSparkBanner, InstallSparkSettingRow } from "./InstallSparkCard";
 import { CardioBars, MiniBarChart } from "./TrainingCharts";
 import { CoachChatPanel } from "./CoachChatPanel";
-import { AiCostSettings } from "./AiCostSettings";
 import { ExercisePickerModal } from "./ExercisePickerModal";
 import { GuidedWorkoutScreen } from "./GuidedWorkoutScreen";
 import { CardioLogForm } from "./CardioFields";
@@ -82,8 +83,12 @@ import { COACH_MODELS, getCoachProviderName, getStoredCoachModel, isBackgroundCo
 import { ACCOUNT_TIERS, CALIBRATION_REWARD_DAYS, CALIBRATION_REWARD_POINTS, type AccountAllowance, type AccountTier, type TierModelMode } from "@/features/training/accountTiers";
 import { getCoachCalibration } from "@/features/training/coachCalibration";
 import { buildAssessmentWorkout } from "@/features/training/assessment";
+import { estimateStartingLoad } from "@/features/training/startingLoad";
 import { CoachLearningCard } from "./CoachLearningCard";
 import { AssessmentIntroDialog } from "./AssessmentIntro";
+import { WorkoutPickerScreen } from "./WorkoutPickerScreen";
+import { STALE_WORKOUT_HOURS, StaleWorkoutPrompt } from "./StaleWorkoutPrompt";
+import { isReadinessCheckInFresh } from "@/features/training/readinessFreshness";
 import type { OnboardingResult } from "./TrainingSetupWizard";
 import { CALIBRATION_COMPLETION_ID, awardCalibrationPoints, addMomentumQuest, addMomentumReward, completeMomentumQuest, completionIdForQuest, getMomentumTotals, redeemMomentumReward, undoMomentumQuest } from "@/features/training/gamification";
 import { buildSetPrescriptionSnapshot, getExerciseHistorySamples } from "@/features/training/loadPrescription";
@@ -434,6 +439,34 @@ function readStoredDraftWorkout(now = new Date()): WorkoutSession | null {
   }
 }
 
+/** The workout the user picked (Today, the picker, the builder, the test). Other drafts show the picker first. */
+const CHOSEN_DRAFT_KEY = "spark-chosen-workout";
+function readChosenDraftId() {
+  try { return typeof localStorage === "undefined" ? null : localStorage.getItem(CHOSEN_DRAFT_KEY); } catch { return null; }
+}
+
+/** When a workout was last touched: the latest logged set, the start, or the last change in the workout screen. */
+function workoutLastActivity(workout: WorkoutSession) {
+  const flow = readWorkoutFlow(workout.id);
+  const times = [
+    flow.startedAt, flow.lastUpdatedAt, workout.format?.startedAt,
+    ...workout.exercises.flatMap((entry) => entry.sets.map((set) => set.completedAt))
+  ].map((value) => (value ? new Date(value).getTime() : NaN)).filter((value) => Number.isFinite(value));
+  return times.length ? new Date(Math.max(...times)) : null;
+}
+
+/**
+ * The tab to reopen after a reload. Reopening on the Workout tab means the user was looking at that workout, so it
+ * counts as picked and shows again instead of the workout picker.
+ */
+function restoreTab(storedDraft: WorkoutSession | null | undefined): Tab {
+  const tab = readStoredTab(Boolean(storedDraft));
+  if (tab === "workout" && storedDraft) {
+    try { localStorage.setItem(CHOSEN_DRAFT_KEY, storedDraft.id); } catch { /* storage unavailable */ }
+  }
+  return tab;
+}
+
 function readStoredTab(hasDraft: boolean): Tab {
   if (typeof localStorage === "undefined") {
     return "dashboard";
@@ -461,6 +494,8 @@ async function clearTrainingRuntimeState() {
     clearStoredWorkoutFlow();
     localStorage.removeItem(ACTIVE_TAB_STORAGE_KEY);
     localStorage.removeItem(REST_TIMER_STORAGE_KEY);
+    // An unfinished first-time setup belongs to the account that started it.
+    localStorage.removeItem("spark-setup-draft");
   }
 
   if (typeof sessionStorage !== "undefined") {
@@ -655,23 +690,27 @@ async function fetchServerTrainingBackup() {
   };
 }
 
-async function pushServerTrainingBackup(data: TrainingBackup) {
+async function pushServerTrainingBackup(data: TrainingBackup, keepalive = false) {
+  const body = JSON.stringify({ backup: toSyncBackup(data) });
   const response = await fetch("/api/training/sync", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ backup: toSyncBackup(data) })
+    body,
+    // Leaving the app: keepalive lets the request finish after the page is gone (browsers cap it near 64 KB).
+    keepalive: keepalive && body.length < 60000
   });
-  const body = (await response.json()) as { ok?: boolean; record?: { updatedAt: string; backup: TrainingBackup }; message?: string };
+  const result = (await response.json()) as { ok?: boolean; record?: { updatedAt: string; backup: TrainingBackup }; message?: string };
 
-  if (!response.ok || !body.ok || !body.record) {
-    throw new Error(body.message ?? "Server sync push failed.");
+  if (!response.ok || !result.ok || !result.record) {
+    throw new Error(result.message ?? "Server sync push failed.");
   }
 
-  return body.record;
+  return result.record;
 }
 
 export function TrainingApp() {
   const [data, setData] = useState<TrainingBackup | null>(null);
+  const [chosenDraftId, setChosenDraftId] = useState<string | null>(() => readChosenDraftId());
   const [authState, setAuthState] = useState<TrainingAuthState>({ status: "checking" });
   // Shared devices: a different account must choose what happens to the training log already on this device
   // before anything syncs (it could be someone else's).
@@ -775,11 +814,11 @@ export function TrainingApp() {
     }
   };
 
-  const pushTrainingBackup = async (backup: TrainingBackup, expectedRevision = personalExerciseSyncRevisionRef.current, isReset = false) => {
+  const pushTrainingBackup = async (backup: TrainingBackup, expectedRevision = personalExerciseSyncRevisionRef.current, isReset = false, keepalive = false) => {
     if (syncResetInProgressRef.current && !isReset) throw new Error("A data reset is in progress. Please wait.");
     const generation = syncGenerationRef.current;
     const operation = (async () => {
-      const record = await pushServerTrainingBackup({ ...backup, personalExerciseDefinitions: backup.personalExerciseDefinitions ?? [], personalExerciseDefinitionsRevision: expectedRevision });
+      const record = await pushServerTrainingBackup({ ...backup, personalExerciseDefinitions: backup.personalExerciseDefinitions ?? [], personalExerciseDefinitionsRevision: expectedRevision }, keepalive);
       const revision = record.backup.personalExerciseDefinitionsRevision ?? null;
       // A reset waits for earlier writes and uses their acknowledged revision, without
       // granting that revision to retained pre-reset data or an obsolete render.
@@ -802,7 +841,7 @@ export function TrainingApp() {
     try {
       await saveGamification(state);
     } catch {
-      setNotice("Momentum stayed in memory, but IndexedDB save failed.");
+      setNotice("Momentum couldn't be stored on this device. Keep Spark open; it stays until you close the app.");
     }
   };
 
@@ -1113,7 +1152,10 @@ export function TrainingApp() {
 
   const cancelRestNotification = async (timer: ActiveRestTimer) => {
     const id = restAlertId(timer);
-    if (restAlertScheduledIdRef.current === id) restAlertScheduledIdRef.current = null;
+    const wasScheduled = restAlertScheduledIdRef.current === id;
+    if (wasScheduled) restAlertScheduledIdRef.current = null;
+    // Nothing to cancel on the server when alerts are off and none was scheduled (Grok round 1).
+    if (!devicePreferencesRef.current.restAlertsEnabled && !wasScheduled) return;
     await fetch("/api/training/rest-alert", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -1122,6 +1164,7 @@ export function TrainingApp() {
   };
 
   const updateRestAlertVisibility = async (timer: ActiveRestTimer, visibility: "hidden" | "visible") => {
+    if (!devicePreferencesRef.current.restAlertsEnabled) return;
     await fetch("/api/training/rest-alert", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -1178,7 +1221,9 @@ export function TrainingApp() {
         const nextBlockId = storedDraft?.blockId ?? recommended;
         setActiveBlockId(nextBlockId);
         setDraftWorkout(storedDraft ?? createPersonalizedDraftFromData(loaded, nextBlockId, undefined, currentTrainingNow));
-        setActiveTab(readStoredTab(Boolean(storedDraft)));
+        const restoredTab = restoreTab(storedDraft);
+        setActiveTab(restoredTab);
+        if (restoredTab === "workout" && storedDraft) setChosenDraftId(storedDraft.id);
         setNotice("");
       })
       .catch(() => {
@@ -1194,8 +1239,10 @@ export function TrainingApp() {
         const nextBlockId = storedDraft?.blockId ?? recommended;
         setActiveBlockId(nextBlockId);
         setDraftWorkout(storedDraft ?? createPersonalizedDraftFromData(fallback, nextBlockId, undefined, currentTrainingNow));
-        setActiveTab(readStoredTab(Boolean(storedDraft)));
-        setNotice("IndexedDB unavailable, using in-memory fresh data for this session.");
+        const restoredTab = restoreTab(storedDraft);
+        setActiveTab(restoredTab);
+        if (restoredTab === "workout" && storedDraft) setChosenDraftId(storedDraft.id);
+        setNotice("This browser can't store training data, so nothing is kept after you close Spark. Try another browser or turn off private mode.");
       });
 
     return () => {
@@ -1243,7 +1290,7 @@ export function TrainingApp() {
         }
 
         if (record?.backup && hasMeaningfulTrainingData(data) && syncContentHash(record.backup) !== syncContentHash(data)) {
-          setSyncState({ status: "error", message: "This device and the server have different histories. Choose which copy to use in Profile > Tools; neither has been overwritten." });
+          setSyncState({ status: "error", message: "This device and the server have different histories. Choose which copy to use in Profile → Settings → Sign-in and sync; neither has been overwritten." });
           return;
         }
         if (record?.backup && !hasMeaningfulTrainingData(data)) {
@@ -1318,6 +1365,33 @@ export function TrainingApp() {
 
     return () => window.clearTimeout(timeout);
   }, [authState.status, data]);
+
+  // Hiding or leaving the app pushes unsynced changes right away instead of waiting for the debounce (Grok round 2:
+  // a sauna log was missing when the account was opened in another browser right after).
+  const flushSyncRef = useRef<() => void>(() => undefined);
+  useEffect(() => {
+    flushSyncRef.current = () => {
+      if (!data || authState.status !== "authenticated" || !syncReadyRef.current || syncResetInProgressRef.current) return;
+      if (typeof navigator !== "undefined" && !navigator.onLine) return;
+      const hash = syncContentHash(data);
+      if (hash === lastSyncHashRef.current) return;
+      const generation = syncGenerationRef.current;
+      pushTrainingBackup(data, undefined, false, true)
+        .then((record) => {
+          if (generation !== syncGenerationRef.current) return;
+          lastSyncHashRef.current = hash;
+          setSyncState({ status: "synced", message: "Synced to server.", lastSyncedAt: record.updatedAt });
+        })
+        .catch(() => undefined);
+    };
+  });
+  useEffect(() => {
+    const flush = () => { if (document.visibilityState === "hidden") flushSyncRef.current(); };
+    const leave = () => flushSyncRef.current();
+    document.addEventListener("visibilitychange", flush);
+    window.addEventListener("pagehide", leave);
+    return () => { document.removeEventListener("visibilitychange", flush); window.removeEventListener("pagehide", leave); };
+  }, []);
 
   useEffect(() => {
     if (typeof localStorage === "undefined") {
@@ -1557,6 +1631,12 @@ export function TrainingApp() {
   // account gets the setup flow. Accounts that already have training data never see it.
   const [onboardingOpen, setOnboardingOpen] = useState(false);
   const [assessmentIntroOpen, setAssessmentIntroOpen] = useState(false);
+  const [staleDismissedId, setStaleDismissedId] = useState<string | null>(null);
+  const [pendingCheckIn, setPendingCheckIn] = useState(false);
+  const markWorkoutChosen = (id: string | null) => {
+    setChosenDraftId(id);
+    try { if (id) localStorage.setItem(CHOSEN_DRAFT_KEY, id); else localStorage.removeItem(CHOSEN_DRAFT_KEY); } catch { /* storage unavailable */ }
+  };
   const onboardingShownRef = useRef(false);
   const accountSignedIn = authState.status === "authenticated" && authState.user?.via === "account";
   const syncSettled = accountSignedIn && accountCheck === "ok" && (syncState.status === "synced" || syncState.status === "error");
@@ -1702,6 +1782,7 @@ export function TrainingApp() {
         lastSyncHashRef.current = syncContentHash(remote.backup);
         syncReadyRef.current = true;
         setSyncState({ status: "synced", message: "Server history restored.", lastSyncedAt: remote.updatedAt });
+        setNotice("Server history restored.");
       }
     } catch { if (!syncResetInProgressRef.current && generation === syncGenerationRef.current) setSyncState({ status: "error", message: "Could not restore the server copy. Local history is unchanged." }); }
   };
@@ -1741,9 +1822,10 @@ export function TrainingApp() {
   };
 
   /** Saves the workout in progress, or `finished` when given (the AMRAP screen hands over its logged workout). */
-  const persistWorkout = async (postSession?: WorkoutSession["postSession"], startedAt?: string, finished?: WorkoutSession) => {
+  const persistWorkout = async (postSession?: WorkoutSession["postSession"], startedAt?: string, finished?: WorkoutSession, at?: Date) => {
     const source = finished ?? draftWorkout;
-    const now = devTrainingNow ?? new Date();
+    // `at`: a workout left open for hours is saved at its last logged set, not at the time it was closed.
+    const now = at ?? devTrainingNow ?? new Date();
     const parsedStartedAt = startedAt ? new Date(startedAt) : undefined;
     const elapsedMinutes = parsedStartedAt && !Number.isNaN(parsedStartedAt.getTime()) ? Math.round((now.getTime() - parsedStartedAt.getTime()) / 60000) : undefined;
     // An AMRAP's duration is its working time (pauses excluded), not wall-clock time since the start.
@@ -1803,7 +1885,7 @@ export function TrainingApp() {
       await saveWorkout(workout);
       await saveGamification(momentum.state);
     } catch {
-      setNotice("Workout kept in memory, but IndexedDB save failed.");
+      setNotice("Workout couldn't be stored on this device. Keep Spark open; it stays until you close the app.");
     }
   };
 
@@ -2201,7 +2283,7 @@ export function TrainingApp() {
       await saveCardio(saved);
       await saveGamification(momentum.state);
     } catch {
-      setNotice("Cardio kept in memory, but IndexedDB save failed.");
+      setNotice("Your cardio log couldn't be stored on this device. Keep Spark open; it stays until you close the app.");
     }
   };
 
@@ -2226,7 +2308,7 @@ export function TrainingApp() {
       await saveRecovery(saved);
       await saveGamification(momentum.state);
     } catch {
-      setNotice("Recovery kept in memory, but IndexedDB save failed.");
+      setNotice("Your recovery log couldn't be stored on this device. Keep Spark open; it stays until you close the app.");
     }
   };
 
@@ -2241,7 +2323,7 @@ export function TrainingApp() {
     try {
       await saveBodyMetric(saved);
     } catch {
-      setNotice("Metric kept in memory, but IndexedDB save failed.");
+      setNotice("Your body measurement couldn't be stored on this device. Keep Spark open; it stays until you close the app.");
     }
   };
 
@@ -2258,7 +2340,7 @@ export function TrainingApp() {
     try {
       await saveProfile(profile);
     } catch {
-      setNotice("Profile kept in memory, but IndexedDB save failed.");
+      setNotice("Profile couldn't be stored on this device. Keep Spark open; it stays until you close the app.");
     }
   };
 
@@ -2289,6 +2371,7 @@ export function TrainingApp() {
       cardioNeeded: !calibration?.fitnessDone
     });
     setDraftWorkout({ ...workout, sessionSlot: todaysReadiness.sessionSlot ?? inferSessionSlot(trainingNow) });
+    markWorkoutChosen(workout.id);
     if (activeRestTimer) void cancelRestNotification(activeRestTimer);
     setActiveRestTimer(null);
     setWorkoutAiResponse(null);
@@ -2355,7 +2438,7 @@ export function TrainingApp() {
       await saveReadinessCheckIn(saved);
       await saveGamification(momentum.state);
     } catch {
-      setNotice("Readiness kept in memory, but IndexedDB save failed.");
+      setNotice("Your check-in couldn't be stored on this device. Keep Spark open; it stays until you close the app.");
     }
   };
 
@@ -2374,7 +2457,7 @@ export function TrainingApp() {
     try {
       await saveCoachNote(saved);
     } catch {
-      setNotice("Coach note kept in memory, but IndexedDB save failed.");
+      setNotice("Coach note couldn't be stored on this device. Keep Spark open; it stays until you close the app.");
     }
   };
 
@@ -2385,11 +2468,11 @@ export function TrainingApp() {
     setAiCoachNotice(null);
     setWorkoutAiResponse(null);
     setWorkoutAiNotice(null);
-    setNotice(saved.mode === "rulesOnly" ? "Coach engine set to rules only." : "AI assist preference saved. It only runs through the server.");
+    setNotice(saved.mode === "rulesOnly" ? "AI coach off. Spark plans with its built-in coaching rules." : `Your AI coach is on, running on ${COACH_MODELS.find((model) => model.mode === saved.mode)?.label ?? "AI"}.`);
     try {
       await saveCoachProviderConfig(saved);
     } catch {
-      setNotice("Provider settings kept in memory, but IndexedDB save failed.");
+      setNotice("Your AI coach setting couldn't be stored on this device. Keep Spark open; it stays until you close the app.");
     }
   };
 
@@ -2408,7 +2491,9 @@ export function TrainingApp() {
       return;
     }
     const aiDraftSourceCopy = aiCoachResponse?.requiresUserOverride ? " from the AI override draft you chose manually" : " from the AI plan";
-    setDraftWorkout(aiDraft ? createAcceptedAiWorkout(aiDraft, activeBlockId, draftData, option, adaptiveDecision.id, trainingNow) : createPersonalizedDraftFromData(draftData, activeBlockId, option, trainingNow));
+    const chosen = aiDraft ? createAcceptedAiWorkout(aiDraft, activeBlockId, draftData, option, adaptiveDecision.id, trainingNow) : createPersonalizedDraftFromData(draftData, activeBlockId, option, trainingNow);
+    setDraftWorkout(chosen);
+    markWorkoutChosen(chosen.id);
     if (activeRestTimer) void cancelRestNotification(activeRestTimer);
     setActiveRestTimer(null);
     setWorkoutAiResponse(null);
@@ -2424,6 +2509,7 @@ export function TrainingApp() {
   const startCustomWorkout = (draft: CustomWorkoutDraft) => {
     const workout = buildCustomWorkout(draft, { blockId: activeBlockId, now: trainingNow, newId });
     setDraftWorkout({ ...workout, sessionSlot: todaysReadiness.sessionSlot ?? inferSessionSlot(trainingNow) });
+    markWorkoutChosen(workout.id);
     if (activeRestTimer) void cancelRestNotification(activeRestTimer);
     setActiveRestTimer(null);
     setWorkoutAiResponse(null);
@@ -2893,6 +2979,8 @@ export function TrainingApp() {
       lastSyncHashRef.current = syncContentHash(cleared);
       personalPublishedRef.current = personalCommitRef.current;
       importPublishedRef.current = importCommitRef.current;
+      // A cleared browser starts on Today; otherwise the tab effect writes the old tab back before the reload.
+      setActiveTab("dashboard");
       setData(cleared);
       await clearTrainingRuntimeState();
       await deleteTrainingDatabase();
@@ -2988,7 +3076,7 @@ export function TrainingApp() {
       setActiveTab("dashboard");
       setNotice("Demo data loaded for testing.");
     } catch {
-      setNotice("Demo data could not be loaded into IndexedDB.");
+      setNotice("Demo data couldn't be loaded on this device.");
     }
   };
 
@@ -3071,6 +3159,22 @@ export function TrainingApp() {
           ? notice
           : "";
 
+  // Workout tab: a workout nobody picked and nobody started shows the picker; one left alone for hours asks first.
+  const draftStarted = getWorkoutLoggedCount(draftWorkout) > 0 || Boolean(readWorkoutFlow(draftWorkout.id).startedAt || draftWorkout.format?.startedAt);
+  const showWorkoutPicker = activeTab === "workout" && !draftStarted && draftWorkout.id !== chosenDraftId;
+  const draftLastActivity = draftStarted ? workoutLastActivity(draftWorkout) : null;
+  const staleWorkout = activeTab === "workout" && draftStarted && staleDismissedId !== draftWorkout.id && draftLastActivity !== null
+    && trainingNow.getTime() - draftLastActivity.getTime() > STALE_WORKOUT_HOURS * 3600000;
+  const recommendedOption = adaptiveDecision.options.find((option) => option.id === adaptiveDecision.recommendedOptionId) ?? adaptiveDecision.options[0];
+  const discardStaleWorkout = () => {
+    if (activeRestTimer) void cancelRestNotification(activeRestTimer);
+    setActiveRestTimer(null);
+    resetDraftToPlan();
+    markWorkoutChosen(null);
+    setStaleDismissedId(null);
+    window.scrollTo({ top: 0, behavior: "instant" });
+  };
+
   return (
     <main id="main-content" tabIndex={-1} className="training-app training-premium training-glass">
       <TrainingPwaRegistrar />
@@ -3098,6 +3202,7 @@ export function TrainingApp() {
           />
         ) : null}
 
+        {activeTab === "dashboard" ? <InstallSparkBanner eligible={data.workouts.some((workout) => workout.completed)} /> : null}
         {activeTab === "dashboard" ? (
           <TrainingCoachDashboard
             key={readinessRemountKey(todaysReadiness)}
@@ -3117,6 +3222,8 @@ export function TrainingApp() {
             readinessCheckIn={todaysReadiness}
             coachNote={todaysCoachNote}
             planOpen={dashboardPlanOpen}
+            openCheckIn={pendingCheckIn}
+            onCheckInClosed={() => setPendingCheckIn(false)}
             onPlanOpen={setDashboardPlanOpen}
             activeWorkoutTitle={getWorkoutLoggedCount(draftWorkout) > 0 || readWorkoutFlow(draftWorkout.id).startedAt || draftWorkout.format?.startedAt ? draftWorkout.title ?? "Today's workout" : undefined}
             onBuildWorkout={() => setBuilderState({})}
@@ -3154,7 +3261,36 @@ export function TrainingApp() {
           />
         ) : null}
 
-        {activeTab === "workout" && draftWorkout.format?.kind === "amrap" ? (
+        {showWorkoutPicker ? (
+          <WorkoutPickerScreen
+            hasFreshCheckIn={isReadinessCheckInFresh({ readiness: data.readiness, workouts: data.workouts, now: trainingNow })}
+            aiEnabled={data.coachProviderConfig.mode !== "rulesOnly"}
+            recommended={recommendedOption}
+            recommendedDraft={recommendedDraftPreview}
+            alternatives={adaptiveDecision.options.filter((option) => option.id !== recommendedOption?.id)}
+            testAvailable={Boolean(calibration && calibration.level === "learning" && !calibration.ownTraining && (!calibration.assessmentStarted || calibration.testPatternsLeft.length > 0))}
+            onPlanWithCoach={() => {
+              const fresh = isReadinessCheckInFresh({ readiness: data.readiness, workouts: data.workouts, now: trainingNow });
+              if (fresh) setDashboardPlanOpen(true); else setPendingCheckIn(true);
+              setActiveTab("dashboard");
+              window.scrollTo({ top: 0, behavior: "instant" });
+            }}
+            onStartOption={(option) => acceptAdaptiveOption(option, "rules")}
+            onBuild={() => setBuilderState({})}
+            onStartSaved={startCustomWorkout}
+            onStartTest={() => setAssessmentIntroOpen(true)}
+          />
+        ) : staleWorkout && draftLastActivity ? (
+          <StaleWorkoutPrompt
+            title={draftWorkout.title ?? "Your workout"}
+            lastActivity={draftLastActivity}
+            now={trainingNow}
+            loggedSets={getWorkoutLoggedCount(draftWorkout)}
+            onStartFresh={discardStaleWorkout}
+            onSaveLogged={() => void persistWorkout(undefined, readWorkoutFlow(draftWorkout.id).startedAt ?? draftWorkout.format?.startedAt, undefined, draftLastActivity)}
+            onKeepGoing={() => setStaleDismissedId(draftWorkout.id)}
+          />
+        ) : activeTab === "workout" && draftWorkout.format?.kind === "amrap" ? (
           <AmrapWorkoutScreen
             key={draftWorkout.id}
             workout={draftWorkout}
@@ -3177,6 +3313,8 @@ export function TrainingApp() {
             activeRestTimer={activeRestTimer}
             activeRestRemainingSec={activeRestRemainingSec}
             restAlertStatus={restAlertStatus}
+            restAlertsEnabled={restAlertsEnabled}
+            onToggleRestAlerts={() => void configureRestAlerts(!restAlertsEnabled)}
             nextSetSuggestions={nextSetSuggestions}
             workoutAiResponse={workoutAiResponse}
             workoutAiBusy={workoutAiBusy}
@@ -3290,10 +3428,6 @@ export function TrainingApp() {
           onStart={(minutes) => { setAssessmentIntroOpen(false); startAssessmentWorkout(data.profile, minutes); }}
         />
       ) : null}
-      <InstallSparkAutoSheet
-        eligible={activeTab === "dashboard" && data.workouts.some((workout) => workout.completed)}
-        blocked={onboardingOpen || assessmentIntroOpen || typeof accountCheck === "object" || Boolean(momentumCelebration) || Boolean(builderState) || Boolean(exercisePicker)}
-      />
       {onboardingOpen && typeof accountCheck !== "object" ? (
         <TrainingSetupWizard
           profile={data.profile}
@@ -3892,6 +4026,26 @@ function ProfileScreen({
 }) {
   const [draft, setDraft] = useState(profile);
   const [providerDraft, setProviderDraft] = useState(providerConfig);
+  const aiOn = providerDraft.mode !== "rulesOnly";
+  const allowedModels = COACH_MODELS.filter((model) => planModelAllowed(authState, model.mode));
+  const firstAllowedMode = (allowedModels[0]?.mode ?? "aiAssistCheap") as CoachProviderConfig["mode"];
+  const aiDailyLimit = accountAiLimit(authState) ?? providerDraft.dailyRequestLimit ?? 3;
+  const modelLabel = COACH_MODELS.find((model) => model.mode === providerDraft.mode)?.label ?? "AI";
+  /** Turning the AI on or off, or picking a model, saves right away. */
+  const chooseCoachMode = (mode: CoachProviderConfig["mode"]) => {
+    const next: CoachProviderConfig = {
+      ...providerDraft,
+      mode,
+      dailyRequestLimit: mode === "rulesOnly" ? 0 : providerDraft.dailyRequestLimit && providerDraft.dailyRequestLimit > 0 ? providerDraft.dailyRequestLimit : 3,
+      timeoutMs: mode === "rulesOnly"
+        ? 0
+        : isBackgroundCoachMode(mode)
+          ? Math.max(providerDraft.timeoutMs ?? 0, AI_TIMEOUT_TERRA_DEFAULT_MS)
+          : providerDraft.timeoutMs && providerDraft.timeoutMs >= AI_TIMEOUT_MIN_MS ? providerDraft.timeoutMs : AI_TIMEOUT_DEFAULT_MS
+    };
+    setProviderDraft(next);
+    onSaveProvider(next);
+  };
   const [deletePhrase, setDeletePhrase] = useState("");
   const [resetBusy, setResetBusy] = useState(false);
   const [demoBusy, setDemoBusy] = useState(false);
@@ -4003,65 +4157,77 @@ function ProfileScreen({
           <h3 className="training-settings-group">AI coach</h3>
           <TrainingDisclosure
             eyebrow="AI coach"
-            title="Model and limits"
-            summary={`${getCoachProviderName(providerDraft.mode)} · ${accountAiLimit(authState) ?? providerDraft.dailyRequestLimit ?? 3} AI requests a day · cost estimates`}
+            title={aiOn ? "Your AI coach is on" : "Turn on your AI coach"}
+            summary={aiOn ? `${modelLabel} · ${aiDailyLimit} AI requests a day` : "Plans built around how you feel, next-set weights, answers mid-workout"}
             className="training-provider-panel training-setting-row"
             icon={<Sparkles size={18} />}
             open={configureAi}
           >
-            <div className="training-form-grid">
-              <label>
-                AI model
-                <select
-                  aria-label="AI model"
-                  value={providerDraft.mode}
-                  onChange={(event) => {
-                    const mode = event.target.value as CoachProviderConfig["mode"];
-                    setProviderDraft({
-                      ...providerDraft,
-                      mode,
-                      dailyRequestLimit: mode === "rulesOnly" ? 0 : providerDraft.dailyRequestLimit && providerDraft.dailyRequestLimit > 0 ? providerDraft.dailyRequestLimit : 3,
-                      timeoutMs: mode === "rulesOnly"
-                        ? 0
-                        : isBackgroundCoachMode(mode)
-                          ? Math.max(providerDraft.timeoutMs ?? 0, AI_TIMEOUT_TERRA_DEFAULT_MS)
-                          : providerDraft.timeoutMs && providerDraft.timeoutMs >= AI_TIMEOUT_MIN_MS ? providerDraft.timeoutMs : AI_TIMEOUT_DEFAULT_MS
-                    });
-                  }}
-                >
-                  <option value="rulesOnly">Rules only</option>
-                  {COACH_MODELS.filter((model) => planModelAllowed(authState, model.mode)).map((model) => <option key={model.id} value={model.mode}>{model.label}</option>)}
-                </select>
-                <small>{COACH_MODELS.find((model) => model.mode === providerDraft.mode)?.description}</small>
-              </label>
-              {accountAiLimit(authState) === null ? (
-                <label>
-                  Daily AI request limit
-                  <input inputMode="numeric" value={providerDraft.dailyRequestLimit ?? 3} onChange={(event) => setProviderDraft({ ...providerDraft, dailyRequestLimit: Number(event.target.value) || 3 })} />
-                </label>
-              ) : (
-                <div className="training-provider-panel__status" data-testid="ai-limit-locked">
-                  <span className="training-label">Daily AI request limit</span>
-                  <strong>{accountAiLimit(authState)} a day</strong>
-                  <p>Set by your {ACCOUNT_TIERS[authState.status === "authenticated" ? authState.user?.ai?.tier ?? "free" : "free"].label} plan. See Your plan for what each plan includes.</p>
+            {/* Design feedback 2026-11-19: simpler, and turning the AI on should feel like a thing. */}
+            <section className="training-ai-hero" data-state={aiOn ? "on" : "off"} data-testid="ai-coach-hero">
+              <span className="training-ai-hero__glow" aria-hidden="true" />
+              <div className="training-ai-hero__head">
+                <i aria-hidden="true"><Sparkles size={22} /></i>
+                <div>
+                  <span className="training-label">{aiOn ? "AI coach · on" : "AI coach · off"}</span>
+                  <h4>{aiOn ? "Coaching that thinks with you." : "Train with a coach that thinks."}</h4>
                 </div>
-              )}
-              <label>
-                AI time limit (seconds)
-                <input type="number" inputMode="numeric" min={AI_TIMEOUT_MIN_MS / 1000} max={AI_TIMEOUT_MAX_MS / 1000} step={5} value={(providerDraft.timeoutMs ?? AI_TIMEOUT_DEFAULT_MS) / 1000} onChange={(event) => setProviderDraft({ ...providerDraft, timeoutMs: Number(event.target.value) * 1000 || AI_TIMEOUT_DEFAULT_MS })} />
-              </label>
-              <div className="training-provider-panel__status">
-                <strong>{getCoachProviderName(providerDraft.mode)}</strong>
-                <p>The selected model handles workouts, next-set suggestions, chat, and exercise drafts. If it is unavailable, the app falls back to Luna or local planning.</p>
               </div>
-            </div>
-            <div className="training-card-actions training-card-actions--wide">
-              <button type="button" onClick={() => onSaveProvider(providerDraft)}>
-                <Save size={17} />
-                Save coach engine
-              </button>
-            </div>
-            <AiCostSettings mode={providerDraft.mode} />
+              {aiOn ? null : <ul className="training-ai-hero__perks">
+                <li><Activity size={16} aria-hidden="true" /><span><strong>Today&apos;s plan, built for today</strong>Around your sleep, soreness, time and recent sessions.</span></li>
+                <li><Dumbbell size={16} aria-hidden="true" /><span><strong>Your next set, worked out</strong>Weight, reps and rest from how the last set went.</span></li>
+                <li><MessageCircle size={16} aria-hidden="true" /><span><strong>Ask anything mid-workout</strong>Swaps, technique, whether to push or back off.</span></li>
+              </ul>}
+              {aiOn ? (
+                <div className="training-ai-hero__on">
+                  <span className="training-ai-hero__live"><span aria-hidden="true" /><span>Running on <strong>{modelLabel}</strong></span></span>
+                  <button type="button" className="training-ai-hero__off" data-testid="ai-turn-off" onClick={() => chooseCoachMode("rulesOnly")}>Turn off</button>
+                </div>
+              ) : (
+                <button type="button" className="training-primary-button training-primary-button--wide training-ai-hero__cta" data-testid="ai-turn-on" onClick={() => chooseCoachMode(firstAllowedMode)}>
+                  <Sparkles size={18} aria-hidden="true" />Turn on AI coach
+                </button>
+              )}
+              {accountAiLimit(authState) === null ? (
+                <p className="training-ai-hero__plan">Safety limits stay in charge: pain, fatigue and low readiness always win over the AI.</p>
+              ) : (
+                <p className="training-ai-hero__plan" data-testid="ai-limit-locked">{ACCOUNT_TIERS[authState.status === "authenticated" ? authState.user?.ai?.tier ?? "free" : "free"].label} plan: {accountAiLimit(authState)} a day. See Your plan for more.</p>
+              )}
+            </section>
+
+            {aiOn ? (
+              <div className="training-ai-models" role="radiogroup" aria-label="AI model">
+                {allowedModels.map((model) => (
+                  <button key={model.id} type="button" role="radio" aria-checked={providerDraft.mode === model.mode} data-testid={`ai-model-${model.mode}`} onClick={() => chooseCoachMode(model.mode)}>
+                    <span><strong>{model.label}</strong><small>{model.description}</small></span>
+                    <em>{model.mode === "aiAssistCheap" ? "Fast" : model.mode === "aiAssistSol" ? "Balanced" : "Deepest"}</em>
+                  </button>
+                ))}
+              </div>
+            ) : null}
+
+            <details className="training-inner-disclosure training-ai-advanced">
+              <summary><span>Advanced</span><small>Time limit and fallback</small></summary>
+              <div className="training-form-grid">
+                {accountAiLimit(authState) === null ? (
+                  <label>
+                    Daily AI request limit
+                    <input inputMode="numeric" value={providerDraft.dailyRequestLimit ?? 3} onChange={(event) => setProviderDraft({ ...providerDraft, dailyRequestLimit: Number(event.target.value) || 3 })} />
+                  </label>
+                ) : null}
+                <label>
+                  AI time limit (seconds)
+                  <input type="number" inputMode="numeric" min={AI_TIMEOUT_MIN_MS / 1000} max={AI_TIMEOUT_MAX_MS / 1000} step={5} value={(providerDraft.timeoutMs ?? AI_TIMEOUT_DEFAULT_MS) / 1000} onChange={(event) => setProviderDraft({ ...providerDraft, timeoutMs: Number(event.target.value) * 1000 || AI_TIMEOUT_DEFAULT_MS })} />
+                </label>
+                <p className="training-ai-advanced__note">If the AI is slow or unavailable, Spark falls back to Luna or its built-in coaching, so you always get a plan.</p>
+              </div>
+              <div className="training-card-actions training-card-actions--wide">
+                <button type="button" onClick={() => onSaveProvider(providerDraft)}>
+                  <Save size={17} />
+                  Save limits
+                </button>
+              </div>
+            </details>
           </TrainingDisclosure>
 
           <h3 className="training-settings-group">Account &amp; data</h3>
@@ -4139,36 +4305,43 @@ function ProfileScreen({
           {authState.status === "authenticated" ? <AccountAccessPanel interest={authState.user?.interest ?? null} /> : null}
 
           <TrainingDisclosure
-            eyebrow="Local data"
-            title="Backup, restore, reset"
-            summary="Export, import, demo data, or clear this browser"
+            eyebrow="Your data"
+            title="Delete my training data"
+            summary={authState.status === "authenticated" ? "Removes it from this device and your account" : "Removes it from this browser"}
             className="training-data-panel training-setting-row"
-            icon={<Download size={18} />}
+            icon={<Trash2 size={18} />}
           >
-            <div className="training-card-actions training-card-actions--wide">
-              <button type="button" onClick={onExport}>
-                <Download size={17} />
-                Export JSON
-              </button>
-              <label className="training-file-button">
-                <Upload size={17} />
-                Import JSON
-                <input type="file" accept="application/json" onChange={(event) => event.target.files?.[0] && onImport(event.target.files[0])} />
-              </label>
-              <button
-                type="button"
-                data-testid="load-demo-data"
-                onClick={async () => {
-                  setDemoBusy(true);
-                  await onLoadDemoData();
-                  setDemoBusy(false);
-                }}
-                disabled={demoBusy}
-              >
-                <Copy size={17} />
-                {demoBusy ? "Loading demo..." : "Load demo data"}
-              </button>
-            </div>
+            <p className="training-muted-copy">Workouts, check-ins, Momentum and settings are deleted{authState.status === "authenticated" ? " here and from your account" : " from this browser"}. This can&apos;t be undone.</p>
+            {/* Backups, imports and demo data are owner tools in the admin console (2026-11-19); developers keep them here. */}
+            {isTrainingDevMode ? (
+              <details className="training-inner-disclosure training-dev-data-tools" data-testid="dev-data-tools">
+                <summary><span>Developer tools</span><small>Only in development</small></summary>
+                <div className="training-card-actions training-card-actions--wide">
+                  <button type="button" onClick={onExport}>
+                    <Download size={17} />
+                    Export JSON
+                  </button>
+                  <label className="training-file-button">
+                    <Upload size={17} />
+                    Import JSON
+                    <input type="file" accept="application/json" onChange={(event) => event.target.files?.[0] && onImport(event.target.files[0])} />
+                  </label>
+                  <button
+                    type="button"
+                    data-testid="load-demo-data"
+                    onClick={async () => {
+                      setDemoBusy(true);
+                      await onLoadDemoData();
+                      setDemoBusy(false);
+                    }}
+                    disabled={demoBusy}
+                  >
+                    <Copy size={17} />
+                    {demoBusy ? "Loading demo..." : "Load demo data"}
+                  </button>
+                </div>
+              </details>
+            ) : null}
             <div className="training-reset-box">
               <label>
                 Type DELETE to clear this browser
@@ -4604,6 +4777,24 @@ function buildCoachDraftRequest(data: TrainingBackup, readiness: ReadinessCheckI
   };
 }
 
+/**
+ * The AI leaves the load empty for exercises with no history; a first-timer then got no weight at all (Grok round 1).
+ * Fill those with the same conservative estimate the prebuilt plan uses, marked as an estimate.
+ */
+function withStartingLoadEstimates(workout: WorkoutSession, data: TrainingBackup): WorkoutSession {
+  const logged = new Set(data.workouts.filter((item) => item.completed).flatMap((item) => item.exercises.filter((entry) => entry.sets.some((set) => set.completedAt && set.type !== "warmup")).map((entry) => entry.exerciseId)));
+  return {
+    ...workout,
+    exercises: workout.exercises.map((entry) => {
+      if (typeof entry.recommendedWeightKg === "number" || typeof entry.recommendedAssistanceKg === "number" || logged.has(entry.exerciseId)) return entry;
+      const exercise = exerciseById.get(entry.exerciseId);
+      if (!exercise || entry.loadMode === "perHand" || entry.loadMode === "assistance") return entry;
+      const estimate = estimateStartingLoad(exercise, data.profile, { reps: Math.round((entry.targetRepRange[0] + entry.targetRepRange[1]) / 2), rir: entry.targetRir ?? 2, zone: entry.intensityZone });
+      return estimate ? { ...entry, recommendedWeightKg: estimate.weightKg, weightReason: estimate.reason, loadSource: "estimate" as const } : entry;
+    })
+  };
+}
+
 function createAcceptedAiWorkout(workout: WorkoutSession, blockId: TrainingBlockId, data: TrainingBackup, option?: AdaptivePlanOption, parentPlanId?: string, now = new Date()): WorkoutSession {
   const accepted = {
     ...workout,
@@ -4618,7 +4809,7 @@ function createAcceptedAiWorkout(workout: WorkoutSession, blockId: TrainingBlock
     }))
   };
 
-  const enriched = enrichWorkoutForToday(accepted, data, option, parentPlanId, now);
+  const enriched = withStartingLoadEstimates(enrichWorkoutForToday(accepted, data, option, parentPlanId, now), data);
   const estimatedDurationMin = estimateWorkoutDuration(enriched, exercises);
   return {
     ...enriched,

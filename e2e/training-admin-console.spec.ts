@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test, type Browser, type Page } from "@playwright/test";
+import { readTrainingFixture } from "./helpers/training";
 
 // The owner's admin console (user request 2026-11-19): only the owner gets in; everyone else gets a 404. Desktop
 // first. Accounts are made with the local-dev "New test account" button; no real AI calls.
@@ -85,11 +86,36 @@ test("the owner sees accounts and usage, and gives an account a plan and a Premi
   expect((await user.request.get("/api/training/admin")).status()).toBe(404);
   expect((await user.goto("/training/admin"))?.status()).toBe(404);
 
+  // Backups live here now (no JSON import/export in the app): restore an account from a file, then download it.
+  const backupBlock = panel.getByTestId("admin-backup");
+  await panel.getByTestId("admin-backup-file").setInputFiles({ name: "broken.json", mimeType: "application/json", buffer: Buffer.from("{ not json") });
+  await expect(backupBlock).toContainText("That file isn't JSON.");
+  const fixture = await readTrainingFixture("demo-strength-ready-user");
+  page.once("dialog", (dialog) => dialog.accept());
+  await panel.getByTestId("admin-backup-file").setInputFiles({ name: "backup.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(fixture)) });
+  await expect(backupBlock).toContainText(`Restored: ${(fixture.workouts as unknown[]).length} workouts.`);
+  const download = page.waitForEvent("download");
+  await panel.getByTestId("admin-backup-download").click();
+  const file = await download;
+  expect(file.suggestedFilename()).toMatch(/^spark-backup-\d{4}-\d{2}-\d{2}\.json$/);
+  const downloaded = JSON.parse(await readFile((await file.path())!, "utf8"));
+  expect(downloaded.workouts).toHaveLength((fixture.workouts as unknown[]).length);
+  // Nobody but the owner can read or write backups, admins included.
+  expect((await user.request.get(`/api/training/admin/backup?userId=${me.id}`)).status()).toBe(404);
+  expect((await user.request.post("/api/training/admin/backup", { data: { userId: me.id, backup: fixture } })).status()).toBe(404);
+
   // Search and filters.
   await consolePage.getByLabel("Search accounts").fill(me.email);
   await expect(consolePage.getByTestId("admin-user-row")).toHaveCount(1);
   await consolePage.getByRole("button", { name: "Free", exact: true }).click();
   await expect(consolePage.getByTestId("admin-user-row")).toHaveCount(0);
+
+  // AI costs per request and session, per model (moved here from the app's settings).
+  await consolePage.getByRole("navigation", { name: "Console sections" }).getByRole("button", { name: /AI usage/ }).click();
+  const costs = consolePage.getByTestId("admin-ai-costs");
+  await expect(costs).toContainText("GPT-6 Luna");
+  await costs.getByRole("radio", { name: "GPT-6.1 Sol" }).click();
+  await expect(costs.getByTestId("ai-cost-estimates")).toContainText("GPT-6.1 Sol");
 
   // System status never shows secret values.
   await consolePage.getByRole("navigation", { name: "Console sections" }).getByRole("button", { name: /System/ }).click();

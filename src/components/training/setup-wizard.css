@@ -150,3 +150,6 @@
 .training-setup-wizard__secondary { min-height: 52px; border-radius: 16px; font-weight: 700; }
 .training-setup-wizard__tertiary { min-height: 44px; border: 0; background: none; color: var(--sp-link, #f3b98a); font-weight: 650; text-decoration: underline; text-underline-offset: 3px; }
 .training-setup-wizard__own-note { color: var(--sp-muted, #aaa095); font-size: 12.5px; line-height: 1.4; text-align: center; }
+.training-setup-own-training { display: grid; gap: 2px; justify-items: center; margin-top: 4px; }
+/* Single-choice steps have no footer: leave room at the bottom for comfortable thumb reach. */
+.training-app .training-setup-wizard__body { padding-bottom: max(32px, calc(env(safe-area-inset-bottom) + 24px)); }

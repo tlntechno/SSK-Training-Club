@@ -87,3 +87,10 @@ export async function listSparkAccounts(): Promise<SparkAccountSummary[]> {
 export async function sparkAccountExists(id: string) {
   return Boolean(await readAccountValue<StoredUser>(userKey(id)));
 }
+
+/** Whether this account is the owner's (TRAINING_OWNER_EMAIL), whose training data lives under the original key. */
+export async function sparkAccountOwner(id: string) {
+  const ownerEmail = process.env.TRAINING_OWNER_EMAIL?.trim().toLowerCase();
+  const stored = await readAccountValue<StoredUser>(userKey(id));
+  return Boolean(ownerEmail && stored?.email?.toLowerCase() === ownerEmail);
+}

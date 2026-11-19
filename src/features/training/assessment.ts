@@ -6,6 +6,7 @@
  */
 import { ASSESSMENT_PATTERNS, isBodyweightExercise } from "./calibrationBasics";
 import { limitationPenalty, locationAllowsExercise } from "./profileSetup";
+import { estimateStartingLoad } from "./startingLoad";
 import type { Exercise, ExerciseEntry, MovementPattern, TrainingBlockId, UserProfile, WorkoutSession } from "./types";
 
 export { ASSESSMENT_PATTERNS } from "./calibrationBasics";
@@ -105,7 +106,7 @@ function liftNote(exercise: Exercise) {
   if (isBodyweight(exercise)) {
     return "What to do: one easy practice set (tap Warmup), then one test set. How hard: stop when 2 more clean reps would be possible. Avoid: grinding or bouncing reps. Log: the reps you did and how many you had left (RIR).";
   }
-  return "What to do: warm up with the Warmup button (light for 8-10 reps, then medium for 5), then one test set. How hard: pick a weight you can lift 6-10 times and stop when 2 more reps would be possible. Avoid: going to failure or maxing out today. Log: the weight, the reps, and how many reps you had left (RIR).";
+  return "What to do: warm up with the Warmup button (light for 8-10 reps, then medium for 5). The warm-ups also test the suggested weight: if the medium set felt very easy or hard, adjust before the test set. Then one test set. How hard: pick a weight you can lift 6-10 times and stop when 2 more reps would be possible. Avoid: going to failure or maxing out today. Log: the weight, the reps, and how many reps you had left (RIR).";
 }
 
 /** Minutes the test takes: the general warm-up, each lift (warm-up sets, test set, rest) and the cardio test. */
@@ -164,13 +165,15 @@ export function planAssessment(
  * every following set a warm-up too). With `minutes`, only what fits today is included; the rest comes next time.
  */
 export function buildAssessmentWorkout(
-  profile: Pick<UserProfile, "trainingLocation" | "limitationAreas" | "cardioPreferences" | "runsPerWeek">,
+  profile: Pick<UserProfile, "trainingLocation" | "limitationAreas" | "cardioPreferences" | "runsPerWeek"> & Partial<Pick<UserProfile, "weightKg" | "experience">>,
   catalog: Exercise[],
   { blockId, now = new Date(), newId, minutes = 90, patterns, cardioNeeded = true }: { blockId: TrainingBlockId; now?: Date; newId: (prefix: string) => string; minutes?: number; patterns?: MovementPattern[]; cardioNeeded?: boolean }
 ): WorkoutSession {
   const plan = planAssessment(profile, catalog, { minutes, patterns, cardioNeeded });
   const exercises: ExerciseEntry[] = plan.today.map(({ pattern, exercise }) => {
     const easy = isBodyweight(exercise) || isTimedCore(exercise);
+    // A first guess for the test set (Grok round 1: new users had to invent every weight).
+    const estimate = easy ? undefined : estimateStartingLoad(exercise, profile, { reps: 8, rir: 2 });
     return {
       id: newId("entry"),
       exerciseId: exercise.id,
@@ -186,7 +189,9 @@ export function buildAssessmentWorkout(
       restReason: easy ? "Enough rest to give the test set a fair go." : "A full strength rest so the test set shows what you can really do.",
       notes: liftNote(exercise),
       whyIncluded: `Measures your starting strength for ${assessmentPatternLabels[pattern].toLowerCase()}.`,
-      progressionRule: "No load suggestion yet: this set sets your starting point."
+      ...(estimate
+        ? { recommendedWeightKg: estimate.weightKg, weightReason: estimate.reason, loadSource: "estimate" as const, progressionRule: "Warm up below this weight, then pick the test weight that feels right for 6-10 reps with 2 left." }
+        : { progressionRule: "No load suggestion yet: this set sets your starting point." })
     };
   });
   if (plan.cardioToday) {

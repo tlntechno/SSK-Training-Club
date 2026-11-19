@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { ArrowRight, X } from "lucide-react";
-import { ASSESSMENT_TIME_OPTIONS, assessmentPatternLabels, planAssessment } from "@/features/training/assessment";
+import { ASSESSMENT_TIME_OPTIONS, assessmentPatternLabels, buildAssessmentWorkout, planAssessment } from "@/features/training/assessment";
+import { estimateWorkoutDuration } from "@/features/training/planner";
 import { exercises as exerciseCatalog } from "@/features/training/seed";
 import type { MovementPattern, UserProfile } from "@/features/training/types";
 import "./assessment-intro.css";
@@ -26,18 +27,13 @@ export function AssessmentIntroContent({ profile, patterns, cardioNeeded, contin
   onMinutes: (minutes: number) => void;
 }) {
   const plan = planAssessment(profile, exerciseCatalog, { minutes, patterns, cardioNeeded });
+  // The same estimate the workout screen shows, so the two never disagree (Grok round 1).
+  let previewId = 0;
+  const previewMinutes = estimateWorkoutDuration(buildAssessmentWorkout(profile, exerciseCatalog, { blockId: "cutRecomp", newId: (prefix) => `${prefix}-intro-${++previewId}`, minutes, patterns, cardioNeeded }));
   const short = (pattern: MovementPattern) => assessmentPatternLabels[pattern].split(" (")[0];
   return (
     <div className="training-assessment-intro" data-testid="assessment-intro">
-      <ol className="training-assessment-intro__how" aria-label="How the test works">
-        <li><strong>Warm up first.</strong> A short guided warm-up, about 8 minutes.</li>
-        <li><strong>Each lift: warm-up sets, then one test set.</strong> Tap Warmup for one or two lighter sets. Then pick a weight you can lift 6-10 times and stop when 2 more reps would be possible. No maxing out.</li>
-        <li><strong>Rest 2-3 minutes before each test set</strong> so it shows what you can really do.</li>
-        <li><strong>Log weight, reps and reps left.</strong> That is all the coach needs to set your starting weights.</li>
-        {plan.cardioToday ? <li><strong>Finish with 6 minutes of steady cardio</strong> to measure your fitness.</li> : null}
-        {plan.cardioLater ? <li><strong>A later part ends with 6 minutes of steady cardio</strong> to measure your fitness.</li> : null}
-      </ol>
-
+      {/* Time first: below the steps it sat under the sticky buttons on a phone (Grok round 2). */}
       <h3 className="training-assessment-intro__subhead">How long do you have today?</h3>
       <div className="training-assessment-intro__times" role="radiogroup" aria-label="Time for the test today">
         {ASSESSMENT_TIME_OPTIONS.map((option) => (
@@ -47,9 +43,18 @@ export function AssessmentIntroContent({ profile, patterns, cardioNeeded, contin
         ))}
       </div>
 
+      <ol className="training-assessment-intro__how" aria-label="How the test works">
+        <li><strong>Warm up first.</strong> A short guided warm-up, about 8 minutes.</li>
+        <li><strong>Each lift: warm-up sets, then one test set.</strong> Tap Warmup for one or two lighter sets. They also test the suggested weight: if it feels too light or too heavy, adjust it before the test set. Then pick a weight you can lift 6-10 times and stop when 2 more reps would be possible. No maxing out.</li>
+        <li><strong>Rest 2-3 minutes before each test set</strong> so it shows what you can really do.</li>
+        <li><strong>Log weight, reps and reps left.</strong> That is all the coach needs to set your starting weights.</li>
+        {plan.cardioToday ? <li><strong>Finish with 6 minutes of steady cardio</strong> to measure your fitness.</li> : null}
+        {plan.cardioLater ? <li><strong>A later part ends with 6 minutes of steady cardio</strong> to measure your fitness.</li> : null}
+      </ol>
+
       <section className="training-assessment-intro__plan" aria-label="What gets tested">
         <div>
-          <span className="training-label">Today · about {plan.minutes} min</span>
+          <span className="training-label">Today · about {previewMinutes} min</span>
           <ul data-testid="assessment-today">
             {plan.today.map(({ pattern, exercise }) => <li key={pattern}><strong>{exercise.name}</strong><small>{short(pattern)}</small></li>)}
             {plan.cardioToday ? <li><strong>{plan.cardioToday.name}</strong><small>Fitness, 6 minutes</small></li> : null}

@@ -112,7 +112,7 @@ export function buildSessionBriefing(workout: WorkoutSession): SessionBriefing {
   return {
     title: cleanTitle(workout.title) || capitalize(workout.sessionType),
     blockName: trainingBlocks.find((block) => block.id === workout.blockId)?.name,
-    why: workout.timeFitReason || anchor?.whyIncluded,
+    why: workout.purpose === "assessment" ? "One test set per lift, so the coach learns your starting point." : workout.timeFitReason || anchor?.whyIncluded,
     exerciseCount: entries.length,
     workingSets: strength.reduce((sum, entry) => sum + entry.plannedSets, 0),
     effortRange: rirs.length ? [Math.min(...rirs), Math.max(...rirs)] : undefined,

@@ -175,8 +175,17 @@ export function MomentumRewardsView({
         {recent.map((completion) => <p key={completion.id}><CheckCircle2 size={16} /><span>{completion.bonus ? "Comeback bonus" : questById.get(completion.questId)?.title ?? "Completed quest"}</span><strong>+{completion.pointsAwarded}</strong></p>)}
       </section>
 
-      <label className="momentum-sound-setting"><input type="checkbox" checked={state.preferences.celebrationSound} onChange={(event) => onUpdateState({ ...state, preferences: { ...state.preferences, celebrationSound: event.target.checked } })} /> Celebration sound</label>
-      <label className="momentum-sound-setting"><input type="checkbox" checked={!state.preferences.momentumOff} onChange={(event) => onUpdateState({ ...state, preferences: { ...state.preferences, momentumOff: !event.target.checked } })} /> Show Momentum on Today and celebrate points</label>
+      <section className="training-panel momentum-settings" aria-label="Momentum settings" data-testid="momentum-settings">
+        <span className="training-label">Settings</span>
+        <label className="training-device-toggle training-switch-row">
+          <span>Show Momentum on Today<small>Points, habits and a small celebration when you earn something</small></span>
+          <input type="checkbox" role="switch" checked={!state.preferences.momentumOff} onChange={(event) => onUpdateState({ ...state, preferences: { ...state.preferences, momentumOff: !event.target.checked } })} />
+        </label>
+        <label className="training-device-toggle training-switch-row">
+          <span>Celebration sound<small>A short chime when points land</small></span>
+          <input type="checkbox" role="switch" checked={state.preferences.celebrationSound} onChange={(event) => onUpdateState({ ...state, preferences: { ...state.preferences, celebrationSound: event.target.checked } })} />
+        </label>
+      </section>
     </section>
   );
 }

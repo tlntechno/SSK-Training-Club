@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Pause, Play, Plus, SkipForward, Check, ChevronUp } from "lucide-react";
+import { Bell, BellOff, Pause, Play, Plus, SkipForward, Check, ChevronUp } from "lucide-react";
 import type { ActiveRestTimer } from "./trainingUiTypes";
 import { formatRestTime } from "./workoutUiUtils";
 import "./rest-island.css";
@@ -24,9 +24,20 @@ function useIslandTop(island: React.RefObject<HTMLElement | null>) {
       // scroll-margin-top carries the status-bar safe zone from CSS as a resolved px value.
       const safeTop = Number.parseFloat(getComputedStyle(el).scrollMarginTop) || 0;
       let next = safeTop + GAP;
-      for (const selector of [".training-navigation__top", ".training-workout-topbar"]) {
-        const rect = document.querySelector(selector)?.getBoundingClientRect();
-        if (rect && rect.height > 0 && rect.bottom > 0) next = Math.max(next, rect.bottom + GAP);
+      const nav = document.querySelector(".training-navigation__top")?.getBoundingClientRect();
+      if (nav && nav.height > 0 && nav.bottom > 0) next = Math.max(next, nav.bottom + GAP);
+      // The workout's back-arrow row has room in the middle: the island sits there, beside the arrow and "Saved",
+      // instead of below the row where it covered the workout title (Grok round 2). Below the row only if it won't fit.
+      const bar = document.querySelector(".training-workout-topbar");
+      const barRect = bar?.getBoundingClientRect();
+      if (bar && barRect && barRect.height > 0 && barRect.bottom > 0) {
+        const left = window.innerWidth / 2 - el.offsetWidth / 2;
+        const right = window.innerWidth / 2 + el.offsetWidth / 2;
+        const fits = Array.from(bar.children).every((child) => {
+          const rect = child.getBoundingClientRect();
+          return rect.width === 0 || rect.right + GAP <= left || rect.left - GAP >= right;
+        });
+        next = Math.max(next, fits ? barRect.top + barRect.height / 2 - el.offsetHeight / 2 : barRect.bottom + GAP);
       }
       const strip = document.querySelector(".training-flow-timeline")?.getBoundingClientRect();
       const height = el.offsetHeight;
@@ -53,10 +64,13 @@ function useIslandTop(island: React.RefObject<HTMLElement | null>) {
  * Floating rest timer: a liquid-glass capsule at the top (time, progress ring, set). Tap to open it into a card with
  * Pause/Resume, +30 sec, Skip rest and Done; tap outside or Escape closes it. Skip is never permanently visible.
  */
-export function RestIsland({ timer, remainingSec, alertStatus, onPause, onSkip, onAddThirty, onDone, savedNote }: {
+export function RestIsland({ timer, remainingSec, alertStatus, alertsEnabled, onToggleAlerts, onPause, onSkip, onAddThirty, onDone, savedNote }: {
   timer: ActiveRestTimer;
   remainingSec: number;
   alertStatus: string;
+  /** Rest alerts on or off; the bell in the expanded card toggles them. */
+  alertsEnabled?: boolean;
+  onToggleAlerts?: () => void;
   onPause: () => void;
   onSkip: () => void;
   onAddThirty: () => void;
@@ -116,14 +130,23 @@ export function RestIsland({ timer, remainingSec, alertStatus, onPause, onSkip, 
       </button>
       <div className="training-rest-island__body" aria-hidden={!expanded} inert={!expanded}>
         <div className="training-rest-island__body-inner">
-          {timer.reason ? <p className="training-rest-island__reason">{timer.reason}</p> : null}
+          {timer.reason || onToggleAlerts ? (
+            <div className="training-rest-island__top-row">
+              {timer.reason ? <p className="training-rest-island__reason">{timer.reason}</p> : <span />}
+              {onToggleAlerts ? (
+                <button type="button" className="training-rest-island__bell" data-testid="rest-alert-bell" aria-pressed={Boolean(alertsEnabled)} aria-label={alertsEnabled ? "Turn rest alerts off" : "Turn rest alerts on"} onClick={onToggleAlerts}>
+                  {alertsEnabled ? <Bell size={18} aria-hidden="true" /> : <BellOff size={18} aria-hidden="true" />}
+                </button>
+              ) : null}
+            </div>
+          ) : null}
           <div className="training-rest-island__actions">
             <button type="button" onClick={onPause}>{paused ? <Play size={16} /> : <Pause size={16} />}{paused ? "Resume" : "Pause"}</button>
             <button type="button" onClick={onAddThirty}><Plus size={16} />Add 30 sec</button>
             <button type="button" onClick={onSkip}><SkipForward size={16} />Skip rest</button>
             <button type="button" className="is-primary" onClick={onDone}><Check size={16} />Done</button>
           </div>
-          {alertStatus ? <small className="training-rest-island__status">{alertStatus}</small> : null}
+          {alertStatus ? <small className="training-rest-island__status">{alertStatus}{onToggleAlerts ? " Tap the bell to change it, or pick the sound in Settings." : ""}</small> : null}
         </div>
       </div>
     </section>

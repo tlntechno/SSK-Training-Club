@@ -96,7 +96,7 @@ export function AiWorkoutPreparation({ phase, progress, thinking, review, onCanc
     {reviewing ? <h2 key="review" className="training-ai-review__title">{review.workout.title}</h2> : done ? <h2 key="done" className="training-ai-prep__done">Done.</h2> : <h2>Building around <span className="training-ai-prep__shine">you</span>.</h2>}
     <p>{reviewing ? review.summary ?? "Built around today's check-in and your recent training." : done ? "Your session is ready." : "A session for how you feel today."}</p>
     {reviewing ? <div className="training-ai-review" data-testid="ai-review">
-      <div className="training-ai-review__meta"><span><Clock3 size={14} />{estimateWorkoutDuration(review.workout)} min</span><span><Dumbbell size={14} />{review.workout.exercises.length} exercises</span><span>{review.workout.sessionType}</span></div>
+      <div className="training-ai-review__meta"><span><Clock3 size={14} />{estimateWorkoutDuration(review.workout)} min</span><span><Dumbbell size={14} />{review.workout.exercises.length} {review.workout.exercises.length === 1 ? "exercise" : "exercises"}</span><span>{review.workout.sessionType}</span></div>
       <ol className="training-ai-review__rows">{review.workout.exercises.map((entry, index) => <PlanPreviewRow key={`${entry.id}-${index}`} entry={entry} index={index} />)}</ol>
       {/* "Not happy?" stays folded; it opens when the plan has been read to the end, or with a tap. */}
       <div className="training-ai-review__unhappy" data-open={unhappyOpen}>

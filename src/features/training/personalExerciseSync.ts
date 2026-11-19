@@ -1,7 +1,7 @@
 import type { PersonalExerciseDefinition, TrainingBackup } from "./types";
 
 export class PersonalExerciseSyncConflict extends Error {
-  constructor() { super("Personal exercises changed on another device. Both copies are safe. Choose Use server copy or Sync now in Profile > Tools."); }
+  constructor() { super("Personal exercises changed on another device. Both copies are safe. Choose Use server copy or Sync now in Profile → Settings → Sign-in and sync."); }
 }
 
 export function personalExerciseDefinitionsContent(definitions: PersonalExerciseDefinition[] = []) {
