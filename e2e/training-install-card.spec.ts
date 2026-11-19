@@ -155,4 +155,16 @@ test("the manifest has an id and screenshots for the richer install dialog", asy
   expect(manifest.screenshots.filter((shot: { form_factor?: string }) => shot.form_factor === "wide")).toHaveLength(1);
   expect(manifest.screenshots.filter((shot: { form_factor?: string }) => shot.form_factor !== "wide").length).toBeGreaterThanOrEqual(1);
   for (const shot of manifest.screenshots) expect((await request.get(shot.src)).status()).toBe(200);
+  // Home screen icons: the orange Ember icon, PNG only (iOS can't use SVG), with a maskable one for Android.
+  expect(manifest.icons.every((icon: { type: string }) => icon.type === "image/png")).toBe(true);
+  expect(manifest.icons.some((icon: { purpose?: string }) => icon.purpose === "maskable")).toBe(true);
+  expect(manifest.icons.filter((icon: { purpose?: string }) => icon.purpose === "any").every((icon: { src: string }) => icon.src.includes("ember"))).toBe(true);
+  const html = await (await request.get("/training")).text();
+  const touchIcons = [...html.matchAll(/rel="apple-touch-icon" href="([^"]+)"/g)].map((match) => match[1]);
+  expect(touchIcons.length).toBeGreaterThanOrEqual(1);
+  for (const href of [...touchIcons, "/apple-touch-icon.png"]) {
+    const response = await request.get(href);
+    expect(response.status()).toBe(200);
+    expect(response.headers()["content-type"]).toContain("image/png");
+  }
 });

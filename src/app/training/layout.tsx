@@ -15,7 +15,13 @@ export const metadata: Metadata = {
       { url: "/brand/spark/spark-favicon-32.png", type: "image/png", sizes: "32x32" }
     ],
     shortcut: "/brand/spark/spark-favicon.svg",
-    apple: [{ url: "/brand/spark/spark-app-icon-carbon-180.png", type: "image/png", sizes: "180x180" }]
+    // iOS keeps a home screen icon per site and can't use SVG: opaque PNGs in Apple's sizes, with a version in the
+    // URL so a phone that cached a failed or older icon fetches it again. /apple-touch-icon.png is the root fallback.
+    apple: [
+      { url: "/brand/spark/spark-touch-icon-180.png?v=3", type: "image/png", sizes: "180x180" },
+      { url: "/brand/spark/spark-touch-icon-167.png?v=3", type: "image/png", sizes: "167x167" },
+      { url: "/brand/spark/spark-touch-icon-152.png?v=3", type: "image/png", sizes: "152x152" }
+    ]
   }
 };
 
