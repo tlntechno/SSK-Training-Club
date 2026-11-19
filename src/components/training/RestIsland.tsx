@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Pause, Play, Plus, SkipForward, Check, ChevronUp } from "lucide-react";
+import { Bell, BellOff, Pause, Play, Plus, SkipForward, Check, ChevronUp } from "lucide-react";
 import type { ActiveRestTimer } from "./trainingUiTypes";
 import { formatRestTime } from "./workoutUiUtils";
 import "./rest-island.css";
@@ -53,10 +53,13 @@ function useIslandTop(island: React.RefObject<HTMLElement | null>) {
  * Floating rest timer: a liquid-glass capsule at the top (time, progress ring, set). Tap to open it into a card with
  * Pause/Resume, +30 sec, Skip rest and Done; tap outside or Escape closes it. Skip is never permanently visible.
  */
-export function RestIsland({ timer, remainingSec, alertStatus, onPause, onSkip, onAddThirty, onDone, savedNote }: {
+export function RestIsland({ timer, remainingSec, alertStatus, alertsEnabled, onToggleAlerts, onPause, onSkip, onAddThirty, onDone, savedNote }: {
   timer: ActiveRestTimer;
   remainingSec: number;
   alertStatus: string;
+  /** Rest alerts on or off; the bell in the expanded card toggles them. */
+  alertsEnabled?: boolean;
+  onToggleAlerts?: () => void;
   onPause: () => void;
   onSkip: () => void;
   onAddThirty: () => void;
@@ -116,14 +119,23 @@ export function RestIsland({ timer, remainingSec, alertStatus, onPause, onSkip, 
       </button>
       <div className="training-rest-island__body" aria-hidden={!expanded} inert={!expanded}>
         <div className="training-rest-island__body-inner">
-          {timer.reason ? <p className="training-rest-island__reason">{timer.reason}</p> : null}
+          {timer.reason || onToggleAlerts ? (
+            <div className="training-rest-island__top-row">
+              {timer.reason ? <p className="training-rest-island__reason">{timer.reason}</p> : <span />}
+              {onToggleAlerts ? (
+                <button type="button" className="training-rest-island__bell" data-testid="rest-alert-bell" aria-pressed={Boolean(alertsEnabled)} aria-label={alertsEnabled ? "Turn rest alerts off" : "Turn rest alerts on"} onClick={onToggleAlerts}>
+                  {alertsEnabled ? <Bell size={18} aria-hidden="true" /> : <BellOff size={18} aria-hidden="true" />}
+                </button>
+              ) : null}
+            </div>
+          ) : null}
           <div className="training-rest-island__actions">
             <button type="button" onClick={onPause}>{paused ? <Play size={16} /> : <Pause size={16} />}{paused ? "Resume" : "Pause"}</button>
             <button type="button" onClick={onAddThirty}><Plus size={16} />Add 30 sec</button>
             <button type="button" onClick={onSkip}><SkipForward size={16} />Skip rest</button>
             <button type="button" className="is-primary" onClick={onDone}><Check size={16} />Done</button>
           </div>
-          {alertStatus ? <small className="training-rest-island__status">{alertStatus}</small> : null}
+          {alertStatus ? <small className="training-rest-island__status">{alertStatus}{onToggleAlerts ? " Tap the bell to change it, or pick the sound in Settings." : ""}</small> : null}
         </div>
       </div>
     </section>

@@ -115,3 +115,8 @@
 /* Right after a save the island confirms it in place of the label (no toast on top of the timer). */
 .training-app .training-rest-island__saved { display: inline-flex; align-items: center; gap: 5px; color: var(--sp-accent); animation: training-island-saved 260ms ease both; }
 @keyframes training-island-saved { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+
+/* Bell: rest alerts on/off from the timer itself (Grok round 1, 2026-11-19). */
+.training-app .training-rest-island__top-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.training-app .training-rest-island__bell { flex: 0 0 auto; display: grid; place-items: center; width: 40px; height: 40px; padding: 0; border: 0; border-radius: 50%; background: rgb(var(--sp-ink-rgb) / 0.08); color: var(--sp-muted); box-shadow: none; }
+.training-app .training-rest-island__bell[aria-pressed="true"] { background: rgb(var(--sp-accent-rgb) / 0.18); color: var(--sp-accent); }

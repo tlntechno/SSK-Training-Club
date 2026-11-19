@@ -280,7 +280,13 @@ test.describe("Adaptive AI Training Coach", () => {
       await page.locator(".training-profile-steps").getByRole("button", { name: "Training", exact: true }).click();
       await page.getByTestId("open-setup-wizard").click();
       const wizard = page.getByTestId("setup-wizard");
-      for (let step = 0; step < 7; step += 1) await wizard.getByTestId("setup-next").click();
+      // One-choice steps have no Next: tapping the already chosen card keeps it and moves on.
+      for (let step = 0; step < 10 && (await wizard.getAttribute("data-step")) !== "variety"; step += 1) {
+        const next = wizard.getByTestId("setup-next");
+        if (await next.isVisible().catch(() => false)) await next.click();
+        else await wizard.locator('[role="radio"][aria-checked="true"]').first().click();
+        await page.waitForTimeout(400);
+      }
       await expect(wizard).toHaveAttribute("data-step", "variety");
       return wizard;
     };

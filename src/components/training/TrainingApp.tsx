@@ -82,6 +82,7 @@ import { COACH_MODELS, getCoachProviderName, getStoredCoachModel, isBackgroundCo
 import { ACCOUNT_TIERS, CALIBRATION_REWARD_DAYS, CALIBRATION_REWARD_POINTS, type AccountAllowance, type AccountTier, type TierModelMode } from "@/features/training/accountTiers";
 import { getCoachCalibration } from "@/features/training/coachCalibration";
 import { buildAssessmentWorkout } from "@/features/training/assessment";
+import { estimateStartingLoad } from "@/features/training/startingLoad";
 import { CoachLearningCard } from "./CoachLearningCard";
 import { AssessmentIntroDialog } from "./AssessmentIntro";
 import type { OnboardingResult } from "./TrainingSetupWizard";
@@ -461,6 +462,8 @@ async function clearTrainingRuntimeState() {
     clearStoredWorkoutFlow();
     localStorage.removeItem(ACTIVE_TAB_STORAGE_KEY);
     localStorage.removeItem(REST_TIMER_STORAGE_KEY);
+    // An unfinished first-time setup belongs to the account that started it.
+    localStorage.removeItem("spark-setup-draft");
   }
 
   if (typeof sessionStorage !== "undefined") {
@@ -1113,7 +1116,10 @@ export function TrainingApp() {
 
   const cancelRestNotification = async (timer: ActiveRestTimer) => {
     const id = restAlertId(timer);
-    if (restAlertScheduledIdRef.current === id) restAlertScheduledIdRef.current = null;
+    const wasScheduled = restAlertScheduledIdRef.current === id;
+    if (wasScheduled) restAlertScheduledIdRef.current = null;
+    // Nothing to cancel on the server when alerts are off and none was scheduled (Grok round 1).
+    if (!devicePreferencesRef.current.restAlertsEnabled && !wasScheduled) return;
     await fetch("/api/training/rest-alert", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -1122,6 +1128,7 @@ export function TrainingApp() {
   };
 
   const updateRestAlertVisibility = async (timer: ActiveRestTimer, visibility: "hidden" | "visible") => {
+    if (!devicePreferencesRef.current.restAlertsEnabled) return;
     await fetch("/api/training/rest-alert", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -3177,6 +3184,8 @@ export function TrainingApp() {
             activeRestTimer={activeRestTimer}
             activeRestRemainingSec={activeRestRemainingSec}
             restAlertStatus={restAlertStatus}
+            restAlertsEnabled={restAlertsEnabled}
+            onToggleRestAlerts={() => void configureRestAlerts(!restAlertsEnabled)}
             nextSetSuggestions={nextSetSuggestions}
             workoutAiResponse={workoutAiResponse}
             workoutAiBusy={workoutAiBusy}
@@ -4604,6 +4613,24 @@ function buildCoachDraftRequest(data: TrainingBackup, readiness: ReadinessCheckI
   };
 }
 
+/**
+ * The AI leaves the load empty for exercises with no history; a first-timer then got no weight at all (Grok round 1).
+ * Fill those with the same conservative estimate the prebuilt plan uses, marked as an estimate.
+ */
+function withStartingLoadEstimates(workout: WorkoutSession, data: TrainingBackup): WorkoutSession {
+  const logged = new Set(data.workouts.filter((item) => item.completed).flatMap((item) => item.exercises.filter((entry) => entry.sets.some((set) => set.completedAt && set.type !== "warmup")).map((entry) => entry.exerciseId)));
+  return {
+    ...workout,
+    exercises: workout.exercises.map((entry) => {
+      if (typeof entry.recommendedWeightKg === "number" || typeof entry.recommendedAssistanceKg === "number" || logged.has(entry.exerciseId)) return entry;
+      const exercise = exerciseById.get(entry.exerciseId);
+      if (!exercise || entry.loadMode === "perHand" || entry.loadMode === "assistance") return entry;
+      const estimate = estimateStartingLoad(exercise, data.profile, { reps: Math.round((entry.targetRepRange[0] + entry.targetRepRange[1]) / 2), rir: entry.targetRir ?? 2, zone: entry.intensityZone });
+      return estimate ? { ...entry, recommendedWeightKg: estimate.weightKg, weightReason: estimate.reason, loadSource: "estimate" as const } : entry;
+    })
+  };
+}
+
 function createAcceptedAiWorkout(workout: WorkoutSession, blockId: TrainingBlockId, data: TrainingBackup, option?: AdaptivePlanOption, parentPlanId?: string, now = new Date()): WorkoutSession {
   const accepted = {
     ...workout,
@@ -4618,7 +4645,7 @@ function createAcceptedAiWorkout(workout: WorkoutSession, blockId: TrainingBlock
     }))
   };
 
-  const enriched = enrichWorkoutForToday(accepted, data, option, parentPlanId, now);
+  const enriched = withStartingLoadEstimates(enrichWorkoutForToday(accepted, data, option, parentPlanId, now), data);
   const estimatedDurationMin = estimateWorkoutDuration(enriched, exercises);
   return {
     ...enriched,

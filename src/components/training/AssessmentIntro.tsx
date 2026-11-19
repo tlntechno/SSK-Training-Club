@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { ArrowRight, X } from "lucide-react";
-import { ASSESSMENT_TIME_OPTIONS, assessmentPatternLabels, planAssessment } from "@/features/training/assessment";
+import { ASSESSMENT_TIME_OPTIONS, assessmentPatternLabels, buildAssessmentWorkout, planAssessment } from "@/features/training/assessment";
+import { estimateWorkoutDuration } from "@/features/training/planner";
 import { exercises as exerciseCatalog } from "@/features/training/seed";
 import type { MovementPattern, UserProfile } from "@/features/training/types";
 import "./assessment-intro.css";
@@ -26,6 +27,9 @@ export function AssessmentIntroContent({ profile, patterns, cardioNeeded, contin
   onMinutes: (minutes: number) => void;
 }) {
   const plan = planAssessment(profile, exerciseCatalog, { minutes, patterns, cardioNeeded });
+  // The same estimate the workout screen shows, so the two never disagree (Grok round 1).
+  let previewId = 0;
+  const previewMinutes = estimateWorkoutDuration(buildAssessmentWorkout(profile, exerciseCatalog, { blockId: "cutRecomp", newId: (prefix) => `${prefix}-intro-${++previewId}`, minutes, patterns, cardioNeeded }));
   const short = (pattern: MovementPattern) => assessmentPatternLabels[pattern].split(" (")[0];
   return (
     <div className="training-assessment-intro" data-testid="assessment-intro">
@@ -49,7 +53,7 @@ export function AssessmentIntroContent({ profile, patterns, cardioNeeded, contin
 
       <section className="training-assessment-intro__plan" aria-label="What gets tested">
         <div>
-          <span className="training-label">Today · about {plan.minutes} min</span>
+          <span className="training-label">Today · about {previewMinutes} min</span>
           <ul data-testid="assessment-today">
             {plan.today.map(({ pattern, exercise }) => <li key={pattern}><strong>{exercise.name}</strong><small>{short(pattern)}</small></li>)}
             {plan.cardioToday ? <li><strong>{plan.cardioToday.name}</strong><small>Fitness, 6 minutes</small></li> : null}

@@ -403,7 +403,8 @@ export interface ExerciseEntry {
   recommendedAssistanceKg?: number;
   weightReason?: string;
   /** Where the suggested load came from: this exercise's own history, or an estimate from a similar lift. */
-  loadSource?: "history" | "similar";
+  /** "estimate": no logged lift to go on, so a guess from body weight and experience (see startingLoad.ts). */
+  loadSource?: "history" | "similar" | "estimate";
   loadSourceExerciseId?: string;
   targetRir?: number;
   targetRpe?: number;
