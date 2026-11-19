@@ -98,7 +98,7 @@ export function AdminConsole() {
       <aside className="admin-sidebar">
         <div className="admin-brand">
           {/* eslint-disable-next-line @next/next/no-img-element -- small static brand mark */}
-          <img src="/brand/spark/spark-app-icon-carbon-192.png" alt="" width={32} height={32} />
+          <img src="/brand/spark/spark-app-icon-ember-192.png" alt="" width={32} height={32} />
           <div><strong>Spark</strong><small>Admin console</small></div>
         </div>
         <nav aria-label="Console sections">

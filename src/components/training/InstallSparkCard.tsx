@@ -256,7 +256,7 @@ function InstallSparkHeader({ context, titleId, onClose }: { context: InstallCon
   return (
     <header>
       {/* eslint-disable-next-line @next/next/no-img-element -- a small static app icon; image optimization would only add cost */}
-      <img src="/brand/spark/spark-app-icon-carbon-192.png" alt="" width={48} height={48} />
+      <img src="/brand/spark/spark-app-icon-ember-192.png" alt="" width={48} height={48} />
       <div>
         <span className="training-label">{isGuide(context) ? `In ${GUIDES[context].browser}` : "Spark on your home screen"}</span>
         <h2 id={titleId}>{installTitle(context)}</h2>

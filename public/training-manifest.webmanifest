@@ -11,22 +11,28 @@
   "orientation": "portrait-primary",
   "icons": [
     {
-      "src": "/brand/spark/spark-app-icon-carbon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
-      "purpose": "any"
-    },
-    {
-      "src": "/brand/spark/spark-app-icon-carbon-192.png",
+      "src": "/brand/spark/spark-app-icon-ember-192.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/brand/spark/spark-app-icon-carbon-512.png",
+      "src": "/brand/spark/spark-app-icon-ember-512.png",
       "sizes": "512x512",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
+    },
+    {
+      "src": "/brand/spark/spark-app-icon-ember-1024.png",
+      "sizes": "1024x1024",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/brand/spark/spark-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ],
   "shortcuts": [

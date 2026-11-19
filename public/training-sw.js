@@ -1,11 +1,12 @@
-const CACHE_NAME = "training-companion-v4";
+const CACHE_NAME = "training-companion-v5";
 const CACHE_PREFIX = "training-companion-";
 const CORE_ASSETS = [
   "/training", "/training-manifest.webmanifest", "/training/icon.svg",
   "/brand/spark/spark-logo-chalk.svg", "/brand/spark/spark-favicon.svg",
   "/brand/spark/spark-favicon-32.png", "/brand/spark/spark-favicon-48.png",
-  "/brand/spark/spark-app-icon-carbon.svg", "/brand/spark/spark-app-icon-carbon-180.png",
-  "/brand/spark/spark-app-icon-carbon-192.png", "/brand/spark/spark-app-icon-carbon-512.png"
+  "/brand/spark/spark-app-icon-ember.svg", "/brand/spark/spark-touch-icon-180.png",
+  "/brand/spark/spark-app-icon-ember-192.png", "/brand/spark/spark-app-icon-ember-512.png",
+  "/brand/spark/spark-app-icon-ember-1024.png", "/brand/spark/spark-maskable-512.png"
 ];
 const CORE_ASSET_SET = new Set(CORE_ASSETS);
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "::1"]);
@@ -22,7 +23,7 @@ self.addEventListener("push", (event) => {
         tag: payload.tag || "training-rest",
         renotify: true,
         silent: false,
-        icon: "/brand/spark/spark-app-icon-carbon-192.png",
+        icon: "/brand/spark/spark-app-icon-ember-192.png",
         badge: "/brand/spark/spark-favicon-48.png",
         data: { url: "/training" }
       });
