@@ -185,7 +185,14 @@ export interface UserProfile {
   limitationAreas?: LimitationArea[];
   /** A block the user chose to switch to; it applies until a workout is completed in it, then the cycle continues. */
   requestedBlock?: { blockId: TrainingBlockId; requestedAt: string };
+  /** First-login setup finished or skipped (accounts, user request 2026-11-19). Absent on older profiles with data. */
+  setupCompletedAt?: string;
+  ageRange?: AgeRange;
+  experience?: TrainingExperience;
 }
+
+export type AgeRange = "under25" | "25to34" | "35to44" | "45to54" | "55plus";
+export type TrainingExperience = "new" | "some" | "experienced";
 
 export type ExercisePreference = "avoid" | "neutral" | "like" | "love";
 
@@ -474,6 +481,8 @@ export interface WorkoutSession {
   format?: AmrapFormat;
   /** "user": put together in the workout builder rather than planned by the coach. */
   builtBy?: "user";
+  /** "assessment": the starting point test that measures strength per movement pattern and fitness. */
+  purpose?: "assessment";
   illnessLevel?: IllnessLevel;
   illnessSymptomsSevere?: boolean;
   durationMin?: number;
@@ -739,6 +748,8 @@ export interface TrainingContext {
   recentExposure?: TrainingRecentExposure;
   pain: TrainingPainProfile;
   cycle: TrainingCycleSignal;
+  /** While the coach is still learning the user (user request 2026-11-19): see calibrationBasics.ts. */
+  calibration?: { startingPointKnown: boolean; unmappedPatterns: MovementPattern[] };
 }
 
 export interface CoachDecision {
@@ -1006,6 +1017,10 @@ export type MomentumQuestCategory = "training" | "cardio" | "recovery" | "habit"
 export type MomentumQuestRepeat = "once" | "daily" | "weekly";
 export type MomentumQuestSize = "tiny" | "standard" | "big" | "challenge";
 
+/** Training quests are on for everyone; habits come from an opt-in catalog (user decision 2026-11-19). */
+export type MomentumHabitKey = "lowMobile" | "noCandy" | "noPorn" | "steps" | "sleep" | "noAlcohol" | "water";
+export type MomentumSystemKey = "checkIn" | "workout" | "workoutLog" | "cardio" | "recovery" | MomentumHabitKey;
+
 export interface MomentumQuest {
   id: string;
   title: string;
@@ -1013,7 +1028,7 @@ export interface MomentumQuest {
   repeat: MomentumQuestRepeat;
   points: number;
   enabled: boolean;
-  systemKey?: "checkIn" | "workout" | "workoutLog" | "cardio" | "recovery" | "lowMobile" | "noCandy" | "noPorn";
+  systemKey?: MomentumSystemKey;
   targetMinutes?: number;
   createdAt: string;
 }
@@ -1025,7 +1040,8 @@ export interface MomentumCompletion {
   completedAt: string;
   pointsAwarded: number;
   sourceEntityId?: string;
-  bonus?: "comeback";
+  /** comeback: back after a break. calibration: the one-time reward for calibrating the coach. */
+  bonus?: "comeback" | "calibration";
 }
 
 export interface MomentumReward {
@@ -1054,6 +1070,8 @@ export interface GamificationState {
   redemptions: MomentumRedemption[];
   preferences: {
     celebrationSound: boolean;
+    /** Momentum switched off: no Today panel and no celebrations. Points keep counting in the background. */
+    momentumOff?: boolean;
   };
 }
 

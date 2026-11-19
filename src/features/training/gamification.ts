@@ -1,5 +1,5 @@
 import { localDateKey } from "./readinessFreshness";
-import type { GamificationState, MomentumCompletion, MomentumQuest, MomentumQuestSize, MomentumReward } from "./types";
+import type { GamificationState, MomentumCompletion, MomentumHabitKey, MomentumQuest, MomentumQuestSize, MomentumReward } from "./types";
 
 export const momentumPointPresets: Record<MomentumQuestSize, number> = {
   tiny: 5,
@@ -20,49 +20,71 @@ function stableId(prefix: string, value: string) {
   return `${prefix}-${value.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
 }
 
-export function createDefaultGamificationState(now = new Date()): GamificationState {
-  const createdAt = now.toISOString();
-  const quests: MomentumQuest[] = [
+/** On for every account: training leads. */
+export function coreTrainingQuests(createdAt: string): MomentumQuest[] {
+  return [
     { id: "momentum-check-in", title: "Daily check-in", category: "training", repeat: "daily", points: 5, enabled: true, systemKey: "checkIn", createdAt },
     { id: "momentum-workout", title: "Complete today's workout", category: "training", repeat: "daily", points: 40, enabled: true, systemKey: "workout", createdAt },
     { id: "momentum-workout-log", title: "Log the full session honestly", category: "training", repeat: "daily", points: 10, enabled: true, systemKey: "workoutLog", createdAt },
     { id: "momentum-cardio", title: "Cardio or morning walk", category: "cardio", repeat: "daily", points: 15, enabled: true, systemKey: "cardio", createdAt },
-    { id: "momentum-recovery", title: "Recovery or mobility", category: "recovery", repeat: "daily", points: 10, enabled: true, systemKey: "recovery", createdAt },
-    { id: "momentum-low-mobile", title: "Low mobile use", category: "habit", repeat: "daily", points: 15, enabled: true, systemKey: "lowMobile", targetMinutes: 120, createdAt },
-    { id: "momentum-no-candy", title: "No candy", category: "habit", repeat: "daily", points: 10, enabled: true, systemKey: "noCandy", createdAt },
-    { id: "momentum-no-porn", title: "No porn", category: "habit", repeat: "daily", points: 15, enabled: true, systemKey: "noPorn", createdAt }
+    { id: "momentum-recovery", title: "Recovery or mobility", category: "recovery", repeat: "daily", points: 10, enabled: true, systemKey: "recovery", createdAt }
   ];
-  const rewards: MomentumReward[] = [
-    { id: "reward-gaming-night", title: "Gaming night, guilt-free", cost: 150, repeatable: true, enabled: true, createdAt },
-    { id: "reward-luxury-meal", title: "Luxury meal", cost: 300, repeatable: true, enabled: true, createdAt },
-    { id: "reward-wanted-item", title: "Buy something I've wanted", cost: 600, repeatable: false, enabled: true, createdAt }
-  ];
+}
 
+/**
+ * Daily habits each person picks for themselves (user decision 2026-11-19): none are on for a new account. Ids are
+ * stable, so a habit switched off and on again keeps its history.
+ */
+export const HABIT_CATALOG: { systemKey: MomentumHabitKey; id: string; title: string; detail: string; points: number; targetMinutes?: number }[] = [
+  { systemKey: "steps", id: "momentum-steps", title: "8,000 steps", detail: "Walk more through the day", points: 10 },
+  { systemKey: "sleep", id: "momentum-sleep", title: "7+ hours of sleep", detail: "In bed in time last night", points: 10 },
+  { systemKey: "water", id: "momentum-water", title: "Drink enough water", detail: "About 2-3 litres", points: 5 },
+  { systemKey: "lowMobile", id: "momentum-low-mobile", title: "Low mobile use", detail: "Under 2 hours of screen time", points: 15, targetMinutes: 120 },
+  { systemKey: "noCandy", id: "momentum-no-candy", title: "No candy", detail: "No sweets or snacks with added sugar", points: 10 },
+  { systemKey: "noAlcohol", id: "momentum-no-alcohol", title: "No alcohol", detail: "An alcohol-free day", points: 10 },
+  { systemKey: "noPorn", id: "momentum-no-porn", title: "No porn", detail: "A day without it", points: 15 }
+];
+
+/** Rewards to start from; none are added for a new account. */
+export const REWARD_CATALOG: { id: string; title: string; cost: number; repeatable: boolean }[] = [
+  { id: "reward-gaming-night", title: "Gaming night, guilt-free", cost: 150, repeatable: true },
+  { id: "reward-luxury-meal", title: "Luxury meal", cost: 300, repeatable: true },
+  { id: "reward-wanted-item", title: "Buy something I've wanted", cost: 600, repeatable: false }
+];
+
+const CORE_QUEST_IDS = new Set(coreTrainingQuests("").map((quest) => quest.id));
+export const isCoreQuest = (quest: Pick<MomentumQuest, "id">) => CORE_QUEST_IDS.has(quest.id);
+export const isHabitQuest = (quest: Pick<MomentumQuest, "systemKey" | "category">) => quest.category === "habit" || HABIT_CATALOG.some((habit) => habit.systemKey === quest.systemKey);
+
+export function createDefaultGamificationState(now = new Date()): GamificationState {
+  const createdAt = now.toISOString();
   return {
     id: "gamification",
     activatedAt: createdAt,
-    quests,
+    quests: coreTrainingQuests(createdAt),
     completions: [],
-    rewards,
+    rewards: [],
     redemptions: [],
     preferences: { celebrationSound: false }
   };
 }
 
+/** Stored quests and rewards are kept as they are; only missing core training quests are filled in. */
 export function normalizeGamificationState(value: Partial<GamificationState> | undefined, now = new Date()): GamificationState {
   const defaults = createDefaultGamificationState(now);
   if (!value) {
     return defaults;
   }
 
-  const questById = new Map(defaults.quests.map((quest) => [quest.id, quest]));
+  const questById = new Map<string, MomentumQuest>();
   for (const quest of Array.isArray(value.quests) ? value.quests : []) {
     if (quest && typeof quest.id === "string" && typeof quest.title === "string" && typeof quest.points === "number") {
       questById.set(quest.id, { ...quest, points: Math.max(0, Math.round(quest.points)) });
     }
   }
+  const missingCore = defaults.quests.filter((quest) => !questById.has(quest.id));
 
-  const rewardById = new Map(defaults.rewards.map((reward) => [reward.id, reward]));
+  const rewardById = new Map<string, MomentumReward>();
   for (const reward of Array.isArray(value.rewards) ? value.rewards : []) {
     if (reward && typeof reward.id === "string" && typeof reward.title === "string" && typeof reward.cost === "number") {
       rewardById.set(reward.id, { ...reward, cost: Math.max(1, Math.round(reward.cost)) });
@@ -72,14 +94,54 @@ export function normalizeGamificationState(value: Partial<GamificationState> | u
   return {
     id: "gamification",
     activatedAt: typeof value.activatedAt === "string" ? value.activatedAt : defaults.activatedAt,
-    quests: Array.from(questById.values()),
+    quests: [...missingCore, ...questById.values()],
     completions: Array.isArray(value.completions) ? value.completions.filter((item) => item && typeof item.id === "string" && typeof item.pointsAwarded === "number") : [],
     rewards: Array.from(rewardById.values()),
     redemptions: Array.isArray(value.redemptions) ? value.redemptions.filter((item) => item && typeof item.id === "string" && typeof item.cost === "number") : [],
     preferences: {
-      celebrationSound: value.preferences?.celebrationSound === true
+      celebrationSound: value.preferences?.celebrationSound === true,
+      ...(value.preferences?.momentumOff === true ? { momentumOff: true } : {})
     }
   };
+}
+
+/** Switch a catalog habit on (adding it the first time) or off. Off keeps the quest, so past points and streaks stay. */
+export function setHabitEnabled(state: GamificationState, systemKey: MomentumHabitKey, enabled: boolean, now = new Date()): GamificationState {
+  const template = HABIT_CATALOG.find((habit) => habit.systemKey === systemKey);
+  if (!template) return state;
+  const existing = state.quests.find((quest) => quest.systemKey === systemKey || quest.id === template.id);
+  if (existing) return { ...state, quests: state.quests.map((quest) => quest === existing ? { ...quest, enabled } : quest) };
+  if (!enabled) return state;
+  const quest: MomentumQuest = { id: template.id, title: template.title, category: "habit", repeat: "daily", points: template.points, enabled: true, systemKey, createdAt: now.toISOString(), ...(template.targetMinutes ? { targetMinutes: template.targetMinutes } : {}) };
+  return { ...state, quests: [...state.quests, quest] };
+}
+
+/** Remove a quest the user added (or a habit). Core training quests stay. Its earned points stay too. */
+export function removeMomentumQuest(state: GamificationState, questId: string): GamificationState {
+  const quest = state.quests.find((item) => item.id === questId);
+  if (!quest || isCoreQuest(quest)) return state;
+  return { ...state, quests: state.quests.map((item) => item.id === questId ? { ...item, enabled: false } : item) };
+}
+
+/** Add a catalog reward, or switch one back on. */
+export function addCatalogReward(state: GamificationState, rewardId: string, now = new Date()): GamificationState {
+  const template = REWARD_CATALOG.find((reward) => reward.id === rewardId);
+  if (!template) return state;
+  if (state.rewards.some((reward) => reward.id === rewardId)) return { ...state, rewards: state.rewards.map((reward) => reward.id === rewardId ? { ...reward, enabled: true } : reward) };
+  return { ...state, rewards: [...state.rewards, { ...template, enabled: true, createdAt: now.toISOString() }] };
+}
+
+export function removeMomentumReward(state: GamificationState, rewardId: string): GamificationState {
+  return { ...state, rewards: state.rewards.map((reward) => reward.id === rewardId ? { ...reward, enabled: false } : reward) };
+}
+
+export const CALIBRATION_COMPLETION_ID = "coach-calibrated";
+
+/** The one-time Momentum reward for calibrating the coach. The fixed id keeps it to once, across devices too. */
+export function awardCalibrationPoints(state: GamificationState, points: number, now = new Date()) {
+  if (state.completions.some((item) => item.id === CALIBRATION_COMPLETION_ID)) return { state, awarded: 0 };
+  const completion: MomentumCompletion = { id: CALIBRATION_COMPLETION_ID, questId: CALIBRATION_COMPLETION_ID, localDate: localDateKey(now), completedAt: now.toISOString(), pointsAwarded: points, bonus: "calibration" };
+  return { state: { ...state, completions: [...state.completions, completion] }, awarded: points };
 }
 
 function startOfWeekKey(date: Date) {

@@ -1,4 +1,5 @@
 import { exercises } from "./seed";
+import { buildCalibrationContext } from "./calibrationBasics";
 import { estimateOneRepMax, getSetTargetDeviationPct, isWithinRollingWeek } from "./scoring";
 import { buildIllnessPolicy } from "./types";
 export { buildIllnessPolicy, normalizeIllnessLevel } from "./types";
@@ -471,6 +472,7 @@ export function buildTrainingContext(input: BuildTrainingContextInput): Training
     },
     recentExposure,
     pain,
-    cycle
+    cycle,
+    calibration: buildCalibrationContext(input.workouts, new Map(exercises.map((exercise) => [exercise.id, exercise])), now)
   };
 }

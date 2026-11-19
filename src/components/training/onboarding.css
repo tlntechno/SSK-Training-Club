@@ -1,0 +1,41 @@
+/* Momentum habit picker and remove actions (user decision 2026-11-19: habits are opt-in). */
+.training-app .momentum-habit-list { display: grid; gap: 8px; }
+.training-app .momentum-habit-list label { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; align-items: center; gap: 10px; min-height: 56px; padding: 10px 12px; border: 1px solid var(--training-border, #ffffff1a); border-radius: 14px; background: #ffffff06; cursor: pointer; }
+.training-app .momentum-habit-list label.is-on { border-color: rgb(var(--sp-accent-rgb, 245 154 92) / 0.55); background: rgb(var(--sp-accent-rgb, 245 154 92) / 0.1); }
+.training-app .momentum-habit-list input { width: 20px; height: 20px; accent-color: var(--sp-accent); }
+.training-app .momentum-habit-list span { display: grid; gap: 2px; min-width: 0; }
+.training-app .momentum-habit-list small { color: var(--sp-muted, var(--training-muted)); font-size: 12px; }
+.training-app .momentum-habit-list em { color: var(--training-cyan); font-size: 12px; font-style: normal; font-weight: 900; }
+.training-app .momentum-habits__empty { margin: 8px 0 0; font-size: 13px; }
+.training-app .momentum-ideas { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+.training-app .momentum-ideas button { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 12px; border-radius: 999px; font-size: 12.5px; }
+.training-app .momentum-quest-row { display: flex; align-items: center; gap: 6px; }
+.training-app .momentum-quest-row > button:first-child { flex: 1 1 auto; min-width: 0; }
+.training-app .momentum-reward-list .momentum-remove,
+.training-app .momentum-remove { flex: 0 0 auto; display: inline-grid; place-items: center; min-width: 44px; width: 44px; height: 44px; padding: 0; border: 0; background: none; box-shadow: none; color: var(--training-muted); }
+.training-app .momentum-remove:hover { color: var(--sp-danger, #f0705f); }
+.training-app .momentum-remove-confirm { display: inline-flex; gap: 6px; flex: 0 0 auto; }
+.training-app .momentum-reward-list .momentum-remove-confirm button,
+.training-app .momentum-remove-confirm button { min-width: 0; min-height: 40px; padding: 0 10px; font-size: 12.5px; }
+.training-app .momentum-remove-confirm .training-danger-button { border-color: rgb(var(--sp-danger-rgb, 240 112 95) / 0.45); background: rgb(var(--sp-danger-rgb, 240 112 95) / 0.14); color: var(--sp-danger, #f0705f); }
+
+/* Coach is learning you (user request 2026-11-19). */
+.training-app .training-coach-learning { display: grid; gap: 12px; }
+.training-app .training-coach-learning header { display: flex; align-items: center; gap: 12px; }
+.training-app .training-coach-learning header > i { display: grid; place-items: center; flex: 0 0 40px; height: 40px; border-radius: 50%; background: rgb(var(--sp-accent-rgb, 245 154 92) / 0.16); color: var(--sp-accent); }
+.training-app .training-coach-learning h2 { margin: 2px 0 0; font-size: 19px; }
+.training-app .training-coach-learning__bar { height: 10px; overflow: hidden; border-radius: 999px; background: #ffffff14; }
+.training-app .training-coach-learning__bar i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--sp-accent), var(--training-cyan, #7fd6c2)); transition: width 400ms ease; }
+.training-app .training-coach-learning__next { margin: 0; font-size: 14.5px; line-height: 1.45; }
+.training-app .training-coach-learning > button { min-height: 48px; }
+.training-app .training-coach-learning__details summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; font-weight: 650; font-size: 14px; }
+.training-app .training-coach-learning__details ul { display: grid; gap: 6px; margin: 4px 0 8px; padding: 0; list-style: none; }
+.training-app .training-coach-learning__details li { display: grid; grid-template-columns: 44px minmax(0, 1fr); align-items: center; gap: 10px; padding: 8px 10px; border-radius: 12px; background: #ffffff08; }
+.training-app .training-coach-learning__details li > span { display: grid; place-items: center; height: 30px; border-radius: 999px; background: #ffffff10; color: var(--sp-muted); font-size: 11.5px; font-weight: 800; }
+.training-app .training-coach-learning__details li.is-done > span { background: rgb(var(--sp-accent-rgb, 245 154 92) / 0.18); color: var(--sp-accent); }
+.training-app .training-coach-learning__details li div { display: grid; gap: 2px; min-width: 0; }
+.training-app .training-coach-learning__details small { color: var(--sp-muted); font-size: 12.5px; }
+.training-app .training-coach-learning__details > p { margin: 0; color: var(--sp-muted); font-size: 13px; }
+.training-app .training-coach-learning__reward { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--sp-accent); font-size: 13px; font-weight: 650; }
+.training-app .training-assessment-note { display: grid; gap: 4px; margin-bottom: 10px; padding: 12px 14px; border-radius: 14px; background: rgb(var(--sp-accent-rgb, 245 154 92) / 0.1); border: 1px solid rgb(var(--sp-accent-rgb, 245 154 92) / 0.3); }
+.training-app .training-assessment-note p { margin: 0; font-size: 13.5px; line-height: 1.45; }

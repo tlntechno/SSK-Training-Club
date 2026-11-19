@@ -65,6 +65,8 @@ interface TrainingCoachDashboardProps {
   coachChat?: ReactNode;
   momentumPanel: ReactNode;
   quickLog: ReactNode;
+  /** "Coach is learning you" until the coach is calibrated, and the finish-setup prompt. */
+  learningPanel?: ReactNode;
 }
 
 const optionIcons: Record<AdaptivePlanOption["id"], typeof Dumbbell> = {
@@ -103,7 +105,8 @@ export function TrainingCoachDashboard({
   onStartSavedWorkout,
   coachChat,
   momentumPanel,
-  quickLog
+  quickLog,
+  learningPanel
 }: TrainingCoachDashboardProps) {
   // An unsaved check-in draft from today (for example after a reload) reopens the dialog until it is saved or closed.
   // The hero photo runs up behind the header: pull it up by exactly the space above the dashboard (header, time
@@ -414,6 +417,7 @@ export function TrainingCoachDashboard({
           <CheckCircle2 size={22} /><div>{sameDayWorkouts.map((session) => <p key={session.id}><strong>{session.title || session.sessionType.replace(/([a-z])([A-Z])/g, "$1 $2")}</strong><small>{session.format?.result ? `${formatAmrapResult(session.format)} · ` : session.durationMin ? `${session.durationMin} min · ` : ""}Workout and post-session check saved</small></p>)}</div>
         </div> : null}
       />
+      {learningPanel}
       <div className="training-home-support">
       {momentumPanel}
       {coachChat}
