@@ -160,6 +160,8 @@ test("the manifest has an id and screenshots for the richer install dialog", asy
   expect(manifest.icons.some((icon: { purpose?: string }) => icon.purpose === "maskable")).toBe(true);
   expect(manifest.icons.filter((icon: { purpose?: string }) => icon.purpose === "any").every((icon: { src: string }) => icon.src.includes("ember"))).toBe(true);
   const html = await (await request.get("/training")).text();
+  // No SVG icon links: iOS treats sizes="any" as the largest icon and then can't use it on the home screen.
+  expect(html).not.toMatch(/<link[^>]*rel="(?:shortcut )?icon"[^>]*\.svg/);
   const touchIcons = [...html.matchAll(/rel="apple-touch-icon" href="([^"]+)"/g)].map((match) => match[1]);
   expect(touchIcons.length).toBeGreaterThanOrEqual(1);
   for (const href of [...touchIcons, "/apple-touch-icon.png"]) {
