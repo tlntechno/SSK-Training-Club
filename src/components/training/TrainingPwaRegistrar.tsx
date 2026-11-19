@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import { listenForInstallPrompt } from "@/features/training/installPrompt";
 
 const TRAINING_CACHE_PREFIX = "training-companion-";
 const TRAINING_WORKER_PATH = "/training-sw.js";
@@ -24,6 +25,9 @@ function clearTrainingCaches() {
 }
 
 export function TrainingPwaRegistrar() {
+  // The install prompt can fire right after load; keep it for the install card (see installPrompt.ts).
+  useEffect(() => listenForInstallPrompt(), []);
+
   useEffect(() => {
     if (!("serviceWorker" in navigator)) {
       return;

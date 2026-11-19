@@ -1,0 +1,19 @@
+/* Install Spark on the home screen (user request 2026-11-19). */
+.training-install-card { display: grid; gap: 12px; }
+.training-install-card header { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; align-items: center; gap: 12px; }
+.training-install-card header img { width: 44px; height: 44px; border-radius: 11px; }
+.training-install-card h2 { margin: 2px 0 0; font-size: 18px; line-height: 1.2; }
+.training-install-card__close { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; background: none; box-shadow: none; color: var(--sp-muted, #aaa095); }
+.training-install-card__why, .training-install-card__note { margin: 0; color: var(--sp-muted, #aaa095); font-size: 14px; line-height: 1.45; }
+.training-install-card__action { display: inline-flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 48px; text-decoration: none; }
+.training-install-card__buttons { display: grid; gap: 8px; }
+.training-install-card__steps { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.training-install-card__steps li { display: grid; grid-template-columns: 40px minmax(0, 1fr); align-items: center; gap: 12px; padding: 10px 12px; border-radius: 14px; background: #ffffff0a; }
+.training-install-card__steps li div { display: grid; gap: 2px; min-width: 0; }
+.training-install-card__steps small { color: var(--sp-muted, #aaa095); font-size: 12.5px; line-height: 1.35; }
+.training-install-card__step-icon { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; background: rgb(10 132 255 / 0.16); color: #4ba3ff; }
+.training-install-card__step-icon--text { font-size: 14px; font-weight: 700; }
+.training-install-card__toolbar-hint { display: flex; align-items: center; justify-content: center; gap: 6px; margin: 0; color: #4ba3ff; font-size: 13px; font-weight: 650; }
+.training-install-card__toolbar-hint svg { animation: training-install-nudge 1.4s ease-in-out infinite; }
+@keyframes training-install-nudge { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(5px); } }
+@media (prefers-reduced-motion: reduce) { .training-install-card__toolbar-hint svg { animation: none; } }
