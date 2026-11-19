@@ -60,10 +60,11 @@ test.describe("private travel plan", () => {
     await page.goto("/resa");
     const days = page.locator("details.travel-day");
 
-    await page.evaluate(() => window.dispatchEvent(new Event("beforeprint")));
-    for (let index = 0; index < 6; index += 1) {
-      await expect(days.nth(index)).toHaveJSProperty("open", true);
-    }
+    // Under a busy test run the page may not be hydrated yet, so the print listener isn't attached: send it again.
+    await expect(async () => {
+      await page.evaluate(() => window.dispatchEvent(new Event("beforeprint")));
+      for (let index = 0; index < 6; index += 1) expect(await days.nth(index).evaluate((element) => (element as HTMLDetailsElement).open)).toBe(true);
+    }).toPass({ timeout: 10_000 });
 
     await page.emulateMedia({ media: "print" });
     await expect(page.locator(".travel-day-nav")).toBeHidden();

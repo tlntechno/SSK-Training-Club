@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { expect, test, type Page, type Locator } from "@playwright/test";
-import { acceptWorkoutDraft, importBackup, leaveWorkoutIfActive, openProfileDataTools, readTrainingFixture } from "./helpers/training";
+import { acceptWorkoutDraft, importBackup, leaveWorkoutIfActive, openProfileDataTools, readTrainingFixture, openSyncPanel } from "./helpers/training";
 
 async function setup(page: Page) {
   await page.route(/\/api\/training\/(coach|coach-chat|next-set|library-exercise|exercise-preview)(?:\?|$)/, (route) => route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ ok: false }) }));
@@ -36,7 +36,20 @@ async function exposed(page: Page, selector: string) {
 
 async function textContrast(element: Locator, background?: Locator) {
   const foreground = await element.evaluate((node) => getComputedStyle(node).color);
-  const surface = await (background ?? element).evaluate((node) => getComputedStyle(node).backgroundColor);
+  // The surface as drawn: translucent backgrounds are blended over their ancestors (a 5% white tint on a dark card is
+  // still dark, not white).
+  const surface = await (background ?? element).evaluate((node) => {
+    const layers: number[][] = [];
+    for (let current: Element | null = node; current; current = current.parentElement) {
+      const parts = getComputedStyle(current).backgroundColor.match(/[\d.]+/g)?.map(Number) ?? [0, 0, 0, 0];
+      const alpha = parts.length > 3 ? parts[3] : 1;
+      if (alpha > 0) layers.push([parts[0], parts[1], parts[2], alpha]);
+      if (alpha >= 1) break;
+    }
+    let color = [255, 255, 255];
+    for (const [r, g, b, alpha] of layers.reverse()) color = [r * alpha + color[0] * (1 - alpha), g * alpha + color[1] * (1 - alpha), b * alpha + color[2] * (1 - alpha)];
+    return `rgb(${color.join(", ")})`;
+  });
   const luminance = (color: string) => color.match(/[\d.]+/g)!.slice(0, 3).map(Number).map((channel) => channel / 255).map((channel) => channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4).reduce((total, channel, index) => total + channel * [0.2126, 0.7152, 0.0722][index], 0);
   const a = luminance(foreground); const b = luminance(surface);
   return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
@@ -219,13 +232,14 @@ test("Options sits below all title badges; personal definition saves, cancels, r
   remote = { updatedAt: new Date().toISOString(), backup: { ...posted, personalExerciseDefinitionsRevision: "other-device-revision", personalExerciseDefinitions: [{ ...backup.personalExerciseDefinitions[0], name: "Exercise name from my other device" }] } };
   await leaveWorkoutIfActive(page);
   await page.getByRole("navigation", { name: "Training app sections" }).getByRole("button", { name: "Profile", exact: true }).click();
-  await openProfileDataTools(page);
+  await openSyncPanel(page);
   page.once("dialog", (dialog) => dialog.accept());
   await page.getByRole("button", { name: "Use server copy", exact: true }).click();
-  await expect(page.getByText("Server history restored.", { exact: true })).toBeVisible();
+  await expect(page.locator(".training-sync-panel")).toContainText("Server history restored.");
   await expect.poll(async () => (await stored(page, "personalExerciseDefinitions"))[0]?.name).toBe("Exercise name from my other device");
   // Import intentionally clears the active draft, so inspect the persisted definition directly.
   expect((await stored(page, "personalExerciseDefinitions"))[0].id).toBe("cable-lateral-raise");
+  await openProfileDataTools(page);
   await page.getByTestId("delete-training-data-phrase").fill("DELETE");
   await page.getByTestId("delete-training-data").click();
   await expect(page).toHaveURL(/fresh=/);

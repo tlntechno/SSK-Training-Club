@@ -26,7 +26,8 @@ import {
   readAiFixture,
   readTrainingFixture,
   leaveWorkoutIfActive,
-  skipActiveRest
+  skipActiveRest,
+  openSyncPanel
 } from "./helpers/training";
 
 async function gotoTab(page: import("@playwright/test").Page, name: string) {
@@ -41,7 +42,7 @@ function bottomNav(page: import("@playwright/test").Page, name: string) {
 async function storedProfileName(page: import("@playwright/test").Page) {
   return page.evaluate(async () => {
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const open = indexedDB.open("ssk-training-companion", 4);
+      const open = indexedDB.open("ssk-training-companion");
       open.onsuccess = () => resolve(open.result);
       open.onerror = () => reject(open.error);
     });
@@ -147,7 +148,7 @@ test.describe("Adaptive AI Training Coach", () => {
   test("invalid imports keep existing history and show a useful error", async ({ page }) => {
     await importBackup(page, "demo-strength-ready-user");
     const before = await page.evaluate(async () => {
-      const db = await new Promise<IDBDatabase>((resolve) => { const request = indexedDB.open("ssk-training-companion", 4); request.onsuccess = () => resolve(request.result); });
+      const db = await new Promise<IDBDatabase>((resolve) => { const request = indexedDB.open("ssk-training-companion"); request.onsuccess = () => resolve(request.result); });
       const rows = await new Promise<number>((resolve) => { const request = db.transaction("workouts").objectStore("workouts").count(); request.onsuccess = () => resolve(request.result); }); db.close(); return rows;
     });
     await gotoTab(page, "Profile");
@@ -200,7 +201,8 @@ test.describe("Adaptive AI Training Coach", () => {
     expect(pushes).toBe(0);
     await gotoTab(page, "Profile");
     expect(await storedProfileName(page)).toBe("E2E Strength Cut");
-    await openProfileDataTools(page);
+    // The choice lives where the message says: Settings → Sign-in and sync.
+    await openSyncPanel(page);
     await expect(page.getByRole("button", { name: "Use server copy", exact: true })).toBeVisible();
   });
 
@@ -1814,6 +1816,8 @@ test.describe("Adaptive AI Training Coach", () => {
     expect(((dashboardPayload.request as { context?: { recentWorkouts?: unknown[] } }).context?.recentWorkouts ?? []).length).toBeLessThanOrEqual(14);
 
     await acceptWorkoutDraft(page);
+    // In a workout the coach chat sits under Tools in the header.
+    await openDetails(page.locator("header.training-workout-heading > .training-workout-tools"));
     const workoutChat = page.getByTestId("workout-screen").getByTestId("coach-chat-panel");
     await expect(workoutChat).toBeVisible();
     await expect(page.locator(".training-set-row")).toHaveCount(1);
