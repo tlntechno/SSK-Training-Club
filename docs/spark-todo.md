@@ -2,6 +2,17 @@
 
 Ideas Pontus wants later. Not started.
 
+## Tone for plans and AI (2026-11-19, applies to everything below)
+
+No pressure to buy. The app works fully without AI: the built-in coach plans, adapts and logs on its own, so the
+message is "just train". People who use Spark every week may choose a plan later because they want more, not because
+something is locked. In practice:
+
+- Never block training, logging or the built-in coach behind a plan.
+- Upgrade mentions are rare, short and easy to ignore; no countdowns, no "last chance", no nagging after a "no".
+- When AI requests run out: "The built-in coach takes it from here until tomorrow." Not "Upgrade to continue."
+- Social proof only when it's true (the real waitlist count), never made up.
+
 ## Plans more central in Profile / Settings (2026-11-19)
 
 Today "Your plan" is one row among the settings. Make the plan a clear part of Profile:
