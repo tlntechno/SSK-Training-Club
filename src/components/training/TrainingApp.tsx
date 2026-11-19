@@ -24,6 +24,7 @@ import {
   WifiOff
 } from "lucide-react";
 import { AccountAccessPanel } from "./AccountAccessPanel";
+import { InstallSparkCard } from "./InstallSparkCard";
 import { CardioBars, MiniBarChart } from "./TrainingCharts";
 import { CoachChatPanel } from "./CoachChatPanel";
 import { AiCostSettings } from "./AiCostSettings";
@@ -2957,6 +2958,7 @@ export function TrainingApp() {
                 onCancel={() => void cancelAiRequest("chat")}
               />
             }
+            installCard={data.workouts.some((workout) => workout.completed) ? <InstallSparkCard /> : null}
             momentumPanel={<MomentumTodayPanel state={data.gamification} now={trainingNow} onToggle={(questId) => void toggleMomentumQuest(questId)} />}
             quickLog={<QuickLogPanel onSaveCardio={saveQuickCardio} onSaveRecovery={saveQuickRecovery} onSaveMetric={saveQuickMetric} />}
           />
