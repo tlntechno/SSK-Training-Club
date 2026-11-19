@@ -42,3 +42,10 @@
 .training-app .training-warmup-guide .training-warmup-step { display: block; padding: 0; border: 0; border-radius: 0; background: none; }
 .training-app .training-warmup-guide .training-warmup-step small { display: block; font-size: 12px; font-weight: 500; text-transform: none; }
 .training-app .training-warmup-guide .training-warmup-step strong { font-size: 14px; }
+
+/* Design feedback 2026-11-19: long "Next: ..." labels wrap instead of pushing the guide wider than the screen. */
+.training-app .training-warmup-guide { min-width: 0; max-width: 100%; }
+.training-app .training-warmup-guide__nav { min-width: 0; }
+.training-app .training-warmup-guide__nav .training-primary-button { min-width: 0; padding: 10px 18px; white-space: normal; text-align: center; line-height: 1.25; overflow-wrap: anywhere; }
+.training-app .training-warmup-guide__nav .training-primary-button svg { flex: 0 0 auto; }
+.training-app .training-warmup-guide__list button span, .training-app .training-warmup-guide__now { min-width: 0; overflow-wrap: anywhere; }

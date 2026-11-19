@@ -187,6 +187,11 @@ export interface UserProfile {
   requestedBlock?: { blockId: TrainingBlockId; requestedAt: string };
   /** First-login setup finished or skipped (accounts, user request 2026-11-19). Absent on older profiles with data. */
   setupCompletedAt?: string;
+  /**
+   * How the coach learns the user's starting point (user decision 2026-11-19): the starting point test (default), or
+   * only from the user's own training, which takes longer.
+   */
+  calibrationMode?: "assessment" | "ownTraining";
   ageRange?: AgeRange;
   experience?: TrainingExperience;
 }

@@ -734,6 +734,9 @@ test.describe("Adaptive AI Training Coach", () => {
     const timerBox = await page.getByTestId("sticky-rest-timer").boundingBox();
     expect(actionBox?.y ?? 0).toBeGreaterThan(timerBox?.y ?? 0);
     await page.getByTestId("next-exercise-prompt").click();
+    // A first-time exercise asks how it felt before moving on (user request 2026-11-19).
+    const firstRating = page.getByTestId("exercise-first-rating");
+    if (await firstRating.isVisible({ timeout: 1500 }).catch(() => false)) await firstRating.getByRole("button", { name: "Skip" }).click();
     await expect(page.getByTestId("sticky-rest-timer")).toBeVisible();
     await skipActiveRest(page);
     await expect(firstCard.getByRole("button", { name: "Continue" })).toHaveCount(0);

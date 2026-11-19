@@ -77,3 +77,27 @@ export function getCrossedRestAlertCue(
   // If the browser delayed a timer tick, announce only the most current cue.
   return crossed.at(-1);
 }
+
+/** How far the audio clock may fall behind real time before scheduled rest sounds are rebuilt. */
+export const REST_SOUND_MAX_LAG_SEC = 0.35;
+
+/**
+ * What to do with scheduled rest sounds on each timer tick (design feedback 2026-11-19: alerts stayed silent, then
+ * all played at once). Scheduled sounds follow the audio clock, which stops while iOS suspends audio; a stopped or
+ * lagging clock means cancel, and schedule again only what is still ahead. Missed sounds never play late.
+ */
+export function restSoundClockAction({ scheduled, audioRunning, lagSec, remainingSec, needsReschedule }: {
+  scheduled: boolean;
+  audioRunning: boolean;
+  lagSec: number;
+  remainingSec: number;
+  needsReschedule: boolean;
+}): "keep" | "cancel" | "reschedule" | "wait" {
+  const canSchedule = audioRunning && remainingSec > 0.5;
+  if (scheduled) {
+    if (audioRunning && lagSec <= REST_SOUND_MAX_LAG_SEC) return "keep";
+    return canSchedule ? "reschedule" : "cancel";
+  }
+  if (needsReschedule) return canSchedule ? "reschedule" : "wait";
+  return "keep";
+}

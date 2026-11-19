@@ -21,16 +21,15 @@ import {
   type TrainingSetupAnswers
 } from "@/features/training/profileSetup";
 import { REWARD_CATALOG, addCatalogReward, removeMomentumReward } from "@/features/training/gamification";
-import { assessmentPatternLabels, buildAssessmentWorkout } from "@/features/training/assessment";
-import { exerciseById, exercises as exerciseCatalog } from "@/features/training/seed";
+import { AssessmentIntroContent, closestAssessmentMinutes } from "./AssessmentIntro";
 import type { AgeRange, GamificationState, TrainingBlockId, TrainingExperience, UserProfile } from "@/features/training/types";
 import { HabitPicker } from "./Momentum";
 import { InstallSparkCard, installCardApplies } from "./InstallSparkCard";
 import "./setup-wizard.css";
 
-type StepId = "basics" | "focus" | "weight" | "schedule" | "layout" | "location" | "extras" | "limits" | "variety" | "momentum" | "review" | "assessment";
+type StepId = "basics" | "style" | "focus" | "weight" | "schedule" | "layout" | "location" | "extras" | "limits" | "variety" | "momentum" | "review" | "assessment";
 const SETUP_STEPS: StepId[] = ["focus", "weight", "schedule", "layout", "location", "extras", "limits", "variety", "review"];
-const ONBOARDING_STEPS: StepId[] = ["basics", "focus", "weight", "schedule", "layout", "location", "extras", "limits", "variety", "momentum", "review", "assessment"];
+const ONBOARDING_STEPS: StepId[] = ["basics", "style", "focus", "weight", "schedule", "layout", "location", "extras", "limits", "variety", "momentum", "review", "assessment"];
 
 const AGE_OPTIONS: { id: AgeRange; title: string }[] = [
   { id: "under25", title: "<25" },
@@ -46,7 +45,7 @@ const EXPERIENCE_OPTIONS: { id: TrainingExperience; title: string; detail: strin
 ];
 
 export interface OnboardingBasics { name: string; heightCm: number; weightKg: number; ageRange?: AgeRange; experience?: TrainingExperience }
-export interface OnboardingResult { basics: OnboardingBasics; gamification: GamificationState; startAssessment: boolean }
+export interface OnboardingResult { basics: OnboardingBasics; gamification: GamificationState; startAssessment: boolean; assessmentMinutes: number; ownTraining: boolean }
 
 /** The first-login extras (accounts, user request 2026-11-19): basics, Momentum habits, and the starting point test. */
 export interface OnboardingOptions {
@@ -55,11 +54,6 @@ export interface OnboardingOptions {
   onFinish: (answers: TrainingSetupAnswers, result: OnboardingResult) => void;
 }
 
-/** Unique ids for the starting point test preview (each list item needs its own key). */
-const previewIds = () => {
-  let count = 0;
-  return (prefix: string) => `${prefix}-preview-${++count}`;
-};
 const validHeight = (value: number) => value >= 120 && value <= 240;
 const validWeight = (value: number) => value >= 35 && value <= 300;
 
@@ -75,7 +69,9 @@ export function TrainingSetupWizard({ profile, activeBlockId, onClose, onSave, o
   /** First login: adds the basics, Momentum and starting point test steps, and finishes through onFinish. */
   onboarding?: OnboardingOptions;
 }) {
-  const STEPS = onboarding ? ONBOARDING_STEPS : SETUP_STEPS;
+  // "Mostly log my own sets" skips the starting point test step (user decision 2026-11-19).
+  const [trainingStyle, setTrainingStyle] = useState<"guided" | "logging">("guided");
+  const STEPS = onboarding ? ONBOARDING_STEPS.filter((id) => !(trainingStyle === "logging" && id === "assessment")) : SETUP_STEPS;
   const [answers, setAnswers] = useState<TrainingSetupAnswers>(() => answersFromProfile(profile));
   const [basics, setBasics] = useState<OnboardingBasics>(() => ({ name: profile.name ?? "", heightCm: profile.heightCm || 0, weightKg: profile.weightKg || 0, ageRange: profile.ageRange, experience: profile.experience }));
   const [momentum, setMomentum] = useState<GamificationState | null>(() => onboarding?.gamification ?? null);
@@ -109,8 +105,9 @@ export function TrainingSetupWizard({ profile, activeBlockId, onClose, onSave, o
   };
   const back = () => (index === 0 ? onClose() : go(index - 1));
   // Single-choice steps move on by themselves a moment after a tap (the choice stays visible first).
-  const pickAndAdvance = (patch: Partial<TrainingSetupAnswers>) => {
+  const pickAndAdvance = (patch: Partial<TrainingSetupAnswers>, alsoDo?: () => void) => {
     update(patch);
+    alsoDo?.();
     if (advanceTimer.current) window.clearTimeout(advanceTimer.current);
     advanceTimer.current = window.setTimeout(next, 320);
   };
@@ -123,15 +120,16 @@ export function TrainingSetupWizard({ profile, activeBlockId, onClose, onSave, o
   const basicsReady = validHeight(basics.heightCm) && validWeight(basics.weightKg);
   const canContinue = step === "focus" ? answers.focus.length > 0 : step === "basics" ? basicsReady : true;
   const [installStep, setInstallStep] = useState<boolean | null>(null);
-  const complete = (startAssessment: boolean) => onboarding?.onFinish(answers, { basics, gamification: momentum ?? onboarding.gamification, startAssessment });
+  const [testMinutes, setTestMinutes] = useState(() => closestAssessmentMinutes(answersFromProfile(profile).sessionMin));
+  const [ownTraining, setOwnTraining] = useState(false);
+  const complete = (startAssessment: boolean, ownChoice = ownTraining) => onboarding?.onFinish(answers, { basics, gamification: momentum ?? onboarding.gamification, startAssessment, assessmentMinutes: testMinutes, ownTraining: ownChoice });
   // Last step: put Spark on the home screen, when this device can (user request 2026-11-19).
-  const finish = (startAssessment: boolean) => {
+  const finish = (startAssessment: boolean, ownChoice = false) => {
+    setOwnTraining(ownChoice);
     if (installCardApplies()) setInstallStep(startAssessment);
-    else complete(startAssessment);
+    else complete(startAssessment, ownChoice);
   };
-  const testPreview = step === "assessment"
-    ? buildAssessmentWorkout({ trainingLocation: answers.location, limitationAreas: answers.limitations, cardioPreferences: [...(answers.running ? ["running" as const] : []), ...(answers.crosstrainer ? ["crosstrainer" as const] : [])], runsPerWeek: answers.running ? answers.runsPerWeek : 0 }, exerciseCatalog, { blockId: activeBlockId, newId: previewIds() })
-    : null;
+  const testProfile = { trainingLocation: answers.location, limitationAreas: answers.limitations, cardioPreferences: [...(answers.running ? ["running" as const] : []), ...(answers.crosstrainer ? ["crosstrainer" as const] : [])], runsPerWeek: answers.running ? answers.runsPerWeek : 0, preferredSessionMin: answers.sessionMin };
   const progress = (index + 1) / STEPS.length;
 
   return <dialog ref={dialog} className="training-setup-wizard" aria-labelledby="setup-question" data-testid={onboarding ? "onboarding" : "setup-wizard"} data-step={step} onCancel={(event) => { event.preventDefault(); onClose(); }}>
@@ -166,6 +164,13 @@ export function TrainingSetupWizard({ profile, activeBlockId, onClose, onSave, o
         <h3 className="training-setup-subquestion">Training experience</h3>
         <div className="training-setup-cards">
           {EXPERIENCE_OPTIONS.map((option) => <Card key={option.id} radio title={option.title} detail={option.detail} selected={basics.experience === option.id} onClick={() => setBasics({ ...basics, experience: option.id })} />)}
+        </div>
+      </Question> : null}
+
+      {step === "style" ? <Question eyebrow="Your way" title="How do you want to use Spark?" hint="You can change your mind later: the starting point test stays one tap away on Today.">
+        <div className="training-setup-cards">
+          <Card radio title="Guide me" detail="New to training, or want a plan. Spark starts with a short test so the coach learns your strength and fitness fast, then plans every session." selected={trainingStyle === "guided"} onClick={() => pickAndAdvance({}, () => setTrainingStyle("guided"))} />
+          <Card radio title="Mostly log my own sets" detail="You follow your own program. The coach learns from what you log, which takes longer: usually a few weeks, depending on what you train." selected={trainingStyle === "logging"} onClick={() => pickAndAdvance({}, () => setTrainingStyle("logging"))} />
         </div>
       </Question> : null}
 
@@ -253,19 +258,14 @@ export function TrainingSetupWizard({ profile, activeBlockId, onClose, onSave, o
         </> : null}
       </Question> : null}
 
-      {step === "assessment" && testPreview ? <Question eyebrow="Starting point test" title="Let the coach learn how strong you are" hint="One full-body session, about an hour with the warm-up. You ramp up each lift and do one set of 6-10 reps, stopping with 2 reps left. No maxing out. Then 6 minutes of steady cardio.">
-        <ol className="training-setup-test" aria-label="What the test includes">
-          {testPreview.exercises.map((entry) => {
-            const exercise = exerciseById.get(entry.exerciseId);
-            const pattern = exercise?.movementPattern ?? "";
-            return <li key={entry.id}><strong>{exercise?.name ?? entry.exerciseId}</strong><small>{exercise?.category === "cardio" ? "Fitness: 6 minutes, steady" : assessmentPatternLabels[pattern] ?? ""}</small></li>;
-          })}
-        </ol>
+      {step === "assessment" ? <Question eyebrow="Starting point test" title="How the starting point test works" hint="It lets the coach learn how strong and fit you are. Pick how long you have; what doesn't fit today continues next time.">
+        <AssessmentIntroContent profile={testProfile} cardioNeeded continuing={false} minutes={testMinutes} onMinutes={setTestMinutes} />
         <p className="training-setup-wizard__hint">After the test and a couple of normal sessions the coach knows your starting point. Get there for +150 Momentum points and a week of Premium coach.</p>
       </Question> : null}
 
       {step === "review" ? <Question eyebrow="Your setup" title="Here's how Spark will coach you" hint="Tap Edit to change an answer. Nothing is saved until you save.">
         <dl className="training-setup-summary">
+          {onboarding ? <SummaryRow label="Your way" value={trainingStyle === "logging" ? "Mostly log my own sets" : "Guide me"} onEdit={() => edit("style")} /> : null}
           {onboarding ? <SummaryRow label="You" value={[basics.name, `${basics.heightCm} cm`, `${basics.weightKg} kg`, AGE_OPTIONS.find((option) => option.id === basics.ageRange)?.title, EXPERIENCE_OPTIONS.find((option) => option.id === basics.experience)?.title].filter(Boolean).join(" · ")} onEdit={() => edit("basics")} /> : null}
           <SummaryRow label="Focus" value={answers.focus.map((id) => FOCUS_OPTIONS.find((option) => option.id === id)?.title).join(", ") || "Not set"} onEdit={() => edit("focus")} />
           <SummaryRow label="Weight" value={WEIGHT_OPTIONS.find((option) => option.id === answers.weight)?.title ?? ""} onEdit={() => edit("weight")} />
@@ -305,7 +305,11 @@ export function TrainingSetupWizard({ profile, activeBlockId, onClose, onSave, o
         ? <div className="training-setup-wizard__choices">
           <button type="button" className="training-setup-wizard__primary" data-testid="onboarding-start-test" onClick={() => finish(true)}><Check size={20} />Start the test now</button>
           <button type="button" className="training-setup-wizard__secondary" data-testid="onboarding-test-later" onClick={() => finish(false)}>Do it next time I train</button>
+          <button type="button" className="training-setup-wizard__tertiary" data-testid="onboarding-own-training" onClick={() => finish(false, true)}>Skip the test, I&apos;ll follow my own training</button>
+          <small className="training-setup-wizard__own-note">The coach then learns from the workouts you log. That takes longer: usually a few weeks, depending on what you train.</small>
         </div>
+        : step === "review" && onboarding && trainingStyle === "logging"
+        ? <button type="button" className="training-setup-wizard__primary" data-testid="setup-next" onClick={() => finish(false, true)}><Check size={20} />Start using Spark</button>
         : step === "review" && onboarding
         ? <button type="button" className="training-setup-wizard__primary" data-testid="setup-next" onClick={() => go(index + 1)}>Looks good<ArrowRight size={20} /></button>
         : step === "review"

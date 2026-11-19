@@ -58,6 +58,23 @@ for (const trainingLocation of ["fullGym", "homeGym", "varies"]) {
   assert.ok(knee.exercises.every((entry) => byId.get(entry.exerciseId).riskLevel !== "high"), "an old knee or back keeps high-risk lifts out of the test");
 }
 
+// Design feedback 2026-11-19: no planned warm-ups (they made every next set a warm-up), full strength rest, and only
+// what fits today's time; the rest continues next time.
+{
+  const full = assessment.buildAssessmentWorkout({ trainingLocation: "fullGym" }, catalog, { blockId: "cutRecomp", now, newId, minutes: 90 });
+  assert.ok(full.exercises.every((entry) => !(entry.plannedSetTypes ?? []).includes("warmup")), "the test never plans warm-up sets");
+  assert.ok(full.exercises.filter((entry) => byId.get(entry.exerciseId).category !== "cardio" && !byId.get(entry.exerciseId).equipment.every((item) => /bodyweight|mat|pull-up bar/.test(item))).every((entry) => entry.restSeconds >= 120), "loaded test sets get a full strength rest");
+  const short = assessment.planAssessment({ trainingLocation: "fullGym" }, catalog, { minutes: 30 });
+  assert.equal(short.today.length, 3, "30 minutes: warm-up plus three lifts");
+  assert.equal(short.cardioToday, null, "no room for the cardio test in 30 minutes");
+  assert.ok(short.later.length === 5 && short.cardioLater, "the rest waits for next time");
+  const tiny = assessment.planAssessment({ trainingLocation: "fullGym" }, catalog, { minutes: 5 });
+  assert.equal(tiny.today.length, 1, "even a very short session tests one lift");
+  const rest = assessment.buildAssessmentWorkout({ trainingLocation: "fullGym" }, catalog, { blockId: "cutRecomp", now, newId, minutes: 90, patterns: ["verticalPull", "core"], cardioNeeded: false });
+  assert.equal(rest.exercises.map((entry) => byId.get(entry.exerciseId).movementPattern).join(","), "verticalPull,core", "continuing tests only what's left");
+  assert.match(assessment.buildAssessmentWorkout({ trainingLocation: "fullGym" }, catalog, { blockId: "cutRecomp", now, newId, minutes: 30 }).title, /\(part\)/, "a partial test says so");
+}
+
 // Calibration: empty -> after the test -> calibrated.
 const profile = { heightCm: 198, weightKg: 112, trainingLocation: "fullGym" };
 const empty = calibration.getCoachCalibration({ profile, workouts: [], cardio: [], readiness: [] }, catalog, now);
@@ -100,13 +117,41 @@ assert.equal(full.workoutsLeft, 0);
 assert.equal(calibration.workoutsLeftLabel(full), "Coach calibrated");
 assert.equal(calibration.workoutsLeftLabel({ level: "learning", workoutsLeft: 1 }), "1 workout left");
 
+// A partial test: started, the rest continues next time.
+{
+  const partTest = assessment.buildAssessmentWorkout(profile, catalog, { blockId: "cutRecomp", now: new Date(day(2)), newId, minutes: 30 });
+  const loggedPart = { ...partTest, completed: true, completedAt: day(2), exercises: partTest.exercises.map((entry) => ({ ...entry, sets: [rated(entry.exerciseId, day(2))] })) };
+  const partial = calibration.getCoachCalibration({ profile, workouts: [loggedPart], cardio: [], readiness: [] }, catalog, now);
+  assert.equal(partial.assessmentStarted, true);
+  assert.equal(partial.assessmentDone, false);
+  assert.equal(partial.testPatternsLeft.length, 5, "five movements are left after a 30-minute part");
+  assert.match(partial.nextStep, /Continue the starting point test: 5 movements left/);
+  assert.match(partial.items.find((item) => item.id === "assessment").detail, /5 of 8 movements left/);
+}
+
+// "Mostly log my own sets" (user decision 2026-11-19): no test item, learning only from logged workouts, a longer estimate.
+{
+  const own = calibration.getCoachCalibration({ profile: { ...profile, calibrationMode: "ownTraining" }, workouts: [], cardio: [], readiness: [] }, catalog, now);
+  assert.equal(own.ownTraining, true);
+  assert.equal(own.items.some((item) => item.id === "assessment"), false, "no starting point test item");
+  assert.equal(own.items.reduce((sum, item) => sum + item.weight, 0), 100, "the weights still add up to 100");
+  assert.ok(own.workoutsLeft > empty.workoutsLeft, "learning from own training takes longer than the test");
+  assert.match(own.nextStep, /Train as usual and log weight, reps and reps left/);
+  const ownDone = calibration.getCoachCalibration({ profile: { ...profile, calibrationMode: "ownTraining" }, workouts: [confirm, { ...logTest(day(4)), purpose: undefined }], cardio: [], readiness: [checkIn(day(3, 9)), checkIn(day(1, 9)), checkIn(day(0, 9))] }, catalog, now);
+  assert.equal(ownDone.level, "calibrated", "own training reaches 100% once every pattern is measured and confirmed");
+  const switched = calibration.getCoachCalibration({ profile: { ...profile, calibrationMode: "ownTraining" }, workouts: [logTest(day(2))], cardio: [], readiness: [] }, catalog, now);
+  assert.equal(switched.ownTraining, false, "doing the test after all switches back to the test path");
+}
+
 // A warm-up or a set without effort teaches nothing; old sets fall out of the window.
 assert.equal(basics.isRatedSet({ type: "warmup", reps: 8, rir: 2, weightKg: 40 }, byId.get("bench-press")), false);
 assert.equal(basics.isRatedSet({ type: "working", reps: 8, weightKg: 40 }, byId.get("bench-press")), false);
 assert.equal(basics.isRatedSet({ type: "working", reps: 8, rir: 2 }, byId.get("pull-up")), true, "bodyweight sets need no load");
 const stale = calibration.getCoachCalibration({ profile, workouts: [logTest(day(60))], cardio: [], readiness: [] }, catalog, now);
 assert.equal(stale.unmappedPatterns.length, 8, "sets older than 6 weeks don't count");
-assert.equal(stale.assessmentDone, true, "the test itself still counts as done");
+assert.equal(stale.assessmentStarted, true, "an old test still counts as started");
+assert.equal(stale.assessmentDone, false, "but the movements it measured have to be measured again");
+assert.match(stale.nextStep, /Continue the starting point test: 8 movements left/);
 
 // A long training history counts as the test.
 const history = calibration.getCoachCalibration({ profile, workouts: [confirm, { ...logTest(day(4)), purpose: undefined }], cardio: [], readiness: [] }, catalog, now);

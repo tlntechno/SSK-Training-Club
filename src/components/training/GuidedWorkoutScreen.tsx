@@ -33,6 +33,7 @@ import "./workout-polish.css";
 import { validLoggedSet } from "@/features/training/workoutIntegrity";
 import { buildSetPrescriptionSnapshot } from "@/features/training/loadPrescription";
 import { CardioFields, CardioLogForm } from "./CardioFields";
+import { ExerciseFirstRating } from "./ExerciseFirstRating";
 import { ExercisePreferenceControl } from "./ExercisePreferenceControl";
 import { formatCardioTarget, formatExerciseDose, inferCardioType } from "@/features/training/cardio";
 import type { CardioSession, ExercisePreference } from "@/features/training/types";
@@ -125,6 +126,8 @@ type GuidedWorkoutScreenProps = {
   workout: WorkoutSession;
   exercisePreferences?: Record<string, ExercisePreference>;
   onExercisePreference: (id: string, value: ExercisePreference) => void;
+  /** Exercises logged in earlier workouts: moving on from one that isn't here asks how the user liked it. */
+  knownExerciseIds?: ReadonlySet<string>;
   onLogCardio: (session: CardioSession) => void;
   activeRestTimer: ActiveRestTimer | null;
   activeRestRemainingSec: number;
@@ -177,6 +180,7 @@ export function GuidedWorkoutScreen({
   onSavePersonalExercise,
   exercisePreferences,
   onExercisePreference,
+  knownExerciseIds,
   onLogCardio,
   activeRestTimer,
   activeRestRemainingSec,
@@ -698,6 +702,30 @@ export function GuidedWorkoutScreen({
     }
   };
 
+  // "How did you like that exercise?" (user request 2026-11-19): once per new exercise, when moving on from it.
+  const [firstRating, setFirstRating] = useState<{ exerciseId: string; name: string; then: () => void } | null>(null);
+  const askedRatingRef = useRef(new Set<string>());
+  const withFirstRating = (then: () => void) => {
+    const exercise = activeExercise;
+    const entry = activeEntry;
+    const preference = exercise ? exercisePreferences?.[exercise.id] : undefined;
+    const isNew = Boolean(exercise && entry && knownExerciseIds && !knownExerciseIds.has(exercise.id));
+    const didWork = Boolean(entry?.sets.some((set) => set.completedAt && set.type !== "warmup"));
+    if (!exercise || !isNew || !didWork || exercise.category === "cardio" || askedRatingRef.current.has(exercise.id) || (preference && preference !== "neutral")) {
+      then();
+      return;
+    }
+    askedRatingRef.current.add(exercise.id);
+    setFirstRating({ exerciseId: exercise.id, name: exercise.name, then });
+  };
+  const closeFirstRating = (value?: ExercisePreference) => {
+    const pending = firstRating;
+    setFirstRating(null);
+    if (!pending) return;
+    if (value) onExercisePreference(pending.exerciseId, value);
+    pending.then();
+  };
+
   const moveToNextEntry = () => {
     if (!activeEntry) {
       return;
@@ -991,10 +1019,15 @@ export function GuidedWorkoutScreen({
           <small>Pain</small>
           <span>{postPain ? "Pain" : "No pain"}</span>
         </button>
-        <button type="button" className={`training-pain-button ${saunaColdPlanned ? "is-active" : ""}`} aria-pressed={saunaColdPlanned} onClick={() => setSaunaColdPlanned((current) => !current)}>
-          <small>Recovery</small>
-          <span>{saunaColdPlanned ? "Sauna/cold planned" : "No sauna/cold"}</span>
-        </button>
+        {/* Design feedback 2026-11-19: a plain question instead of a "No sauna/cold" toggle. */}
+        <div className="training-post-choice" role="radiogroup" aria-label="Sauna or cold after this?">
+          <span>Sauna or cold after this?</span>
+          <div>
+            <button type="button" role="radio" aria-checked={!saunaColdPlanned} onClick={() => setSaunaColdPlanned(false)}>No</button>
+            <button type="button" role="radio" aria-checked={saunaColdPlanned} onClick={() => setSaunaColdPlanned(true)}>Yes, planned</button>
+          </div>
+          <small>Saved with this workout. Log the time under Quick logs on Today when you&apos;re done.</small>
+        </div>
       </section>
 
       {totalLoggedSets === 0 ? <p className="training-empty">No activity saved yet. Log the work you did before finishing.</p> : null}
@@ -1274,7 +1307,7 @@ export function GuidedWorkoutScreen({
                 }}
                 onStartNextSuperset={() => startNextSuperset(activeEntry)}
                 onStartNextRound={() => startNextRound(activeEntry)}
-                onMoveNext={moveToNextEntry}
+                onMoveNext={() => withFirstRating(moveToNextEntry)}
                 onSkip={() => {
                   onSkip(activeEntry.id);
                   moveToNextEntry();
@@ -1285,7 +1318,10 @@ export function GuidedWorkoutScreen({
                   const liveEntry = liveRef.current.workout.exercises.find((item) => item.id === activeEntry.id) ?? activeEntry;
                   onSuggestNextSet(withPendingFeedback(liveEntry, pendingFeedbackRef.current), "manual");
                 }}
-                onPostSession={() => updateFlow({ phase: "postSession", expandedSetId: null })}
+                onPostSession={() => withFirstRating(() => updateFlow({ phase: "postSession", expandedSetId: null }))}
+                totalLoggedSets={totalLoggedSets}
+                onFinishEarly={() => updateFlow({ phase: "postSession", expandedSetId: null })}
+                onEndWithoutSaving={() => { resetWorkout(); onLeaveWorkout?.(); }}
               />
 
               {activeEntry.sets.some((set) => set.type === "dropset") && !activeExercise.suitableForDropsets ? (
@@ -1298,6 +1334,7 @@ export function GuidedWorkoutScreen({
           ) : null}
 
           {flow.phase === "postSession" ? renderPostSession() : null}
+          {firstRating ? <ExerciseFirstRating exerciseName={firstRating.name} onChoose={(value) => closeFirstRating(value)} onSkip={() => closeFirstRating()} /> : null}
         </div>
       </div>
 
@@ -1377,8 +1414,8 @@ export function GuidedWorkoutScreen({
                 onAddExtraSet={() => startUserSet(activeEntry)}
                 onStartNextSuperset={() => startNextSuperset(activeEntry)}
                 onStartNextRound={() => startNextRound(activeEntry)}
-                onMoveNext={moveToNextEntry}
-                onPostSession={() => updateFlow({ phase: "postSession", expandedSetId: null })}
+                onMoveNext={() => withFirstRating(moveToNextEntry)}
+                onPostSession={() => withFirstRating(() => updateFlow({ phase: "postSession", expandedSetId: null }))}
               />
             </div>
           ) : null}

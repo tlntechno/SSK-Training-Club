@@ -521,7 +521,7 @@ export async function logCardio(page: Page, data: { minutes: number; intensity?:
 }
 
 export async function logSaunaCold(page: Page) {
-  await page.getByRole("button", { name: "Log 80C / 30 min" }).click();
+  await page.getByTestId("sauna-cold-form").getByRole("button", { name: /^Log .*sauna/ }).click();
   await expect(page.getByTestId("completed-today")).toContainText(/session|recovery/i);
 }
 
