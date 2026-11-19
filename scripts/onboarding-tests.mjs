@@ -75,6 +75,28 @@ for (const trainingLocation of ["fullGym", "homeGym", "varies"]) {
   assert.match(assessment.buildAssessmentWorkout({ trainingLocation: "fullGym" }, catalog, { blockId: "cutRecomp", now, newId, minutes: 30 }).title, /\(part\)/, "a partial test says so");
 }
 
+// Starting weights for first-timers (Grok round 1): a conservative estimate, said to be one.
+{
+  const startingLoad = load("src/features/training/startingLoad.ts");
+  const planner = load("src/features/training/planner.ts");
+  const leg = startingLoad.estimateStartingLoad(byId.get("leg-press"), { weightKg: 110, experience: "some" });
+  assert.ok(leg && leg.weightKg >= 80 && leg.weightKg <= 140 && leg.weightKg % 5 === 0, `leg press estimate is sane and on a 5 kg step (${leg?.weightKg})`);
+  assert.match(leg.reason, /This is an estimate. Feel it out carefully and adjust if it's too light or too heavy./);
+  const bench = startingLoad.estimateStartingLoad(byId.get("bench-press"), { weightKg: 110, experience: "new" });
+  assert.ok(bench.weightKg >= 20 && bench.weightKg % 2.5 === 0 && bench.weightKg < 50, `a new lifter's bench estimate stays light (${bench.weightKg})`);
+  assert.ok(startingLoad.estimateStartingLoad(byId.get("bench-press"), { weightKg: 110, experience: "experienced" }).weightKg > bench.weightKg, "more experience, higher estimate");
+  assert.equal(startingLoad.estimateStartingLoad(byId.get("split-squat"), { weightKg: 110 }), undefined, "no guess for dumbbell work");
+  assert.equal(startingLoad.estimateStartingLoad(byId.get("leg-press"), { weightKg: 0 }), undefined, "no guess without a body weight");
+  const test = assessment.buildAssessmentWorkout({ trainingLocation: "fullGym", weightKg: 110, experience: "some" }, catalog, { blockId: "cutRecomp", now, newId, minutes: 90 });
+  const legEntry = test.exercises.find((entry) => entry.exerciseId === "leg-press");
+  assert.equal(legEntry.loadSource, "estimate", "the test's leg press gets an estimated starting weight");
+  assert.equal(legEntry.recommendedWeightKg, leg.weightKg);
+  // The workout estimate counts the test's warm-up sets before they are logged, so it doesn't grow during the session.
+  const before = planner.estimateWorkoutDuration(test, catalog);
+  const withWarmups = { ...test, exercises: test.exercises.map((entry, index) => index === 0 ? { ...entry, sets: [{ id: "w1", type: "warmup", reps: 10, weightKg: 40, pain: false, completedAt: now.toISOString() }, { id: "w2", type: "warmup", reps: 5, weightKg: 80, pain: false, completedAt: now.toISOString() }] } : entry) };
+  assert.ok(Math.abs(planner.estimateWorkoutDuration(withWarmups, catalog) - before) <= 2, "logging the planned warm-ups barely changes the estimate");
+}
+
 // Calibration: empty -> after the test -> calibrated.
 const profile = { heightCm: 198, weightKg: 112, trainingLocation: "fullGym" };
 const empty = calibration.getCoachCalibration({ profile, workouts: [], cardio: [], readiness: [] }, catalog, now);

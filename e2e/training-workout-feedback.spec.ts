@@ -53,9 +53,24 @@ test("the starting point test: explained first, split by time, real test sets, a
   const legPress = page.getByTestId("exercise-card-leg-press");
   await expect(legPress).toBeVisible();
   await expect(legPress.locator(".training-exercise-card__top")).not.toContainText("rest 60 sec");
+  await expect(legPress.locator(".training-exercise-card__top")).toContainText("1 set ·");
+  // A first-timer gets an estimated starting weight, clearly labelled as one.
+  await expect(legPress.locator(".training-exercise-recommendation")).toContainText(/~\d+ kg/);
+  await expect(legPress.getByTestId("load-estimate-note")).toHaveText("This is an estimate. Feel it out carefully and adjust if it's too light or too heavy.");
 
   // Set 1 is a working set unless the user taps Warmup; after a working set the next set is never a warm-up.
+  // Rest alerts are off for a new user: no alert calls go to the server, and the timer's bell turns them on.
+  const restAlertCalls: string[] = [];
+  page.on("request", (request) => { if (request.url().includes("/api/training/rest-alert") && request.method() === "POST") restAlertCalls.push(request.postData() ?? ""); });
   await logExerciseSet(page, "Leg press", { weightKg: 100, reps: 8, rir: 2 });
+  const island = page.getByTestId("sticky-rest-timer");
+  if (await island.isVisible().catch(() => false)) {
+    await island.locator(".training-rest-island__head").click();
+    await expect(island.getByTestId("rest-alert-bell")).toHaveAttribute("aria-pressed", "false");
+    await expect(island.getByTestId("rest-alert-bell")).toHaveAccessibleName("Turn rest alerts on");
+    await island.getByRole("button", { name: "Skip rest" }).click();
+  }
+  expect(restAlertCalls).toEqual([]);
   await expect(legPress.getByTestId("compact-set-1")).not.toContainText("Warmup");
   // The test has one test set; an extra set the user adds is a working set too, not a warm-up.
   await page.getByTestId("add-extra-set-leg-press").click();

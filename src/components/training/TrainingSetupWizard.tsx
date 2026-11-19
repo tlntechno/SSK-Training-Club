@@ -54,6 +54,24 @@ export interface OnboardingOptions {
   onFinish: (answers: TrainingSetupAnswers, result: OnboardingResult) => void;
 }
 
+/** Steps with one choice: a tap moves on, so there is no Next button to tap twice (Grok round 1, 2026-11-19). */
+const SINGLE_CHOICE_STEPS = new Set<StepId>(["style", "weight", "layout", "location", "variety"]);
+const SETUP_DRAFT_KEY = "spark-setup-draft";
+
+interface SetupDraft { answers: TrainingSetupAnswers; basics: OnboardingBasics; momentum: GamificationState | null; index: number; trainingStyle: "guided" | "logging"; testMinutes: number }
+function readSetupDraft(): SetupDraft | null {
+  try {
+    const raw = localStorage.getItem(SETUP_DRAFT_KEY);
+    return raw ? (JSON.parse(raw) as SetupDraft) : null;
+  } catch { return null; }
+}
+function writeSetupDraft(draft: SetupDraft | null) {
+  try {
+    if (draft) localStorage.setItem(SETUP_DRAFT_KEY, JSON.stringify(draft));
+    else localStorage.removeItem(SETUP_DRAFT_KEY);
+  } catch { /* storage unavailable: setup still works, it just won't resume */ }
+}
+
 const validHeight = (value: number) => value >= 120 && value <= 240;
 const validWeight = (value: number) => value >= 35 && value <= 300;
 
@@ -70,12 +88,14 @@ export function TrainingSetupWizard({ profile, activeBlockId, onClose, onSave, o
   onboarding?: OnboardingOptions;
 }) {
   // "Mostly log my own sets" skips the starting point test step (user decision 2026-11-19).
-  const [trainingStyle, setTrainingStyle] = useState<"guided" | "logging">("guided");
+  // First-time setup resumes where it was left after a reload or app switch (Grok round 1, 2026-11-19).
+  const [draft] = useState(() => (onboarding ? readSetupDraft() : null));
+  const [trainingStyle, setTrainingStyle] = useState<"guided" | "logging">(() => draft?.trainingStyle ?? "guided");
   const STEPS = onboarding ? ONBOARDING_STEPS.filter((id) => !(trainingStyle === "logging" && id === "assessment")) : SETUP_STEPS;
-  const [answers, setAnswers] = useState<TrainingSetupAnswers>(() => answersFromProfile(profile));
-  const [basics, setBasics] = useState<OnboardingBasics>(() => ({ name: profile.name ?? "", heightCm: profile.heightCm || 0, weightKg: profile.weightKg || 0, ageRange: profile.ageRange, experience: profile.experience }));
-  const [momentum, setMomentum] = useState<GamificationState | null>(() => onboarding?.gamification ?? null);
-  const [index, setIndex] = useState(0);
+  const [answers, setAnswers] = useState<TrainingSetupAnswers>(() => draft?.answers ?? answersFromProfile(profile));
+  const [basics, setBasics] = useState<OnboardingBasics>(() => draft?.basics ?? ({ name: profile.name ?? "", heightCm: profile.heightCm || 0, weightKg: profile.weightKg || 0, ageRange: profile.ageRange, experience: profile.experience }));
+  const [momentum, setMomentum] = useState<GamificationState | null>(() => draft?.momentum ?? onboarding?.gamification ?? null);
+  const [index, setIndex] = useState(() => Math.max(0, Math.min((draft?.index ?? 0), ONBOARDING_STEPS.length - 1)));
   const [direction, setDirection] = useState<"forward" | "back">("forward");
   const [returnToReview, setReturnToReview] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -120,9 +140,15 @@ export function TrainingSetupWizard({ profile, activeBlockId, onClose, onSave, o
   const basicsReady = validHeight(basics.heightCm) && validWeight(basics.weightKg);
   const canContinue = step === "focus" ? answers.focus.length > 0 : step === "basics" ? basicsReady : true;
   const [installStep, setInstallStep] = useState<boolean | null>(null);
-  const [testMinutes, setTestMinutes] = useState(() => closestAssessmentMinutes(answersFromProfile(profile).sessionMin));
+  const [testMinutes, setTestMinutes] = useState(() => draft?.testMinutes ?? closestAssessmentMinutes(answersFromProfile(profile).sessionMin));
+  useEffect(() => {
+    if (onboarding) writeSetupDraft({ answers, basics, momentum, index, trainingStyle, testMinutes });
+  }, [answers, basics, index, momentum, onboarding, testMinutes, trainingStyle]);
   const [ownTraining, setOwnTraining] = useState(false);
-  const complete = (startAssessment: boolean, ownChoice = ownTraining) => onboarding?.onFinish(answers, { basics, gamification: momentum ?? onboarding.gamification, startAssessment, assessmentMinutes: testMinutes, ownTraining: ownChoice });
+  const complete = (startAssessment: boolean, ownChoice = ownTraining) => {
+    writeSetupDraft(null);
+    onboarding?.onFinish(answers, { basics, gamification: momentum ?? onboarding.gamification, startAssessment, assessmentMinutes: testMinutes, ownTraining: ownChoice });
+  };
   // Last step: put Spark on the home screen, when this device can (user request 2026-11-19).
   const finish = (startAssessment: boolean, ownChoice = false) => {
     setOwnTraining(ownChoice);
@@ -136,9 +162,9 @@ export function TrainingSetupWizard({ profile, activeBlockId, onClose, onSave, o
     <header className="training-setup-wizard__top">
       <button type="button" className="training-setup-wizard__icon" aria-label={index === 0 ? (onboarding ? "Finish setup later" : "Close the setup") : "Previous question"} onClick={back}>{index === 0 ? <X size={20} /> : <ArrowLeft size={20} />}</button>
       <div className="training-setup-wizard__progress" role="progressbar" aria-label="Setup progress" aria-valuemin={1} aria-valuemax={STEPS.length} aria-valuenow={index + 1} aria-valuetext={`Step ${index + 1} of ${STEPS.length}`}>
-        <i style={{ transform: `scaleX(${progress})` }} />
+        <i style={{ transform: `scaleX(${installStep !== null ? 1 : progress})` }} />
       </div>
-      <span className="training-setup-wizard__count">{index + 1}/{STEPS.length}</span>
+      <span className="training-setup-wizard__count">{installStep !== null ? "Done" : `${index + 1}/${STEPS.length}`}</span>
       {index > 0 ? <button type="button" className="training-setup-wizard__icon" aria-label={onboarding ? "Finish setup later" : "Close the setup"} onClick={onClose}><X size={20} /></button> : null}
     </header>
 
@@ -260,10 +286,14 @@ export function TrainingSetupWizard({ profile, activeBlockId, onClose, onSave, o
 
       {step === "assessment" ? <Question eyebrow="Starting point test" title="How the starting point test works" hint="It lets the coach learn how strong and fit you are. Pick how long you have; what doesn't fit today continues next time.">
         <AssessmentIntroContent profile={testProfile} cardioNeeded continuing={false} minutes={testMinutes} onMinutes={setTestMinutes} />
+        <div className="training-setup-own-training">
+          <button type="button" className="training-setup-wizard__tertiary" data-testid="onboarding-own-training" onClick={() => finish(false, true)}>Skip the test, I&apos;ll follow my own training</button>
+          <small className="training-setup-wizard__own-note">The coach then learns from the workouts you log. That takes longer: usually a few weeks, depending on what you train.</small>
+        </div>
         <p className="training-setup-wizard__hint">After the test and a couple of normal sessions the coach knows your starting point. Get there for +150 Momentum points and a week of Premium coach.</p>
       </Question> : null}
 
-      {step === "review" ? <Question eyebrow="Your setup" title="Here's how Spark will coach you" hint="Tap Edit to change an answer. Nothing is saved until you save.">
+      {step === "review" ? <Question eyebrow="Your setup" title="Here's how Spark will coach you" hint={onboarding ? "Tap Edit to change an answer. Your answers are kept on this phone until you finish." : "Tap Edit to change an answer. Nothing is saved until you save."}>
         <dl className="training-setup-summary">
           {onboarding ? <SummaryRow label="Your way" value={trainingStyle === "logging" ? "Mostly log my own sets" : "Guide me"} onEdit={() => edit("style")} /> : null}
           {onboarding ? <SummaryRow label="You" value={[basics.name, `${basics.heightCm} cm`, `${basics.weightKg} kg`, AGE_OPTIONS.find((option) => option.id === basics.ageRange)?.title, EXPERIENCE_OPTIONS.find((option) => option.id === basics.experience)?.title].filter(Boolean).join(" · ")} onEdit={() => edit("basics")} /> : null}
@@ -298,15 +328,13 @@ export function TrainingSetupWizard({ profile, activeBlockId, onClose, onSave, o
       </Question> : null}
     </div> : null}
 
-    <footer className="training-setup-wizard__footer">
+    {installStep === null && SINGLE_CHOICE_STEPS.has(step) ? null : <footer className="training-setup-wizard__footer">
       {installStep !== null
         ? <button type="button" className="training-setup-wizard__primary" data-testid="onboarding-install-continue" onClick={() => complete(installStep)}>{installStep ? "Start the test" : "Done"}<ArrowRight size={20} /></button>
         : step === "assessment"
         ? <div className="training-setup-wizard__choices">
           <button type="button" className="training-setup-wizard__primary" data-testid="onboarding-start-test" onClick={() => finish(true)}><Check size={20} />Start the test now</button>
           <button type="button" className="training-setup-wizard__secondary" data-testid="onboarding-test-later" onClick={() => finish(false)}>Do it next time I train</button>
-          <button type="button" className="training-setup-wizard__tertiary" data-testid="onboarding-own-training" onClick={() => finish(false, true)}>Skip the test, I&apos;ll follow my own training</button>
-          <small className="training-setup-wizard__own-note">The coach then learns from the workouts you log. That takes longer: usually a few weeks, depending on what you train.</small>
         </div>
         : step === "review" && onboarding && trainingStyle === "logging"
         ? <button type="button" className="training-setup-wizard__primary" data-testid="setup-next" onClick={() => finish(false, true)}><Check size={20} />Start using Spark</button>
@@ -315,9 +343,9 @@ export function TrainingSetupWizard({ profile, activeBlockId, onClose, onSave, o
         : step === "review"
         ? <button type="button" className="training-setup-wizard__primary" data-testid="setup-save" onClick={() => onSave(answers)}><Check size={20} />Save my setup</button>
         : <button type="button" className="training-setup-wizard__primary" data-testid="setup-next" disabled={!canContinue} onClick={next}>
-          {returnToReview ? "Back to summary" : step === "limits" && answers.limitations.length === 0 && !answers.limitationNote.trim() ? "Nothing to avoid" : "Next"}<ArrowRight size={20} />
+          {returnToReview ? "Back to summary" : step === "limits" && answers.limitations.length === 0 && !answers.limitationNote.trim() ? "Nothing to avoid" : "Continue"}<ArrowRight size={20} />
         </button>}
-    </footer>
+    </footer>}
   </dialog>;
 }
 

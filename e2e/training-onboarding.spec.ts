@@ -42,6 +42,8 @@ test("a new account: setup, opt-in habits, starting point test, coach learning c
   // How to use Spark: guided (with the starting point test) or mostly logging your own sets.
   await expect(flow).toHaveAttribute("data-step", "style");
   await expect(flow).toContainText("Mostly log my own sets");
+  // One-choice steps have no Next button (a tap moves on), so a habitual Next tap can't skip a step.
+  await expect(flow.getByTestId("setup-next")).toHaveCount(0);
   await flow.getByRole("radio", { name: /Guide me/ }).click();
   await expect(flow).toHaveAttribute("data-step", "focus");
   const stronger = flow.getByRole("button", { name: /Get stronger/ });
@@ -90,7 +92,7 @@ test("a new account: setup, opt-in habits, starting point test, coach learning c
   await expect(flow).toBeHidden();
 
   // The test runs in the normal guided workout, with its instructions visible once started.
-  await expect(page.locator(".training-app")).toContainText("Measures your starting strength");
+  await expect(page.locator(".training-app")).toContainText("One test set per lift, so the coach learns your starting point.");
   await page.getByRole("button", { name: "Start workout" }).click();
   await page.locator(".training-flow-timeline").getByRole("button", { name: /Leg press/ }).click();
   await expect(page.getByTestId("exercise-card-leg-press")).toBeVisible();
@@ -192,5 +194,25 @@ test("mostly logging your own sets: no starting point test, and the coach says i
   await expect(learning.getByTestId("start-assessment")).toHaveText("Want the coach to learn faster? Do the starting point test");
   await learning.locator("summary").click();
   await expect(learning).not.toContainText("Starting point test");
+});
+
+test("setup survives a reload: answers and the current step come back", async ({ page }) => {
+  await stubAi(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await newTestAccount(page);
+  const flow = page.getByTestId("onboarding");
+  await expect(flow).toBeVisible({ timeout: 15_000 });
+  await flow.getByLabel("Height (cm)").fill("191");
+  await flow.getByLabel("Weight (kg)").fill("95");
+  await flow.getByTestId("setup-next").click();
+  await flow.getByRole("radio", { name: /Guide me/ }).click();
+  await expect(flow).toHaveAttribute("data-step", "focus");
+  await page.reload();
+  await expect(flow).toBeVisible({ timeout: 15_000 });
+  await expect(flow).toHaveAttribute("data-step", "focus");
+  await flow.getByRole("button", { name: "Previous question" }).click();
+  await flow.getByRole("button", { name: "Previous question" }).click();
+  await expect(flow.getByLabel("Height (cm)")).toHaveValue("191");
+  await expect(flow.getByLabel("Weight (kg)")).toHaveValue("95");
 });
 

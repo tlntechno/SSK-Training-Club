@@ -34,6 +34,7 @@ import { validLoggedSet } from "@/features/training/workoutIntegrity";
 import { buildSetPrescriptionSnapshot } from "@/features/training/loadPrescription";
 import { CardioFields, CardioLogForm } from "./CardioFields";
 import { ExerciseFirstRating } from "./ExerciseFirstRating";
+import { STARTING_LOAD_NOTE } from "@/features/training/startingLoad";
 import { ExercisePreferenceControl } from "./ExercisePreferenceControl";
 import { formatCardioTarget, formatExerciseDose, inferCardioType } from "@/features/training/cardio";
 import type { CardioSession, ExercisePreference } from "@/features/training/types";
@@ -132,6 +133,9 @@ type GuidedWorkoutScreenProps = {
   activeRestTimer: ActiveRestTimer | null;
   activeRestRemainingSec: number;
   restAlertStatus: string;
+  /** The bell in the expanded rest timer turns rest alerts on or off (Grok round 1, 2026-11-19). */
+  restAlertsEnabled?: boolean;
+  onToggleRestAlerts?: () => void;
   nextSetSuggestions: Record<string, NextSetSuggestionState>;
   workoutAiResponse: CoachDraftResponse | null;
   workoutAiBusy: boolean;
@@ -185,6 +189,8 @@ export function GuidedWorkoutScreen({
   activeRestTimer,
   activeRestRemainingSec,
   restAlertStatus,
+  restAlertsEnabled,
+  onToggleRestAlerts,
   nextSetSuggestions,
   workoutAiResponse,
   workoutAiBusy,
@@ -1052,7 +1058,12 @@ export function GuidedWorkoutScreen({
           {inWorkout && flow.startedAt ? <WorkoutClock workout={workout} startedAt={flow.startedAt} warmupDone={Boolean(flow.warmupDone) || flow.phase !== "warmup"} /> : null}
           <div className="training-session-progress" aria-label="Workout progress">
             <progress max={Math.max(1, visibleEntries.reduce((total, entry) => total + entry.plannedSets, 0))} value={visibleEntries.reduce((total, entry) => total + Math.min(entry.plannedSets, getEntryLoggedCount(entry)), 0)} />
-            <small>{visibleEntries.reduce((total, entry) => total + getEntryLoggedCount(entry), 0)} sets logged</small>
+            <small>{(() => {
+              // Warm-ups count separately (Grok round 1: "0 sets logged" right after a saved warm-up looked broken).
+              const work = visibleEntries.reduce((total, entry) => total + getEntryLoggedCount(entry), 0);
+              const warmups = visibleEntries.reduce((total, entry) => total + entry.sets.filter((set) => set.completedAt && set.type === "warmup").length, 0);
+              return `${work} ${work === 1 ? "set" : "sets"} logged${warmups ? ` · ${warmups} warm-up${warmups === 1 ? "" : "s"}` : ""}`;
+            })()}</small>
           </div>
           {workoutConstraint ? (
             <p className="training-workout-heading__warning">
@@ -1168,10 +1179,10 @@ export function GuidedWorkoutScreen({
                   <h3 ref={activeHeadingRef} tabIndex={-1}>{activeExercise.name}</h3>
                   <p>
                     {activeGroup.length > 1
-                      ? `Part of ${activeGroup.map(getEntryLabel).join(" + ")} · current leg ${activeEntry.plannedSets} sets · ${activeEntry.targetRepRange[0]}-${activeEntry.targetRepRange[1]} reps`
+                      ? `Part of ${activeGroup.map(getEntryLabel).join(" + ")} · current leg ${activeEntry.plannedSets} ${activeEntry.plannedSets === 1 ? "set" : "sets"} · ${activeEntry.targetRepRange[0]}-${activeEntry.targetRepRange[1]} reps`
                       : activeIsCardio
                       ? `${activeEntry.plannedSets} cardio log · ${formatCardioTarget(activeEntry)} · effort ${Math.round(activeEntry.targetRpe ?? 5)}/10`
-                      : `${activeEntry.plannedSets} sets · ${formatExerciseDose(activeEntry, activeExercise)} · rest ${activeRest?.seconds ?? 90} sec`}
+                      : `${activeEntry.plannedSets} ${activeEntry.plannedSets === 1 ? "set" : "sets"} · ${formatExerciseDose(activeEntry, activeExercise)} · rest ${activeRest?.seconds ?? 90} sec`}
                   </p>
                   <div className="training-focus-row">
                     <span>{formatTrainingFocus(activeEntry.trainingFocus)}</span>
@@ -1219,7 +1230,7 @@ export function GuidedWorkoutScreen({
                         <button key={entry.id} type="button" className={isCurrent ? "is-active" : ""} onClick={() => startEntry(entry.id)}>
                           <span>{legExercise?.name ?? "Exercise"}</span>
                           <small>
-                            {logged}/{entry.plannedSets} sets · {entry.targetRepRange[0]}-{entry.targetRepRange[1]} reps
+                            {logged}/{entry.plannedSets} {entry.plannedSets === 1 ? "set" : "sets"} · {entry.targetRepRange[0]}-{entry.targetRepRange[1]} reps
                           </small>
                         </button>
                       );
@@ -1237,7 +1248,7 @@ export function GuidedWorkoutScreen({
                       : `${resolveEntryLoadMode(activeEntry, activeExercise) === "assistance"
                         ? typeof activeEntry.recommendedAssistanceKg === "number" ? `${activeEntry.recommendedAssistanceKg} kg assist` : "Choose assistance by feel"
                         : activeEntry.recommendedWeightKg
-                          ? `${activeEntry.loadSource === "similar" ? "~" : ""}${activeEntry.recommendedWeightKg} kg${logsPerSide(activeExercise) ? " per side" : ""}`
+                          ? `${activeEntry.loadSource === "similar" || activeEntry.loadSource === "estimate" ? "~" : ""}${activeEntry.recommendedWeightKg} kg${logsPerSide(activeExercise) ? " per side" : ""}`
                           : "Choose by feel"} · ${activeEntry.targetRepRange[0]}-${activeEntry.targetRepRange[1]} reps${logsPerSide(activeExercise) ? " per side" : ""}`}
                   </strong>
                   <small>
@@ -1245,6 +1256,7 @@ export function GuidedWorkoutScreen({
                     {activeIsCardio ? "" : ` · ${formatEffortTarget(activeEntry.targetRir ?? 2, activeEntry.targetRpe ?? 8, effortLanguage)}`}
                   </small>
                   {activeEntry.loadSource === "similar" && activeEntry.loadSourceExerciseId ? <small className="training-load-estimate">First time here: estimated from your {(exerciseById.get(activeEntry.loadSourceExerciseId)?.name ?? "similar lift").toLowerCase()}. Rate set 1 and the coach fine-tunes fast.</small> : null}
+                  {activeEntry.loadSource === "estimate" ? <small className="training-load-estimate" data-testid="load-estimate-note">{STARTING_LOAD_NOTE}</small> : null}
                 </div>
               </div>
 
@@ -1345,6 +1357,8 @@ export function GuidedWorkoutScreen({
           timer={activeRestTimer}
           remainingSec={activeRestRemainingSec}
           alertStatus={restAlertStatus}
+          alertsEnabled={restAlertsEnabled}
+          onToggleAlerts={onToggleRestAlerts}
           onPause={onPauseRest}
           onSkip={onSkipRest}
           onAddThirty={() => onAddRestTime(30)}
