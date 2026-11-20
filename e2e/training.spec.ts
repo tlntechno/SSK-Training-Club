@@ -183,27 +183,30 @@ test.describe("Adaptive AI Training Coach", () => {
     expect(await storedProfileName(page)).toBe("E2E Strength Cut");
   });
 
-  test("different local and server histories require a choice before either is replaced", async ({ page }) => {
+  test("different local and server histories are merged, and nothing is dropped", async ({ page }) => {
+    // 2026-11-20: a workout logged on the phone never reached the computer because differing copies stopped sync.
     await importBackup(page, "demo-strength-ready-user");
+    const local = await readTrainingFixture("demo-strength-ready-user");
     const remote = await readTrainingFixture("demo-strength-cut-user");
-    (remote.profile as { name: string }).name = "Different server history";
-    let pushes = 0;
+    const remoteWorkouts = (remote.workouts as Array<{ id: string }>).map((workout) => ({ ...workout, id: `server-${workout.id}` }));
+    remote.workouts = remoteWorkouts;
+    const pushes: Array<{ merge?: boolean }> = [];
     await page.route("**/api/training/auth/status", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ configured: true, authenticated: true }) }));
     await page.route("**/api/training/sync", (route) => {
-      if (route.request().method() === "POST") pushes += 1;
+      if (route.request().method() === "POST") pushes.push(route.request().postDataJSON());
       return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, record: { updatedAt: new Date().toISOString(), backup: remote } }) });
     });
-    await page.clock.install();
     await page.evaluate(() => localStorage.removeItem("ssk-training-offline-mode"));
     await page.reload();
-    await expect(page.locator(".training-status")).toContainText("neither has been overwritten");
-    await page.clock.fastForward(3000);
-    expect(pushes).toBe(0);
+    await expect.poll(() => pushes.length).toBeGreaterThan(0);
+    expect(pushes.every((push) => push.merge === true)).toBe(true);
+    await expect(page.locator(".training-status")).toHaveCount(0);
+    const total = (local.workouts as unknown[]).filter((workout) => (workout as { completed?: boolean }).completed).length + remoteWorkouts.filter((workout) => (workout as { completed?: boolean }).completed).length;
+    await gotoTab(page, "Progress");
+    await expect(page.getByText(`${total} workouts logged`, { exact: false })).toBeVisible();
     await gotoTab(page, "Profile");
-    expect(await storedProfileName(page)).toBe("E2E Strength Cut");
-    // The choice lives where the message says: Settings → Sign-in and sync.
     await openSyncPanel(page);
-    await expect(page.getByRole("button", { name: "Use server copy", exact: true })).toBeVisible();
+    await expect(page.locator(".training-sync-panel")).toContainText("merged");
   });
 
   test("next-set replies cannot outlive edited sets and timeouts leave a usable fallback", async ({ page }) => {

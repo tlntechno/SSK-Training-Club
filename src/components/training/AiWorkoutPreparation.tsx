@@ -110,7 +110,7 @@ export function AiWorkoutPreparation({ phase, progress, thinking, review, onCanc
       </div>
       <button type="button" className="training-text-action training-ai-review__details" data-testid="ai-review-close" onClick={review.onClose}>See plan details</button>
       <i ref={reviewEnd} className="training-ai-review__end" aria-hidden="true" />
-      <FloatingAction className="training-ai-review__dock" moreBelow={dialog}>
+      <FloatingAction className="training-ai-review__dock" moreBelow={dialog} sticky>
         <button type="button" className="training-primary-button training-ai-review__start" data-testid="ai-review-start" onClick={review.onStart}>Start this workout<ArrowRight size={19} /></button>
       </FloatingAction>
       {adjustOpen ? <AdjustPlanSheet initialIntent={review.effortIntent} busy={false} onClose={() => setAdjustOpen(false)} onSubmit={(intent, instructions) => { setAdjustOpen(false); review.onAdjust(intent, instructions); }} /> : null}

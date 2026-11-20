@@ -13,7 +13,7 @@ function formatElapsed(totalSec: number) {
 }
 
 /** Running workout time, time left at the current pace, and the estimated finish clock time. */
-export function WorkoutClock({ workout, startedAt, warmupDone }: { workout: Pick<WorkoutSession, "sessionType" | "exercises">; startedAt: string; warmupDone: boolean }) {
+export function WorkoutClock({ workout, startedAt, warmupDone, restRemainingSec = 0 }: { workout: Pick<WorkoutSession, "sessionType" | "exercises">; startedAt: string; warmupDone: boolean; restRemainingSec?: number }) {
   const [now, setNow] = useState<number | null>(null);
   useEffect(() => {
     const tick = () => setNow(Date.now());
@@ -23,7 +23,7 @@ export function WorkoutClock({ workout, startedAt, warmupDone }: { workout: Pick
   }, []);
   if (now === null) return null;
   const elapsedSec = Math.max(0, Math.floor((now - new Date(startedAt).getTime()) / 1000));
-  const { remainingSec, remainingSets } = estimateRemainingWorkout(workout, { elapsedSec, warmupDone });
+  const { remainingSec, remainingSets } = estimateRemainingWorkout(workout, { elapsedSec, warmupDone, restRemainingSec });
   const finish = new Date(now + remainingSec * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   return <p className="training-workout-clock" data-testid="workout-clock">
     <Timer size={14} aria-hidden="true" />

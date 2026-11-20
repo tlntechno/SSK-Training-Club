@@ -54,7 +54,9 @@ const tsc = spawnSync(
     join(rootDir, "src", "features", "training", "progressSummary.ts"),
     join(rootDir, "src", "features", "training", "aiCoach.ts"),
     join(rootDir, "src", "features", "training", "aiCosts.ts"),
-    join(rootDir, "src", "features", "training", "storage.ts")
+    join(rootDir, "src", "features", "training", "storage.ts"),
+    join(rootDir, "src", "features", "training", "syncMerge.ts"),
+    join(rootDir, "src", "features", "training", "workoutPace.ts")
   ],
   { cwd: rootDir, encoding: "utf8" }
 );
@@ -2416,4 +2418,71 @@ console.log("Training domain tests passed: scoring, adaptations, history integri
   const exploring = planner.buildDeterministicNextSetSuggestion(pecDeck, fly, undefined, { bias: 0, exploring: true });
   assert.ok(exploring.recommendedWeightKg > normal.recommendedWeightKg, `Exploring jumps further (${exploring.recommendedWeightKg} vs ${normal.recommendedWeightKg} kg)`);
   console.log("Workout polish domain tests passed.");
+}
+
+{
+  // Sync between devices (2026-11-20): two copies merge by id instead of one replacing the other.
+  const { mergeTrainingBackups } = require(join(buildDir, "syncMerge.js"));
+  const { createFreshTrainingData } = require(join(buildDir, "storage.js"));
+  const base = createFreshTrainingData(new Date("2026-11-19T08:00:00Z"));
+  const set = (id, done = true) => ({ id, type: "working", reps: 6, weightKg: 60, pain: false, ...(done ? { completedAt: "2026-11-20T11:00:00Z" } : {}) });
+  const workout = (id, extra = {}) => ({ id, date: "2026-11-20T10:00:00Z", blockId: "cutRecomp", sessionType: "full body", completed: true, completedAt: "2026-11-20T11:00:00Z", exercises: [{ id: `${id}-e`, exerciseId: "bench-press", plannedSets: 3, targetRepRange: [6, 6], sets: [set(`${id}-1`)] }], ...extra });
+  const phone = { ...base, workouts: [workout("gym-today")], recovery: [{ id: "sauna-1", date: "2026-11-20T12:00:00Z", type: "sauna", durationMin: 15 }] };
+  const computer = { ...base, workouts: [workout("older")], profile: { ...base.profile, weightKg: 111, updatedAt: "2026-11-20T09:00:00Z" } };
+  const merged = mergeTrainingBackups(phone, computer);
+  assert.deepEqual(merged.workouts.map((item) => item.id).sort(), ["gym-today", "older"], "Workouts from both devices are kept");
+  assert.equal(merged.recovery.length, 1, "The sauna log from the phone is kept");
+  assert.equal(merged.profile.weightKg, 111, "The newer profile wins");
+  assert.equal(JSON.stringify(mergeTrainingBackups(merged, computer)), JSON.stringify(merged), "Merging again changes nothing");
+  // Same workout on both: the finished one with more sets wins, whichever side it is on.
+  const draft = workout("same", { completed: false, completedAt: undefined });
+  const finished = workout("same", { exercises: [{ id: "same-e", exerciseId: "bench-press", plannedSets: 3, targetRepRange: [6, 6], sets: [set("s1"), set("s2"), set("s3")] }] });
+  assert.equal(mergeTrainingBackups({ ...base, workouts: [draft] }, { ...base, workouts: [finished] }).workouts[0].exercises[0].sets.length, 3, "The finished workout beats a draft");
+  // A reset on one device wins over an older copy, in both directions.
+  const wiped = { ...base, resetEpoch: "2026-11-20T13:00:00.000Z" };
+  assert.equal(mergeTrainingBackups(phone, wiped).workouts.length, 0, "A device from before the reset takes the reset copy");
+  assert.equal(mergeTrainingBackups(wiped, phone).workouts.length, 0, "The reset copy wins over an older server copy");
+  // Habit taps from two devices both count.
+  const tapA = { ...base, gamification: { ...base.gamification, completions: [{ id: "c-a", questId: "momentum-check-in", localDate: "2026-11-20", completedAt: "2026-11-20T08:00:00Z", pointsAwarded: 5 }] } };
+  const tapB = { ...base, gamification: { ...base.gamification, completions: [{ id: "c-b", questId: "momentum-workout", localDate: "2026-11-20", completedAt: "2026-11-20T11:00:00Z", pointsAwarded: 40 }] } };
+  assert.equal(mergeTrainingBackups(tapA, tapB).gamification.completions.length, 2, "Momentum completions from both devices are kept");
+  // Personal exercises keep their revision check: edits on the server's revision win, stale ones don't.
+  const def = (name) => ({ id: "cable-lateral-raise", name, techniqueCues: [] });
+  const serverDefs = { ...base, personalExerciseDefinitions: [def("Server name")], personalExerciseDefinitionsRevision: "r2" };
+  assert.equal(mergeTrainingBackups({ ...base, personalExerciseDefinitions: [def("Edited here")], personalExerciseDefinitionsRevision: "r2" }, serverDefs).personalExerciseDefinitions[0].name, "Edited here", "An edit on the current revision wins");
+  assert.equal(mergeTrainingBackups({ ...base, personalExerciseDefinitions: [def("Stale")], personalExerciseDefinitionsRevision: "r1" }, serverDefs).personalExerciseDefinitions[0].name, "Server name", "A stale copy takes the server's definitions");
+  console.log("Sync merge tests passed: both devices' records kept, newer profile, finished workouts win, resets win, Momentum and personal exercises.");
+}
+
+{
+  // Gym feedback 2026-11-20: strength rests were too short and "~8 min left" came 7 minutes early.
+  const planner = require(join(buildDir, "planner.js"));
+  const { estimateRemainingWorkout } = require(join(buildDir, "workoutPace.js"));
+  const { exercises } = require(join(buildDir, "seed.js"));
+  const byId = new Map(exercises.map((exercise) => [exercise.id, exercise]));
+  const bench = byId.get("bench-press");
+  const entry = (exerciseId, plannedSets, reps, focus, restSeconds, extra = {}) => ({ id: `${exerciseId}-entry`, exerciseId, plannedSets, targetRepRange: [reps, reps], targetRir: 2, trainingFocus: focus, restSeconds, sets: [], ...extra });
+  assert.equal(planner.getEntryRestRecommendation(entry("bench-press", 3, 6, "strength", 150), bench).seconds, 180, "A 150 s rest on a strength set is raised to the strength minimum");
+  assert.equal(planner.getEntryRestRecommendation(entry("bench-press", 3, 10, "hypertrophy", 240), bench).seconds, 150, "Hypertrophy rest is capped below strength rest");
+  assert.equal(planner.getEntryRestRecommendation(entry("bench-press", 3, 20, "endurance", 120), bench).seconds, 75, "Light high-rep work rests the least");
+  assert.ok(planner.suggestRestRecommendation(bench, "working", "strength").seconds >= 180, "Strength defaults rest at least 3 minutes");
+  assert.ok(planner.suggestRestRecommendation(bench, "working", "strength").seconds > planner.suggestRestRecommendation(bench, "working", "hypertrophy").seconds, "Strength rests longer than hypertrophy");
+  assert.ok(planner.suggestRestRecommendation(bench, "working", "hypertrophy").seconds > planner.suggestRestRecommendation(bench, "working", "endurance").seconds, "Hypertrophy rests longer than light volume work");
+  assert.equal(planner.getEntryRestRecommendation(entry("bench-press", 3, 6, "strength", 150), bench, "working", { id: "s", type: "working", reps: 6, weightKg: 60, pain: false, restSeconds: 150 }).seconds, 150, "A rest the user set on a logged set is left alone");
+
+  // The session from the gym: bench set 3 left (3:00 rest running), then cable row 3×10 and rear-delt fly 2×10-12.
+  const done = (id, count) => Array.from({ length: count }, (_, index) => ({ id: `${id}-${index}`, type: "working", reps: 6, weightKg: 60, rir: 2, pain: false, completedAt: "2026-11-20T11:30:00Z" }));
+  const session = { sessionType: "full body", exercises: [
+    entry("conventional-deadlift", 2, 6, "strength", 180, { sets: done("dl", 2) }),
+    entry("reverse-lunge", 2, 8, "hypertrophy", 120, { sets: done("lunge", 2) }),
+    entry("bench-press", 3, 6, "strength", 150, { sets: done("bench", 2) }),
+    entry("cable-row", 3, 10, "hypertrophy", 90),
+    entry("rear-delt-fly", 2, 11, "hypertrophy", 60)
+  ] };
+  const left = estimateRemainingWorkout(session, { elapsedSec: 24 * 60, warmupDone: true, restRemainingSec: 180 });
+  assert.ok(left.remainingSec >= 12 * 60, `With a 3:00 rest running and 6 sets to go, about 13+ minutes are left (${Math.round(left.remainingSec / 60)} min)`);
+  assert.ok(left.paceFactor >= 1, "Being 'ahead' of the planned warm-up never shrinks the estimate");
+  const withoutRest = estimateRemainingWorkout(session, { elapsedSec: 24 * 60, warmupDone: true });
+  assert.equal(left.remainingSec - withoutRest.remainingSec, 180, "The running rest is added on top");
+  console.log("Rest and pace tests passed: rest limits per focus, running rest counted, pace only stretches.");
 }

@@ -2,9 +2,10 @@
 
 import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
-import { ArrowLeft, ArrowRight, Check, ChevronRight, Clock3, Dumbbell, Gauge, LoaderCircle, Repeat, ShieldAlert, ShieldCheck, SlidersHorizontal, Sparkles, Timer } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, ChevronRight, Clock3, Dumbbell, Feather, Gauge, LoaderCircle, Repeat, ShieldAlert, ShieldCheck, SlidersHorizontal, Sparkles, Timer } from "lucide-react";
 import { exerciseById } from "@/features/training/seed";
 import { estimateWorkoutDuration, getEntryRestRecommendation } from "@/features/training/planner";
+import { lighterOnPurpose } from "./workoutUiUtils";
 import { formatExerciseDose } from "@/features/training/cardio";
 import type { AdaptivePlanOption, CoachDraftResponse, WorkoutSession } from "@/features/training/types";
 import type { EffortIntent } from "@/features/training/effortIntent";
@@ -43,6 +44,7 @@ export function PlanPreviewRow({ entry, index }: { entry: WorkoutSession["exerci
         <span className="training-set-badge"><Repeat size={12} aria-hidden="true" />{entry.plannedSets} x {formatExerciseDose(entry, exercise)}</span>
         {entry.targetRir != null ? <span className="training-set-badge"><Gauge size={12} aria-hidden="true" />{formatReserve(entry.targetRir, effortLanguage)}</span> : entry.targetRpe != null ? <span className="training-set-badge"><Gauge size={12} aria-hidden="true" />effort {entry.targetRpe}/10</span> : null}
         {rest ? <span className="training-set-badge"><Timer size={12} aria-hidden="true" />{rest}s rest</span> : null}
+        {(() => { const light = lighterOnPurpose(entry); return light ? <span className="training-set-badge training-light-badge" title={light.reason}><Feather size={12} aria-hidden="true" />{light.label}</span> : null; })()}
       </div>
     </div>
   </li>;

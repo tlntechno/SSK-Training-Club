@@ -46,7 +46,7 @@ export function useMoreBelow(container?: RefObject<HTMLElement | null>, enabled 
  * scrolls down most of a screen. "attached" sits centred above a FloatingAction dock; "floating" sits at the bottom
  * centre of the viewport (or of a full-screen dialog).
  */
-export function MoreBelowHint({ container, placement = "floating" }: { container?: RefObject<HTMLElement | null>; placement?: "attached" | "floating" }) {
+export function MoreBelowHint({ container, placement = "floating" }: { container?: RefObject<HTMLElement | null>; placement?: "attached" | "floating" | "stacked" }) {
   const visible = useMoreBelow(container);
   const scrollDown = () => {
     const element = container?.current ?? null;

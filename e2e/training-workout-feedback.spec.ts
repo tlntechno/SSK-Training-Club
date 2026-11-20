@@ -200,3 +200,31 @@ test("a workout left open for hours asks to start fresh, keep going, or save wha
   await page.getByTestId("stale-start-fresh").click();
   await expect(page.getByTestId("workout-picker")).toBeVisible();
 });
+
+// Gym feedback 2026-11-20: a rated warm-up closed nothing, so the rating box covered Save set for the whole rest.
+test("rating a warm-up set closes the rating box", async ({ page }) => {
+  await setUpNewUser(page);
+  await page.getByTestId("coach-learning").getByTestId("start-assessment").click();
+  const dialog = page.getByTestId("assessment-dialog");
+  await dialog.getByRole("radio", { name: /^30/ }).click();
+  await dialog.getByTestId("assessment-start").click();
+  await page.getByRole("button", { name: "Start workout" }).click();
+  await page.locator("section.training-warmup-guide").getByRole("button", { name: /Skip warmup/ }).click();
+  await logExerciseSet(page, "Leg press", { weightKg: 50, reps: 10, type: "warmup" });
+  const rating = page.getByTestId("after-set-feedback");
+  await expect(rating).toBeVisible();
+  await rating.getByRole("button", { name: /difficulty 1:/ }).click();
+  await expect(rating).toBeHidden();
+});
+
+// Gym feedback 2026-11-20: clearing the minutes and typing 45 showed "045".
+test("the check-in's minutes field takes a fresh number without a leading zero", async ({ page }) => {
+  await setUpNewUser(page);
+  await page.getByTestId("start-workout-journey").click();
+  const checkIn = page.locator(".training-checkin-dialog");
+  await checkIn.getByRole("button", { name: /Continue/ }).click();
+  const minutes = checkIn.getByLabel("Preferred workout duration in minutes");
+  await minutes.fill("");
+  await minutes.pressSequentially("45");
+  await expect(minutes).toHaveValue("45");
+});

@@ -3,6 +3,7 @@ import { sparkAccountExists, sparkAccountOwner } from "@/features/training/authA
 import { assertTrainingBackup } from "@/features/training/backupValidation";
 import { getTrainingUser } from "@/features/training/serverAuth";
 import { OWNER_STORE_KEY, readTrainingSyncRecord, writeTrainingSyncRecord } from "@/features/training/serverSyncStore";
+import type { TrainingBackup } from "@/features/training/types";
 
 export const runtime = "nodejs";
 
@@ -47,6 +48,8 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     return NextResponse.json({ ok: false, message: `That file is not a valid Spark backup. ${error instanceof Error ? error.message : ""}`.trim() }, { status: 400 });
   }
-  const record = await writeTrainingSyncRecord(body.backup, key);
+  // A restore replaces the account's copy everywhere: a new epoch makes devices take it instead of merging their
+  // older copies back in.
+  const record = await writeTrainingSyncRecord({ ...(body.backup as TrainingBackup), resetEpoch: new Date().toISOString() }, key);
   return NextResponse.json({ ok: true, updatedAt: record.updatedAt, workouts: record.backup.workouts.length });
 }
