@@ -3,6 +3,7 @@
 import { personalExerciseDefinitionsContent } from "@/features/training/personalExerciseSync";
 import { savePersonalExerciseDefinition, savePersonalExerciseSyncRevision } from "@/features/training/storage";
 import { mergeTrainingBackups } from "@/features/training/syncMerge";
+import { installGlobalErrorReporting, reportAppError } from "./errorReporter";
 import type { PersonalExerciseDefinition } from "@/features/training/types";
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -659,6 +660,18 @@ function planModelAllowed(authState: TrainingAuthState, mode: string) {
   return (authState.user.ai.limits[mode as TierModelMode] ?? 0) > 0;
 }
 
+/**
+ * The model a "Best quality" plan uses (2026-11-20: the AI can be slow, so the check-in offers Fast or Best quality):
+ * the one chosen in Settings, or Sol when that is the quick Luna (Astra only when chosen on purpose, it costs more).
+ * Undefined when the plan only includes Luna, so there is nothing to choose.
+ */
+function qualityCoachMode(config: CoachProviderConfig, authState: TrainingAuthState): CoachProviderConfig["mode"] | undefined {
+  if (config.mode === "rulesOnly") return undefined;
+  const allowed = COACH_MODELS.filter((model) => planModelAllowed(authState, model.mode)).map((model) => model.mode as CoachProviderConfig["mode"]);
+  if (config.mode !== "aiAssistCheap" && allowed.includes(config.mode)) return config.mode;
+  return (["aiAssistSol", "aiAssistQuality"] as const).find((mode) => allowed.includes(mode));
+}
+
 function effectiveAiDailyLimit(config: CoachProviderConfig, authState: TrainingAuthState) {
   return Math.max(1, accountAiLimit(authState) ?? config.dailyRequestLimit ?? 3);
 }
@@ -752,12 +765,16 @@ export function TrainingApp() {
   // The latest data for sync callbacks that finish after later renders.
   const dataRef = useRef<TrainingBackup | null>(null);
   useEffect(() => { dataRef.current = data; }, [data]);
+  // Errors go to the owner's admin console (2026-11-20).
+  useEffect(() => installGlobalErrorReporting(), []);
   const [chosenDraftId, setChosenDraftId] = useState<string | null>(() => readChosenDraftId());
   const [authState, setAuthState] = useState<TrainingAuthState>({ status: "checking" });
   // Shared devices: a different account must choose what happens to the training log already on this device
   // before anything syncs (it could be someone else's).
   const [accountCheck, setAccountCheck] = useState<"pending" | "ok" | { other: string }>("pending");
   const [syncState, setSyncState] = useState<TrainingSyncState>({ status: "idle", message: "Local first. Sign in to sync." });
+  // A failed sync goes to the owner's admin console too (2026-11-20).
+  useEffect(() => { if (syncState.status === "error") reportAppError("sync", syncState.message); }, [syncState.status, syncState.message]);
   const syncReadyRef = useRef(false);
   const lastSyncHashRef = useRef("");
   const personalExerciseSyncRevisionRef = useRef<string | null>(null);
@@ -2626,6 +2643,7 @@ export function TrainingApp() {
     const deterministicDraft = createPersonalizedDraftFromData(requestData, activeBlockId, undefined, trainingNow);
     if (!deterministicDraft) {
       setAiCoachNotice("No workout plan is ready yet.");
+      reportAppError("ai", "AI plan not started: no local plan to build on");
       return;
     }
 
@@ -2638,6 +2656,7 @@ export function TrainingApp() {
     const todayAiRequests = readDailyAiRequestCount(trainingNow);
     if (todayAiRequests >= dailyLimit) {
       setAiCoachNotice(`Daily AI draft limit reached (${dailyLimit}).`);
+      reportAppError("ai", "AI plan not started: this device's daily AI limit is used up", `${todayAiRequests} of ${dailyLimit} today`);
       return;
     }
 
@@ -2650,8 +2669,12 @@ export function TrainingApp() {
     }
     aiPlanReadinessKeyRef.current = readinessPlanKey(requestReadiness);
     const controller = new AbortController();
-    const timeoutMs = effectiveAiTimeoutMs(data.coachProviderConfig);
-    const payload = { mode: data.coachProviderConfig.mode, timeoutMs, request: requestPayload };
+    // Fast uses Luna; Best quality uses the better model (see qualityCoachMode).
+    const qualityMode = qualityCoachMode(data.coachProviderConfig, authState);
+    // No choice made: the model in Settings, as before.
+    const planMode = !qualityMode || !requestReadiness.aiSpeed ? data.coachProviderConfig.mode : requestReadiness.aiSpeed === "quality" ? qualityMode : "aiAssistCheap";
+    const timeoutMs = effectiveAiTimeoutMs({ ...data.coachProviderConfig, mode: planMode });
+    const payload = { mode: planMode, timeoutMs, request: requestPayload };
     const handle: AiRequestHandle = { controller, endpoint: "/api/training/coach", payload };
     aiRequestHandlesRef.current.plan = handle;
 
@@ -2689,6 +2712,7 @@ export function TrainingApp() {
         setNotice("AI assist needs the server key before it can run.");
       } else {
         const fallbackMessage = result.error?.message ?? result.debug?.detail ?? result.response.message ?? "Local workout plan stayed active.";
+        reportAppError("ai", `AI plan fell back to the prebuilt plan: ${fallbackMessage}`, JSON.stringify({ mode: planMode, code: result.debug?.code ?? result.error?.code, requestId: result.requestId }));
         setAiCoachNotice(fallbackMessage);
         setNotice(fallbackMessage);
       }
@@ -2697,6 +2721,7 @@ export function TrainingApp() {
       const message = error instanceof DOMException && error.name === "AbortError"
         ? cancelled ? "AI generation cancelled; the prebuilt plan stayed active." : `AI request timed out after ${Math.round(timeoutMs / 1000)} seconds; using the prebuilt plan.`
         : error instanceof Error ? `${error.message} The prebuilt plan stayed active.` : "AI request failed; the prebuilt plan stayed active.";
+      if (!cancelled) reportAppError("ai", `AI plan failed: ${message}`, JSON.stringify({ mode: planMode, timeoutMs, stack: error instanceof Error ? error.stack : undefined }));
       setAiCoachResponse(null);
       setAiCoachNotice(message);
       setNotice(message);
@@ -2779,6 +2804,7 @@ export function TrainingApp() {
       const message = error instanceof DOMException && error.name === "AbortError"
         ? handle.cancelled ? "Workout AI cancelled." : `Workout AI timed out after ${Math.round(timeoutMs / 1000)} seconds.`
         : error instanceof Error ? error.message : "Workout AI request failed.";
+      if (!handle.cancelled) reportAppError("ai", `Workout AI failed: ${message}`);
       setWorkoutAiResponse(null);
       setWorkoutAiNotice(`${message} Keep the current workout or adjust it manually.`);
       setNotice(`${message} Keep the current workout or adjust it manually.`);
@@ -2848,6 +2874,7 @@ export function TrainingApp() {
       const message = error instanceof DOMException && error.name === "AbortError"
         ? handle.cancelled ? "Coach chat cancelled." : `Coach chat timed out after ${Math.round(timeoutMs / 1000)} seconds.`
         : error instanceof Error ? error.message : "Coach chat failed. Use the prebuilt plan as the safety floor.";
+      if (!handle.cancelled) reportAppError("ai", `Coach chat failed: ${message}`);
       setCoachChatMessages((current) => [...current, { id: newId("chat-assistant"), role: "assistant", text: message }]);
       setCoachChatNotice(message);
     } finally {
@@ -3312,6 +3339,8 @@ export function TrainingApp() {
             coachNote={todaysCoachNote}
             planOpen={dashboardPlanOpen}
             openCheckIn={pendingCheckIn}
+            aiSpeedDefault={data.coachProviderConfig.mode === "aiAssistCheap" ? "fast" : "quality"}
+            aiQualityModel={(() => { const mode = qualityCoachMode(data.coachProviderConfig, authState); return mode ? COACH_MODELS.find((model) => model.mode === mode)?.label : undefined; })()}
             onCheckInClosed={() => setPendingCheckIn(false)}
             onPlanOpen={setDashboardPlanOpen}
             activeWorkoutTitle={getWorkoutLoggedCount(draftWorkout) > 0 || readWorkoutFlow(draftWorkout.id).startedAt || draftWorkout.format?.startedAt ? draftWorkout.title ?? "Today's workout" : undefined}

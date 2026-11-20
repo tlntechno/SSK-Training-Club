@@ -1,3 +1,4 @@
+import { reportServerError } from "@/features/training/errorLog";
 import { NextResponse, type NextRequest } from "next/server";
 import { getCoachModelForMode } from "@/features/training/aiCoach";
 import { LIBRARY_EXERCISE_RESPONSE_SCHEMA, sanitizeLibraryExerciseAiRequest, validateLibraryExerciseAiResponse } from "@/features/training/exerciseLibraryAi";
@@ -91,6 +92,8 @@ function resolveTimeoutMs(value: unknown) {
 function logLibraryExerciseEvent(level: "info" | "warn" | "error", event: string, details: Record<string, unknown>) {
   const logger = level === "info" ? console.log : level === "warn" ? console.warn : console.error;
   logger(`[training-library-exercise] ${event}`, details);
+  // Errors also go to the owner's admin console.
+  if (level === "error") void reportServerError("library-exercise", event, details);
 }
 
 function errorDetails(error: unknown) {

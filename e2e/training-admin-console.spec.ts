@@ -104,6 +104,26 @@ test("the owner sees accounts and usage, and gives an account a plan and a Premi
   expect((await user.request.get(`/api/training/admin/backup?userId=${me.id}`)).status()).toBe(404);
   expect((await user.request.post("/api/training/admin/backup", { data: { userId: me.id, backup: fixture } })).status()).toBe(404);
 
+  // Errors from the app reach the console (2026-11-20): an uncaught error on the user's device shows up here.
+  const marker = `E2E crash marker ${Math.random().toString(36).replace(/[^a-z]/g, "").slice(0, 8)}`;
+  await user.goto("/training");
+  await user.evaluate((text) => { window.setTimeout(() => { throw new Error(text); }, 0); }, marker);
+  await expect.poll(async () => (await (await page.request.get("/api/training/admin/errors")).json()).errors.some((item: { message: string }) => item.message === marker), { timeout: 15_000 }).toBe(true);
+  await page.reload();
+  await consolePage.getByRole("navigation", { name: "Console sections" }).getByRole("button", { name: /Errors/ }).click();
+  const errorRow = consolePage.getByTestId("admin-error-row").filter({ hasText: marker });
+  await expect(errorRow).toContainText("Crash");
+  await expect(errorRow).toContainText(me.email);
+  await errorRow.getByRole("button", { name: marker }).click();
+  await expect(consolePage.locator(".admin-errors__detail")).toContainText("Error");
+  await errorRow.getByRole("button", { name: "Mark resolved" }).click();
+  await expect(consolePage.getByTestId("admin-error-row").filter({ hasText: marker })).toHaveCount(0);
+  await consolePage.getByRole("radio", { name: "Resolved" }).click();
+  await expect(consolePage.getByTestId("admin-error-row").filter({ hasText: marker })).toBeVisible();
+  // Only the owner can read the log.
+  expect((await user.request.get("/api/training/admin/errors")).status()).toBe(404);
+  await consolePage.getByRole("navigation", { name: "Console sections" }).getByRole("button", { name: /Accounts/ }).click();
+
   // Search and filters.
   await consolePage.getByLabel("Search accounts").fill(me.email);
   await expect(consolePage.getByTestId("admin-user-row")).toHaveCount(1);

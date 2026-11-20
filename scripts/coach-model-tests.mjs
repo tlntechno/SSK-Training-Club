@@ -79,6 +79,7 @@ async function invoke(route, mode, responses = [{}], extra = {}, validationOverr
   const server = load(`src/app/api/training/${route}/route.ts`, {
     "next/server": { NextResponse: { json: (body, init) => ({ body, status: init?.status ?? 200 }) } },
     "@/features/training/coachModels": models,
+    "@/features/training/errorLog": { reportServerError: async () => undefined, recordErrorSafely: async () => undefined },
     "@/features/training/aiCoach": new Proxy(helpers, { get: (target, key) => key in validationOverrides ? validationOverrides[key] : target[key] }),
     "@/features/training/exerciseLibraryAi": helpers,
     "@/features/training/coachChat": helpers,

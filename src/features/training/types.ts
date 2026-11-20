@@ -608,6 +608,8 @@ export interface ReadinessCheckIn {
   sessionSlot?: SessionSlot;
   /** 1 = very light … 5 = heavy. A preference for the planner; safety limits still win. */
   effortIntent?: 1 | 2 | 3 | 4 | 5;
+  /** How an AI plan for this check-in is generated: a quick model, or the best one the plan includes. */
+  aiSpeed?: "fast" | "quality";
   note?: string;
   muscleSoreness?: MuscleSorenessEntry[];
   painAreas?: MuscleGroup[];

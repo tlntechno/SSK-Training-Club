@@ -1,3 +1,4 @@
+import { reportServerError } from "@/features/training/errorLog";
 import { NextResponse, type NextRequest } from "next/server";
 import { COACH_MODEL_LUNA, isBackgroundCoachMode } from "@/features/training/coachModels";
 import { buildRulesFallbackResponse, friendlyCoachDraftValidationMessage, getCoachDraftValidationIssue, getCoachModelForMode, presentRejectedCoachDraftResponse, sanitizeCoachDraftRequest, TRAINING_COACH_RESPONSE_SCHEMA, validateCoachAdviceResponse, validateCoachDraftResponse } from "@/features/training/aiCoach";
@@ -96,6 +97,8 @@ function extractOutputText(payload: unknown) {
 function logCoachEvent(level: "info" | "warn" | "error", event: string, details: Record<string, unknown>) {
   const logger = level === "info" ? console.log : level === "warn" ? console.warn : console.error;
   logger(`[training-coach] ${event}`, details);
+  // Errors also go to the owner's admin console.
+  if (level === "error") void reportServerError("coach", event, details);
 }
 
 function errorDetails(error: unknown) {

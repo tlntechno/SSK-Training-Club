@@ -1,7 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { Activity, AlertTriangle, ArrowLeft, BarChart3, CheckCircle2, Crown, Download, Gift, ListChecks, RefreshCw, Search, Server, Shield, Sparkles, Upload, Users, X } from "lucide-react";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { Activity, AlertTriangle, ArrowLeft, BarChart3, CheckCircle2, Copy, Crown, Download, Gift, ListChecks, RefreshCw, Search, Server, Shield, Sparkles, Upload, Users, X } from "lucide-react";
 import { ACCOUNT_TIERS, TIER_MODEL_LABELS, TIER_ORDER, type AccountTier, type TierModelMode } from "@/features/training/accountTiers";
 import type { AdminOverview, AdminUserRow } from "@/features/training/adminConsole";
 import { AdminBarChart, type ChartSeries } from "./AdminChart";
@@ -11,7 +11,10 @@ import type { CoachProviderMode } from "@/features/training/types";
 import "../palette.css";
 import "./admin-console.css";
 
-type Section = "overview" | "users" | "ai" | "waitlist" | "system";
+type Section = "overview" | "users" | "ai" | "waitlist" | "errors" | "system";
+/** An entry of the error log (src/features/training/errorLog.ts) with account emails added by the API. */
+type ErrorRow = { fingerprint: string; kind: string; source: "app" | "server"; message: string; detail?: string; route?: string; count: number; firstAt: string; lastAt: string; accounts: string[]; userAgent?: string; appVersion?: string; resolvedAt?: string; reopened?: boolean };
+const ERROR_KIND_LABELS: Record<string, string> = { crash: "Crash", promise: "Unhandled", ai: "AI", sync: "Sync", api: "Request", server: "Server" };
 type Filter = "all" | "free" | "premium" | "pro" | "admins" | "waitlist" | "inactive";
 type SortKey = "lastSeen" | "joined" | "workouts" | "ai" | "coach" | "name";
 
@@ -57,13 +60,16 @@ export function AdminConsole() {
   const [section, setSection] = useState<Section>("overview");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
+  const [errors, setErrors] = useState<ErrorRow[]>([]);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const response = await fetch("/api/training/admin", { cache: "no-store" });
+      const [response, errorResponse] = await Promise.all([fetch("/api/training/admin", { cache: "no-store" }), fetch("/api/training/admin/errors", { cache: "no-store" })]);
       const body = await response.json().catch(() => null);
       if (!response.ok || !body?.ok) throw new Error(body?.message ?? "Couldn't load the console.");
+      const errorBody = await errorResponse.json().catch(() => null);
+      if (errorBody?.ok) setErrors(errorBody.errors);
       setOverview(body.overview);
       setNow(Date.now());
       setError("");
@@ -93,6 +99,7 @@ export function AdminConsole() {
     { id: "users", label: "Accounts", icon: Users, badge: overview?.totals.accounts },
     { id: "ai", label: "AI usage", icon: Sparkles },
     { id: "waitlist", label: "Waitlist", icon: ListChecks, badge: overview?.totals.waitlist || undefined },
+    { id: "errors", label: "Errors", icon: AlertTriangle, badge: errors.filter((item) => !item.resolvedAt).length || undefined },
     { id: "system", label: "System", icon: Server, badge: overview?.system.filter((item) => !item.ok).length || undefined }
   ];
 
@@ -134,6 +141,7 @@ export function AdminConsole() {
             {section === "users" ? <UsersSection overview={overview} now={now} selectedId={selectedId} onSelect={setSelectedId} /> : null}
             {section === "ai" ? <AiSection overview={overview} /> : null}
             {section === "waitlist" ? <WaitlistSection overview={overview} now={now} onOpenUser={(id) => { setSelectedId(id); setSection("users"); }} /> : null}
+            {section === "errors" ? <ErrorsSection errors={errors} now={now} onChange={(next) => { setErrors(next); setNow(Date.now()); }} /> : null}
             {section === "system" ? <SystemSection overview={overview} /> : null}
           </>
         )}
@@ -455,6 +463,97 @@ function WaitlistSection({ overview, now, onOpenUser }: { overview: AdminOvervie
             ))}</tbody>
           </table>
         ) : <p className="admin-muted">Nobody has asked yet. &ldquo;I&apos;m interested&rdquo; on the plans page adds people here.</p>}
+      </section>
+    </div>
+  );
+}
+
+/**
+ * Errors from the app and the server (2026-11-20). One row per distinct error, newest first; open ones by default.
+ * "Copy for Claude" puts a plain-text summary of the open errors on the clipboard, to paste into a chat.
+ */
+function ErrorsSection({ errors, now, onChange }: { errors: ErrorRow[]; now: number; onChange: (errors: ErrorRow[]) => void }) {
+  const [show, setShow] = useState<"open" | "resolved" | "all">("open");
+  const [openRow, setOpenRow] = useState<string | null>(null);
+  const [message, setMessage] = useState("");
+  const open = errors.filter((item) => !item.resolvedAt);
+  const visible = errors.filter((item) => (show === "all" ? true : show === "open" ? !item.resolvedAt : Boolean(item.resolvedAt)));
+  const dayAgo = now - 24 * 3600000;
+  const act = async (payload: Record<string, unknown>) => {
+    const response = await fetch("/api/training/admin/errors", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+    const body = await response.json().catch(() => null);
+    if (response.ok && body?.ok) onChange(body.errors);
+    else setMessage(body?.message ?? "Couldn't save.");
+  };
+  const copyForClaude = async () => {
+    const text = [
+      `Spark errors, open (${open.length}), copied ${new Date(now).toISOString()}`,
+      ...open.map((item) => [
+        `\n## [${ERROR_KIND_LABELS[item.kind] ?? item.kind} · ${item.source}] ${item.message}`,
+        `count ${item.count} · first ${item.firstAt} · last ${item.lastAt}${item.reopened ? " · came back after resolved" : ""}`,
+        item.route ? `route ${item.route}` : "",
+        item.appVersion ? `version ${item.appVersion}` : "",
+        item.accounts.length ? `accounts ${item.accounts.length}` : "",
+        item.userAgent ? `device ${item.userAgent}` : "",
+        item.detail ? `details:\n${item.detail}` : ""
+      ].filter(Boolean).join("\n"))
+    ].join("\n");
+    try { await navigator.clipboard.writeText(text); setMessage("Copied. Paste it into a chat with Claude."); } catch { setMessage("Couldn't copy here; select the rows instead."); }
+  };
+  return (
+    <div className="admin-stack" data-testid="admin-errors">
+      <div className="admin-kpis admin-kpis--3">
+        <Kpi icon={AlertTriangle} label="Open" value={String(open.length)} detail={`${open.filter((item) => item.reopened).length} came back after being resolved`} />
+        <Kpi icon={Activity} label="Last 24 hours" value={String(errors.filter((item) => Date.parse(item.lastAt) >= dayAgo).length)} detail="Distinct errors seen" />
+        <Kpi icon={Users} label="Accounts affected" value={String(new Set(open.flatMap((item) => item.accounts)).size)} detail="By open errors" />
+      </div>
+      <section className="admin-card">
+        <div className="admin-errors__bar">
+          <div className="admin-segments" role="radiogroup" aria-label="Which errors">
+            {(["open", "resolved", "all"] as const).map((id) => <button key={id} type="button" role="radio" aria-checked={show === id} className="admin-button" onClick={() => setShow(id)}>{id === "open" ? "Open" : id === "resolved" ? "Resolved" : "All"}</button>)}
+          </div>
+          <div className="admin-button-row">
+            <button type="button" className="admin-button" onClick={() => void copyForClaude()} disabled={!open.length} data-testid="errors-copy"><Copy size={15} aria-hidden="true" />Copy for Claude</button>
+            <button type="button" className="admin-button" onClick={() => void act({ action: "clearResolved" })} disabled={!errors.some((item) => item.resolvedAt)}>Delete resolved</button>
+          </div>
+        </div>
+        {message ? <p className="admin-message" role="status">{message}</p> : null}
+        {visible.length ? (
+          <table className="admin-table admin-errors">
+            <thead><tr><th>What</th><th>Where</th><th className="is-num">Times</th><th>Last seen</th><th>Accounts</th><th /></tr></thead>
+            <tbody>{visible.map((item) => (
+              <Fragment key={item.fingerprint}>
+                <tr data-testid="admin-error-row" className={item.resolvedAt ? "is-resolved" : ""}>
+                  <td>
+                    <button type="button" className="admin-errors__toggle" aria-expanded={openRow === item.fingerprint} onClick={() => setOpenRow(openRow === item.fingerprint ? null : item.fingerprint)}>
+                      <span className={`admin-errors__kind admin-errors__kind--${item.kind}`}>{ERROR_KIND_LABELS[item.kind] ?? item.kind}</span>
+                      <strong>{item.message}</strong>
+                      {item.reopened ? <em>Came back</em> : null}
+                    </button>
+                  </td>
+                  <td><small>{item.source === "server" ? "Server" : "App"} · {item.route ?? "unknown"}</small></td>
+                  <td className="is-num">{item.count}</td>
+                  <td>{ago(item.lastAt, now)}</td>
+                  <td><small>{item.accounts.length ? item.accounts.slice(-2).join(", ") + (item.accounts.length > 2 ? ` +${item.accounts.length - 2}` : "") : "Not signed in"}</small></td>
+                  <td>{item.resolvedAt
+                    ? <button type="button" className="admin-button" onClick={() => void act({ action: "reopen", fingerprint: item.fingerprint })}>Reopen</button>
+                    : <button type="button" className="admin-button" onClick={() => void act({ action: "resolve", fingerprint: item.fingerprint })}><CheckCircle2 size={15} aria-hidden="true" />Mark resolved</button>}</td>
+                </tr>
+                {openRow === item.fingerprint ? (
+                  <tr className="admin-errors__detail"><td colSpan={6}>
+                    <dl className="admin-facts">
+                      <div><dt>First seen</dt><dd>{dateTime(item.firstAt)}</dd></div>
+                      <div><dt>Last seen</dt><dd>{dateTime(item.lastAt)}</dd></div>
+                      {item.appVersion ? <div><dt>Version</dt><dd>{item.appVersion}</dd></div> : null}
+                      {item.userAgent ? <div><dt>Device</dt><dd>{item.userAgent}</dd></div> : null}
+                    </dl>
+                    {item.detail ? <pre>{item.detail}</pre> : <p className="admin-muted">No more details were sent.</p>}
+                  </td></tr>
+                ) : null}
+              </Fragment>
+            ))}</tbody>
+          </table>
+        ) : <p className="admin-muted">{show === "open" ? "No open errors." : show === "resolved" ? "Nothing resolved yet." : "No errors recorded yet. They are collected from now on."}</p>}
       </section>
     </div>
   );
