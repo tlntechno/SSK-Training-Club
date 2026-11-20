@@ -172,3 +172,18 @@
 .admin-file-button { position: relative; cursor: pointer; }
 .admin-file-button input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
 a.admin-button { display: inline-flex; align-items: center; gap: 6px; text-decoration: none; }
+
+/* Errors (2026-11-20). */
+.admin-errors__bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.admin-errors__bar .admin-segments { margin-top: 0; }
+.admin-errors td { vertical-align: top; }
+.admin-errors__toggle { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.admin-errors__toggle strong { font-weight: 600; overflow-wrap: anywhere; }
+.admin-errors__toggle em { font-style: normal; font-size: 12px; color: var(--sp-warn, #f3c969); }
+.admin-errors__kind { flex: none; padding: 2px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 650; background: rgb(255 255 255 / 0.08); }
+.admin-errors__kind--crash, .admin-errors__kind--promise { background: rgb(229 83 75 / 0.18); color: #f19a94; }
+.admin-errors__kind--ai { background: rgb(245 154 92 / 0.16); color: #f8b483; }
+.admin-errors__kind--sync { background: rgb(57 135 229 / 0.18); color: #8db8f0; }
+.admin-errors__kind--server { background: rgb(160 120 230 / 0.18); color: #c7aef2; }
+.admin-errors tr.is-resolved { opacity: 0.55; }
+.admin-errors__detail pre { max-height: 320px; overflow: auto; margin: 10px 0 0; padding: 12px; border-radius: 10px; background: rgb(0 0 0 / 0.3); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }

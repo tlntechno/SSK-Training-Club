@@ -1,5 +1,7 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  // Which deploy an error report came from (Netlify sets COMMIT_REF at build time).
+  env: { NEXT_PUBLIC_APP_VERSION: (process.env.COMMIT_REF ?? "dev").slice(0, 7) },
   images: {
     formats: ["image/avif", "image/webp"]
   },
