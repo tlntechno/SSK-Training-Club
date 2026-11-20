@@ -35,9 +35,9 @@ export async function POST(request: NextRequest) {
     return auth.error;
   }
 
-  let body: { backup?: unknown };
+  let body: { backup?: unknown; merge?: unknown };
   try {
-    body = (await request.json()) as { backup?: unknown };
+    body = (await request.json()) as { backup?: unknown; merge?: unknown };
   } catch {
     return NextResponse.json({ ok: false, message: "Invalid sync payload." }, { status: 400 });
   }
@@ -50,7 +50,8 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ ok: false, message: "Invalid training backup. The server copy was not changed." }, { status: 400 });
   }
   try {
-    const record = await writeTrainingSyncRecord(body.backup as TrainingBackup, auth.key);
+    // Devices merge into the server copy; only a reset or a restore replaces it.
+    const record = await writeTrainingSyncRecord(body.backup as TrainingBackup, auth.key, { merge: body.merge === true });
     return NextResponse.json({ ok: true, authenticated: true, record });
   } catch (error) {
     if (error instanceof PersonalExerciseSyncConflict) return NextResponse.json({ ok: false, message: error.message }, { status: 409 });

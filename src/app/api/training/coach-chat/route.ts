@@ -1,3 +1,4 @@
+import { reportServerError } from "@/features/training/errorLog";
 import { NextResponse, type NextRequest } from "next/server";
 import { COACH_MODEL_LUNA, isBackgroundCoachMode } from "@/features/training/coachModels";
 import { buildRulesCoachChatResponse, COACH_CHAT_RESPONSE_SCHEMA, getCoachModelForMode, sanitizeCoachChatRequest, validateCoachChatResponse } from "@/features/training/aiCoach";
@@ -86,6 +87,8 @@ function resolveTimeoutMs(value: unknown) {
 function logCoachChatEvent(level: "info" | "warn" | "error", event: string, details: Record<string, unknown>) {
   const logger = level === "info" ? console.log : level === "warn" ? console.warn : console.error;
   logger(`[training-coach-chat] ${event}`, details);
+  // Errors also go to the owner's admin console.
+  if (level === "error") void reportServerError("coach-chat", event, details);
 }
 
 function errorDetails(error: unknown) {

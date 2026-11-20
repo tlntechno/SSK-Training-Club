@@ -1,3 +1,4 @@
+import { reportServerError } from "@/features/training/errorLog";
 import { NextResponse, type NextRequest } from "next/server";
 import { getCoachModelForMode, NEXT_SET_RESPONSE_SCHEMA, sanitizeNextSetCoachRequest, validateNextSetCoachResponse } from "@/features/training/aiCoach";
 import { authNotConfiguredResponse, getTrainingUser, trainingAuthConfigured, unauthorizedTrainingResponse } from "@/features/training/serverAuth";
@@ -78,6 +79,8 @@ function extractOutputText(payload: unknown) {
 function logNextSetEvent(level: "info" | "warn" | "error", event: string, details: Record<string, unknown>) {
   const logger = level === "info" ? console.log : level === "warn" ? console.warn : console.error;
   logger(`[training-next-set] ${event}`, details);
+  // Errors also go to the owner's admin console.
+  if (level === "error") void reportServerError("next-set", event, details);
 }
 
 function errorDetails(error: unknown) {

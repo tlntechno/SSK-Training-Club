@@ -17,6 +17,19 @@ export function formatRestTime(seconds: number) {
   return `${minutes}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
+/**
+ * A planned load that is lighter on purpose (an easy or recovery day, or a reduced exercise) gets its own badge, so a
+ * light weight never looks like a mistake (design feedback 2026-11-20).
+ */
+export function lighterOnPurpose(entry: Pick<ExerciseEntry, "intensityZone" | "whyReduced" | "trainingFocus">) {
+  if (entry.whyReduced) return { label: "Lighter on purpose", reason: entry.whyReduced };
+  // Prehab and recovery work is always light; a badge there would only be noise.
+  if (entry.trainingFocus === "prehab" || entry.trainingFocus === "recovery") return undefined;
+  if (entry.intensityZone === "recovery") return { label: "Lighter on purpose", reason: "Recovery work: light load, easy effort." };
+  if (entry.intensityZone === "easy") return { label: "Lighter on purpose", reason: "An easier day: the load is planned lighter than usual." };
+  return undefined;
+}
+
 export function formatTrainingFocus(focus?: ExerciseEntry["trainingFocus"]) {
   if (!focus) {
     return "training";

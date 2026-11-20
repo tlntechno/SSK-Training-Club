@@ -15,16 +15,19 @@ const source = fs.readFileSync(file, "utf8");
 const ast = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 const functions = new Map(); let autoEffect;
 function visit(node) {
-  if (ts.isFunctionDeclaration(node) && node.name?.text === "syncContentHash") functions.set(node.name.text, node.getText(ast));
-  if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && ["pushTrainingBackup", "resetLocalData", "importBackup", "persistPersonalExerciseDefinition", "publishImportedTrainingData", "exportBackup"].includes(node.name.text)) functions.set(node.name.text, `const ${node.getText(ast)};`);
+  if (ts.isFunctionDeclaration(node) && ["syncContentHash", "persistMergedRecords", "readSyncEpoch", "writeSyncEpoch"].includes(node.name?.text)) functions.set(node.name.text, node.getText(ast));
+  if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && ["pushTrainingBackup", "adoptServerBackup", "resetLocalData", "importBackup", "persistPersonalExerciseDefinition", "publishImportedTrainingData", "exportBackup", "SYNC_EPOCH_KEY"].includes(node.name.text)) functions.set(node.name.text, `const ${node.getText(ast)};`);
   if (ts.isCallExpression(node) && node.expression.getText(ast) === "useEffect" && node.arguments[0]?.getText(ast).includes("const syncHash = syncContentHash(data)")) autoEffect = node.arguments[0].getText(ast);
   ts.forEachChild(node, visit);
 }
-visit(ast); assert.equal(functions.size, 7); assert.ok(autoEffect);
+visit(ast); assert.equal(functions.size, 12); assert.ok(autoEffect);
 const transpile = (text, module = ts.ModuleKind.None) => ts.transpileModule(text, { compilerOptions: { target: ts.ScriptTarget.ES2022, module } }).outputText;
 const syncModule = { exports: {} };
 vm.runInNewContext(transpile(fs.readFileSync(join(root, "src/features/training/personalExerciseSync.ts"), "utf8"), ts.ModuleKind.CommonJS), { module: syncModule, exports: syncModule.exports });
 const { personalExerciseDefinitionsContent, reconcilePersonalExerciseSync } = syncModule.exports;
+const mergeModule = { exports: {} };
+vm.runInNewContext(transpile(fs.readFileSync(join(root, "src/features/training/syncMerge.ts"), "utf8"), ts.ModuleKind.CommonJS), { module: mergeModule, exports: mergeModule.exports });
+const { mergeTrainingBackups } = mergeModule.exports;
 const definition = { id: "cable-lateral-raise", name: "Synthetic personal raise", techniqueCues: [], loggingNotes: "12 per arm; stack kg" };
 const fresh = () => ({ version: 3, profile: { id: "local-user", name: "" }, workouts: [], cardio: [], recovery: [], metrics: [], readiness: [], coachNotes: [], customExercises: [], coachProviderConfig: {}, gamification: {}, personalExerciseDefinitions: [], personalExerciseDefinitionsRevision: null });
 const original = { ...fresh(), profile: { id: "local-user", name: "Synthetic" }, workouts: [{ id: "synthetic-history" }], personalExerciseDefinitions: [definition], personalExerciseDefinitionsRevision: "revision-1" };
@@ -37,7 +40,10 @@ function harness(options = {}) {
   const timers = new Map(); const posts = []; const attempts = []; const metadata = []; const notices = [];
   let nextTimer = 0; let cleanupCalls = 0; let navigated = false; let imports = 0; let localData = structuredClone(original); let library = structuredClone(original); let lastExport; let loads = 0;
   const context = {
-    structuredClone, console, personalExerciseDefinitionsContent, Blob,
+    structuredClone, console, personalExerciseDefinitionsContent, Blob, mergeTrainingBackups,
+    get dataRef() { return { current: context.data }; },
+    localStorage: (() => { const values = new Map(); return { getItem: (key) => values.get(key) ?? null, setItem: (key, value) => values.set(key, String(value)), removeItem: (key) => values.delete(key) }; })(),
+    async saveWorkout() {}, async saveCardio() {}, async saveRecovery() {}, async saveBodyMetric() {}, async saveReadinessCheckIn() {}, async saveCoachNote() {}, async saveCustomExercise() {}, async saveProfile() {}, async saveCoachProviderConfig() {}, async saveGamification() {},
     URL: { createObjectURL(blob) { lastExport = blob; return "synthetic-blob"; }, revokeObjectURL() {} }, document: { createElement() { return { click() {} }; } },
     authState: { status: "authenticated" }, data: structuredClone(original), navigator: { onLine: true },
     syncReadyRef: { current: true }, lastSyncHashRef: { current: "" }, personalExerciseSyncRevisionRef: { current: "revision-1" },

@@ -2,6 +2,8 @@
 
 import { personalExerciseDefinitionsContent } from "@/features/training/personalExerciseSync";
 import { savePersonalExerciseDefinition, savePersonalExerciseSyncRevision } from "@/features/training/storage";
+import { mergeTrainingBackups } from "@/features/training/syncMerge";
+import { installGlobalErrorReporting, reportAppError } from "./errorReporter";
 import type { PersonalExerciseDefinition } from "@/features/training/types";
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -575,8 +577,45 @@ function hasMeaningfulTrainingData(data: TrainingBackup) {
   );
 }
 
+/** The newest "Delete my data" this device knows about; a copy from before it loses when copies are merged. */
+const SYNC_EPOCH_KEY = "spark-sync-epoch";
+function readSyncEpoch() {
+  try { return localStorage.getItem(SYNC_EPOCH_KEY) ?? ""; } catch { return ""; }
+}
+function writeSyncEpoch(epoch: string) {
+  try { if (epoch) localStorage.setItem(SYNC_EPOCH_KEY, epoch); } catch { /* storage unavailable */ }
+}
+
 function toSyncBackup(data: TrainingBackup): TrainingBackup {
-  return { ...data, personalExerciseDefinitions: data.personalExerciseDefinitions ?? [], exportedAt: new Date().toISOString() };
+  return { ...data, personalExerciseDefinitions: data.personalExerciseDefinitions ?? [], exportedAt: new Date().toISOString(), resetEpoch: readSyncEpoch() || undefined };
+}
+
+/** Stores on this device whatever a merge with the server copy added or changed (records are only ever added here). */
+async function persistMergedRecords(current: TrainingBackup, merged: TrainingBackup) {
+  const changed = <T extends { id: string }>(next: T[] = [], before: T[] = []) => {
+    const previous = new Map(before.map((item) => [item.id, JSON.stringify(item)]));
+    return next.filter((item) => previous.get(item.id) !== JSON.stringify(item));
+  };
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  const writes: Promise<unknown>[] = [
+    ...changed(merged.workouts, current.workouts).map(saveWorkout),
+    ...changed(merged.cardio, current.cardio).map(saveCardio),
+    ...changed(merged.recovery, current.recovery).map(saveRecovery),
+    ...changed(merged.metrics, current.metrics).map(saveBodyMetric),
+    ...changed(merged.readiness, current.readiness).map(saveReadinessCheckIn),
+    ...changed(merged.coachNotes, current.coachNotes).map(saveCoachNote),
+    ...changed(merged.customExercises, current.customExercises).map(saveCustomExercise)
+  ];
+  if (!same(merged.profile, current.profile)) writes.push(saveProfile(merged.profile));
+  if (!same(merged.coachProviderConfig, current.coachProviderConfig)) writes.push(saveCoachProviderConfig(merged.coachProviderConfig));
+  if (!same(merged.gamification, current.gamification)) writes.push(saveGamification(merged.gamification));
+  if (personalExerciseDefinitionsContent(merged.personalExerciseDefinitions) !== personalExerciseDefinitionsContent(current.personalExerciseDefinitions)) {
+    const kept = new Set((merged.personalExerciseDefinitions ?? []).map((item) => item.id));
+    for (const definition of changed(merged.personalExerciseDefinitions, current.personalExerciseDefinitions)) writes.push(savePersonalExerciseDefinition(definition, definition.id));
+    for (const definition of current.personalExerciseDefinitions ?? []) if (!kept.has(definition.id)) writes.push(savePersonalExerciseDefinition(null, definition.id));
+  }
+  if ((merged.personalExerciseDefinitionsRevision ?? null) !== (current.personalExerciseDefinitionsRevision ?? null)) writes.push(savePersonalExerciseSyncRevision(merged.personalExerciseDefinitionsRevision ?? null));
+  await Promise.all(writes);
 }
 
 function activateCustomExerciseLibrary(data: TrainingBackup): TrainingBackup {
@@ -619,6 +658,18 @@ function accountAiLimit(authState: TrainingAuthState) {
 function planModelAllowed(authState: TrainingAuthState, mode: string) {
   if (authState.status !== "authenticated" || authState.user?.admin !== false || !authState.user.ai?.limits) return true;
   return (authState.user.ai.limits[mode as TierModelMode] ?? 0) > 0;
+}
+
+/**
+ * The model a "Best quality" plan uses (2026-11-20: the AI can be slow, so the check-in offers Fast or Best quality):
+ * the one chosen in Settings, or Sol when that is the quick Luna (Astra only when chosen on purpose, it costs more).
+ * Undefined when the plan only includes Luna, so there is nothing to choose.
+ */
+function qualityCoachMode(config: CoachProviderConfig, authState: TrainingAuthState): CoachProviderConfig["mode"] | undefined {
+  if (config.mode === "rulesOnly") return undefined;
+  const allowed = COACH_MODELS.filter((model) => planModelAllowed(authState, model.mode)).map((model) => model.mode as CoachProviderConfig["mode"]);
+  if (config.mode !== "aiAssistCheap" && allowed.includes(config.mode)) return config.mode;
+  return (["aiAssistSol", "aiAssistQuality"] as const).find((mode) => allowed.includes(mode));
 }
 
 function effectiveAiDailyLimit(config: CoachProviderConfig, authState: TrainingAuthState) {
@@ -690,8 +741,9 @@ async function fetchServerTrainingBackup() {
   };
 }
 
-async function pushServerTrainingBackup(data: TrainingBackup, keepalive = false) {
-  const body = JSON.stringify({ backup: toSyncBackup(data) });
+async function pushServerTrainingBackup(data: TrainingBackup, keepalive = false, merge = true) {
+  // Devices merge into the account's copy; only "Delete my data" replaces it.
+  const body = JSON.stringify({ backup: toSyncBackup(data), merge });
   const response = await fetch("/api/training/sync", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -710,12 +762,19 @@ async function pushServerTrainingBackup(data: TrainingBackup, keepalive = false)
 
 export function TrainingApp() {
   const [data, setData] = useState<TrainingBackup | null>(null);
+  // The latest data for sync callbacks that finish after later renders.
+  const dataRef = useRef<TrainingBackup | null>(null);
+  useEffect(() => { dataRef.current = data; }, [data]);
+  // Errors go to the owner's admin console (2026-11-20).
+  useEffect(() => installGlobalErrorReporting(), []);
   const [chosenDraftId, setChosenDraftId] = useState<string | null>(() => readChosenDraftId());
   const [authState, setAuthState] = useState<TrainingAuthState>({ status: "checking" });
   // Shared devices: a different account must choose what happens to the training log already on this device
   // before anything syncs (it could be someone else's).
   const [accountCheck, setAccountCheck] = useState<"pending" | "ok" | { other: string }>("pending");
   const [syncState, setSyncState] = useState<TrainingSyncState>({ status: "idle", message: "Local first. Sign in to sync." });
+  // A failed sync goes to the owner's admin console too (2026-11-20).
+  useEffect(() => { if (syncState.status === "error") reportAppError("sync", syncState.message); }, [syncState.status, syncState.message]);
   const syncReadyRef = useRef(false);
   const lastSyncHashRef = useRef("");
   const personalExerciseSyncRevisionRef = useRef<string | null>(null);
@@ -814,21 +873,61 @@ export function TrainingApp() {
     }
   };
 
+  /**
+   * Brings the account's copy into this device: records from other devices are added and stored here. After a push
+   * the server copy already holds everything from this device; after a pull, this device pushes only if it has
+   * something the server lacks. A reset on another device replaces this device's older copy.
+   */
+  const adoptServerBackup = async (serverBackup: TrainingBackup, after: "push" | "pull", pushed?: TrainingBackup) => {
+    const current = dataRef.current;
+    if (!current || syncResetInProgressRef.current) return;
+    const localEpoch = readSyncEpoch();
+    const serverEpoch = serverBackup.resetEpoch ?? "";
+    if (serverEpoch > localEpoch) {
+      writeSyncEpoch(serverEpoch);
+      await importTrainingBackup(serverBackup);
+      const loaded = await loadTrainingData();
+      personalExerciseSyncRevisionRef.current = loaded.personalExerciseDefinitionsRevision ?? null;
+      activateCustomExerciseLibrary(loaded);
+      lastSyncHashRef.current = syncContentHash(loaded);
+      setData(loaded);
+      return;
+    }
+    // After a push the server already decided on personal exercises (with its revision check), unless they changed
+    // here while the push was on its way.
+    const definitionsUnchanged = (base: TrainingBackup) => !pushed || (personalExerciseDefinitionsContent(base.personalExerciseDefinitions) === personalExerciseDefinitionsContent(pushed.personalExerciseDefinitions) && (base.personalExerciseDefinitionsRevision ?? null) === (pushed.personalExerciseDefinitionsRevision ?? null));
+    const combine = (base: TrainingBackup) => {
+      const merged = mergeTrainingBackups({ ...base, resetEpoch: localEpoch || undefined }, serverBackup);
+      return after === "push" && definitionsUnchanged(base)
+        ? { ...merged, personalExerciseDefinitions: serverBackup.personalExerciseDefinitions ?? merged.personalExerciseDefinitions, personalExerciseDefinitionsRevision: serverBackup.personalExerciseDefinitionsRevision ?? null }
+        : merged;
+    };
+    const merged = combine(current);
+    personalExerciseSyncRevisionRef.current = merged.personalExerciseDefinitionsRevision ?? null;
+    const serverHasEverything = after === "push" || syncContentHash(mergeTrainingBackups({ ...serverBackup, resetEpoch: localEpoch || undefined }, current)) === syncContentHash(serverBackup);
+    lastSyncHashRef.current = serverHasEverything ? syncContentHash(merged) : "";
+    const unchanged = syncContentHash(merged) === syncContentHash(current) && (merged.personalExerciseDefinitionsRevision ?? null) === (current.personalExerciseDefinitionsRevision ?? null);
+    if (unchanged) {
+      // Nothing new arrived, but an empty hash still has to trigger the push of this device's extras.
+      if (!serverHasEverything) setData((latest) => (latest ? { ...latest } : latest));
+      return;
+    }
+    activateCustomExerciseLibrary(merged);
+    setData((latest) => (latest ? combine(latest) : latest));
+    await persistMergedRecords(current, merged);
+  };
+
   const pushTrainingBackup = async (backup: TrainingBackup, expectedRevision = personalExerciseSyncRevisionRef.current, isReset = false, keepalive = false) => {
     if (syncResetInProgressRef.current && !isReset) throw new Error("A data reset is in progress. Please wait.");
     const generation = syncGenerationRef.current;
     const operation = (async () => {
-      const record = await pushServerTrainingBackup({ ...backup, personalExerciseDefinitions: backup.personalExerciseDefinitions ?? [], personalExerciseDefinitionsRevision: expectedRevision }, keepalive);
+      const record = await pushServerTrainingBackup({ ...backup, personalExerciseDefinitions: backup.personalExerciseDefinitions ?? [], personalExerciseDefinitionsRevision: expectedRevision }, keepalive, !isReset);
       const revision = record.backup.personalExerciseDefinitionsRevision ?? null;
       // A reset waits for earlier writes and uses their acknowledged revision, without
       // granting that revision to retained pre-reset data or an obsolete render.
       personalExerciseSyncRevisionRef.current = revision;
-      if (!isReset && !syncResetInProgressRef.current && generation === syncGenerationRef.current) {
-        await savePersonalExerciseSyncRevision(revision);
-        if (!syncResetInProgressRef.current && generation === syncGenerationRef.current) {
-          setData((current) => current ? { ...current, personalExerciseDefinitionsRevision: revision } : current);
-        }
-      }
+      // The server merged this device's copy into the account's: take back anything another device added.
+      if (!isReset && !keepalive && !syncResetInProgressRef.current && generation === syncGenerationRef.current) await adoptServerBackup(record.backup, "push", backup);
       return record;
     })();
     syncWritesRef.current.add(operation);
@@ -1289,11 +1388,9 @@ export function TrainingApp() {
           return;
         }
 
-        if (record?.backup && hasMeaningfulTrainingData(data) && syncContentHash(record.backup) !== syncContentHash(data)) {
-          setSyncState({ status: "error", message: "This device and the server have different histories. Choose which copy to use in Profile → Settings → Sign-in and sync; neither has been overwritten." });
-          return;
-        }
+        // Different copies on this device and the server are merged (nothing is dropped), never left waiting.
         if (record?.backup && !hasMeaningfulTrainingData(data)) {
+          writeSyncEpoch(record.backup.resetEpoch ?? "");
           await importTrainingBackup(record.backup);
           const loaded = await loadTrainingData();
           if (cancelled || syncResetInProgressRef.current || generation !== syncGenerationRef.current) {
@@ -1310,13 +1407,13 @@ export function TrainingApp() {
           lastSyncHashRef.current = syncContentHash(loaded);
           setSyncState({ status: "synced", message: "Pulled latest server copy.", lastSyncedAt: record.updatedAt });
         } else {
+          const differed = Boolean(record?.backup) && syncContentHash(record!.backup) !== syncContentHash(data);
           const pushed = await pushTrainingBackup(data);
           if (cancelled || syncResetInProgressRef.current || generation !== syncGenerationRef.current) {
             return;
           }
 
-          lastSyncHashRef.current = syncContentHash(data);
-          setSyncState({ status: "synced", message: record ? "Server copy is up to date." : "Created server copy.", lastSyncedAt: pushed.updatedAt });
+          setSyncState({ status: "synced", message: !record ? "Created server copy." : differed ? "Synced: this device and your account are merged." : "Server copy is up to date.", lastSyncedAt: pushed.updatedAt });
         }
         syncReadyRef.current = true;
       })
@@ -1354,7 +1451,6 @@ export function TrainingApp() {
       pushTrainingBackup(data)
         .then((record) => {
           if (syncResetInProgressRef.current || generation !== syncGenerationRef.current) return;
-          lastSyncHashRef.current = syncContentHash(data);
           setSyncState({ status: "synced", message: "Synced to server.", lastSyncedAt: record.updatedAt });
         })
         .catch((error: Error) => {
@@ -1369,7 +1465,20 @@ export function TrainingApp() {
   // Hiding or leaving the app pushes unsynced changes right away instead of waiting for the debounce (Grok round 2:
   // a sauna log was missing when the account was opened in another browser right after).
   const flushSyncRef = useRef<() => void>(() => undefined);
+  const pullSyncRef = useRef<() => void>(() => undefined);
   useEffect(() => {
+    // Coming back to the app picks up what other devices synced meanwhile (merged, nothing here is dropped).
+    pullSyncRef.current = () => {
+      if (!dataRef.current || authState.status !== "authenticated" || !syncReadyRef.current || syncResetInProgressRef.current) return;
+      if (typeof navigator !== "undefined" && !navigator.onLine) return;
+      const generation = syncGenerationRef.current;
+      fetchServerTrainingBackup()
+        .then(async (record) => {
+          if (!record?.backup || generation !== syncGenerationRef.current || syncResetInProgressRef.current) return;
+          await adoptServerBackup(record.backup, "pull");
+        })
+        .catch(() => undefined);
+    };
     flushSyncRef.current = () => {
       if (!data || authState.status !== "authenticated" || !syncReadyRef.current || syncResetInProgressRef.current) return;
       if (typeof navigator !== "undefined" && !navigator.onLine) return;
@@ -1386,7 +1495,7 @@ export function TrainingApp() {
     };
   });
   useEffect(() => {
-    const flush = () => { if (document.visibilityState === "hidden") flushSyncRef.current(); };
+    const flush = () => { if (document.visibilityState === "hidden") flushSyncRef.current(); else pullSyncRef.current(); };
     const leave = () => flushSyncRef.current();
     document.addEventListener("visibilitychange", flush);
     window.addEventListener("pagehide", leave);
@@ -1753,17 +1862,9 @@ export function TrainingApp() {
 
     setSyncState({ status: "syncing", message: "Syncing server copy..." });
     try {
-      const remote = await fetchServerTrainingBackup();
+      // This device and the account's copy are merged both ways; nothing on either side is dropped.
+      const record = await pushTrainingBackup(data);
       if (syncResetInProgressRef.current || generation !== syncGenerationRef.current) return;
-      if (remote && syncContentHash(remote.backup) !== syncContentHash(data)) {
-        if (!window.confirm("Replace the server history with this device's history? Cancel keeps both copies unchanged. Export a backup first if you need both.")) {
-          setSyncState({ status: "error", message: "Both copies were kept. Choose Use server copy or Sync now when ready." });
-          return;
-        }
-      }
-      const record = await pushTrainingBackup(data, remote?.backup.personalExerciseDefinitionsRevision ?? null);
-      if (syncResetInProgressRef.current || generation !== syncGenerationRef.current) return;
-      lastSyncHashRef.current = syncContentHash(data);
       syncReadyRef.current = true;
       setSyncState({ status: "synced", message: "Synced to server.", lastSyncedAt: record.updatedAt });
     } catch (error) { if (!syncResetInProgressRef.current && generation === syncGenerationRef.current) setSyncState({ status: "error", message: error instanceof Error ? error.message : "Sync failed. Local history is unchanged." }); }
@@ -1771,14 +1872,17 @@ export function TrainingApp() {
 
   const restoreServerCopy = async () => {
     if (syncResetInProgressRef.current) return;
-    const generation = syncGenerationRef.current;
+    let generation = syncGenerationRef.current;
     try {
       const remote = await fetchServerTrainingBackup();
       if (syncResetInProgressRef.current || generation !== syncGenerationRef.current) return;
       if (!remote) { setNotice("There is no server history to restore."); return; }
-      if (!window.confirm("Use the server history on this device? Your current history will be downloaded as a backup first.")) return;
-      exportBackup();
+      if (!window.confirm("Replace this device's training log with your account's copy? Anything only on this device is removed.")) return;
+      // Replies to pushes sent before this point describe the old log; they must not be merged into the restored one.
+      syncGenerationRef.current += 1;
+      generation = syncGenerationRef.current;
       if (await importBackup(new File([JSON.stringify(remote.backup)], "server-backup.json", { type: "application/json" }))) {
+        writeSyncEpoch(remote.backup.resetEpoch ?? "");
         lastSyncHashRef.current = syncContentHash(remote.backup);
         syncReadyRef.current = true;
         setSyncState({ status: "synced", message: "Server history restored.", lastSyncedAt: remote.updatedAt });
@@ -2539,6 +2643,7 @@ export function TrainingApp() {
     const deterministicDraft = createPersonalizedDraftFromData(requestData, activeBlockId, undefined, trainingNow);
     if (!deterministicDraft) {
       setAiCoachNotice("No workout plan is ready yet.");
+      reportAppError("ai", "AI plan not started: no local plan to build on");
       return;
     }
 
@@ -2551,6 +2656,7 @@ export function TrainingApp() {
     const todayAiRequests = readDailyAiRequestCount(trainingNow);
     if (todayAiRequests >= dailyLimit) {
       setAiCoachNotice(`Daily AI draft limit reached (${dailyLimit}).`);
+      reportAppError("ai", "AI plan not started: this device's daily AI limit is used up", `${todayAiRequests} of ${dailyLimit} today`);
       return;
     }
 
@@ -2563,8 +2669,12 @@ export function TrainingApp() {
     }
     aiPlanReadinessKeyRef.current = readinessPlanKey(requestReadiness);
     const controller = new AbortController();
-    const timeoutMs = effectiveAiTimeoutMs(data.coachProviderConfig);
-    const payload = { mode: data.coachProviderConfig.mode, timeoutMs, request: requestPayload };
+    // Fast uses Luna; Best quality uses the better model (see qualityCoachMode).
+    const qualityMode = qualityCoachMode(data.coachProviderConfig, authState);
+    // No choice made: the model in Settings, as before.
+    const planMode = !qualityMode || !requestReadiness.aiSpeed ? data.coachProviderConfig.mode : requestReadiness.aiSpeed === "quality" ? qualityMode : "aiAssistCheap";
+    const timeoutMs = effectiveAiTimeoutMs({ ...data.coachProviderConfig, mode: planMode });
+    const payload = { mode: planMode, timeoutMs, request: requestPayload };
     const handle: AiRequestHandle = { controller, endpoint: "/api/training/coach", payload };
     aiRequestHandlesRef.current.plan = handle;
 
@@ -2602,6 +2712,7 @@ export function TrainingApp() {
         setNotice("AI assist needs the server key before it can run.");
       } else {
         const fallbackMessage = result.error?.message ?? result.debug?.detail ?? result.response.message ?? "Local workout plan stayed active.";
+        reportAppError("ai", `AI plan fell back to the prebuilt plan: ${fallbackMessage}`, JSON.stringify({ mode: planMode, code: result.debug?.code ?? result.error?.code, requestId: result.requestId }));
         setAiCoachNotice(fallbackMessage);
         setNotice(fallbackMessage);
       }
@@ -2610,6 +2721,7 @@ export function TrainingApp() {
       const message = error instanceof DOMException && error.name === "AbortError"
         ? cancelled ? "AI generation cancelled; the prebuilt plan stayed active." : `AI request timed out after ${Math.round(timeoutMs / 1000)} seconds; using the prebuilt plan.`
         : error instanceof Error ? `${error.message} The prebuilt plan stayed active.` : "AI request failed; the prebuilt plan stayed active.";
+      if (!cancelled) reportAppError("ai", `AI plan failed: ${message}`, JSON.stringify({ mode: planMode, timeoutMs, stack: error instanceof Error ? error.stack : undefined }));
       setAiCoachResponse(null);
       setAiCoachNotice(message);
       setNotice(message);
@@ -2692,6 +2804,7 @@ export function TrainingApp() {
       const message = error instanceof DOMException && error.name === "AbortError"
         ? handle.cancelled ? "Workout AI cancelled." : `Workout AI timed out after ${Math.round(timeoutMs / 1000)} seconds.`
         : error instanceof Error ? error.message : "Workout AI request failed.";
+      if (!handle.cancelled) reportAppError("ai", `Workout AI failed: ${message}`);
       setWorkoutAiResponse(null);
       setWorkoutAiNotice(`${message} Keep the current workout or adjust it manually.`);
       setNotice(`${message} Keep the current workout or adjust it manually.`);
@@ -2761,6 +2874,7 @@ export function TrainingApp() {
       const message = error instanceof DOMException && error.name === "AbortError"
         ? handle.cancelled ? "Coach chat cancelled." : `Coach chat timed out after ${Math.round(timeoutMs / 1000)} seconds.`
         : error instanceof Error ? error.message : "Coach chat failed. Use the prebuilt plan as the safety floor.";
+      if (!handle.cancelled) reportAppError("ai", `Coach chat failed: ${message}`);
       setCoachChatMessages((current) => [...current, { id: newId("chat-assistant"), role: "assistant", text: message }]);
       setCoachChatNotice(message);
     } finally {
@@ -2971,6 +3085,8 @@ export function TrainingApp() {
       // are fenced by generation, including callbacks that start after this wait.
       await Promise.allSettled([...syncWritesRef.current]);
       if (authState.status === "authenticated") {
+        // A new epoch: devices still holding the deleted log drop it instead of merging it back.
+        writeSyncEpoch(new Date().toISOString());
         const record = await pushTrainingBackup(fresh, personalExerciseSyncRevisionRef.current, true);
         setSyncState({ status: "synced", message: "Server copy reset.", lastSyncedAt: record.updatedAt });
         serverResetDone = true;
@@ -3223,6 +3339,8 @@ export function TrainingApp() {
             coachNote={todaysCoachNote}
             planOpen={dashboardPlanOpen}
             openCheckIn={pendingCheckIn}
+            aiSpeedDefault={data.coachProviderConfig.mode === "aiAssistCheap" ? "fast" : "quality"}
+            aiQualityModel={(() => { const mode = qualityCoachMode(data.coachProviderConfig, authState); return mode ? COACH_MODELS.find((model) => model.mode === mode)?.label : undefined; })()}
             onCheckInClosed={() => setPendingCheckIn(false)}
             onPlanOpen={setDashboardPlanOpen}
             activeWorkoutTitle={getWorkoutLoggedCount(draftWorkout) > 0 || readWorkoutFlow(draftWorkout.id).startedAt || draftWorkout.format?.startedAt ? draftWorkout.title ?? "Today's workout" : undefined}

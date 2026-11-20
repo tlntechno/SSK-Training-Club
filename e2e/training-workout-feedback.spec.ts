@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { importBackup, logExerciseSet, openDetails, readTrainingFixture } from "./helpers/training";
+import { importBackup, logExerciseSet, openDetails, readTrainingFixture, readAiFixture, openReadiness } from "./helpers/training";
 
 // Design feedback 2026-11-19: the starting point test explained first and split by time, warm-up sets only when asked
 // for, a full rest before test sets, the warm-up guide fitting the screen, rating a new exercise, finishing a workout
@@ -199,4 +199,64 @@ test("a workout left open for hours asks to start fresh, keep going, or save wha
   await openWorkoutTabIfShown(page);
   await page.getByTestId("stale-start-fresh").click();
   await expect(page.getByTestId("workout-picker")).toBeVisible();
+});
+
+// Gym feedback 2026-11-20: a rated warm-up closed nothing, so the rating box covered Save set for the whole rest.
+test("rating a warm-up set closes the rating box", async ({ page }) => {
+  await setUpNewUser(page);
+  await page.getByTestId("coach-learning").getByTestId("start-assessment").click();
+  const dialog = page.getByTestId("assessment-dialog");
+  await dialog.getByRole("radio", { name: /^30/ }).click();
+  await dialog.getByTestId("assessment-start").click();
+  await page.getByRole("button", { name: "Start workout" }).click();
+  await page.locator("section.training-warmup-guide").getByRole("button", { name: /Skip warmup/ }).click();
+  await logExerciseSet(page, "Leg press", { weightKg: 50, reps: 10, type: "warmup" });
+  const rating = page.getByTestId("after-set-feedback");
+  await expect(rating).toBeVisible();
+  await rating.getByRole("button", { name: /difficulty 1:/ }).click();
+  await expect(rating).toBeHidden();
+});
+
+// Gym feedback 2026-11-20: clearing the minutes and typing 45 showed "045".
+test("the check-in's minutes field takes a fresh number without a leading zero", async ({ page }) => {
+  await setUpNewUser(page);
+  await page.getByTestId("start-workout-journey").click();
+  const checkIn = page.locator(".training-checkin-dialog");
+  await checkIn.getByRole("button", { name: /Continue/ }).click();
+  const minutes = checkIn.getByLabel("Preferred workout duration in minutes");
+  await minutes.fill("");
+  await minutes.pressSequentially("45");
+  await expect(minutes).toHaveValue("45");
+});
+
+// 2026-11-20: the AI can be slow, so the check-in lets you pick a fast plan or the best one.
+test("the check-in offers a fast or a best-quality AI plan and uses the matching model", async ({ page }) => {
+  const modes: string[] = [];
+  const response = await readAiFixture("ai-success-response");
+  await page.unroute(/\/api\/training\/(coach|coach-chat|next-set|library-exercise)(?:\?|$)/);
+  await page.route("**/api/training/coach", async (route) => {
+    modes.push((route.request().postDataJSON() as { mode: string }).mode);
+    await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(response) });
+  });
+  const backup = await readTrainingFixture("demo-strength-ready-user");
+  backup.coachProviderConfig = { ...(backup.coachProviderConfig as Record<string, unknown>), mode: "aiAssistSol", enabled: true, dailyRequestLimit: 10, timeoutMs: 120_000 };
+  await importBackup(page, backup);
+
+  const generate = async (speed: "fast" | "quality") => {
+    await openReadiness(page);
+    const checkIn = page.locator(".training-checkin-dialog");
+    await checkIn.getByRole("button", { name: /^Continue/ }).click();
+    const choice = checkIn.getByTestId("ai-speed");
+    await expect(choice).toContainText("GPT-6.1 Sol · can take a minute or two");
+    await choice.getByTestId(`ai-speed-${speed}`).click();
+    await expect(choice.getByTestId(`ai-speed-${speed}`)).toHaveAttribute("aria-checked", "true");
+    await checkIn.getByRole("button", { name: /^Continue/ }).click();
+    await checkIn.getByRole("button", { name: /Generate my workout/ }).click();
+    await expect.poll(() => modes.length).toBeGreaterThan(speed === "fast" ? 0 : 1);
+  };
+  await generate("fast");
+  expect(modes[0]).toBe("aiAssistCheap");
+  await page.getByTestId("ai-review-close").click().catch(() => undefined);
+  await generate("quality");
+  expect(modes[1]).toBe("aiAssistSol");
 });

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { normalizeTrainingBackup } from "./adaptiveCoach";
 import { assertTrainingBackup } from "./backupValidation";
 import { PersonalExerciseSyncConflict, reconcilePersonalExerciseSync } from "./personalExerciseSync";
+import { mergeTrainingBackups } from "./syncMerge";
 import type { TrainingBackup } from "./types";
 
 const STORE_NAME = "training-companion-sync";
@@ -44,11 +45,17 @@ export async function readTrainingSyncRecord(key = OWNER_STORE_KEY): Promise<Tra
 // The local development fallback is a single Node process; Netlify uses its ETag CAS below.
 let localWriteQueue: Promise<unknown> = Promise.resolve();
 
-export async function writeTrainingSyncRecord(backup: TrainingBackup, key = OWNER_STORE_KEY): Promise<TrainingSyncRecord> {
+/**
+ * `merge`: keep what the server already has and add the incoming copy (normal sync from a device). Without it the
+ * incoming copy replaces the server copy (reset, restore from a backup).
+ */
+export async function writeTrainingSyncRecord(backup: TrainingBackup, key = OWNER_STORE_KEY, options: { merge?: boolean } = {}): Promise<TrainingSyncRecord> {
   assertTrainingBackup(backup);
   const prepare = (previous: TrainingSyncRecord | null): TrainingSyncRecord => {
     const updatedAt = new Date().toISOString();
-    return { updatedAt, backup: reconcilePersonalExerciseSync(normalizeTrainingBackup({ ...backup, exportedAt: updatedAt }), previous?.backup, randomUUID) };
+    const incoming = normalizeTrainingBackup({ ...backup, exportedAt: updatedAt });
+    const base = options.merge && previous ? mergeTrainingBackups(incoming, previous.backup) : incoming;
+    return { updatedAt, backup: reconcilePersonalExerciseSync({ ...base, exportedAt: updatedAt }, previous?.backup, randomUUID) };
   };
   const store = await getNetlifyStore();
   if (!store) {
@@ -60,11 +67,14 @@ export async function writeTrainingSyncRecord(backup: TrainingBackup, key = OWNE
     localWriteQueue = result.catch(() => undefined);
     return result;
   }
-  const previous = await store.getWithMetadata(key, { type: "json", consistency: "strong" });
-  const record = prepare(previous?.data as TrainingSyncRecord | null);
-  const condition = previous ? { onlyIfMatch: previous.etag } : { onlyIfNew: true as const };
-  if (previous && !previous.etag) throw new Error("The server copy could not be versioned. Your data was not changed.");
-  const result = await store.setJSON(key, record, condition);
-  if (!result.modified) throw new PersonalExerciseSyncConflict();
-  return record;
+  // A merge that raced another device's write is simply redone on top of the newer copy.
+  for (let attempt = 0; ; attempt += 1) {
+    const previous = await store.getWithMetadata(key, { type: "json", consistency: "strong" });
+    const record = prepare(previous?.data as TrainingSyncRecord | null);
+    const condition = previous ? { onlyIfMatch: previous.etag } : { onlyIfNew: true as const };
+    if (previous && !previous.etag) throw new Error("The server copy could not be versioned. Your data was not changed.");
+    const result = await store.setJSON(key, record, condition);
+    if (result.modified) return record;
+    if (!options.merge || attempt >= 2) throw new PersonalExerciseSyncConflict();
+  }
 }

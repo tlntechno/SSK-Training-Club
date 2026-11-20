@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, Check, ShieldAlert, Sparkles, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, ShieldAlert, Sparkles, X, Zap } from "lucide-react";
 import { muscleLabels, type IllnessLevel, type MuscleGroup, type MuscleSorenessSeverity, type ReadinessCheckIn } from "@/features/training/types";
 import { EffortIntentSlider } from "./EffortIntentSlider";
 import { clearCheckInDraft, readCheckInDraft, writeCheckInDraft } from "./checkInDraft";
@@ -18,8 +18,11 @@ const severityLabels = { mild: "Mild", sore: "Sore", verySore: "Very sore", pain
 const severityChoices: (MuscleSorenessSeverity | "pain")[] = ["mild", "sore", "verySore", "pain"];
 const steps = ["Body signals", "Session setup", "Sore areas"];
 
-export function WorkoutCheckIn({ initial, dayKey, aiEnabled, onClose, onSave }: {
+export function WorkoutCheckIn({ initial, dayKey, aiEnabled, aiQualityModel, aiSpeedDefault = "quality", onClose, onSave }: {
+  aiSpeedDefault?: "fast" | "quality";
   initial: ReadinessCheckIn;
+  /** The slower, better model a plan can use; when set, the check-in offers Fast or Best quality (2026-11-20). */
+  aiQualityModel?: string;
   /** Local day of this check-in; unsaved input is kept per day across reloads and timer/visibility refreshes. */
   dayKey: string;
   aiEnabled: boolean;
@@ -102,9 +105,20 @@ export function WorkoutCheckIn({ initial, dayKey, aiEnabled, onClose, onSave }: 
         <label className="training-pain-toggle"><input type="checkbox" aria-label="Fever, chest symptoms, or widespread aches" checked={value.illnessSymptomsSevere === true} onChange={(event) => setValue((current) => ({ ...current, illnessSymptomsSevere: event.target.checked }))} /><span><ShieldAlert size={18} />Fever, chest symptoms, or widespread aches</span></label>
       </section>
       <section id="checkin-step-1" role="tabpanel" aria-labelledby="checkin-tab-1" hidden={step !== 1} className="training-checkin-fields">
-        <label className="training-set-field"><small>Time available · minutes</small><input ref={durationInput} type="number" inputMode="numeric" min="15" max="180" required aria-label="Preferred workout duration in minutes" value={value.timeAvailableMin ?? 60} onChange={(event) => setValue((current) => ({ ...current, timeAvailableMin: event.target.value === "" ? 0 : Number(event.target.value) }))} /></label>
+        <label className="training-set-field"><small>Time available · minutes</small><input ref={durationInput} type="number" inputMode="numeric" min="15" max="180" required aria-label="Preferred workout duration in minutes" value={value.timeAvailableMin === 0 ? "" : value.timeAvailableMin ?? 60} onChange={(event) => setValue((current) => ({ ...current, timeAvailableMin: event.target.value === "" ? 0 : Number(event.target.value) }))} /></label>
         <EffortIntentSlider value={value.effortIntent} onChange={(effortIntent) => setValue((current) => ({ ...current, effortIntent }))} />
         <label className="training-set-field"><small>Time of day</small><select aria-label="Session slot" value={value.sessionSlot ?? "afternoon"} onChange={(event) => setValue((current) => ({ ...current, sessionSlot: event.target.value as ReadinessCheckIn["sessionSlot"] }))}>{["morning", "midday", "afternoon", "evening"].map((slot) => <option key={slot} value={slot}>{slot[0].toUpperCase() + slot.slice(1)}</option>)}</select></label>
+        {aiEnabled && aiQualityModel ? (
+          <div className="training-ai-speed" role="radiogroup" aria-label="How the AI builds your plan" data-testid="ai-speed">
+            <small>AI plan</small>
+            <button type="button" role="radio" aria-checked={(value.aiSpeed ?? aiSpeedDefault) === "fast"} data-testid="ai-speed-fast" onClick={() => setValue((current) => ({ ...current, aiSpeed: "fast" }))}>
+              <Zap size={17} aria-hidden="true" /><span><strong>Fast</strong><small>Ready in seconds</small></span>
+            </button>
+            <button type="button" role="radio" aria-checked={(value.aiSpeed ?? aiSpeedDefault) === "quality"} data-testid="ai-speed-quality" onClick={() => setValue((current) => ({ ...current, aiSpeed: "quality" }))}>
+              <Sparkles size={17} aria-hidden="true" /><span><strong>Best quality</strong><small>{aiQualityModel} · can take a minute or two</small></span>
+            </button>
+          </div>
+        ) : null}
         <label className="training-pain-toggle"><input type="checkbox" aria-label="Pain flag" checked={value.pain} onChange={(event) => setValue((current) => ({ ...current, pain: event.target.checked }))} /><span><ShieldAlert size={18} />I have pain today</span></label>
         <label className="training-checkin-note">Anything else?<textarea aria-label="Optional check-in note" value={value.note ?? ""} onChange={(event) => setValue((current) => ({ ...current, note: event.target.value }))} placeholder="What should your coach know?" /></label>
       </section>
