@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type TouchEvent as ReactTouchEvent } from "react";
 import { formatEffortTarget, reserveFromRating, useEffortLanguage } from "./effortLanguage";
-import { AlertTriangle, ArrowLeft, Check, Sparkles, CornerDownRight, Flame, LoaderCircle, ChevronDown, ChevronUp, Gauge, ThumbsDown, ThumbsUp, Brain, CheckCircle2, CircleHelp, Ellipsis, Eye, EyeOff, Plus, RotateCcw, ShieldAlert, Shuffle, Trash2, Unlink } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Check, Feather, Sparkles, CornerDownRight, Flame, LoaderCircle, ChevronDown, ChevronUp, Gauge, ThumbsDown, ThumbsUp, Brain, CheckCircle2, CircleHelp, Ellipsis, Eye, EyeOff, Plus, RotateCcw, ShieldAlert, Shuffle, Trash2, Unlink } from "lucide-react";
 import { buildPlannedWorkoutTiming, buildSetTargetSnapshot, dropSetLoad, buildWorkoutWarmupPlan, estimateWorkoutDuration, getEntryRestRecommendation, logsPerSide, resolveEntryLoadMode, supportsAssistanceLogging, supportsPerHandLogging } from "@/features/training/planner";
 import { countsTowardPlannedWork, getPlannedWorkSetCount } from "@/features/training/setSemantics";
 import { exerciseById } from "@/features/training/seed";
@@ -27,7 +27,7 @@ import { createAutoNextSetScheduler, FLOAT_RATING_SEND_MS, prunePendingFeedback,
 import { attachKeyboardInset, computeKeyboardInset } from "./keyboardInset";
 import { attachRestFloatPlacement, computeRevealScroll } from "./restFloatPlacement";
 import { autoDraftKey, resolveOpenSetId, resolveSetLoadBasis, shouldAutoDraftFirstSet } from "./workoutDraftFlow";
-import { canSuggestNextSetForEntry, formatCardioSummary, formatSetParts, formatTrainingFocus, getEntryLabel, getEntryLoggedCount, getNextSupersetLeg, getNextWorkoutGroup, getPreferredGroupEntry, getSupersetEntries, getVisibleEntries, getWorkoutGroupProgress, groupWorkoutEntries, newId, selectNumericInput, type WorkoutEntryGroup } from "./workoutUiUtils";
+import { canSuggestNextSetForEntry, formatCardioSummary, formatSetParts, formatTrainingFocus, getEntryLabel, lighterOnPurpose, getEntryLoggedCount, getNextSupersetLeg, getNextWorkoutGroup, getPreferredGroupEntry, getSupersetEntries, getVisibleEntries, getWorkoutGroupProgress, groupWorkoutEntries, newId, selectNumericInput, type WorkoutEntryGroup } from "./workoutUiUtils";
 import "./setFeedback.css";
 import "./workout-polish.css";
 import { validLoggedSet } from "@/features/training/workoutIntegrity";
@@ -287,7 +287,11 @@ export function GuidedWorkoutScreen({
   // Adding the next set keeps the rating available; applying a suggestion closes it (applyNextSet marks it done).
   // A rating tapped in the float stays visible while it waits to be sent, so Undo is reachable.
   const ratingSending = Boolean(feedbackSet && ratingSend?.setId === feedbackSet.id);
-  const floatRating = feedbackEntry && feedbackSet && floatSuggestion?.entry.id !== feedbackEntry.id && !inlineFeedbackVisible && flow.feedbackSkippedSetId !== feedbackSet.id && exerciseById.get(feedbackEntry.exerciseId)?.category !== "cardio" && (Boolean(activeRestTimer) || !feedbackSet.feedback || ratingSending)
+  // A rated warm-up or last planned set sends nothing to the coach, so its rating closes right away instead of covering
+  // Save set for the whole rest (design feedback 2026-11-20).
+  const feedbackWork = feedbackEntry?.sets.filter((set) => set.completedAt && countsTowardPlannedWork(set)) ?? [];
+  const ratingIsFinal = Boolean(feedbackSet?.feedback) && (feedbackSet?.type === "warmup" || (feedbackEntry !== undefined && feedbackWork.length >= feedbackEntry.plannedSets && feedbackWork.at(-1)?.id === feedbackSet?.id));
+  const floatRating = feedbackEntry && feedbackSet && floatSuggestion?.entry.id !== feedbackEntry.id && !inlineFeedbackVisible && flow.feedbackSkippedSetId !== feedbackSet.id && exerciseById.get(feedbackEntry.exerciseId)?.category !== "cardio" && ((Boolean(activeRestTimer) && !ratingIsFinal) || !feedbackSet.feedback || ratingSending)
     ? { entry: feedbackEntry, set: feedbackSet, context: `${getEntryLabel(feedbackEntry)} ${feedbackSet.type === "warmup" ? "warmup" : "set"} ${feedbackNumber}` }
     : null;
   const activePreviewState = activeExercise ? previewStates[activeExercise.id] : undefined;
@@ -1055,7 +1059,7 @@ export function GuidedWorkoutScreen({
           <span className="training-label">Today&apos;s workout</span>
           <h2>{workout.title?.trim() || workout.sessionType.replace(/([a-z])([A-Z])/g, "$1 $2")}</h2>
           <p>{workout.sessionType} · {visibleEntries.length} exercise{visibleEntries.length === 1 ? "" : "s"} · estimated {timing.durationMin} min</p>
-          {inWorkout && flow.startedAt ? <WorkoutClock workout={workout} startedAt={flow.startedAt} warmupDone={Boolean(flow.warmupDone) || flow.phase !== "warmup"} /> : null}
+          {inWorkout && flow.startedAt ? <WorkoutClock workout={workout} startedAt={flow.startedAt} warmupDone={Boolean(flow.warmupDone) || flow.phase !== "warmup"} restRemainingSec={activeRestTimer ? activeRestRemainingSec : 0} /> : null}
           <div className="training-session-progress" aria-label="Workout progress">
             <progress max={Math.max(1, visibleEntries.reduce((total, entry) => total + entry.plannedSets, 0))} value={visibleEntries.reduce((total, entry) => total + Math.min(entry.plannedSets, getEntryLoggedCount(entry)), 0)} />
             <small>{(() => {
@@ -1186,6 +1190,7 @@ export function GuidedWorkoutScreen({
                   </p>
                   <div className="training-focus-row">
                     <span>{formatTrainingFocus(activeEntry.trainingFocus)}</span>
+                    {(() => { const light = lighterOnPurpose(activeEntry); return light ? <span className="training-light-badge" data-testid="lighter-on-purpose" title={light.reason}><Feather size={13} aria-hidden="true" />{light.label}</span> : null; })()}
                     {activeEntry.supersetGroupId ? <span>paired work</span> : null}
                     {/* How-to preview sits on the card: small, but always one tap away. */}
                     <button type="button" className="training-preview-chip" data-testid={`preview-${activeExercise.id}`} onClick={() => loadPreview(activeExercise)} aria-label={`${activePreviewState ? "Hide" : "Show"} preview for ${activeExercise.name}`} aria-pressed={Boolean(activePreviewState)}>

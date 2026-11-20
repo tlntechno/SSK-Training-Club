@@ -69,3 +69,6 @@
 .training-app .training-post-choice small { color: var(--sp-muted); font-size: 12.5px; line-height: 1.4; }
 .training-app .training-post-session .training-post-choice button { border: 1px solid rgb(var(--sp-ink-rgb) / 0.16); background: rgb(var(--sp-ink-rgb) / 0.04); }
 .training-app .training-post-session .training-post-choice button[aria-checked="true"] { border-color: var(--sp-accent); background: rgb(var(--sp-accent-rgb) / 0.16); }
+
+/* Lighter on purpose: a planned light load gets its own calm badge (design feedback 2026-11-20). */
+.training-app .training-light-badge { display: inline-flex; align-items: center; gap: 5px; color: var(--sp-good, #a9c79a) !important; background: rgb(var(--sp-good-rgb, 169 199 154) / 0.14) !important; }

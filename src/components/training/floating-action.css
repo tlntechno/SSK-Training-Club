@@ -86,3 +86,7 @@
   .training-app .training-floating-action { animation: none; }
   .training-app .training-more-below svg { animation: none; }
 }
+
+/* Sticky stack (a dock inside a full-screen dialog): the dock and its "more below" arrow move together. */
+.training-app .training-floating-stack { position: sticky; bottom: max(14px, env(safe-area-inset-bottom)); z-index: 60; margin: 16px 0 calc(max(14px, env(safe-area-inset-bottom)) + 10px); }
+.training-app .training-more-below--stacked { position: absolute; left: 50%; bottom: calc(100% + 12px); translate: -50% 0; }

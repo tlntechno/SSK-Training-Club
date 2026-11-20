@@ -247,5 +247,5 @@
 .training-app .training-ai-review__unhappy[data-open="true"] .training-ai-review__unhappy-toggle svg { transform: rotate(180deg); }
 .training-app .training-ai-review__unhappy > div:not([hidden]) { animation: training-prep-stage-in 320ms ease both; }
 .training-app .training-ai-review__end { display: block; height: 1px; }
-.training-app .training-floating-action--dock.training-ai-review__dock { position: sticky; left: auto; bottom: max(14px, env(safe-area-inset-bottom)); width: 100%; margin-top: 6px; translate: none; }
+.training-app .training-floating-action--dock.training-ai-review__dock { position: static; left: auto; bottom: auto; width: 100%; translate: none; }
 .training-app .training-ai-review__dock .training-ai-review__start { min-height: 56px; margin: 0; font-size: 17px; animation: none; }

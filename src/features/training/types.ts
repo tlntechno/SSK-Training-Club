@@ -1110,4 +1110,6 @@ export interface TrainingBackup {
   personalExerciseDefinitions?: PersonalExerciseDefinition[];
   personalExerciseDefinitionsRevision?: string | null;
   gamification: GamificationState;
+  /** Set by "Delete my data": a copy from before the newest reset loses when two copies are merged. */
+  resetEpoch?: string;
 }

@@ -2,7 +2,7 @@ import { exerciseById } from "./seed";
 import { cardioTargetMinutes, inferCardioType, validCardioTarget } from "./cardio";
 import { normalizeExercisePreferences } from "./exercisePreferences";
 import { getContextualLoadCeiling, getExerciseHistorySamples, selectContextualLoadReference } from "./loadPrescription";
-import { estimateWorkoutDuration } from "./planner";
+import { boundedRestSeconds, estimateWorkoutDuration, REST_LIMITS_BY_FOCUS } from "./planner";
 import { buildTrainingDurationPolicy } from "./durationPolicy";
 import { buildIllnessPolicy, normalizeIllnessLevel, recentExposureBlocksExercise } from "./trainingContext";
 import { normalizeSetFeedback } from "./types";
@@ -761,6 +761,7 @@ export function buildCoachPlanningLimits(localDraft?: WorkoutSession, availableE
     returnRamp: trainingContext?.returnRamp,
     hardCardioCovered: trainingContext?.cardio.hardCardioCovered === true,
     learning: learningLimits(trainingContext),
+    restSecondsByFocus: REST_LIMITS_BY_FOCUS,
     exerciseCeilings: localDraft?.exercises.map((entry) => ({ exerciseId: entry.exerciseId, maximumLoadKg: entry.recommendedWeightKg ?? null, minimumAssistanceKg: entry.recommendedAssistanceKg ?? null, minimumRir: entry.targetRir ?? null, maximumSets: entry.whyReduced || trainingContext?.returnRamp.active ? entry.plannedSets : 5, maximumRpe: entry.intensityZone === "easy" || entry.intensityZone === "recovery" ? (entry.targetRpe ?? 7) + 0.5 : 10 })) ?? [],
     instructions: [
       "Choose only catalog exercises not in excludedExerciseIds. Keep completed false and every sets array empty.",
@@ -772,6 +773,7 @@ export function buildCoachPlanningLimits(localDraft?: WorkoutSession, availableE
       "Low days exclude main lifts, high-risk exercises, and heavy intensity. Respect protectedMuscleEffort when any primary muscle is protected.",
       "During returnRamp do not add sets to existing exercises, or prescribe heavy main lifts; respect its targetRirFloor.",
       "Active illness requires recovery sessionType, recovery intensity, only illness.allowedExerciseIds, no positive loads, and its duration, RPE, RIR, exercise and set limits. Rest-only requires an empty exercises array.",
+      "Keep restSeconds inside restSecondsByFocus for the exercise's trainingFocus: strength rests longest, hypertrophy less, light high-rep endurance work least; values outside are moved inside locally.",
       "Specify restSeconds per exercise (null uses the local default). Include every planned set and each cardio bout; use rep ranges as minutes for cardio. Supersets alternate legs and use full rest between rounds, not after each leg.",
       "While learning is set the coach doesn't know the user's starting point yet: include learning.prioritizePatterns first where they fit today, use a test-style top set (6-10 reps at RIR 2-3) for them, and keep learning.minimumRir and no heavy intensity for learning.limitedPatterns (all strength work when startingPointKnown is false). No aggressive progression and no block switches until then.",
       "Duration is calculated locally from reps, sets, rest, warmup and transitions. Do not add a full final-set rest before unrelated muscles; setup happens during the transition rest. Time and total-volume preferences can be reviewed by the user; pain, illness, recovery and load limits cannot be overridden."
@@ -941,7 +943,11 @@ function normalizeAiExerciseEntry(entry: ExerciseEntry, catalogById?: Map<string
     progressionRule: normalizeNullableText(entry.progressionRule),
     alternativeExerciseIds: alternativeExerciseIds?.length ? alternativeExerciseIds : undefined,
     trainingFocus: entry.trainingFocus ?? undefined,
-    restSeconds: normalizeNullableNumber(entry.restSeconds),
+    restSeconds: (() => {
+      const rest = normalizeNullableNumber(entry.restSeconds);
+      const exercise = catalogById?.get(entry.exerciseId) ?? exerciseById.get(entry.exerciseId);
+      return typeof rest === "number" ? boundedRestSeconds(rest, entry.trainingFocus ?? undefined, exercise) : rest;
+    })(),
     cardioTarget: entry.cardioTarget ? { durationMin: normalizeNullableNumber(entry.cardioTarget.durationMin), distanceMeters: normalizeNullableNumber(entry.cardioTarget.distanceMeters), watts: normalizeNullableNumber(entry.cardioTarget.watts), intensity: entry.cardioTarget.intensity ?? undefined, estimatedDurationMin: cardioTargetMinutes(entry.cardioTarget, inferCardioType(catalogById?.get(entry.exerciseId) ?? exerciseById.get(entry.exerciseId))) } : undefined,
     supersetGroupId: normalizeNullableText(entry.supersetGroupId),
     supersetRole: entry.supersetRole ?? undefined,

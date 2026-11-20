@@ -225,6 +225,26 @@ export interface RestRecommendation {
   reason: string;
 }
 
+/**
+ * Rest per training focus (design feedback 2026-11-20: strength rests were too short). Strength rests the longest,
+ * hypertrophy less, light high-rep volume and maintenance work the least. The same limits go to the AI coach.
+ */
+export const REST_LIMITS_BY_FOCUS: Record<TrainingFocus, { min: number; max: number }> = {
+  strength: { min: 180, max: 300 },
+  explosive: { min: 120, max: 240 },
+  hypertrophy: { min: 60, max: 150 },
+  endurance: { min: 30, max: 75 },
+  prehab: { min: 20, max: 60 },
+  recovery: { min: 0, max: 60 }
+};
+
+/** Planned rest kept inside its focus' limits; cardio, mobility and recovery moves are left as planned. */
+export function boundedRestSeconds(seconds: number, focus: TrainingFocus | undefined, exercise?: Pick<Exercise, "category">) {
+  if (!focus || !exercise || ["cardio", "mobility", "recovery"].includes(exercise.category)) return seconds;
+  const limits = REST_LIMITS_BY_FOCUS[focus];
+  return Math.min(limits.max, Math.max(limits.min, seconds));
+}
+
 export function suggestRestRecommendation(exercise: Exercise, setType: SetEntry["type"] = "working", focus?: TrainingFocus, paired = false): RestRecommendation {
   if (setType === "warmup") {
     return { seconds: 60, reason: "Warmup set: short rest is enough before the next ramp." };
@@ -244,6 +264,14 @@ export function suggestRestRecommendation(exercise: Exercise, setType: SetEntry[
 
   if (focus === "hypertrophy" && !exercise.mainLift) {
     return { seconds: paired ? 90 : 75, reason: paired ? "Accessory superset: moderate rest keeps quality without dragging the session." : "Accessory hypertrophy: shorter rest is enough when load is not maximal." };
+  }
+
+  if (focus === "hypertrophy") {
+    return { seconds: paired ? 120 : 135, reason: "Hypertrophy on a big lift: enough rest to keep the reps clean, shorter than strength work." };
+  }
+
+  if (focus === "strength") {
+    return { seconds: exercise.mainLift ? (paired ? 210 : 240) : 180, reason: paired ? "Heavy paired strength: still rest long enough to keep force output high." : exercise.mainLift ? "Heavy strength set: full rest so every set is as heavy as the first." : "Strength work: long rest keeps the load up." };
   }
 
   if (exercise.mainLift && (exercise.movementPattern === "squat" || exercise.movementPattern === "hinge" || exercise.movementPattern === "horizontalPush" || exercise.movementPattern === "verticalPush")) {
@@ -524,8 +552,12 @@ function workoutTimingSequence(workout: TimedWorkout, exerciseCatalog: Exercise[
 
 export function getEntryRestRecommendation(entry: ExerciseEntry, exercise: Exercise, type: SetType = "working", set?: SetEntry): RestRecommendation {
   const fallback = suggestRestRecommendation(exercise, type, entry.trainingFocus, Boolean(entry.supersetGroupId));
-  const seconds = set?.restSeconds ?? (type === "warmup" ? fallback.seconds : entry.restSeconds ?? entry.supersetRestSeconds ?? (exercise.category === "cardio" ? 0 : fallback.seconds));
-  return { seconds, reason: set?.restReason ?? entry.restReason ?? fallback.reason };
+  const plannedRest = entry.restSeconds ?? entry.supersetRestSeconds;
+  // A planned rest outside its focus' limits (an AI plan with 150 s on heavy bench) is brought inside them.
+  const planned = typeof plannedRest === "number" ? boundedRestSeconds(plannedRest, entry.trainingFocus, exercise) : undefined;
+  const adjusted = typeof plannedRest === "number" && planned !== plannedRest;
+  const seconds = set?.restSeconds ?? (type === "warmup" ? fallback.seconds : planned ?? (exercise.category === "cardio" ? 0 : fallback.seconds));
+  return { seconds, reason: set?.restReason ?? (adjusted ? fallback.reason : entry.restReason ?? fallback.reason) };
 }
 
 function timingSetWorkSeconds(item: WorkoutTimingSet) {

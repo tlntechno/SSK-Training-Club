@@ -1,6 +1,8 @@
 /* Check-in polish (design feedback 2026-11-18): floating footer on every step, and a tap-to-mark sore-areas step. */
 /* Sticky to the bottom of the dialog's scroll area (the dialog animates with a transform, so "fixed" would follow it). */
-.training-app .training-floating-action--dock.training-checkin-dock { position: sticky; left: auto; bottom: max(14px, env(safe-area-inset-bottom)); width: 100%; margin: 18px 0 0; translate: none; }
+/* Room under the dock as tall as its sticky offset (the iPhone home bar), so the last field is never under it once
+   scrolled to the end (design feedback 2026-11-20). */
+.training-app .training-floating-action--dock.training-checkin-dock { position: sticky; left: auto; bottom: max(14px, env(safe-area-inset-bottom)); width: 100%; margin: 28px 0 calc(max(14px, env(safe-area-inset-bottom)) + 10px); translate: none; }
 .training-app .training-checkin-dock .training-primary-button { flex: 1.6; gap: 8px; }
 .training-app .training-checkin-dock .training-checkin-dock__save { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 0 10px; border: 0 !important; background: rgb(var(--sp-ink-rgb) / 0.1) !important; color: var(--sp-ink); font-size: 14px; font-weight: 600; white-space: nowrap; }
 
