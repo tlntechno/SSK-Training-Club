@@ -7,8 +7,11 @@ export type AppErrorKind = "crash" | "promise" | "ai" | "sync" | "api";
 const recent = new Map<string, number>();
 const appVersion = process.env.NEXT_PUBLIC_APP_VERSION ?? "dev";
 
-/** Noise from browsers and extensions, not from Spark. */
-const ignored = (message: string, detail = "") => /ResizeObserver loop|Script error\.?$|chrome-extension:|moz-extension:|safari-extension:/i.test(`${message} ${detail}`);
+/**
+ * Noise from browsers and extensions, not from Spark. "Script error." is the browser's masked report of an error in a
+ * script from another site (an extension, a content blocker): no message, no location, nothing to act on.
+ */
+const ignored = (message: string, detail = "") => /^script error\.?$/i.test(message.trim()) || /ResizeObserver loop|chrome-extension:|moz-extension:|safari-extension:|safari-web-extension:/i.test(`${message} ${detail}`);
 
 export function reportAppError(kind: AppErrorKind, message: string, detail?: string) {
   if (typeof window === "undefined" || !message?.trim() || ignored(message, detail)) return;
