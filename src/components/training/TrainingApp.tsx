@@ -1791,7 +1791,9 @@ export function TrainingApp() {
     rewardAttemptsRef.current += 1;
     void fetch("/api/training/plan/calibration-reward", { method: "POST" })
       .then(async (response) => {
-        const body = (await response.json().catch(() => null)) as { ok?: boolean; granted?: boolean } | null;
+        const body = (await response.json().catch(() => null)) as { ok?: boolean; granted?: boolean; waiting?: boolean; message?: string } | null;
+        // Calibrated, but the Premium week waits for training on a few different days: say so, once a session.
+        if (body?.waiting && body.message) { rewardAttemptsRef.current = 3; setNotice(body.message); return; }
         if (!response.ok || !body?.ok) return;
         if (body.granted) setNotice(`Premium coach unlocked for ${CALIBRATION_REWARD_DAYS} days. Enjoy the sharper plans.`);
         setAuthState(await fetchTrainingAuthStatus());
@@ -2466,6 +2468,8 @@ export function TrainingApp() {
 
   /** The starting point test: a fixed full-body session that measures strength per pattern and fitness. */
   const startAssessmentWorkout = (profile: UserProfile = data.profile, minutes?: number) => {
+    // Choosing the test after skipping it puts the test back on the path to 100%.
+    if (profile.calibrationMode === "ownTraining") void persistProfile({ ...profile, calibrationMode: "assessment", updatedAt: new Date().toISOString() });
     // Continues where the test left off (design feedback 2026-11-19): only the movements still unknown, and the
     // cardio test only if fitness isn't measured yet. `minutes` is what the user has today.
     const workout = buildAssessmentWorkout(profile, exercises, {
@@ -3374,6 +3378,11 @@ export function TrainingApp() {
                 fullAccess={authState.status !== "authenticated" || authState.user?.admin !== false}
                 onFinishSetup={() => setOnboardingOpen(true)}
                 onStartTest={() => setAssessmentIntroOpen(true)}
+                onSkipTest={() => {
+                  void persistProfile({ ...data.profile, calibrationMode: "ownTraining", updatedAt: new Date().toISOString() });
+                  setNotice("Test skipped. The coach learns from your normal training; you can still do the test later.");
+                }}
+                workoutsLeftWithoutTest={getCoachCalibration({ ...data, profile: { ...data.profile, calibrationMode: "ownTraining" } }, exercises, trainingNow).workoutsLeft}
               />
             ) : null}
             momentumPanel={data.gamification.preferences.momentumOff ? null : <MomentumTodayPanel state={data.gamification} now={trainingNow} onToggle={(questId) => void toggleMomentumQuest(questId)} />}

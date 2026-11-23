@@ -2,6 +2,7 @@ import { PersonalExerciseSyncConflict } from "@/features/training/personalExerci
 import { NextResponse, type NextRequest } from "next/server";
 import { authNotConfiguredResponse, getTrainingUser, trainingAuthConfigured, trainingStoreKey, unauthorizedTrainingResponse } from "@/features/training/serverAuth";
 import { readTrainingSyncRecord, writeTrainingSyncRecord } from "@/features/training/serverSyncStore";
+import { noteWorkoutsSeen } from "@/features/training/workoutsSeenStore";
 import type { TrainingBackup } from "@/features/training/types";
 import { assertTrainingBackup } from "@/features/training/backupValidation";
 
@@ -52,6 +53,8 @@ export async function POST(request: NextRequest) {
   try {
     // Devices merge into the server copy; only a reset or a restore replaces it.
     const record = await writeTrainingSyncRecord(body.backup as TrainingBackup, auth.key, { merge: body.merge === true });
+    // The server's own record of when each workout first arrived (for the calibration reward's checks).
+    await noteWorkoutsSeen(auth.key, record.backup).catch(() => undefined);
     return NextResponse.json({ ok: true, authenticated: true, record });
   } catch (error) {
     if (error instanceof PersonalExerciseSyncConflict) return NextResponse.json({ ok: false, message: error.message }, { status: 409 });

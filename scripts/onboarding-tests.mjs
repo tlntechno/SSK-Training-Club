@@ -170,7 +170,13 @@ assert.equal(calibration.workoutsLeftLabel({ level: "learning", workoutsLeft: 1 
   assert.match(own.nextStep, /Train as usual and log weight, reps and reps left/);
   const ownDone = calibration.getCoachCalibration({ profile: { ...profile, calibrationMode: "ownTraining" }, workouts: [confirm, { ...logTest(day(4)), purpose: undefined }], cardio: [], readiness: [checkIn(day(3, 9)), checkIn(day(1, 9)), checkIn(day(0, 9))] }, catalog, now);
   assert.equal(ownDone.level, "calibrated", "own training reaches 100% once every pattern is measured and confirmed");
-  const switched = calibration.getCoachCalibration({ profile: { ...profile, calibrationMode: "ownTraining" }, workouts: [logTest(day(2))], cardio: [], readiness: [] }, catalog, now);
+  // 2026-11-20: a test that was started can be skipped; what it measured still counts. Starting the test from
+  // own training switches the mode back explicitly (in the app), not by the test merely existing.
+  const skippedAfterStart = calibration.getCoachCalibration({ profile: { ...profile, calibrationMode: "ownTraining" }, workouts: [logTest(day(2))], cardio: [], readiness: [] }, catalog, now);
+  assert.equal(skippedAfterStart.ownTraining, true, "skipping after starting the test stays on own training");
+  assert.equal(skippedAfterStart.items.some((item) => item.id === "assessment"), false, "the test item is gone");
+  assert.ok(skippedAfterStart.percent > own.percent, "what the started test measured still counts");
+  const switched = calibration.getCoachCalibration({ profile: { ...profile, calibrationMode: "assessment" }, workouts: [logTest(day(2))], cardio: [], readiness: [] }, catalog, now);
   assert.equal(switched.ownTraining, false, "doing the test after all switches back to the test path");
 }
 

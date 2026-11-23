@@ -3,7 +3,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { COACH_MODEL_LUNA, isBackgroundCoachMode } from "@/features/training/coachModels";
 import { buildRulesFallbackResponse, friendlyCoachDraftValidationMessage, getCoachDraftValidationIssue, getCoachModelForMode, presentRejectedCoachDraftResponse, sanitizeCoachDraftRequest, TRAINING_COACH_RESPONSE_SCHEMA, validateCoachAdviceResponse, validateCoachDraftResponse } from "@/features/training/aiCoach";
 import { authNotConfiguredResponse, getTrainingUser, trainingAuthConfigured, unauthorizedTrainingResponse } from "@/features/training/serverAuth";
-import { aiQuotaExceededResponse, consumeAiQuota } from "@/features/training/aiQuota";
+import { aiJobBelongsTo, aiQuotaExceededResponse, consumeAiQuota, recordAiJobOwner } from "@/features/training/aiQuota";
 import { AI_TIMEOUT_DEFAULT_MS, AI_TIMEOUT_MAX_MS, AI_TIMEOUT_MIN_MS, type CoachDraftRequest, type CoachProviderMode } from "@/features/training/types";
 
 export const runtime = "nodejs";
@@ -186,6 +186,8 @@ export async function POST(request: NextRequest) {
 
   let body: IncomingPayload;
 
+  // Oversized requests are refused before parsing (2026-11-20: limits against misusing the AI).
+  if (Number(request.headers.get("content-length") ?? 0) > 600000) return NextResponse.json({ ok: false, message: "That request is too large." }, { status: 413 });
   try {
     body = (await request.json()) as IncomingPayload;
   } catch {
@@ -193,8 +195,11 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ ok: false, message: "Invalid coach request JSON." }, { status: 400 });
   }
 
-  if ((body.jobId || body.cancelJobId) && !(await getTrainingUser(request))) {
-    return unauthorizedTrainingResponse("Sign in to continue the AI training job.");
+  if (body.jobId || body.cancelJobId) {
+    const jobUser = await getTrainingUser(request);
+    if (!jobUser) return unauthorizedTrainingResponse("Sign in to continue the AI training job.");
+    // Only the account that started a background job can follow or cancel it.
+    if (!(await aiJobBelongsTo(String(body.jobId ?? body.cancelJobId), jobUser))) return NextResponse.json({ ok: false, message: "That AI job belongs to another account." }, { status: 403 });
   }
 
   if (!isCoachRequest(body.request)) {
@@ -230,7 +235,7 @@ export async function POST(request: NextRequest) {
   }
   if (!body.jobId && !body.cancelJobId) {
     const quota = await consumeAiQuota(trainingUser, body.mode, undefined, "coach");
-    if (!quota.ok) return aiQuotaExceededResponse(quota.limit, quota.approved, quota.tier);
+    if (!quota.ok) return aiQuotaExceededResponse(quota.limit, quota.approved, quota.tier, quota.reason);
     // The plan decides the model: a model it lacks, or has used up today, steps down to the next one.
     if (quota.mode) body.mode = quota.mode;
   }
@@ -301,6 +306,7 @@ export async function POST(request: NextRequest) {
     const providerRecord = typeof payload === "object" && payload !== null ? payload as { id?: unknown; status?: unknown; model?: unknown } : {};
     const modelUsed = typeof providerRecord.model === "string" ? providerRecord.model : usedLunaFallback ? COACH_MODEL_LUNA : getCoachModelForMode(body.mode);
     if (useBackground && typeof providerRecord.id === "string" && (providerRecord.status === "queued" || providerRecord.status === "in_progress")) {
+      if (trainingUser) await recordAiJobOwner(providerRecord.id, trainingUser.id);
       return NextResponse.json({ ok: true, configured: true, requestId, modelUsed, job: { id: providerRecord.id, status: providerRecord.status } }, { status: 202 });
     }
     if (providerRecord.status === "failed" || providerRecord.status === "cancelled" || providerRecord.status === "incomplete") {

@@ -106,6 +106,8 @@ export async function POST(request: NextRequest) {
 
   let body: IncomingPayload;
 
+  // Oversized requests are refused before parsing (2026-11-20: limits against misusing the AI).
+  if (Number(request.headers.get("content-length") ?? 0) > 200000) return NextResponse.json({ ok: false, message: "That request is too large." }, { status: 413 });
   try {
     body = (await request.json()) as IncomingPayload;
   } catch {
@@ -139,7 +141,7 @@ export async function POST(request: NextRequest) {
     return unauthorizedTrainingResponse("Sign in to use AI next-set suggestions.");
   }
   const quota = await consumeAiQuota(trainingUser, body.mode, undefined, "next-set");
-  if (!quota.ok) return aiQuotaExceededResponse(quota.limit, quota.approved, quota.tier);
+  if (!quota.ok) return aiQuotaExceededResponse(quota.limit, quota.approved, quota.tier, quota.reason);
   // The plan decides the model: a model it lacks, or has used up today, steps down to the next one.
   if (quota.mode) body.mode = quota.mode;
 

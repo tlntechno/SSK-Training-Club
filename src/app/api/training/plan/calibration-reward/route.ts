@@ -4,6 +4,8 @@ import { getCoachCalibration } from "@/features/training/coachCalibration";
 import { exercises } from "@/features/training/seed";
 import { authNotConfiguredResponse, getTrainingUser, trainingAuthConfigured, trainingStoreKey, unauthorizedTrainingResponse } from "@/features/training/serverAuth";
 import { readTrainingSyncRecord } from "@/features/training/serverSyncStore";
+import { calibrationRewardEligibility } from "@/features/training/calibrationRewardRules";
+import { readWorkoutsSeen } from "@/features/training/workoutsSeenStore";
 
 export const runtime = "nodejs";
 
@@ -25,6 +27,9 @@ export async function POST(request: NextRequest) {
   if (calibration.level !== "calibrated") {
     return NextResponse.json({ ok: false, percent: calibration.percent, message: `The coach is at ${calibration.percent}%. ${calibration.nextStep}` }, { status: 409 });
   }
+  // 100% is enough for the coach; the Premium week also needs real training on a few different days.
+  const eligibility = calibrationRewardEligibility(backup, catalog, await readWorkoutsSeen(trainingStoreKey(user)));
+  if (!eligibility.ok) return NextResponse.json({ ok: false, waiting: true, trainingDays: eligibility.trainingDays, message: eligibility.message }, { status: 409 });
   const { reward, granted } = await grantCalibrationReward(user.id);
   return NextResponse.json({ ok: true, granted, reward, ai: await aiAllowance(user.id) });
 }

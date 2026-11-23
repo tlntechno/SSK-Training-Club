@@ -260,3 +260,18 @@ test("the check-in offers a fast or a best-quality AI plan and uses the matching
   await generate("quality");
   expect(modes[1]).toBe("aiAssistSol");
 });
+
+// 2026-11-20: people who have trained for a long time can skip the starting point test; they hear what it costs first.
+test("the starting point test can be skipped, after saying it takes longer", async ({ page }) => {
+  await setUpNewUser(page);
+  const card = page.getByTestId("coach-learning");
+  await expect(card).toContainText("Coach is learning you");
+  await card.getByTestId("skip-assessment").click();
+  const confirm = card.getByTestId("skip-assessment-confirm");
+  await expect(confirm).toContainText("It takes longer");
+  await expect(confirm).toContainText(/about \d+ workouts instead of \d+/);
+  await confirm.getByTestId("skip-assessment-yes").click();
+  await expect(card).toContainText("Coach is learning from your training");
+  await expect(card.getByTestId("start-assessment")).toContainText("Want the coach to learn faster? Do the starting point test");
+  await expect(card).not.toContainText("Starting point test0%");
+});
