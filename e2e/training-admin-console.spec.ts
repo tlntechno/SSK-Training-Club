@@ -44,6 +44,7 @@ test("everyone but the owner gets a 404, admins included", async ({ page }) => {
 });
 
 test("the owner sees accounts and usage, and gives an account a plan and a Premium week", async ({ browser }) => {
+  test.setTimeout(120_000);
   const code = await accessCode();
   test.skip(!code, "Needs TRAINING_ACCESS_CODE for the owner's session.");
   const userContext = await browser.newContext();
@@ -69,6 +70,7 @@ test("the owner sees accounts and usage, and gives an account a plan and a Premi
   await expect(panel).toContainText("Wants pro");
 
   await panel.getByLabel("Plan", { exact: true }).selectOption("pro");
+  await panel.getByLabel("Message to them").fill("Enjoy Pro, and thanks for testing!");
   await panel.getByRole("button", { name: "Save plan" }).click();
   await expect(panel).toContainText("Plan set to Pro.");
   await panel.getByRole("button", { name: "Give a Premium week" }).click();
@@ -78,6 +80,22 @@ test("the owner sees accounts and usage, and gives an account a plan and a Premi
   const status = await user.evaluate(async () => (await fetch("/api/training/auth/status")).json());
   expect(status.user.ai).toMatchObject({ baseTier: "pro", limits: { aiAssistQuality: 3 } });
   expect(status.user.ai.rewardUntil).toBeTruthy();
+
+  // The user hears about it once, with the owner's message (2026-11-20).
+  await user.reload();
+  // This test account never finished setup, so setup opens first; the welcome waits until it is closed.
+  await expect(user.getByTestId("onboarding")).toBeVisible({ timeout: 15_000 });
+  await user.keyboard.press("Escape");
+  const welcome = user.getByTestId("upgrade-welcome");
+  await expect(welcome).toContainText("An admin has upgraded your account");
+  await expect(welcome).toContainText("You're on Pro.");
+  await expect(welcome.getByTestId("upgrade-welcome-message")).toHaveText("Enjoy Pro, and thanks for testing!");
+  await welcome.getByTestId("upgrade-welcome-close").click();
+  await expect(welcome).toHaveCount(0);
+  await user.reload();
+  await expect(user.getByTestId("adaptive-coach").or(user.getByTestId("onboarding")).first()).toBeVisible();
+  await user.waitForTimeout(1500);
+  await expect(user.getByTestId("upgrade-welcome")).toHaveCount(0);
 
   // An admin still can't open the console.
   await panel.getByRole("button", { name: "Make admin" }).click();

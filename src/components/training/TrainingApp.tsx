@@ -30,6 +30,7 @@ import {
 } from "lucide-react";
 import { AccountAccessPanel } from "./AccountAccessPanel";
 import { InstallSparkBanner, InstallSparkSettingRow } from "./InstallSparkCard";
+import { UpgradeWelcome, upgradeToWelcome } from "./UpgradeWelcome";
 import { CardioBars, MiniBarChart } from "./TrainingCharts";
 import { CoachChatPanel } from "./CoachChatPanel";
 import { ExercisePickerModal } from "./ExercisePickerModal";
@@ -1742,6 +1743,7 @@ export function TrainingApp() {
   const [assessmentIntroOpen, setAssessmentIntroOpen] = useState(false);
   const [staleDismissedId, setStaleDismissedId] = useState<string | null>(null);
   const [pendingCheckIn, setPendingCheckIn] = useState(false);
+  const [welcomedUpgradeId, setWelcomedUpgradeId] = useState<string | null>(null);
   const markWorkoutChosen = (id: string | null) => {
     setChosenDraftId(id);
     try { if (id) localStorage.setItem(CHOSEN_DRAFT_KEY, id); else localStorage.removeItem(CHOSEN_DRAFT_KEY); } catch { /* storage unavailable */ }
@@ -3546,6 +3548,12 @@ export function TrainingApp() {
           onStart={(minutes) => { setAssessmentIntroOpen(false); startAssessmentWorkout(data.profile, minutes); }}
         />
       ) : null}
+      {(() => {
+        // An admin upgraded this account: say so once (2026-11-20), never on top of setup or another dialog.
+        const grant = authState.status === "authenticated" ? upgradeToWelcome(authState.user?.ai?.grant) : null;
+        if (!grant || grant.id === welcomedUpgradeId || onboardingOpen || assessmentIntroOpen || typeof accountCheck === "object" || momentumCelebration || builderState) return null;
+        return <UpgradeWelcome grant={grant} onClose={() => setWelcomedUpgradeId(grant.id)} />;
+      })()}
       {onboardingOpen && typeof accountCheck !== "object" ? (
         <TrainingSetupWizard
           profile={data.profile}
@@ -4188,6 +4196,13 @@ function ProfileScreen({
           <p>Your body stats, how you train, and how the app behaves.</p>
         </div>
       </div>
+      {authState.status === "authenticated" && authState.user?.ai ? (
+        // The plan at a glance (2026-11-20); the full plan card lives in Settings.
+        <button type="button" className="training-plan-pill" data-testid="profile-plan-pill" onClick={() => { setStep("tools"); window.setTimeout(() => { const panel = document.querySelector<HTMLDetailsElement>("[data-testid='your-plan']"); if (panel) { panel.open = true; panel.scrollIntoView({ behavior: "smooth", block: "start" }); } }, 60); }}>
+          <span className={`training-plan-chip training-plan-chip--${authState.user.ai.tier}`}>{ACCOUNT_TIERS[authState.user.ai.tier].label}</span>
+          <span>{authState.user.ai.tier === "free" ? "Everything you need to train is included" : `Thanks for supporting Spark${authState.user.ai.rewardUntil || authState.user.ai.tierUntil ? ` · until ${new Date((authState.user.ai.tierUntil ?? authState.user.ai.rewardUntil)!).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}` : ""}`}</span>
+        </button>
+      ) : null}
 
       <div className="training-progress-menu training-profile-steps" aria-label="Profile steps">
         <button type="button" className={step === "profile" ? "is-active" : ""} onClick={() => setStep("profile")}>

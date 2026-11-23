@@ -128,7 +128,10 @@ test("a new account: setup, opt-in habits, starting point test, coach learning c
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const plan = page.getByTestId("your-plan");
   await expect(plan).toContainText("Free · 3 of 3 AI requests left today");
-  await plan.locator("summary").click();
+  await plan.locator("> summary").click();
+  await expect(plan).toContainText("Nothing you need to train is locked.");
+  await plan.getByTestId("plan-more").locator("> summary").click();
+  await expect(plan.getByTestId("plan-more")).toContainText("You don't need to upgrade");
   await expect(plan.getByTestId("plan-comparison")).toContainText("59 kr / month · coming soon");
   await plan.getByRole("button", { name: "Upgrade to Premium" }).click();
   await plan.getByRole("button", { name: "I'm interested" }).click();

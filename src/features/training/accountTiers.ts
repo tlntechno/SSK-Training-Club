@@ -51,6 +51,8 @@ export interface AccountAllowance {
   /** Totals over all models. */
   limit: number;
   usedToday: number;
+  /** What gave the account its paid plan: a plan or a Premium week from the owner, or the calibration reward. */
+  grant?: { id: string; kind: "plan" | "week" | "calibration"; tier: AccountTier; until: string | null; message?: string | null } | null;
 }
 
 export const CALIBRATION_REWARD_DAYS = 7;
