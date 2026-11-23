@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Sparkles } from "lucide-react";
+import { Check, Sparkles } from "lucide-react";
+import "./plan.css";
 import { ACCOUNT_TIERS, TIER_MODEL_LABELS, TIER_MODEL_STEP_DOWN, TIER_ORDER, type AccountAllowance, type AccountTier } from "@/features/training/accountTiers";
 
 type Interest = { tier: AccountTier; at: string } | null;
@@ -64,22 +65,31 @@ export function AccountAccessPanel({ interest: initialInterest = null }: { inter
       ? "Admin · full AI access"
       : `${ACCOUNT_TIERS[data.ai.tier].label} · ${Math.max(0, data.ai.limit - data.ai.usedToday)} of ${data.ai.limit} AI requests left today`;
 
+  const tier = data && !data.admin ? data.ai.tier : null;
+  const plan = tier ? ACCOUNT_TIERS[tier] : null;
   return (
-    <details className="training-panel training-disclosure-panel training-setting-row training-ai-access" data-testid="your-plan" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
+    <details className="training-panel training-disclosure-panel training-setting-row training-ai-access training-plan-card" data-testid="your-plan" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary>
         <i className="training-setting-icon" aria-hidden="true"><Sparkles size={18} /></i>
         <div>
           <span className="training-label">Your plan</span>
-          <h2>{data?.admin ? "Full AI access" : data ? `${ACCOUNT_TIERS[data.ai.tier].label} plan` : "Your plan"}</h2>
+          <h2>{data?.admin ? "Full AI access" : plan ? <><span className={`training-plan-chip training-plan-chip--${tier}`}>{plan.label}</span>{tier === "free" ? "Everything you need" : "Thanks for your support"}</> : "Your plan"}</h2>
           <p>{summary}</p>
         </div>
       </summary>
       <div className="training-disclosure-panel__body">
-        {data && !data.admin ? (
+        {data && !data.admin && plan && tier ? (
           <>
+            {/* What you have comes first; on Free it's the whole app (2026-11-20: as much "you don't need to upgrade" as possible). */}
+            <section className="training-plan__have" aria-label="What your plan includes">
+              <p>{tier === "free"
+                ? "Daily plans, logging, progress and Momentum are all included. The coach plans every session, with or without AI. Nothing you need to train is locked."
+                : `You're on ${plan.label}. Everything in Free, with more AI on top.`}</p>
+              <ul>{plan.features.map((feature) => <li key={feature}><Check size={15} aria-hidden="true" />{feature}</li>)}</ul>
+            </section>
             {data.ai.rewardUntil ? (
               <p className="training-plan__reward" data-testid="plan-reward">
-                Premium coach: {daysLeft(data.ai.rewardUntil)} day{daysLeft(data.ai.rewardUntil) === 1 ? "" : "s"} left. Your reward for calibrating the coach.
+                Premium coach: {daysLeft(data.ai.rewardUntil)} day{daysLeft(data.ai.rewardUntil) === 1 ? "" : "s"} left.{data.ai.grant?.kind === "calibration" ? " Your reward for calibrating the coach." : ""}
               </p>
             ) : null}
             {data.ai.tierUntil ? <p className="training-ai-access__note">{ACCOUNT_TIERS[data.ai.baseTier].label} until {shortDate(data.ai.tierUntil)}.</p> : null}
@@ -88,13 +98,23 @@ export function AccountAccessPanel({ interest: initialInterest = null }: { inter
                 <li key={mode}>
                   <span>{TIER_MODEL_LABELS[mode]}</span>
                   <strong>{data.ai.used[mode]} of {data.ai.limits[mode]} used today</strong>
+                  <i aria-hidden="true"><b style={{ width: `${Math.min(100, (data.ai.used[mode] / data.ai.limits[mode]) * 100)}%` }} /></i>
                 </li>
               ))}
             </ul>
             <p className="training-ai-access__note">
-              When a model&apos;s requests run out, the coach uses the next one down, then its built-in rules until tomorrow.
+              When today&apos;s AI requests run out, the built-in coach takes it from here until tomorrow. Your training doesn&apos;t change.
             </p>
-            <PlanComparison current={data.ai.tier} interest={interest} busy={busyId === "interest"} onInterest={markInterest} />
+            {tier !== "pro" ? (
+              <details className="training-plan__more" data-testid="plan-more">
+                <summary>Want more AI? See Premium and Pro</summary>
+                <p className="training-plan__support">
+                  You don&apos;t need to upgrade: training, logging and the coach work the same on every plan. Paid plans add more AI
+                  requests and help the small team behind Spark keep building it. They&apos;re coming soon.
+                </p>
+                <PlanComparison current={tier} interest={interest} busy={busyId === "interest"} onInterest={markInterest} />
+              </details>
+            ) : null}
           </>
         ) : null}
 
@@ -112,7 +132,7 @@ function PlanComparison({ current, interest, busy, onInterest }: { current: Acco
   const [asking, setAsking] = useState<AccountTier | null>(null);
   return (
     <div className="training-plan__grid" data-testid="plan-comparison">
-      {TIER_ORDER.map((tier) => {
+      {TIER_ORDER.filter((tier) => current === null || TIER_ORDER.indexOf(tier) > TIER_ORDER.indexOf(current)).map((tier) => {
         const plan = ACCOUNT_TIERS[tier];
         const isCurrent = tier === current;
         const higher = current !== null && TIER_ORDER.indexOf(tier) > TIER_ORDER.indexOf(current);
@@ -137,7 +157,7 @@ function PlanComparison({ current, interest, busy, onInterest }: { current: Acco
                   <button type="button" className="training-primary-button" disabled={busy} onClick={() => { onInterest(tier); setAsking(null); }}>I&apos;m interested</button>
                 </div>
               ) : (
-                <button type="button" className="training-primary-button" onClick={() => setAsking(tier)}>Upgrade to {plan.label}</button>
+                <button type="button" className="training-ghost-button" onClick={() => setAsking(tier)}>Upgrade to {plan.label}</button>
               )
             ) : null}
           </section>
