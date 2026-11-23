@@ -83,8 +83,9 @@ export function getCoachCalibration(input: CalibrationInput, catalog: Exercise[]
   const basicsDone = input.profile.heightCm > 0 && input.profile.weightKg > 0;
 
   // Own training (user decision 2026-11-19): no starting point test, the coach learns only from logged workouts. The
-  // test item drops out and its weight moves to strength, confirmation and fitness.
-  const ownTraining = input.profile.calibrationMode === "ownTraining" && !assessmentStarted;
+  // test item drops out and its weight moves to strength, confirmation and fitness. Skipping a test that was already
+  // started keeps what it measured (2026-11-20: people who have trained for years shouldn't need the test).
+  const ownTraining = input.profile.calibrationMode === "ownTraining";
   const mappedShare = (patterns.length - unmappedPatterns.length) / patterns.length;
   const confirmedShare = mainPatterns.length ? (mainPatterns.length - unconfirmedPatterns.length) / mainPatterns.length : 1;
   const checkInShare = Math.min(checkIns, CALIBRATION_CHECK_INS) / CALIBRATION_CHECK_INS;

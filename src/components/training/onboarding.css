@@ -49,3 +49,8 @@
 .training-app .training-sauna-cold__chips button { min-height: 40px; padding: 0 4px; border: 1px solid rgb(var(--sp-ink-rgb) / 0.12); border-radius: 12px; background: none; color: var(--sp-ink); font-size: 13.5px; }
 .training-app .training-sauna-cold__chips button[aria-checked="true"] { border-color: var(--sp-accent); background: rgb(var(--sp-accent-rgb) / 0.16); }
 .training-app .training-coach-learning__optional-test { justify-self: start; min-height: 40px; padding: 0; border: 0; background: none; box-shadow: none; color: var(--sp-link); font-size: 14px; font-weight: 650; text-align: left; text-decoration: underline; text-underline-offset: 3px; }
+
+/* Skip the starting point test, with what it costs (2026-11-20). */
+.training-app .training-coach-learning__skip { display: grid; gap: 10px; padding: 12px 14px; border-radius: 14px; background: rgb(var(--sp-ink-rgb, 242 236 228) / 0.05); }
+.training-app .training-coach-learning__skip p { margin: 0; color: var(--sp-ink-2, #ddd5ca); font-size: 13.5px; line-height: 1.5; }
+.training-app .training-coach-learning__skip > div { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }

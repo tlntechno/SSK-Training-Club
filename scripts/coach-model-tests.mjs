@@ -85,7 +85,7 @@ async function invoke(route, mode, responses = [{}], extra = {}, validationOverr
     "@/features/training/coachChat": helpers,
     "@/features/training/types": { AI_TIMEOUT_DEFAULT_MS: 60000, AI_TIMEOUT_MIN_MS: 1000, AI_TIMEOUT_MAX_MS: 120000 },
     "@/features/training/serverAuth": { trainingAuthConfigured: () => true, isTrainingSessionValid: () => true, getTrainingUser: async () => ({ id: "owner", owner: true, via: "accessCode" }) },
-    "@/features/training/aiQuota": { consumeAiQuota: async () => ({ ok: true }), aiQuotaExceededResponse: (limit) => ({ body: { ok: false, quotaExceeded: true, limit }, status: 429 }) }
+    "@/features/training/aiQuota": { consumeAiQuota: async () => ({ ok: true }), aiQuotaExceededResponse: (limit) => ({ body: { ok: false, quotaExceeded: true, limit }, status: 429 }), aiJobBelongsTo: async () => true, recordAiJobOwner: async () => undefined }
   }, {
     process: { env: { OPENAI_API_KEY: "test-only-not-a-real-key" } },
     crypto: { randomUUID: () => "test-request" }, AbortController,
@@ -159,7 +159,8 @@ for (const previewOnly of [false, true]) {
   const nextServer = { NextResponse: { json: (body, init) => ({ body, status: init?.status ?? 200 }) } };
   const tiers = load("src/features/training/accountTiers.ts");
   const stats = load("src/features/training/adminStats.ts", { "./accountStore": memoryStore });
-  const quota = load("src/features/training/aiQuota.ts", { "next/server": nextServer, "./accountStore": memoryStore, "./accountTiers": tiers, "./adminStats": stats }, { process: { env: {} } });
+  // A day of requests fired at one instant: the per-minute misuse guard is tested on its own below.
+  const quota = load("src/features/training/aiQuota.ts", { "next/server": nextServer, "./accountStore": memoryStore, "./accountTiers": tiers, "./adminStats": stats }, { process: { env: { AI_MAX_PER_MINUTE: "1000" } } });
   const plain = (value) => JSON.parse(JSON.stringify(value));
   const friend = { id: "friend", owner: false, admin: false, via: "account" };
   const day = new Date("2026-11-18T10:00:00Z");
@@ -181,6 +182,26 @@ for (const previewOnly of [false, true]) {
   const premiumAllowance = await quota.aiAllowance("friend", day);
   assert.deepEqual(plain(premiumAllowance.used), { aiAssistCheap: 4, aiAssistSol: 10, aiAssistQuality: 0 }, "usage is counted per model (3 Free Luna earlier today, then 1 after Sol ran out)");
   assert.equal(premiumAllowance.limit, 30, "the total is the sum over models");
+
+  // Misuse guard (2026-11-20): a few requests a minute and a daily ceiling for everyone, admins and the owner included.
+  {
+    const guarded = load("src/features/training/aiQuota.ts", { "next/server": nextServer, "./accountStore": memoryStore, "./accountTiers": tiers, "./adminStats": stats }, { process: { env: { AI_MAX_PER_MINUTE: "3", AI_DAILY_CEILING: "5" } } });
+    const owner = { id: "guard-owner", owner: true, admin: true, via: "account" };
+    const minute = new Date("2026-11-20T09:00:10Z");
+    for (let index = 0; index < 3; index += 1) assert.equal((await guarded.consumeAiQuota(owner, "aiAssistSol", minute)).ok, true, "a few requests a minute are fine, even for the owner");
+    const burst = await guarded.consumeAiQuota(owner, "aiAssistSol", minute);
+    assert.equal(burst.ok, false, "a burst is refused"); assert.equal(burst.reason, "burst");
+    assert.match((await guarded.aiQuotaExceededResponse(burst.limit, true, "pro", "burst").body).message, /Wait a minute/);
+    assert.equal((await guarded.consumeAiQuota(owner, "aiAssistSol", new Date("2026-11-20T09:01:10Z"))).ok, true, "the next minute is open again");
+    await guarded.consumeAiQuota(owner, "aiAssistSol", new Date("2026-11-20T09:02:10Z"));
+    const ceiling = await guarded.consumeAiQuota(owner, "aiAssistSol", new Date("2026-11-20T09:03:10Z"));
+    assert.equal(ceiling.reason, "ceiling", "the daily ceiling holds for the owner too");
+    // Background jobs belong to whoever started them.
+    await guarded.recordAiJobOwner("job-1", "friend");
+    assert.equal(await guarded.aiJobBelongsTo("job-1", { id: "friend", owner: false }), true);
+    assert.equal(await guarded.aiJobBelongsTo("job-1", { id: "stranger", owner: false }), false, "another account can't follow someone's job");
+    assert.equal(await guarded.aiJobBelongsTo("unknown-job", { id: "stranger", owner: false }), false);
+  }
 
   // Pro adds Astra; Free clears plan and approval.
   await quota.setAccountTier("friend", "pro", { grantedBy: "owner@example.com" }, day);

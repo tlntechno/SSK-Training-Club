@@ -56,7 +56,8 @@ const tsc = spawnSync(
     join(rootDir, "src", "features", "training", "aiCosts.ts"),
     join(rootDir, "src", "features", "training", "storage.ts"),
     join(rootDir, "src", "features", "training", "syncMerge.ts"),
-    join(rootDir, "src", "features", "training", "workoutPace.ts")
+    join(rootDir, "src", "features", "training", "workoutPace.ts"),
+    join(rootDir, "src", "features", "training", "calibrationRewardRules.ts")
   ],
   { cwd: rootDir, encoding: "utf8" }
 );
@@ -2485,4 +2486,31 @@ console.log("Training domain tests passed: scoring, adaptations, history integri
   const withoutRest = estimateRemainingWorkout(session, { elapsedSec: 24 * 60, warmupDone: true });
   assert.equal(left.remainingSec - withoutRest.remainingSec, 180, "The running rest is added on top");
   console.log("Rest and pace tests passed: rest limits per focus, running rest counted, pace only stretches.");
+}
+
+{
+  // The calibration reward is harder to fake (2026-11-20).
+  const rules = require(join(buildDir, "calibrationRewardRules.js"));
+  const { isRatedSet } = require(join(buildDir, "calibrationBasics.js"));
+  const { exercises } = require(join(buildDir, "seed.js"));
+  const bench = exercises.find((exercise) => exercise.id === "bench-press");
+  assert.equal(isRatedSet({ id: "a", type: "working", reps: 8, weightKg: 80, rir: 2, pain: false }, bench), true, "A normal set counts");
+  assert.equal(isRatedSet({ id: "b", type: "working", reps: 300, weightKg: 80, rir: 2, pain: false }, bench), false, "300 reps don't count");
+  assert.equal(isRatedSet({ id: "c", type: "working", reps: 5, weightKg: 999, rir: 2, pain: false }, bench), false, "999 kg doesn't count");
+  const set = (id, minute) => ({ id, type: "working", reps: 8, weightKg: 80, rir: 2, pain: false, completedAt: new Date(Date.UTC(2026, 10, 20, 10, minute)).toISOString() });
+  const workout = (id, minutes) => ({ id, date: "2026-11-20T10:00:00Z", blockId: "cutRecomp", sessionType: "upper strength", completed: true, exercises: [{ id: `${id}-e`, exerciseId: "bench-press", plannedSets: 3, targetRepRange: [8, 8], sets: minutes.map((minute, index) => set(`${id}-${index}`, minute)) }] });
+  const real = (id) => workout(id, [0, 4, 9]);
+  const tapped = workout("tapped", [0, 0, 0]);
+  const byId = new Map(exercises.map((exercise) => [exercise.id, exercise]));
+  assert.equal(rules.isQualifyingWorkout(real("r"), byId), true, "Three sets over nine minutes qualify");
+  assert.equal(rules.isQualifyingWorkout(tapped, byId), false, "Sets tapped in within seconds don't");
+  const backup = { workouts: [real("w1"), real("w2"), real("w3")] };
+  // Uploaded in one go: one server day, whatever dates the workouts carry.
+  const oneGo = rules.updateWorkoutsSeen({}, backup, new Date("2026-11-20T12:00:00Z"));
+  assert.equal(rules.calibrationRewardEligibility(backup, exercises, oneGo).ok, false, "Three workouts uploaded at once wait");
+  assert.match(rules.calibrationRewardEligibility(backup, exercises, oneGo).message, /3 different days \(1 so far\)/);
+  const spread = { w1: "2026-11-18T12:00:00.000Z", w2: "2026-11-19T12:00:00.000Z", w3: "2026-11-20T12:00:00.000Z" };
+  assert.equal(rules.calibrationRewardEligibility(backup, exercises, spread).ok, true, "Real training on three days unlocks it");
+  assert.equal(rules.updateWorkoutsSeen(spread, backup, new Date("2026-11-25T00:00:00Z")).w1, "2026-11-18T12:00:00.000Z", "First seen never moves");
+  console.log("Calibration reward tests passed: implausible sets ignored, tapped-in workouts don't qualify, server-seen days required.");
 }

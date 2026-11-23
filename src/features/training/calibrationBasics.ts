@@ -14,6 +14,8 @@ export const isBodyweightExercise = (exercise: Pick<Exercise, "equipment">) => e
 export function isRatedSet(set: SetEntry, exercise: Pick<Exercise, "equipment"> | undefined) {
   if (!exercise || set.type === "warmup" || !(set.reps > 0)) return false;
   if (typeof set.rir !== "number" && typeof set.rpe !== "number") return false;
+  // Implausible numbers teach the coach nothing (2026-11-20: harder to fake the way to 100%).
+  if (set.reps > 50 || (set.weightKg ?? 0) > 500 || (set.perHandKg ?? 0) > 150 || (typeof set.rir === "number" && (set.rir < 0 || set.rir > 10))) return false;
   return Boolean(set.weightKg || set.perHandKg || set.assistanceKg) || isBodyweightExercise(exercise);
 }
 
