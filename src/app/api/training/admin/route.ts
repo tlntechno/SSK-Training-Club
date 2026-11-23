@@ -20,9 +20,9 @@ export async function GET(request: NextRequest) {
 }
 
 type Action =
-  | { action: "setTier"; userId: string; tier: unknown; until?: unknown }
+  | { action: "setTier"; userId: string; tier: unknown; until?: unknown; message?: unknown }
   | { action: "setAdmin"; userId: string; admin: unknown }
-  | { action: "giveRewardWeek"; userId: string }
+  | { action: "giveRewardWeek"; userId: string; message?: unknown }
   | { action: "clearInterest"; userId: string };
 
 export async function POST(request: NextRequest) {
@@ -33,11 +33,13 @@ export async function POST(request: NextRequest) {
   if (body.userId === user.id) return NextResponse.json({ ok: false, message: "You can't change your own account here." }, { status: 403 });
   if (!(await sparkAccountExists(body.userId))) return NextResponse.json({ ok: false, message: "No such account." }, { status: 404 });
 
+  // An optional note from the owner, shown in the user's upgrade welcome.
+  const note = "message" in body && typeof body.message === "string" && body.message.trim() ? body.message.trim().slice(0, 280) : undefined;
   switch (body.action) {
     case "setTier": {
       if (!isAccountTier(body.tier)) return NextResponse.json({ ok: false, message: "Choose Free, Premium or Pro." }, { status: 400 });
       const until = typeof body.until === "string" && body.until && !Number.isNaN(Date.parse(body.until)) ? new Date(body.until).toISOString() : undefined;
-      await setAccountTier(body.userId, body.tier, { grantedBy: user.email ?? "owner", until });
+      await setAccountTier(body.userId, body.tier, { grantedBy: user.email ?? "owner", until, message: note });
       break;
     }
     case "setAdmin":
@@ -45,7 +47,7 @@ export async function POST(request: NextRequest) {
       await setAccountAdmin(body.userId, body.admin);
       break;
     case "giveRewardWeek":
-      await giveRewardWeek(body.userId);
+      await giveRewardWeek(body.userId, new Date(), note);
       break;
     case "clearInterest":
       await setTierInterest(body.userId, null);

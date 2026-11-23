@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { deleteAccountValue, readAccountValue, writeAccountValue } from "./accountStore";
-import { ACCOUNT_TIERS, CALIBRATION_REWARD_DAYS, asTierModelMode, higherTier, isAccountTier, pickTierModel, tierModelLimits, type AccountTier, type TierModelLimits, type TierModelMode } from "./accountTiers";
+import { ACCOUNT_TIERS, CALIBRATION_REWARD_DAYS, asTierModelMode, higherTier, isAccountTier, pickTierModel, tierModelLimits, type AccountAllowance, type AccountTier, type TierModelLimits, type TierModelMode } from "./accountTiers";
 import type { TrainingUser } from "./serverAuth";
 import { logAiRequest, type AiRoute } from "./adminStats";
 
@@ -18,8 +18,8 @@ const rewardKey = (userId: string) => `ai-premium-reward:${userId}`;
 const interestKey = (userId: string) => `tier-interest:${userId}`;
 const usageKey = (userId: string, now: Date, mode: TierModelMode) => `ai-quota:${userId}:${now.toISOString().slice(0, 10)}:${mode}`;
 
-export interface StoredTier { tier: AccountTier; grantedBy?: string; grantedAt: string; until?: string }
-export interface CalibrationReward { grantedAt: string; until: string }
+export interface StoredTier { tier: AccountTier; grantedBy?: string; grantedAt: string; until?: string; /** Shown to the user in the upgrade welcome. */ message?: string }
+export interface CalibrationReward { grantedAt: string; until: string; /** "owner": a week given from the admin console. */ by?: "owner"; message?: string }
 export interface TierInterest { tier: AccountTier; at: string }
 
 const env = () => process.env as Record<string, string | undefined>;
@@ -54,13 +54,13 @@ export async function setAccountAdmin(userId: string, admin: boolean, now = new 
 }
 
 /** Set an account's plan. Free clears both the plan and the old approval, so the account really is Free. */
-export async function setAccountTier(userId: string, tier: AccountTier, options: { grantedBy?: string; until?: string } = {}, now = new Date()) {
+export async function setAccountTier(userId: string, tier: AccountTier, options: { grantedBy?: string; until?: string; message?: string } = {}, now = new Date()) {
   if (tier === "free") {
     await deleteAccountValue(tierKey(userId));
     await deleteAccountValue(approvalKey(userId));
     return;
   }
-  const value: StoredTier = { tier, grantedAt: now.toISOString(), ...(options.grantedBy ? { grantedBy: options.grantedBy } : {}), ...(options.until ? { until: options.until } : {}) };
+  const value: StoredTier = { tier, grantedAt: now.toISOString(), ...(options.grantedBy ? { grantedBy: options.grantedBy } : {}), ...(options.until ? { until: options.until } : {}), ...(options.message ? { message: options.message } : {}) };
   await writeAccountValue(tierKey(userId), value);
 }
 
@@ -93,7 +93,13 @@ export async function accountTier(userId: string, now = new Date()) {
   const baseTier: AccountTier = storedActive?.tier ?? (approved ? "premium" : "free");
   const rewardActive = reward && reward.until > now.toISOString() ? reward : null;
   const tier = rewardActive ? higherTier(baseTier, "premium") : baseTier;
-  return { tier, baseTier, approved: baseTier !== "free", tierUntil: storedActive?.until ?? null, rewardUntil: rewardActive?.until ?? null, rewardEarned: Boolean(reward) };
+  // Why the account has a paid plan right now, so the app can say thanks once (2026-11-20).
+  const grant: AccountAllowance["grant"] = storedActive && storedActive.tier !== "free"
+    ? { id: `plan:${storedActive.tier}:${storedActive.grantedAt}`, kind: "plan", tier: storedActive.tier, until: storedActive.until ?? null, message: storedActive.message ?? null }
+    : rewardActive
+      ? { id: `week:${rewardActive.grantedAt}`, kind: rewardActive.by === "owner" ? "week" : "calibration", tier: "premium", until: rewardActive.until, message: rewardActive.message ?? null }
+      : null;
+  return { tier, baseTier, approved: baseTier !== "free", tierUntil: storedActive?.until ?? null, rewardUntil: rewardActive?.until ?? null, rewardEarned: Boolean(reward), grant };
 }
 
 async function usageByModel(userId: string, now: Date): Promise<TierModelLimits> {
@@ -146,8 +152,8 @@ export function aiQuotaExceededResponse(limit: number, approved = true, tier: Ac
 }
 
 /** The owner gives an account a Premium week by hand (admin console). Replaces any reward week in progress. */
-export async function giveRewardWeek(userId: string, now = new Date()) {
-  const reward: CalibrationReward = { grantedAt: now.toISOString(), until: new Date(now.getTime() + CALIBRATION_REWARD_DAYS * 24 * 60 * 60 * 1000).toISOString() };
+export async function giveRewardWeek(userId: string, now = new Date(), message?: string) {
+  const reward: CalibrationReward = { grantedAt: now.toISOString(), until: new Date(now.getTime() + CALIBRATION_REWARD_DAYS * 24 * 60 * 60 * 1000).toISOString(), by: "owner", ...(message ? { message } : {}) };
   await writeAccountValue(rewardKey(userId), reward);
   return reward;
 }

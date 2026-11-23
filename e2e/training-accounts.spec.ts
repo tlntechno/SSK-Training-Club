@@ -64,7 +64,7 @@ test("email link: sign in creates an account, the app opens signed in, and sign-
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const aiAccess = page.getByTestId("your-plan");
   await expect(aiAccess).toContainText("Free · 3 of 3 AI requests left today");
-  await aiAccess.locator("summary").click();
+  await aiAccess.locator("> summary").click();
   await expect(aiAccess).toContainText("GPT-6 Luna0 of 3 used today");
   // Non-admins see their limit but can't edit it.
   await page.locator(".training-provider-panel > summary").click();

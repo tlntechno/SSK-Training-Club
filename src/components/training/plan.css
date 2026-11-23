@@ -1,0 +1,50 @@
+/* Plans (2026-11-20): a calm plan card, a tier chip, and a one-time welcome when an admin upgrades an account. */
+.training-app .training-plan-chip,
+.training-upgrade-welcome .training-plan-chip {
+  display: inline-flex; align-items: center; gap: 5px; margin-right: 8px; padding: 3px 10px; border-radius: 999px;
+  font-family: inherit; font-size: 12px; font-weight: 700; letter-spacing: 0.02em; vertical-align: 0.15em;
+  background: rgb(var(--sp-ink-rgb, 242 236 228) / 0.1); color: var(--sp-ink, #f2ece4);
+}
+.training-app .training-plan-chip--premium,
+.training-upgrade-welcome .training-plan-chip--premium { background: rgb(var(--sp-accent-rgb, 245 154 92) / 0.18); color: var(--sp-accent-soft, #fac6a0); }
+.training-app .training-plan-chip--pro,
+.training-upgrade-welcome .training-plan-chip--pro { background: linear-gradient(120deg, #f59a5c, #e7c36b); color: #241004; }
+
+.training-app .training-plan__have { display: grid; gap: 10px; padding: 14px; border-radius: 16px; background: rgb(var(--sp-ink-rgb, 242 236 228) / 0.04); }
+.training-app .training-plan__have p { margin: 0; color: var(--sp-ink-2, #ddd5ca); font-size: 14px; line-height: 1.5; }
+.training-app .training-plan__have ul { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.training-app .training-plan__have li { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+.training-app .training-plan__have li svg { flex: none; color: var(--sp-good, #a9c79a); }
+
+.training-app .training-plan-card .training-plan__usage li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; }
+.training-app .training-plan-card .training-plan__usage li > i { grid-column: 1 / -1; height: 5px; border-radius: 999px; background: rgb(var(--sp-ink-rgb, 242 236 228) / 0.1); overflow: hidden; }
+.training-app .training-plan__usage li > i > b { display: block; height: 100%; border-radius: inherit; background: var(--sp-accent, #f59a5c); }
+
+.training-app .training-plan__more { margin-top: 6px; border-top: 1px solid rgb(var(--sp-ink-rgb, 242 236 228) / 0.08); padding-top: 10px; }
+.training-app .training-plan__more > summary { cursor: pointer; color: var(--sp-muted, #aaa095); font-size: 13.5px; font-weight: 600; list-style: none; padding: 6px 0; }
+.training-app .training-plan__more > summary::-webkit-details-marker { display: none; }
+.training-app .training-plan__support { margin: 6px 0 0; color: var(--sp-muted, #aaa095); font-size: 13.5px; line-height: 1.5; }
+
+/* The upgrade welcome. */
+.training-upgrade-welcome { width: min(420px, calc(100% - 32px)); margin: auto; padding: 0; border: 0; border-radius: 26px; background: transparent; color: #f2ece4; }
+.training-upgrade-welcome::backdrop { background: rgb(8 6 5 / 0.62); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+.training-upgrade-welcome__panel {
+  display: grid; gap: 12px; padding: 26px 22px 20px; border-radius: 26px; border: 1px solid rgb(245 154 92 / 0.35);
+  background: radial-gradient(120% 80% at 50% 0%, rgb(245 154 92 / 0.22), transparent 60%), #1e1814;
+  box-shadow: 0 30px 60px rgb(0 0 0 / 0.5);
+  animation: training-upgrade-in 420ms cubic-bezier(0.2, 0.9, 0.25, 1.05) both;
+}
+.training-upgrade-welcome__panel > .training-plan-chip { justify-self: start; }
+.training-upgrade-welcome .training-label { color: #aaa095; font-size: 12px; letter-spacing: 0.1em; text-transform: uppercase; }
+.training-upgrade-welcome h2 { margin: 0; font-size: 28px; font-weight: 600; line-height: 1.15; letter-spacing: -0.01em; }
+.training-upgrade-welcome__note { margin: 0; padding: 12px 14px; border-left: 3px solid #f59a5c; border-radius: 0 12px 12px 0; background: rgb(255 255 255 / 0.05); font-size: 15px; line-height: 1.45; font-style: italic; }
+.training-upgrade-welcome ul { display: grid; gap: 8px; margin: 2px 0; padding: 0; list-style: none; }
+.training-upgrade-welcome li { display: flex; align-items: center; gap: 10px; font-size: 15px; }
+.training-upgrade-welcome li svg { flex: none; color: #a9c79a; }
+.training-upgrade-welcome__fine { margin: 0; color: #aaa095; font-size: 13px; }
+@keyframes training-upgrade-in { from { opacity: 0; transform: translateY(16px) scale(0.97); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .training-upgrade-welcome__panel { animation: none; } }
+
+/* Profile header: the plan at a glance. */
+.training-app .training-plan-pill { display: flex; align-items: center; gap: 4px; width: 100%; margin: 4px 0 14px; padding: 10px 14px; border: 1px solid rgb(var(--sp-ink-rgb, 242 236 228) / 0.08) !important; border-radius: 16px; background: rgb(var(--sp-ink-rgb, 242 236 228) / 0.04) !important; color: var(--sp-ink-2, #ddd5ca); font-size: 13.5px; text-align: left; box-shadow: none; }
+.training-app .training-plan-pill .training-plan-chip { flex: none; }

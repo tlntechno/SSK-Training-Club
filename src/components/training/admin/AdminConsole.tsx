@@ -293,6 +293,7 @@ function UsersSection({ overview, now, selectedId, onSelect }: { overview: Admin
 function UserPanel({ user, now, onClose, onAction }: { user: AdminUserRow; now: number; onClose: () => void; onAction: (payload: Record<string, unknown>) => Promise<void> }) {
   const [tier, setTier] = useState<AccountTier>(user.baseTier);
   const [until, setUntil] = useState(user.tierUntil?.slice(0, 10) ?? "");
+  const [note, setNote] = useState("");
   const [busy, setBusy] = useState("");
   const [message, setMessage] = useState("");
   const run = async (label: string, payload: Record<string, unknown>, done: string) => {
@@ -335,11 +336,14 @@ function UserPanel({ user, now, onClose, onAction }: { user: AdminUserRow; now: 
               <input type="date" value={until} onChange={(event) => setUntil(event.target.value)} aria-label="Plan end date" />
             </label>
           </div>
-          <button type="button" className="admin-button admin-button--primary" disabled={Boolean(busy)} onClick={() => void run("tier", { action: "setTier", tier, until }, `Plan set to ${ACCOUNT_TIERS[tier].label}.`)}>{busy === "tier" ? "Saving..." : "Save plan"}</button>
+          <label className="admin-note-field">Message to them (optional)
+            <textarea value={note} maxLength={280} rows={2} placeholder="Shown in their upgrade welcome, e.g. Enjoy, and thanks for testing!" onChange={(event) => setNote(event.target.value)} aria-label="Message to them" />
+          </label>
+          <button type="button" className="admin-button admin-button--primary" disabled={Boolean(busy)} onClick={() => void run("tier", { action: "setTier", tier, until, message: note }, `Plan set to ${ACCOUNT_TIERS[tier].label}.`)}>{busy === "tier" ? "Saving..." : "Save plan"}</button>
 
           <h3>Extras</h3>
           <div className="admin-button-row">
-            <button type="button" className="admin-button" disabled={Boolean(busy)} onClick={() => void run("reward", { action: "giveRewardWeek" }, "Premium week started.")}><Gift size={16} aria-hidden="true" />Give a Premium week</button>
+            <button type="button" className="admin-button" disabled={Boolean(busy)} onClick={() => void run("reward", { action: "giveRewardWeek", message: note }, "Premium week started.")}><Gift size={16} aria-hidden="true" />Give a Premium week</button>
             {user.interest ? <button type="button" className="admin-button" disabled={Boolean(busy)} onClick={() => void run("interest", { action: "clearInterest" }, "Removed from the waitlist.")}>Remove from waitlist</button> : null}
           </div>
           <h3>Access</h3>
