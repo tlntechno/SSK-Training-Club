@@ -122,7 +122,38 @@ export async function aiUsageToday(userId: string, now = new Date()) {
 
 export type AiQuotaResult =
   | { ok: true; mode: TierModelMode | undefined; downgraded?: boolean; remaining?: number }
-  | { ok: false; limit: number; approved: boolean; tier: AccountTier };
+  | { ok: false; limit: number; approved: boolean; tier: AccountTier; reason?: "burst" | "ceiling" };
+
+/**
+ * Limits against misuse that hold for every account, admins and the owner included (2026-11-20): at most a few AI
+ * requests a minute, and a hard daily ceiling. Counted in the shared store, so they hold across server instances
+ * (the per-route limits in memory only hold within one). Plans' daily quotas come on top of this for everyone else.
+ */
+export const AI_ABUSE_LIMITS = {
+  perMinute: Number(process.env.AI_MAX_PER_MINUTE) || 6,
+  perDayCeiling: Number(process.env.AI_DAILY_CEILING) || 200
+};
+
+async function aiAbuseGuard(userId: string, now: Date): Promise<"burst" | "ceiling" | null> {
+  const minuteKey = `ai-burst:${userId}:${now.toISOString().slice(0, 16)}`;
+  const dayKey = `ai-day-all:${userId}:${now.toISOString().slice(0, 10)}`;
+  const [minute, day] = await Promise.all([readAccountValue<number>(minuteKey), readAccountValue<number>(dayKey)]);
+  if ((day ?? 0) >= AI_ABUSE_LIMITS.perDayCeiling) return "ceiling";
+  if ((minute ?? 0) >= AI_ABUSE_LIMITS.perMinute) return "burst";
+  await Promise.all([writeAccountValue(minuteKey, (minute ?? 0) + 1), writeAccountValue(dayKey, (day ?? 0) + 1)]);
+  return null;
+}
+
+/** Background AI jobs belong to the account that started them; nobody else can poll or cancel them. */
+export async function recordAiJobOwner(jobId: string, userId: string) {
+  await writeAccountValue(`ai-job:${jobId}`, { userId, at: new Date().toISOString() });
+}
+
+export async function aiJobBelongsTo(jobId: string, user: TrainingUser) {
+  if (user.owner) return true;
+  const job = await readAccountValue<{ userId: string }>(`ai-job:${jobId}`);
+  return job?.userId === user.id;
+}
 
 /**
  * Counts one AI request and picks its model. Admins keep the model they asked for. Everyone else gets the requested
@@ -131,6 +162,11 @@ export type AiQuotaResult =
 export async function consumeAiQuota(user: TrainingUser, requestedMode?: unknown, now = new Date(), route?: AiRoute): Promise<AiQuotaResult> {
   // Usage for the owner's admin console; never blocks or fails the request.
   const log = (mode: TierModelMode) => logAiRequest({ userId: user.id, mode, route }, now).catch(() => undefined);
+  const abuse = await aiAbuseGuard(user.id, now);
+  if (abuse) {
+    const allowance = await aiAllowance(user.id, now);
+    return { ok: false, limit: abuse === "burst" ? AI_ABUSE_LIMITS.perMinute : AI_ABUSE_LIMITS.perDayCeiling, approved: allowance.approved, tier: allowance.tier, reason: abuse };
+  }
   if (user.owner || user.admin) {
     await log(asTierModelMode(requestedMode));
     return { ok: true, mode: requestedMode === undefined ? undefined : asTierModelMode(requestedMode) };
@@ -144,7 +180,9 @@ export async function consumeAiQuota(user: TrainingUser, requestedMode?: unknown
   return { ok: true, mode, downgraded: mode !== requested, remaining: allowance.limits[mode] - allowance.used[mode] - 1 };
 }
 
-export function aiQuotaExceededResponse(limit: number, approved = true, tier: AccountTier = approved ? "premium" : "free") {
+export function aiQuotaExceededResponse(limit: number, approved = true, tier: AccountTier = approved ? "premium" : "free", reason?: "burst" | "ceiling") {
+  if (reason === "burst") return NextResponse.json({ ok: false, quotaExceeded: true, rateLimited: true, message: "That's a lot of AI requests in a short time. Wait a minute and try again; the coach keeps working meanwhile." }, { status: 429 });
+  if (reason === "ceiling") return NextResponse.json({ ok: false, quotaExceeded: true, message: "This account has reached today's safety limit for AI requests. The coach keeps planning with its built-in rules until tomorrow." }, { status: 429 });
   const message = tier === "free"
     ? `The Free plan includes ${limit} AI requests a day, and you've used today's. The coach keeps planning with its built-in rules until tomorrow. Premium and Pro include more.`
     : `You have used today's ${limit} AI requests on ${ACCOUNT_TIERS[tier].label}. The coach keeps planning with its built-in rules until tomorrow.`;
