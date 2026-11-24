@@ -7,9 +7,11 @@ import type { Exercise, ExerciseEntry, SetEntry } from "./types";
  */
 type GripExercise = Pick<Exercise, "id" | "name" | "movementPattern" | "equipment">;
 
-const ROW_GRIPS = ["Neutral", "Wide overhand", "Close (V-handle)", "Underhand"];
+// "Angled": the V-shaped cable bars with angled ends (2026-11-24, from the gym), in three widths.
+const ANGLED_GRIPS = ["Angled close", "Angled mid", "Angled wide"];
+const ROW_GRIPS = ["Neutral", "Wide overhand", "Close (V-handle)", "Underhand", ...ANGLED_GRIPS];
 const BARBELL_ROW_GRIPS = ["Overhand", "Underhand"];
-const PULLDOWN_GRIPS = ["Wide overhand", "Close neutral", "Underhand"];
+const PULLDOWN_GRIPS = ["Wide overhand", "Close neutral", "Underhand", ...ANGLED_GRIPS];
 const PULL_UP_GRIPS = ["Overhand", "Neutral"];
 const BENCH_GRIPS = ["Standard", "Close", "Wide"];
 const PUSHDOWN_GRIPS = ["Rope", "Straight bar", "V-bar"];

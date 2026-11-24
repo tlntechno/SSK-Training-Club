@@ -6,14 +6,15 @@ import { useId } from "react";
  * A picture of a grip (2026-11-24: "can the grips be visualised?", then "cleaner, like a flat fist icon"). Flat
  * silhouettes seen by the lifter facing the bar. Overhand: the fists cover the bar (palms down/away). Underhand: the
  * bar runs in front of the palms with the fingertips curled over it. Neutral: fists on upright handles, thumbs on top.
- * Width is where the hands sit. Rope, V-handle and straight bar hang from a cable.
+ * Width is where the hands sit. Rope, V-handle, straight bar and the angled bars hang from a cable.
  */
 type Hold = "over" | "under" | "neutral";
 type Spec =
   | { kind: "bar"; hold: Exclude<Hold, "neutral">; spread: number; shortBar?: boolean }
   | { kind: "handles"; spread: number }
   | { kind: "rope" }
-  | { kind: "vhandle" };
+  | { kind: "vhandle" }
+  | { kind: "angled"; spread: number };
 
 const SPECS: Record<string, Spec> = {
   "Overhand": { kind: "bar", hold: "over", spread: 24 },
@@ -27,7 +28,10 @@ const SPECS: Record<string, Spec> = {
   "Close neutral": { kind: "handles", spread: 13 },
   "Close (V-handle)": { kind: "vhandle" },
   "V-bar": { kind: "vhandle" },
-  "Rope": { kind: "rope" }
+  "Rope": { kind: "rope" },
+  "Angled close": { kind: "angled", spread: 15 },
+  "Angled mid": { kind: "angled", spread: 27 },
+  "Angled wide": { kind: "angled", spread: 40 }
 };
 
 const W = 120;
@@ -73,18 +77,18 @@ function RightHand({ hold, maskId }: { hold: Hold; maskId: string }) {
   );
 }
 
-function Hand({ x, y, hold, side, id }: { x: number; y: number; hold: Hold; side: "left" | "right"; id: string }) {
-  return <g transform={`translate(${x} ${y}) scale(${side === "left" ? -1 : 1} 1)`}><RightHand hold={hold} maskId={id} /></g>;
+function Hand({ x, y, hold, side, id, tilt = 0 }: { x: number; y: number; hold: Hold; side: "left" | "right"; id: string; tilt?: number }) {
+  return <g transform={`translate(${x} ${y}) scale(${side === "left" ? -1 : 1} 1) rotate(${tilt})`}><RightHand hold={hold} maskId={id} /></g>;
 }
 
 export function GripIcon({ grip }: { grip: string }) {
   const id = useId().replace(/:/g, "");
   const spec = SPECS[grip];
   if (!spec) return null;
-  const pair = (spread: number, y: number, hold: Hold) => (
+  const pair = (spread: number, y: number, hold: Hold, tilt = 0) => (
     <>
-      <Hand x={CX - spread} y={y} hold={hold} side="left" id={`${id}l`} />
-      <Hand x={CX + spread} y={y} hold={hold} side="right" id={`${id}r`} />
+      <Hand x={CX - spread} y={y} hold={hold} side="left" id={`${id}l`} tilt={tilt} />
+      <Hand x={CX + spread} y={y} hold={hold} side="right" id={`${id}r`} tilt={tilt} />
     </>
   );
   return (
@@ -94,45 +98,53 @@ export function GripIcon({ grip }: { grip: string }) {
           {spec.shortBar ? (
             <>
               <line x1={CX} y1="0" x2={CX} y2={BAR_Y} className="grip-cable" />
-              <rect x={CX - 32} y={BAR_Y - 1.75} width="64" height="3.5" rx="1.75" className="grip-steel" />
+              <rect x={CX - 32} y={BAR_Y - 2.5} width="64" height="5" rx="2.5" className="grip-steel" />
             </>
           ) : (
             <>
-              <rect x="10" y={BAR_Y - 1.5} width={W - 20} height="3" rx="1.5" className="grip-steel" />
-              <rect x="3" y={BAR_Y - 8} width="5" height="16" rx="1.5" className="grip-steel" />
-              <rect x={W - 8} y={BAR_Y - 8} width="5" height="16" rx="1.5" className="grip-steel" />
-              <rect x="8" y={BAR_Y - 3.5} width="3" height="7" rx="1" className="grip-steel" />
-              <rect x={W - 11} y={BAR_Y - 3.5} width="3" height="7" rx="1" className="grip-steel" />
+              <rect x="10" y={BAR_Y - 2.25} width={W - 20} height="4.5" rx="2.25" className="grip-steel" />
+              <rect x="1" y={BAR_Y - 10} width="7" height="20" rx="2" className="grip-steel" />
+              <rect x={W - 8} y={BAR_Y - 10} width="7" height="20" rx="2" className="grip-steel" />
+              <rect x="7" y={BAR_Y - 4.5} width="4" height="9" rx="1.2" className="grip-steel" />
+              <rect x={W - 11} y={BAR_Y - 4.5} width="4" height="9" rx="1.2" className="grip-steel" />
             </>
           )}
           {spec.hold === "under" ? (
             <>
               {/* Palms toward you: the bar runs in front of the hands. */}
               {pair(spec.spread, BAR_Y, "under")}
-              <rect x={CX - spec.spread - 13} y={BAR_Y - 1.5} width="26" height="3" className="grip-steel" />
-              <rect x={CX + spec.spread - 13} y={BAR_Y - 1.5} width="26" height="3" className="grip-steel" />
+              <rect x={CX - spec.spread - 13} y={BAR_Y - 2.25} width="26" height="4.5" className="grip-steel" />
+              <rect x={CX + spec.spread - 13} y={BAR_Y - 2.25} width="26" height="4.5" className="grip-steel" />
             </>
           ) : pair(spec.spread, BAR_Y, "over")}
         </>
       ) : spec.kind === "handles" ? (
         <>
-          <rect x={CX - spec.spread - 6} y="6" width={spec.spread * 2 + 12} height="3" rx="1.5" className="grip-steel" />
-          <rect x={CX - spec.spread - 1.5} y="6" width="3" height={BAR_Y + 4} rx="1.5" className="grip-steel" />
-          <rect x={CX + spec.spread - 1.5} y="6" width="3" height={BAR_Y + 4} rx="1.5" className="grip-steel" />
+          <rect x={CX - spec.spread - 7} y="4" width={spec.spread * 2 + 14} height="5" rx="2.5" className="grip-steel" />
+          <rect x={CX - spec.spread - 2.5} y="4" width="5" height={BAR_Y + 4} rx="2.5" className="grip-steel" />
+          <rect x={CX + spec.spread - 2.5} y="4" width="5" height={BAR_Y + 4} rx="2.5" className="grip-steel" />
           {pair(spec.spread, BAR_Y + 1, "neutral")}
         </>
       ) : spec.kind === "vhandle" ? (
         <>
           <line x1={CX} y1="0" x2={CX} y2="6" className="grip-cable" />
           <path d={`M${CX - 13} 52 L${CX} 6 L${CX + 13} 52`} className="grip-steel-line" />
-          <circle cx={CX} cy="6" r="2.6" className="grip-steel" />
+          <circle cx={CX} cy="6" r="3.5" className="grip-steel" />
           {pair(13, 40, "neutral")}
+        </>
+      ) : spec.kind === "angled" ? (
+        <>
+          {/* The V-shaped cable bar: sloping arms from the middle, ends angled down where the hands go. */}
+          <line x1={CX} y1="0" x2={CX} y2="12" className="grip-cable" />
+          <path d={`M${CX - spec.spread - 4} 56 L${CX - spec.spread} 25 L${CX} 14 L${CX + spec.spread} 25 L${CX + spec.spread + 4} 56`} className="grip-steel-line" />
+          <circle cx={CX} cy="14" r="3.5" className="grip-steel" />
+          {pair(spec.spread + 2.5, 44, "neutral", -8)}
         </>
       ) : (
         <>
           <line x1={CX} y1="0" x2={CX} y2="5" className="grip-cable" />
           <path d={`M${CX - 17} 50 Q${CX - 3} 16 ${CX} 5 Q${CX + 3} 16 ${CX + 17} 50`} className="grip-rope" />
-          <circle cx={CX} cy="5.5" r="3" className="grip-steel" />
+          <circle cx={CX} cy="5.5" r="4" className="grip-steel" />
           {pair(17, 40, "neutral")}
         </>
       )}

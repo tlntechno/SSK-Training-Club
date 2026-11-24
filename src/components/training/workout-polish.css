@@ -76,17 +76,20 @@
 /* Grip picker under an exercise's title (2026-11-24). */
 .training-app .training-grip-picker { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
 .training-app .training-grip-picker > span { margin-right: 4px; color: var(--sp-muted, #aaa095); font-size: 12px; font-weight: 650; letter-spacing: 0.08em; text-transform: uppercase; }
-.training-app .training-grip-picker > button { min-height: 36px; padding: 0 12px; border: 1px solid rgb(var(--sp-ink-rgb, 242 236 228) / 0.1) !important; border-radius: 999px; background: rgb(var(--sp-ink-rgb, 242 236 228) / 0.05) !important; color: var(--sp-ink-2, #ddd5ca); font-size: 13px; font-weight: 600; box-shadow: none; }
-.training-app .training-grip-picker > button[aria-checked="true"] { border-color: rgb(var(--sp-accent-rgb, 245 154 92) / 0.7) !important; background: rgb(var(--sp-accent-rgb, 245 154 92) / 0.14) !important; color: var(--sp-ink, #f2ece4); }
-/* Grip pictures: each choice shows the hands on the bar (2026-11-24). */
-.training-app .training-grip-picker { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; }
-.training-app .training-grip-picker > span { grid-column: 1 / -1; }
-.training-app .training-grip-picker > button { display: grid; justify-items: center; align-content: center; gap: 4px; min-height: 70px; padding: 8px 6px; border-radius: 14px; font-size: 12px; line-height: 1.2; text-align: center; }
-.training-app .training-grip-icon { width: 84px; height: 43px; color: var(--sp-muted, #aaa095); overflow: hidden; }
-.training-app .training-grip-picker > button[aria-checked="true"] .training-grip-icon { color: var(--sp-accent, #f59a5c); }
+.training-app .training-grip-picker button { min-height: 36px; padding: 0 12px; border: 1px solid rgb(var(--sp-ink-rgb, 242 236 228) / 0.1) !important; border-radius: 999px; background: rgb(var(--sp-ink-rgb, 242 236 228) / 0.05) !important; color: var(--sp-ink-2, #ddd5ca); font-size: 13px; font-weight: 600; box-shadow: none; }
+.training-app .training-grip-picker button[aria-checked="true"] { border-color: rgb(var(--sp-accent-rgb, 245 154 92) / 0.7) !important; background: rgb(var(--sp-accent-rgb, 245 154 92) / 0.14) !important; color: var(--sp-ink, #f2ece4); }
+/* Grip pictures: each choice shows the hands on the bar (2026-11-24). Low chips (picture beside the name) in one row
+   that scrolls sideways, so Save stays on screen when an exercise opens. */
+.training-app .training-grip-picker { display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; margin-top: 8px; }
+.training-app .training-grip-picker > span { flex: none; }
+.training-app .training-grip-picker__row { display: flex; flex: 1; min-width: 0; gap: 6px; padding: 2px; overflow-x: auto; scroll-snap-type: x proximity; scrollbar-width: none; overscroll-behavior-x: contain; }
+.training-app .training-grip-picker__row::-webkit-scrollbar { display: none; }
+.training-app .training-grip-picker__row > button { display: inline-flex; flex: none; align-items: center; gap: 6px; min-height: 40px; padding: 0 12px 0 6px; border-radius: 12px; font-size: 13px; line-height: 1; white-space: nowrap; scroll-snap-align: start; }
+.training-app .training-grip-icon { width: 46px; height: 23px; color: #a59b90; overflow: hidden; flex: none; }
+.training-app .training-grip-picker button[aria-checked="true"] .training-grip-icon { color: var(--sp-accent, #f59a5c); }
 /* Flat: hands in the ink colour, steel in a muted tone (the accent when picked), no outlines. */
 .training-app .training-grip-icon .grip-hand { fill: var(--sp-ink, #f2ece4); }
 .training-app .training-grip-icon .grip-steel { fill: currentColor; }
-.training-app .training-grip-icon .grip-steel-line { fill: none; stroke: currentColor; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
-.training-app .training-grip-icon .grip-rope { fill: none; stroke: currentColor; stroke-width: 4.5; stroke-linecap: round; }
-.training-app .training-grip-icon .grip-cable { stroke: currentColor; stroke-width: 1.4; opacity: 0.55; }
+.training-app .training-grip-icon .grip-steel-line { fill: none; stroke: currentColor; stroke-width: 5; stroke-linecap: round; stroke-linejoin: round; }
+.training-app .training-grip-icon .grip-rope { fill: none; stroke: currentColor; stroke-width: 7; stroke-linecap: round; }
+.training-app .training-grip-icon .grip-cable { stroke: currentColor; stroke-width: 2; opacity: 0.7; }
