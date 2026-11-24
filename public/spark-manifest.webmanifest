@@ -1,0 +1,80 @@
+{
+  "id": "/",
+  "name": "Spark",
+  "short_name": "Spark",
+  "description": "Local-first strength, cardio, heatmap, recovery and habit tracking.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#110f0d",
+  "theme_color": "#110f0d",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/brand/spark/spark-app-icon-ember-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/brand/spark/spark-app-icon-ember-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/brand/spark/spark-app-icon-ember-1024.png",
+      "sizes": "1024x1024",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/brand/spark/spark-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Log workout",
+      "short_name": "Workout",
+      "url": "/training?tab=workout"
+    },
+    {
+      "name": "Heatmap",
+      "short_name": "Heatmap",
+      "url": "/training?tab=heatmap"
+    }
+  ],
+  "screenshots": [
+    {
+      "src": "/training/screenshots/spark-today-mobile.png",
+      "sizes": "780x1688",
+      "type": "image/png",
+      "form_factor": "narrow",
+      "label": "Today: check in and get a plan for how you feel"
+    },
+    {
+      "src": "/training/screenshots/spark-workout-mobile.png",
+      "sizes": "780x1688",
+      "type": "image/png",
+      "form_factor": "narrow",
+      "label": "Workout: today's session, ready to start"
+    },
+    {
+      "src": "/training/screenshots/spark-progress-mobile.png",
+      "sizes": "780x1688",
+      "type": "image/png",
+      "form_factor": "narrow",
+      "label": "Progress: your week, lifts and cycle"
+    },
+    {
+      "src": "/training/screenshots/spark-today-wide.png",
+      "sizes": "1280x800",
+      "type": "image/png",
+      "form_factor": "wide",
+      "label": "Spark on a larger screen"
+    }
+  ]
+}
