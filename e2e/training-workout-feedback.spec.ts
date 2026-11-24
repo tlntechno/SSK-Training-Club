@@ -291,3 +291,12 @@ test("an exercise with grips shows them, switches grip, and logs sets with the g
   expect(bench.grip).toBe("Close");
   expect(bench.sets.find((set: { completedAt?: string }) => set.completedAt).grip).toBe("Close");
 });
+
+test("each grip choice has a picture", async ({ page }) => {
+  await importBackup(page, "demo-strength-ready-user");
+  await acceptWorkoutDraft(page);
+  const card = await openExercise(page, "Bench press");
+  const options = card.getByTestId("grip-picker").getByRole("radio");
+  await expect(options).toHaveCount(3);
+  for (const option of await options.all()) await expect(option.locator("svg.training-grip-icon")).toHaveCount(1);
+});

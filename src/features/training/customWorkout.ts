@@ -16,7 +16,12 @@ export interface CustomWorkoutItem {
   weightKg?: number;
   /** Short qualifier shown with the reps, e.g. "5/side" or "each direction". */
   note?: string;
+  /** The coach sets sets, reps, weight and rest for this exercise when the workout starts (2026-11-24). */
+  coach?: boolean;
 }
+
+/** Builder rows the coach prescribes: sets & reps workouts only, strength exercises only. */
+export const coachCanPrescribe = (item: CustomWorkoutItem, kind: CustomWorkoutKind) => kind === "sets" && exerciseById.get(item.exerciseId)?.category !== "cardio";
 
 export interface CustomWorkoutDraft {
   title: string;

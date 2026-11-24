@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDown, ArrowLeft, ArrowUp, Check, ChevronRight, Dumbbell, HeartPulse, Minus, PenLine, Play, Plus, Search, Timer, Trash2, X } from "lucide-react";
-import { BUILT_IN_TEMPLATES, KETTLEBELL_WEIGHTS, defaultCustomTitle, draftFromTemplate, isKettlebellExercise, templateGoal, type CustomWorkoutDraft, type CustomWorkoutGoal, type CustomWorkoutItem, type CustomWorkoutTemplate } from "@/features/training/customWorkout";
+import { ArrowDown, ArrowLeft, ArrowUp, Check, ChevronRight, Dumbbell, HeartPulse, Minus, PenLine, Play, Plus, Search, Sparkles, Timer, Trash2, X } from "lucide-react";
+import { BUILT_IN_TEMPLATES, KETTLEBELL_WEIGHTS, coachCanPrescribe, defaultCustomTitle, draftFromTemplate, isKettlebellExercise, templateGoal, type CustomWorkoutDraft, type CustomWorkoutGoal, type CustomWorkoutItem, type CustomWorkoutTemplate } from "@/features/training/customWorkout";
 import { exercises, exerciseById } from "@/features/training/seed";
 import { muscleLabels, type Exercise, type MovementPattern, type ReadinessCheckIn } from "@/features/training/types";
 import { DecimalInput } from "./DecimalInput";
@@ -230,6 +230,18 @@ export function WorkoutBuilder({ initial, readiness, replacingLoggedSets, onClos
       <section className="training-builder-section" aria-label="Exercises">
         <span className="training-label">{draft.kind === "amrap" ? "Circuit · one round" : "Exercises"}</span>
         {draft.items.length === 0 ? <p className="training-builder-empty">No exercises yet. Add some, or start from a template above.</p> : null}
+        {(() => {
+          // You pick the exercises, the coach sets the numbers (2026-11-24): one switch for all, or per exercise.
+          const coachable = draft.items.filter((item) => coachCanPrescribe(item, draft.kind));
+          if (!coachable.length) return null;
+          const allCoach = coachable.every((item) => item.coach);
+          return (
+            <label className="training-builder-coach-all training-switch-row" data-testid="builder-coach-all">
+              <span><Sparkles size={16} aria-hidden="true" />Coach sets reps &amp; weight<small>For every exercise: from your history and today&apos;s check-in, within the same limits as the coach&apos;s own plans.</small></span>
+              <input type="checkbox" role="switch" checked={allCoach} onChange={(event) => setDraft((current) => ({ ...current, items: current.items.map((item) => (coachCanPrescribe(item, current.kind) ? { ...item, coach: event.target.checked } : item)) }))} />
+            </label>
+          );
+        })()}
         <ol className="training-builder-list">
           {draft.items.map((item, index) => {
             const exercise = exerciseById.get(item.exerciseId);
@@ -241,13 +253,21 @@ export function WorkoutBuilder({ initial, readiness, replacingLoggedSets, onClos
                 <div><strong>{name}</strong><small>{exercise?.primaryMuscles.map((muscle) => muscleLabels[muscle]).slice(0, 2).join(" · ")}{item.note ? ` · ${item.note}` : ""}</small></div>
                 {flag ? <span className="training-builder-row__flag" data-tone={flag}>{flag === "pain" ? "Pain area today" : "Sore today"}</span> : null}
               </div>
-              <div className="training-builder-row__controls">
+              {coachCanPrescribe(item, draft.kind) ? (
+                <label className="training-builder-coach-one" data-testid={`builder-coach-${item.exerciseId}`}>
+                  <input type="checkbox" role="switch" checked={Boolean(item.coach)} onChange={(event) => update(index, { coach: event.target.checked })} />
+                  <span>Coach sets reps &amp; weight</span>
+                </label>
+              ) : null}
+              {item.coach && coachCanPrescribe(item, draft.kind) ? (
+                <p className="training-builder-coach-note">Sets, reps, weight and rest are set when you start.</p>
+              ) : <div className="training-builder-row__controls">
                 {draft.kind === "sets" && exercise?.category === "cardio" ? <Stepper label="Minutes" value={item.reps} min={5} max={180} name={name} onChange={(reps) => update(index, { reps })} /> : <>
                 {draft.kind === "sets" ? <Stepper label="Sets" value={item.sets} min={1} max={10} name={name} onChange={(sets) => update(index, { sets })} /> : null}
                 <Stepper label={draft.kind === "amrap" ? "Reps per round" : "Reps"} value={item.reps} min={1} max={60} name={name} onChange={(reps) => update(index, { reps })} />
                 <label className="training-set-field training-builder-weight"><small>Weight · kg</small><DecimalInput aria-label={`Weight in kg for ${name}`} placeholder="By feel" value={item.weightKg} onValue={(weightKg) => update(index, { weightKg })} /></label>
                 </>}
-              </div>
+              </div>}
               {isKettlebellExercise(item.exerciseId) ? <div className="training-builder-bells" role="group" aria-label={`Kettlebell for ${name}`}>
                 {KETTLEBELL_WEIGHTS.map((kg) => <button key={kg} type="button" aria-pressed={item.weightKg === kg} onClick={() => update(index, { weightKg: kg })}>{kg}</button>)}
                 {draft.items.length > 1 && item.weightKg ? <button type="button" className="training-builder-bells__all" onClick={() => setDraft((current) => ({ ...current, items: current.items.map((other) => (isKettlebellExercise(other.exerciseId) ? { ...other, weightKg: item.weightKg } : other)) }))}>Use {item.weightKg} kg for all bells</button> : null}
