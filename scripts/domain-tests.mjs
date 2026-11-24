@@ -57,7 +57,8 @@ const tsc = spawnSync(
     join(rootDir, "src", "features", "training", "storage.ts"),
     join(rootDir, "src", "features", "training", "syncMerge.ts"),
     join(rootDir, "src", "features", "training", "workoutPace.ts"),
-    join(rootDir, "src", "features", "training", "calibrationRewardRules.ts")
+    join(rootDir, "src", "features", "training", "calibrationRewardRules.ts"),
+    join(rootDir, "src", "features", "training", "exerciseGrips.ts")
   ],
   { cwd: rootDir, encoding: "utf8" }
 );
@@ -2513,4 +2514,38 @@ console.log("Training domain tests passed: scoring, adaptations, history integri
   assert.equal(rules.calibrationRewardEligibility(backup, exercises, spread).ok, true, "Real training on three days unlocks it");
   assert.equal(rules.updateWorkoutsSeen(spread, backup, new Date("2026-11-25T00:00:00Z")).w1, "2026-11-18T12:00:00.000Z", "First seen never moves");
   console.log("Calibration reward tests passed: implausible sets ignored, tapped-in workouts don't qualify, server-seen days required.");
+}
+
+{
+  // Set notes go to the next-set AI (2026-11-24: "empty barbell, can't go lighter" should shape the suggestion).
+  const ai = require(join(buildDir, "aiCoach.js"));
+  const set = { id: "n1", type: "working", reps: 10, weightKg: 20, rir: 4, pain: false, notes: "Used barbell, no weight on it, don't have less" };
+  const sanitized = ai.sanitizeNextSetCoachRequest({ exercise: { id: "bench-press" }, targetRepRange: [10, 10], plannedSets: 3, currentSets: [set, { ...set, id: "n2", notes: "x".repeat(900) }, { ...set, id: "n3", notes: "   " }], previousSets: [{ workoutTitle: "Upper", sessionType: "upper strength", completedAt: "2026-11-20T10:00:00Z", set: { ...set, notes: "Felt easy" } }], readiness: {}, deterministic: {} });
+  assert.equal(sanitized.currentSets[0].note, "Used barbell, no weight on it, don't have less", "Today's set note reaches the AI");
+  assert.equal(sanitized.currentSets[1].note.length, 240, "Long notes are cut short");
+  assert.equal("note" in sanitized.currentSets[2], false, "Empty notes are left out");
+  assert.equal(sanitized.previousSets[0].set.note, "Felt easy", "Notes on earlier sessions' sets go too");
+  console.log("Set note tests passed: notes reach the next-set AI, trimmed.");
+}
+
+{
+  // Grips (2026-11-24): exercises where the grip changes the lift keep a load history per grip.
+  const grips = require(join(buildDir, "exerciseGrips.js"));
+  const { getExerciseHistorySamples } = require(join(buildDir, "loadPrescription.js"));
+  const { exercises } = require(join(buildDir, "seed.js"));
+  const byId = new Map(exercises.map((exercise) => [exercise.id, exercise]));
+  assert.deepEqual(grips.gripsFor(byId.get("lat-pulldown")), ["Wide overhand", "Close neutral", "Underhand"], "Lat pulldown has grips");
+  assert.equal(grips.gripsFor(byId.get("cable-row"))[0], "Neutral", "Cable row defaults to neutral");
+  assert.deepEqual(grips.gripsFor(byId.get("bench-press")), ["Standard", "Close", "Wide"]);
+  assert.equal(grips.gripsFor(byId.get("single-arm-cable-row")), undefined, "Single-arm rows have no grip choice");
+  assert.equal(grips.gripsFor(byId.get("back-squat")), undefined, "Squats have no grips");
+  assert.ok(grips.gripsFor({ id: "seated-machine-row", name: "Seated machine row", movementPattern: "horizontalPull", equipment: ["machine"] }), "Library rows get grips too");
+  const set = (id, weightKg, grip) => ({ id, type: "working", reps: 10, weightKg, rir: 2, pain: false, completedAt: "2026-11-20T10:00:00Z", ...(grip ? { grip } : {}) });
+  const workouts = [{ id: "w", date: "2026-11-20T10:00:00Z", completedAt: "2026-11-20T11:00:00Z", completed: true, sessionType: "upper strength", exercises: [{ id: "e", exerciseId: "cable-row", plannedSets: 3, targetRepRange: [10, 10], sets: [set("old", 60), set("wide", 45, "Wide overhand"), set("neutral", 65, "Neutral")] }] }];
+  const neutral = getExerciseHistorySamples(workouts, "cable-row", 12, { value: "Neutral", fallback: "Neutral" });
+  assert.deepEqual(neutral.map((sample) => sample.set.id).sort(), ["neutral", "old"], "Sets without a grip count as the default grip");
+  const wide = getExerciseHistorySamples(workouts, "cable-row", 12, { value: "Wide overhand", fallback: "Neutral" });
+  assert.deepEqual(wide.map((sample) => sample.set.id), ["wide"], "A wide grip only sees wide-grip sets");
+  assert.equal(getExerciseHistorySamples(workouts, "cable-row", 12).length, 3, "Without a grip filter all sets count, as before");
+  console.log("Grip tests passed: which exercises have grips, history per grip, old sets as the default grip.");
 }

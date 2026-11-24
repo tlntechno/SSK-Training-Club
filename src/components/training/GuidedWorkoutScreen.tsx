@@ -5,6 +5,7 @@ import { formatEffortTarget, reserveFromRating, useEffortLanguage } from "./effo
 import { AlertTriangle, ArrowLeft, Check, Feather, Sparkles, CornerDownRight, Flame, LoaderCircle, ChevronDown, ChevronUp, Gauge, ThumbsDown, ThumbsUp, Brain, CheckCircle2, CircleHelp, Ellipsis, Eye, EyeOff, Plus, RotateCcw, ShieldAlert, Shuffle, Trash2, Unlink } from "lucide-react";
 import { buildPlannedWorkoutTiming, buildSetTargetSnapshot, dropSetLoad, buildWorkoutWarmupPlan, estimateWorkoutDuration, getEntryRestRecommendation, logsPerSide, resolveEntryLoadMode, supportsAssistanceLogging, supportsPerHandLogging } from "@/features/training/planner";
 import { countsTowardPlannedWork, getPlannedWorkSetCount } from "@/features/training/setSemantics";
+import { entryGrip, gripsFor } from "@/features/training/exerciseGrips";
 import { exerciseById } from "@/features/training/seed";
 import { SessionBriefingCard } from "./SessionBriefingCard";
 import { muscleLabels } from "@/features/training/types";
@@ -147,6 +148,8 @@ type GuidedWorkoutScreenProps = {
   coachChatNotice: string | null;
   coachChatProgress: AiProgressState | null;
   onAddSet: (entryId: string, type?: SetType, initial?: Partial<SetEntry>) => string | undefined;
+  /** Switch the grip of an exercise that has grips (2026-11-24). */
+  onChangeGrip?: (entryId: string, grip: string) => void;
   onDuplicateSet: (entryId: string) => string | undefined;
   onUpdateSet: (entryId: string, setId: string, patch: Partial<SetEntry>) => void;
   onDeleteSet: (entryId: string, setId: string) => void;
@@ -202,6 +205,7 @@ export function GuidedWorkoutScreen({
   coachChatNotice,
   coachChatProgress,
   onAddSet,
+  onChangeGrip,
   onDuplicateSet,
   onUpdateSet,
   onDeleteSet,
@@ -1198,6 +1202,20 @@ export function GuidedWorkoutScreen({
                       <span>{activePreviewState ? "Hide preview" : "Preview"}</span>
                     </button>
                   </div>
+                  {(() => {
+                    // Grips that change the lift: each keeps its own load history (2026-11-24).
+                    const grips = gripsFor(activeExercise);
+                    const current = entryGrip(activeEntry, activeExercise);
+                    if (!grips || !current) return null;
+                    return (
+                      <div className="training-grip-picker" role="radiogroup" aria-label={`Grip for ${activeExercise.name}`} data-testid="grip-picker">
+                        <span>Grip</span>
+                        {grips.map((grip) => (
+                          <button key={grip} type="button" role="radio" aria-checked={grip === current} disabled={!onChangeGrip} onClick={() => grip !== current && onChangeGrip?.(activeEntry.id, grip)}>{grip}</button>
+                        ))}
+                      </div>
+                    );
+                  })()}
                 </div>
               </div>
                 <details key={activeEntry.id} className="training-exercise-help"><summary><span>Exercise tools</span><ChevronDown size={20} aria-hidden="true" /></summary><div className="training-exercise-card__tools">
@@ -1401,7 +1419,7 @@ export function GuidedWorkoutScreen({
             <NextSetSuggestionPanel key={floatSuggestion.state.setId} entry={floatSuggestion.entry} state={floatSuggestion.state} onApply={(suggestion) => applyNextSet(floatSuggestion.entry, suggestion)} onSkip={() => skipNextSet(floatSuggestion.entry)} />
           ) : null}
           {surveyVisible && survey ? (
-            <div className="training-suggestion-survey" data-testid="suggestion-survey" role="group" aria-label="Feedback on the set suggestion">
+            <div className="training-suggestion-survey" data-testid="suggestion-survey" data-step={survey.step} role="group" aria-label="Feedback on the set suggestion">
               {survey.step === "noted" ? <p className="training-suggestion-survey__thanks" role="status"><Check size={16} />{survey.verdict === "tooLight" ? "Noted: that suggestion was too cautious. Next ones push harder." : "Noted: that suggestion was too much. Next ones ease off."}</p> : survey.step === "thanks" ? <p className="training-suggestion-survey__thanks" role="status"><Check size={16} />Thanks, noted for next time</p> : survey.step === "direction" ? <>
                 <span>{survey.action === "skipped" ? "What was off?" : "You changed the load a lot. Was the suggestion off?"}</span>
                 <div>

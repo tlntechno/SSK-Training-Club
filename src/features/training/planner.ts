@@ -4,6 +4,7 @@ import { exercisePreferenceScore, isExplorationSlot } from "./exercisePreference
 import { buildTrainingDurationPolicy } from "./durationPolicy";
 import { getContextualLoadCeiling, getExerciseHistorySamples, getSorenessLoadAdjustment, selectContextualLoadReference, type ContextualLoadReference, type DesiredLoadContext } from "./loadPrescription";
 import { countsTowardPerformance, countsTowardPlannedWork } from "./setSemantics";
+import { defaultGrip } from "./exerciseGrips";
 import { exercises, getBlock, getExercise, getBaseExercise } from "./seed";
 import { limitationPenalty, locationAllowsExercise } from "./profileSetup";
 import { estimateStartingLoad } from "./startingLoad";
@@ -1440,7 +1441,9 @@ function patternIsCompatible(required: "push" | "pull" | "lower", exercise: Exer
 }
 
 function getRecentExerciseSummary(exerciseId: string, workouts: WorkoutSession[], desired?: DesiredLoadContext): ExercisePerformanceSummary {
-  const samples = getExerciseHistorySamples(workouts, exerciseId);
+  // A new plan uses the default grip, so its load comes from sets done with that grip.
+  const standardGrip = defaultGrip(getExercise(exerciseId));
+  const samples = getExerciseHistorySamples(workouts, exerciseId, 24, standardGrip ? { value: standardGrip, fallback: standardGrip } : undefined);
   const reference = desired
     ? selectContextualLoadReference(samples, desired)
     : samples.find((sample) => !sample.set.pain && typeof sample.set.weightKg === "number")

@@ -258,3 +258,9 @@
 /* Wide buttons spread icon and label apart only when there is an icon on each side (icon · label · arrow); a single
    icon with a label stays centred instead of pushing the label to the far edge. */
 .training-app.training-glass .training-primary-button--wide:not(:has(> svg ~ svg)) { justify-content: center; gap: 10px; }
+/* With three or four answers the question goes on top and the answers get a full row (2026-11-24: the question was
+   squeezed to one word a line next to the buttons). */
+.training-app.training-glass .training-rest-float > .training-suggestion-survey[data-step="direction"] { grid-template-columns: minmax(0, 1fr); }
+.training-app.training-glass .training-suggestion-survey[data-step="direction"] > div { flex-wrap: wrap; }
+.training-app.training-glass .training-suggestion-survey[data-step="direction"] > div > button { flex: 1 1 auto; }
+.training-app.training-glass .training-suggestion-survey[data-step="direction"] > div > button.is-quiet { flex: 0 0 auto; }

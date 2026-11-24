@@ -77,7 +77,11 @@ function inferredLoadMode(set: SetEntry, entry: Pick<ExerciseEntry, "loadMode">)
   return undefined;
 }
 
-export function getExerciseHistorySamples(workouts: WorkoutSession[], exerciseId: string, limit = 24): ExerciseHistorySample[] {
+/**
+ * `grip`: only sets done with this grip (sets without a grip count as `grip.fallback`, the exercise's default), so a
+ * wide-grip row's loads don't steer a close-grip row (2026-11-24).
+ */
+export function getExerciseHistorySamples(workouts: WorkoutSession[], exerciseId: string, limit = 24, grip?: { value: string; fallback: string }): ExerciseHistorySample[] {
   const samples: ExerciseHistorySample[] = [];
   const completed = workouts
     .filter((workout) => workout.completed)
@@ -90,6 +94,7 @@ export function getExerciseHistorySamples(workouts: WorkoutSession[], exerciseId
         // Prehab supplies load evidence only; shared hard-set/progression semantics stay unchanged.
         if ((!countsTowardPerformance(set) && set.type !== "prehab") || !Number.isFinite(set.reps) || set.reps <= 0) continue;
         if (typeof set.weightKg !== "number" && typeof set.assistanceKg !== "number") continue;
+        if (grip && (set.grip ?? entry.grip ?? grip.fallback) !== grip.value) continue;
         const fallback = buildSetPrescriptionSnapshot(entry, workout);
         samples.push({
           workoutId: workout.id,

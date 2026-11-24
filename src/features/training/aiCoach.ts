@@ -1239,6 +1239,7 @@ export function sanitizeNextSetCoachRequest(request: NextSetCoachRequest) {
     feedbackGuidance,
     userCalibration: request.userCalibration ? { bias: Math.max(-3, Math.min(3, Math.round(request.userCalibration.bias))), note: request.userCalibration.note.slice(0, 320) } : undefined,
     exercise: request.exercise,
+    ...(request.grip ? { grip: request.grip.slice(0, 40) } : {}),
     trainingFocus: request.trainingFocus,
     intensityZone: request.intensityZone,
     loadMode: request.loadMode,
@@ -1258,7 +1259,9 @@ export function sanitizeNextSetCoachRequest(request: NextSetCoachRequest) {
       rpe: set.rpe,
       pain: set.pain,
       feedback: normalizeSetFeedback(set.feedback),
-      ...(set.perSide ? { perSide: true } : {})
+      ...(set.perSide ? { perSide: true } : {}),
+      // What the user wrote on the set ("empty bar, can't go lighter"), so the suggestion respects it (2026-11-24).
+      ...(set.notes?.trim() ? { note: set.notes.trim().slice(0, 240) } : {})
     })),
     previousSets: request.previousSets.slice(0, 6).map((history) => {
       const sample = history as typeof history & { set?: SetEntry };
@@ -1278,7 +1281,8 @@ export function sanitizeNextSetCoachRequest(request: NextSetCoachRequest) {
           rpe: set.rpe,
           pain: set.pain,
           ...(set.perSide ? { perSide: true } : {}),
-          feedback: normalizeSetFeedback(set.feedback)
+          feedback: normalizeSetFeedback(set.feedback),
+          ...(set.notes?.trim() ? { note: set.notes.trim().slice(0, 240) } : {})
         }
       };
     }),

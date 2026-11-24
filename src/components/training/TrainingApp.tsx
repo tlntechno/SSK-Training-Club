@@ -3,6 +3,7 @@
 import { personalExerciseDefinitionsContent } from "@/features/training/personalExerciseSync";
 import { savePersonalExerciseDefinition, savePersonalExerciseSyncRevision } from "@/features/training/storage";
 import { mergeTrainingBackups } from "@/features/training/syncMerge";
+import { defaultGrip, entryGrip } from "@/features/training/exerciseGrips";
 import { installGlobalErrorReporting, reportAppError } from "./errorReporter";
 import type { PersonalExerciseDefinition } from "@/features/training/types";
 
@@ -2111,6 +2112,30 @@ export function TrainingApp() {
     addExerciseToDraft(exerciseId, exercisePicker.afterEntryId);
   };
 
+  /**
+   * Switch an exercise's grip (2026-11-24). Sets not logged yet take the new grip, and the suggested load comes from
+   * the last time with that grip; a grip never logged before keeps the load and says to start lighter.
+   */
+  const changeGrip = (entryId: string, grip: string) => {
+    updateDraftEntry(entryId, (entry) => {
+      const exercise = exerciseById.get(entry.exerciseId);
+      const standard = defaultGrip(exercise);
+      if (!exercise || !standard) return entry;
+      const latest = getExerciseHistorySamples(data.workouts, entry.exerciseId, 12, { value: grip, fallback: standard })
+        .find((sample) => !sample.set.pain && typeof sample.set.weightKg === "number" && sample.set.weightKg > 0);
+      const weightKg = latest?.set.weightKg;
+      return {
+        ...entry,
+        grip,
+        sets: entry.sets.map((set) => (set.completedAt ? set : { ...set, grip, ...(typeof weightKg === "number" && set.type !== "warmup" ? { weightKg } : {}) })),
+        ...(typeof weightKg === "number"
+          ? { recommendedWeightKg: weightKg, loadSource: "history" as const, weightReason: `Last time with this grip: ${weightKg} kg × ${latest?.set.reps}.` }
+          : { weightReason: "New grip for you: start a little lighter and adjust after the first set." })
+      };
+    });
+    clearNextSetSuggestion(entryId);
+  };
+
   const addSet = (entryId: string, type: SetType = "working", initial?: Partial<SetEntry>) => {
     // Opening the next set keeps a suggestion built from the saved sets; Apply then fills this set.
     const setId = newId("set");
@@ -2131,7 +2156,8 @@ export function TrainingApp() {
       const modeEntry = loadMode === (entry.loadMode ?? "load") ? entry : { ...entry, loadMode };
       const base = createSet(modeEntry, exercise, resolvedType, draftWorkout);
       const perSide = exercise.category !== "cardio" && logsPerSide(exercise) ? { perSide: true } : {};
-      return { ...modeEntry, sets: [...entry.sets, { ...base, ...initial, ...perSide, id: setId, type: resolvedType, completedAt: undefined }] };
+      const grip = entryGrip(entry, exercise);
+      return { ...modeEntry, sets: [...entry.sets, { ...base, ...initial, ...perSide, ...(grip ? { grip } : {}), id: setId, type: resolvedType, completedAt: undefined }] };
     });
     return setId;
   };
@@ -3455,6 +3481,7 @@ export function TrainingApp() {
             coachChatNotice={coachChatNotice}
             coachChatProgress={coachChatProgress}
             onAddSet={addSet}
+            onChangeGrip={changeGrip}
             onDuplicateSet={duplicateSet}
             onUpdateSet={updateSet}
             onDeleteSet={deleteSet}
@@ -5040,7 +5067,13 @@ function buildNextSetCoachRequest(
     targetRepRange: entry.targetRepRange,
     plannedSets: entry.plannedSets,
     currentSets: entry.sets.filter(setIsLogged),
-    previousSets: getExerciseHistorySamples(data.workouts, entry.exerciseId, 12),
+    // Only sets done with the same grip (2026-11-24); exercises without grips use all their history.
+    previousSets: (() => {
+      const grip = entryGrip(entry, exercise);
+      const fallback = defaultGrip(exercise);
+      return getExerciseHistorySamples(data.workouts, entry.exerciseId, 12, grip && fallback ? { value: grip, fallback } : undefined);
+    })(),
+    ...(entryGrip(entry, exercise) ? { grip: entryGrip(entry, exercise) } : {}),
     readiness: {
       sleepQuality: readiness.sleepQuality,
       soreness: readiness.soreness,
