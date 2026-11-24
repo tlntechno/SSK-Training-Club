@@ -46,18 +46,21 @@ export function TrainingPwaRegistrar() {
       return;
     }
 
+    // The app lives at /training on pontusthelin.com and at / on sparkfitness.app (2026-11-23); the worker's scope
+    // follows. An old root-scoped worker on pontusthelin.com is still cleaned up.
+    const appScope = window.location.pathname.startsWith("/training") ? "/training" : "/";
     navigator.serviceWorker
       .getRegistrations()
       .then((registrations) =>
         Promise.all(
           registrations.map((registration) => {
             const scopePath = new URL(registration.scope).pathname;
-            return isTrainingWorker(registration) && scopePath === "/" ? registration.unregister() : Promise.resolve(false);
+            return isTrainingWorker(registration) && appScope === "/training" && scopePath === "/" ? registration.unregister() : Promise.resolve(false);
           })
         )
       )
       .finally(() => {
-        navigator.serviceWorker.register(TRAINING_WORKER_PATH, { scope: "/training" }).catch(() => {
+        navigator.serviceWorker.register(TRAINING_WORKER_PATH, { scope: appScope }).catch(() => {
           // PWA registration should never block the training UI.
         });
       });

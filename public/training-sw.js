@@ -1,7 +1,11 @@
-const CACHE_NAME = "training-companion-v5";
+const CACHE_NAME = "training-companion-v6";
 const CACHE_PREFIX = "training-companion-";
+// Where the app lives: "/training" on pontusthelin.com, "/" on sparkfitness.app (2026-11-23). Taken from the scope
+// the worker was registered with, so one worker file serves both.
+const APP_PATH = new URL(self.registration.scope).pathname.replace(/\/$/, "") || "/";
+const inApp = (pathname) => APP_PATH === "/" || pathname === APP_PATH || pathname.startsWith(`${APP_PATH}/`);
 const CORE_ASSETS = [
-  "/training", "/training-manifest.webmanifest", "/training/icon.svg",
+  APP_PATH, "/training-manifest.webmanifest", "/training/icon.svg",
   "/brand/spark/spark-logo-chalk.svg", "/brand/spark/spark-favicon.svg",
   "/brand/spark/spark-favicon-32.png", "/brand/spark/spark-favicon-48.png",
   "/brand/spark/spark-app-icon-ember.svg", "/brand/spark/spark-touch-icon-180.png",
@@ -25,7 +29,7 @@ self.addEventListener("push", (event) => {
         silent: false,
         icon: "/brand/spark/spark-app-icon-ember-192.png",
         badge: "/brand/spark/spark-favicon-48.png",
-        data: { url: "/training" }
+        data: { url: APP_PATH }
       });
     })
   );
@@ -35,8 +39,8 @@ self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   event.waitUntil(
     self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clients) => {
-      const existing = clients.find((client) => new URL(client.url).pathname.startsWith("/training"));
-      return existing ? existing.focus() : self.clients.openWindow("/training");
+      const existing = clients.find((client) => inApp(new URL(client.url).pathname));
+      return existing ? existing.focus() : self.clients.openWindow(APP_PATH);
     })
   );
 });
@@ -57,7 +61,7 @@ if (IS_LOCAL_DEV) {
           Promise.all(
             clients.map((client) => {
               const clientUrl = new URL(client.url);
-              return clientUrl.origin === self.location.origin && clientUrl.pathname.startsWith("/training") ? client.navigate(client.url) : undefined;
+              return clientUrl.origin === self.location.origin && inApp(clientUrl.pathname) ? client.navigate(client.url) : undefined;
             })
           )
         )
@@ -68,7 +72,7 @@ if (IS_LOCAL_DEV) {
     event.waitUntil(
       caches.open(CACHE_NAME).then(async (cache) => {
         await cache.addAll(CORE_ASSETS);
-        const shell = await cache.match("/training");
+        const shell = await cache.match(APP_PATH);
         const html = await shell.text();
         const assets = [...new Set([...html.matchAll(/["'](\/_next\/static\/[^"']+)["']/g)].map((match) => match[1]))];
         await cache.addAll(assets);
@@ -108,15 +112,15 @@ if (IS_LOCAL_DEV) {
       return;
     }
 
-    if (event.request.mode === "navigate" && ["/training", "/training/"].includes(requestUrl.pathname)) {
+    if (event.request.mode === "navigate" && [APP_PATH, `${APP_PATH}/`.replace("//", "/")].includes(requestUrl.pathname)) {
       event.respondWith(
         fetch(event.request)
           .then((response) => {
             const copy = response.clone();
-            if (response.ok) event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.put("/training", copy)));
+            if (response.ok) event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.put(APP_PATH, copy)));
             return response;
           })
-          .catch(() => caches.match("/training"))
+          .catch(() => caches.match(APP_PATH))
       );
       return;
     }
