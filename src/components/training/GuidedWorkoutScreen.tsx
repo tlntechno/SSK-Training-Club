@@ -1211,9 +1211,11 @@ export function GuidedWorkoutScreen({
                     return (
                       <div className="training-grip-picker" role="radiogroup" aria-label={`Grip for ${activeExercise.name}`} data-testid="grip-picker">
                         <span>Grip</span>
-                        {grips.map((grip) => (
-                          <button key={grip} type="button" role="radio" aria-checked={grip === current} disabled={!onChangeGrip} onClick={() => grip !== current && onChangeGrip?.(activeEntry.id, grip)}><GripIcon grip={grip} /><span>{grip}</span></button>
-                        ))}
+                        <div className="training-grip-picker__row">
+                          {grips.map((grip) => (
+                            <button key={grip} type="button" role="radio" aria-checked={grip === current} disabled={!onChangeGrip} onClick={() => grip !== current && onChangeGrip?.(activeEntry.id, grip)}><GripIcon grip={grip} /><span>{grip}</span></button>
+                          ))}
+                        </div>
                       </div>
                     );
                   })()}

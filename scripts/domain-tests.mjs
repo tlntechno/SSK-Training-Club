@@ -2534,7 +2534,7 @@ console.log("Training domain tests passed: scoring, adaptations, history integri
   const { getExerciseHistorySamples } = require(join(buildDir, "loadPrescription.js"));
   const { exercises } = require(join(buildDir, "seed.js"));
   const byId = new Map(exercises.map((exercise) => [exercise.id, exercise]));
-  assert.deepEqual(grips.gripsFor(byId.get("lat-pulldown")), ["Wide overhand", "Close neutral", "Underhand"], "Lat pulldown has grips");
+  assert.deepEqual(grips.gripsFor(byId.get("lat-pulldown")), ["Wide overhand", "Close neutral", "Underhand", "Angled close", "Angled mid", "Angled wide"], "Lat pulldown has grips");
   assert.equal(grips.gripsFor(byId.get("cable-row"))[0], "Neutral", "Cable row defaults to neutral");
   assert.deepEqual(grips.gripsFor(byId.get("bench-press")), ["Standard", "Close", "Wide"]);
   assert.equal(grips.gripsFor(byId.get("single-arm-cable-row")), undefined, "Single-arm rows have no grip choice");
