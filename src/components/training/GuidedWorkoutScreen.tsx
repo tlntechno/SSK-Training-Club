@@ -6,6 +6,7 @@ import { AlertTriangle, ArrowLeft, Check, Feather, Sparkles, CornerDownRight, Fl
 import { buildPlannedWorkoutTiming, buildSetTargetSnapshot, dropSetLoad, buildWorkoutWarmupPlan, estimateWorkoutDuration, getEntryRestRecommendation, logsPerSide, resolveEntryLoadMode, supportsAssistanceLogging, supportsPerHandLogging } from "@/features/training/planner";
 import { countsTowardPlannedWork, getPlannedWorkSetCount } from "@/features/training/setSemantics";
 import { entryGrip, gripsFor } from "@/features/training/exerciseGrips";
+import { GripIcon } from "./GripIcon";
 import { exerciseById } from "@/features/training/seed";
 import { SessionBriefingCard } from "./SessionBriefingCard";
 import { muscleLabels } from "@/features/training/types";
@@ -1211,7 +1212,7 @@ export function GuidedWorkoutScreen({
                       <div className="training-grip-picker" role="radiogroup" aria-label={`Grip for ${activeExercise.name}`} data-testid="grip-picker">
                         <span>Grip</span>
                         {grips.map((grip) => (
-                          <button key={grip} type="button" role="radio" aria-checked={grip === current} disabled={!onChangeGrip} onClick={() => grip !== current && onChangeGrip?.(activeEntry.id, grip)}>{grip}</button>
+                          <button key={grip} type="button" role="radio" aria-checked={grip === current} disabled={!onChangeGrip} onClick={() => grip !== current && onChangeGrip?.(activeEntry.id, grip)}><GripIcon grip={grip} /><span>{grip}</span></button>
                         ))}
                       </div>
                     );

@@ -4,6 +4,8 @@ import { personalExerciseDefinitionsContent } from "@/features/training/personal
 import { savePersonalExerciseDefinition, savePersonalExerciseSyncRevision } from "@/features/training/storage";
 import { mergeTrainingBackups } from "@/features/training/syncMerge";
 import { defaultGrip, entryGrip } from "@/features/training/exerciseGrips";
+import { prescribeChosenExercises } from "@/features/training/planner";
+import { coachCanPrescribe } from "@/features/training/customWorkout";
 import { installGlobalErrorReporting, reportAppError } from "./errorReporter";
 import type { PersonalExerciseDefinition } from "@/features/training/types";
 
@@ -2643,7 +2645,24 @@ export function TrainingApp() {
 
   /** Workout builder: load the built workout (sets & reps or AMRAP) and open it. Replaces the current draft. */
   const startCustomWorkout = (draft: CustomWorkoutDraft) => {
-    const workout = buildCustomWorkout(draft, { blockId: activeBlockId, now: trainingNow, newId });
+    const built = buildCustomWorkout(draft, { blockId: activeBlockId, now: trainingNow, newId });
+    // Exercises handed to the coach get today's sets, reps, weight and rest from the coach's own rules (2026-11-24).
+    // The built workout keeps the builder's order (rows for unknown exercises are dropped), so rows and entries line up.
+    const rows = draft.items.filter((item) => exerciseById.has(item.exerciseId));
+    const coachRows = rows.map((item) => Boolean(item.coach && coachCanPrescribe(item, draft.kind)));
+    const coachIds = rows.filter((_, index) => coachRows[index]).map((item) => item.exerciseId);
+    const prescribed = coachIds.length ? prescribeChosenExercises(personalizedDraftInput(data, activeBlockId, undefined, trainingNow).input, coachIds) : [];
+    const workout = prescribed.length ? (() => {
+      let next = 0;
+      const exercisesNext = built.exercises.map((entry, index) => {
+        if (!coachRows[index] || !prescribed[next]) return entry;
+        const item = prescribed[next];
+        next += 1;
+        return { ...item, id: entry.id, whyIncluded: "You picked this; the coach set sets, reps, weight and rest for today." };
+      });
+      const estimatedDurationMin = estimateWorkoutDuration({ ...built, exercises: exercisesNext }, exercises);
+      return { ...built, exercises: exercisesNext, estimatedDurationMin, durationMin: estimatedDurationMin };
+    })() : built;
     setDraftWorkout({ ...workout, sessionSlot: todaysReadiness.sessionSlot ?? inferSessionSlot(trainingNow) });
     markWorkoutChosen(workout.id);
     if (activeRestTimer) void cancelRestNotification(activeRestTimer);
@@ -4728,6 +4747,12 @@ function enrichWorkoutForToday(workout: WorkoutSession, data: TrainingBackup, op
 }
 
 function createPersonalizedDraftFromData(data: TrainingBackup, blockId: TrainingBlockId, option?: AdaptivePlanOption, now = new Date()): WorkoutSession {
+  const { input, selectedOption, decisionId } = personalizedDraftInput(data, blockId, option, now);
+  return enrichWorkoutForToday(buildPersonalizedWorkoutDraft(input), data, selectedOption, decisionId, now);
+}
+
+/** Everything the coach plans from today (readiness, recent training, context), shared by its plan and the builder. */
+function personalizedDraftInput(data: TrainingBackup, blockId: TrainingBlockId, option?: AdaptivePlanOption, now = new Date()) {
   const muscleScores = scoreMuscleStimulus(data.workouts, exercises, now, blockId);
   const readiness = getTodaysReadiness(data.readiness, now, data.profile.preferredSessionMin);
   const recentMuscleRecovery = buildRecentMuscleRecovery(data.workouts, readiness, exercises, now);
@@ -4759,7 +4784,7 @@ function createPersonalizedDraftFromData(data: TrainingBackup, blockId: Training
   });
   const selectedOption = option ?? decision.options.find((item) => item.id === decision.recommendedOptionId) ?? decision.options[0];
 
-  const draft = buildPersonalizedWorkoutDraft({
+  const input: Parameters<typeof buildPersonalizedWorkoutDraft>[0] = {
     profile: data.profile,
     blockId,
     option: selectedOption,
@@ -4773,9 +4798,8 @@ function createPersonalizedDraftFromData(data: TrainingBackup, blockId: Training
     recentMuscleRecovery,
     trainingContext,
     now
-  });
-
-  return enrichWorkoutForToday(draft, data, selectedOption, decision.id, now);
+  };
+  return { input, selectedOption, decisionId: decision.id };
 }
 
 function buildCoachExerciseCatalog(activeExercises: Exercise[], profile?: UserProfile): CoachExerciseCatalogItem[] {

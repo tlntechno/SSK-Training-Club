@@ -106,3 +106,33 @@ test("sets & reps: search, adjust, start in the guided workout, and save for lat
   await expect(page.getByTestId("workout-builder").getByRole("button", { name: /^Bell pull & push/ })).toBeVisible();
   // ...and on Today, by the plan.
 });
+
+// 2026-11-24: you pick the exercises, the coach sets sets, reps, weight and rest — per exercise or all at once.
+test("coach toggles: the master switch hands every exercise to the coach, one can be taken back", async ({ page }) => {
+  await page.getByTestId("build-workout").click();
+  const builder = page.getByTestId("workout-builder");
+  await builder.getByTestId("builder-goal-lift").click();
+  await builder.getByTestId("builder-template-lift-upper-push-pull").click();
+  const master = builder.getByTestId("builder-coach-all").getByRole("switch");
+  await expect(master).not.toBeChecked();
+  await master.check();
+  const bench = builder.getByTestId("builder-row-bench-press");
+  await expect(bench).toContainText("Sets, reps, weight and rest are set when you start.");
+  await expect(bench.getByRole("button", { name: "More sets for Bench press" })).toHaveCount(0);
+  const rows = builder.locator(".training-builder-row");
+  const firstOther = rows.nth(1);
+  const otherId = (await firstOther.getAttribute("data-testid"))!.replace("builder-row-", "");
+  await builder.getByTestId(`builder-coach-${otherId}`).getByRole("switch").uncheck();
+  await expect(master).not.toBeChecked();
+  await expect(firstOther).not.toContainText("Sets, reps, weight and rest are set when you start.");
+  await builder.getByTestId("builder-start").click();
+
+  await expect(page.getByTestId("workout-screen")).toBeVisible();
+  const stored = await page.evaluate(() => JSON.parse(localStorage.getItem("ssk-training-active-workout") ?? "{}"));
+  const entries = stored.exercises as { exerciseId: string; whyIncluded?: string; plannedSets: number; recommendedWeightKg?: number }[];
+  const benchEntry = entries.find((entry) => entry.exerciseId === "bench-press")!;
+  expect(benchEntry.whyIncluded).toContain("the coach set sets, reps, weight and rest");
+  expect(benchEntry.plannedSets).toBeGreaterThan(0);
+  expect(benchEntry.recommendedWeightKg ?? 0).toBeGreaterThan(0);
+  expect(entries.find((entry) => entry.exerciseId === otherId)!.whyIncluded ?? "").not.toContain("the coach set");
+});

@@ -86,7 +86,7 @@ export interface WorkoutWarmupPlan {
   steps: WorkoutWarmupStep[];
 }
 
-interface BuildPersonalizedWorkoutDraftInput {
+export interface BuildPersonalizedWorkoutDraftInput {
   profile: UserProfile;
   blockId: TrainingBlockId;
   option: AdaptivePlanOption;
@@ -2421,70 +2421,13 @@ function buildRecoveryDraft(input: BuildPersonalizedWorkoutDraftInput): WorkoutS
   return { ...workout, durationMin: estimatedDurationMin, estimatedDurationMin };
 }
 
-export function buildPersonalizedWorkoutDraft(input: BuildPersonalizedWorkoutDraftInput): WorkoutSession {
-  const illness = buildIllnessPolicy(input.readiness);
-  if (illness.active) {
-    const restOnly = illness.restOnly || input.readiness.pain || Boolean(input.readiness.painAreas?.length) || Boolean(input.trainingContext?.pain.localizedPain || input.trainingContext?.sameDay.painLogged);
-    const duration = restOnly ? 0 : Math.max(0, Math.min(illness.maxDurationMin, input.readiness.timeAvailableMin ?? illness.maxDurationMin));
-    const workout: WorkoutSession = {
-      id: draftId("workout"),
-      date: (input.now ?? new Date()).toISOString(),
-      title: restOnly ? "Rest today" : "Gentle mobility only",
-      sessionType: "recovery",
-      blockId: input.blockId,
-      completed: false,
-      illnessLevel: illness.level,
-      illnessSymptomsSevere: illness.severeSymptoms,
-      timeBudgetMin: duration,
-      durationMin: duration,
-      estimatedDurationMin: duration,
-      notes: "Illness check-in: no cardio, heavy work, progression, sauna, or cold exposure. Rest if symptoms worsen.",
-      exercises: restOnly || duration === 0 ? [] : ["ankle-rocks", "thoracic-open-book", "cat-cow"].filter((id) => input.profile.exercisePreferences?.[id] !== "avoid").map((exerciseId) => ({
-        id: draftId(`illness-${exerciseId}`), exerciseId, plannedSets: 1,
-        targetRepRange: [1, 5], sets: [], targetRir: illness.minRir, targetRpe: illness.maxRpe,
-        intensityZone: "recovery", trainingFocus: "recovery", musclePriority: "recovery",
-        whyIncluded: "Optional gentle movement only if comfortable; rest is equally welcome.",
-        progressionRule: "No progression. Stop if symptoms worsen.", alternativeExerciseIds: [],
-        notes: `At most ${duration} minutes total, RPE 5 or lower. Keep it calm, not breathless.`
-      }))
-    };
-    const estimatedDurationMin = estimateWorkoutDuration(workout);
-    return { ...workout, durationMin: estimatedDurationMin, estimatedDurationMin };
-  }
-  if (input.option.id === "recovery" || input.option.sessionType === "recovery") {
-    return buildRecoveryDraft({ ...input, option: { ...input.option, id: "recovery", intensity: "recovery" } });
-  }
-
-  if (input.option.sessionType === "cardio") {
-    const timeBudgetMin = getTimeBudget(input);
-    const candidates = exercises.filter((exercise) => exercise.category === "cardio" && !exercise.legacyOnly && locationAllowsExercise(input.profile.trainingLocation, exercise) && input.profile.exercisePreferences?.[exercise.id] !== "avoid" && contextAllowsExercise(input.trainingContext, exercise));
-    candidates.sort((a, b) => {
-      const rank = (exercise: Exercise) => {
-        const index = input.profile.cardioPreferences.indexOf(inferCardioType(exercise)!);
-        return (index < 0 ? 20 : index) - exercisePreferenceScore(input.profile, exercise.id);
-      };
-      return rank(a) - rank(b);
-    });
-    const exercise = candidates.find((item) => !item.id.includes("interval"));
-    const durationMin = Math.max(1, Math.min(input.option.estimatedDurationMin, timeBudgetMin) - 3);
-    const workout: WorkoutSession = {
-      id: draftId("workout"), date: (input.now ?? new Date()).toISOString(), title: input.option.title,
-      sessionType: "cardio", blockId: input.blockId, completed: false, timeBudgetMin,
-      notes: exercise ? "Conversational pace. Reduce effort or stop if pain or unusual symptoms appear." : "No compatible cardio movement is available. Choose rest or review your exercise preferences.",
-      exercises: exercise ? [{ id: draftId(`cardio-${exercise.id}`), exerciseId: exercise.id, plannedSets: 1, sets: [], targetRepRange: [durationMin, durationMin], cardioTarget: { durationMin, intensity: "easy" }, intensityZone: "easy", targetRpe: 4, trainingFocus: "endurance", restSeconds: 0, whyIncluded: "Easy conditioning selected from your cardio preferences and current recovery limits." }] : []
-    };
-    const estimatedDurationMin = estimateWorkoutDuration(workout);
-    return { ...workout, durationMin: estimatedDurationMin, estimatedDurationMin };
-  }
-
-  const now = input.now ?? new Date();
+/**
+ * Sets, reps, effort, load and rest for one exercise today: history first, then the most similar logged lift, then a
+ * conservative estimate, with readiness, soreness and context limits applied. Shared by the coach's own plan and by
+ * builder exercises the user hands to the coach (2026-11-24).
+ */
+function prescribeEntryForToday(input: BuildPersonalizedWorkoutDraftInput, exercise: Exercise, index: number, gapSet: Set<MuscleGroup>, protectedSet: Set<MuscleGroup>): ExerciseEntry {
   const timeBudgetMin = getTimeBudget(input);
-  const { exercises: selectedExercises, gapMuscles, protectedMuscles } = pickPersonalizedExercises(input);
-  const gapSet = new Set(gapMuscles);
-  const protectedSet = new Set(protectedMuscles);
-  const readinessValue = input.readinessScore?.value;
-
-  const entries = selectedExercises.map((exercise, index): ExerciseEntry => {
     const trainingFocus = deriveTrainingFocus(exercise, input.blockId, input.option);
     const effort = applyContextEffort(getTargetEffort(input.option, input.readiness, trainingFocus), input.trainingContext);
     const targetRepRange = getTargetRepRange(exercise, input.blockId, input.option, trainingFocus);
@@ -2572,7 +2515,86 @@ export function buildPersonalizedWorkoutDraft(input: BuildPersonalizedWorkoutDra
       restReason: rest.reason,
       notes: [`Focus: ${focusLabel(trainingFocus)}.`, whyIncluded, whyReduced].filter(Boolean).join(" ")
     };
-  });
+}
+
+/**
+ * The workout builder's "Coach sets reps & weight" (2026-11-24): the user picks the exercises, the coach prescribes
+ * them for today the same way as its own plan, without trimming or replacing any of them.
+ */
+export function prescribeChosenExercises(input: BuildPersonalizedWorkoutDraftInput, exerciseIds: string[]): ExerciseEntry[] {
+  const { gapMuscles, protectedMuscles } = pickPersonalizedExercises(input);
+  const gapSet = new Set(gapMuscles);
+  const protectedSet = new Set(protectedMuscles);
+  return exerciseIds
+    .map((id) => getExercise(id))
+    .filter((exercise): exercise is Exercise => Boolean(exercise))
+    .map((exercise, index) => prescribeEntryForToday(input, exercise, index, gapSet, protectedSet));
+}
+
+export function buildPersonalizedWorkoutDraft(input: BuildPersonalizedWorkoutDraftInput): WorkoutSession {
+  const illness = buildIllnessPolicy(input.readiness);
+  if (illness.active) {
+    const restOnly = illness.restOnly || input.readiness.pain || Boolean(input.readiness.painAreas?.length) || Boolean(input.trainingContext?.pain.localizedPain || input.trainingContext?.sameDay.painLogged);
+    const duration = restOnly ? 0 : Math.max(0, Math.min(illness.maxDurationMin, input.readiness.timeAvailableMin ?? illness.maxDurationMin));
+    const workout: WorkoutSession = {
+      id: draftId("workout"),
+      date: (input.now ?? new Date()).toISOString(),
+      title: restOnly ? "Rest today" : "Gentle mobility only",
+      sessionType: "recovery",
+      blockId: input.blockId,
+      completed: false,
+      illnessLevel: illness.level,
+      illnessSymptomsSevere: illness.severeSymptoms,
+      timeBudgetMin: duration,
+      durationMin: duration,
+      estimatedDurationMin: duration,
+      notes: "Illness check-in: no cardio, heavy work, progression, sauna, or cold exposure. Rest if symptoms worsen.",
+      exercises: restOnly || duration === 0 ? [] : ["ankle-rocks", "thoracic-open-book", "cat-cow"].filter((id) => input.profile.exercisePreferences?.[id] !== "avoid").map((exerciseId) => ({
+        id: draftId(`illness-${exerciseId}`), exerciseId, plannedSets: 1,
+        targetRepRange: [1, 5], sets: [], targetRir: illness.minRir, targetRpe: illness.maxRpe,
+        intensityZone: "recovery", trainingFocus: "recovery", musclePriority: "recovery",
+        whyIncluded: "Optional gentle movement only if comfortable; rest is equally welcome.",
+        progressionRule: "No progression. Stop if symptoms worsen.", alternativeExerciseIds: [],
+        notes: `At most ${duration} minutes total, RPE 5 or lower. Keep it calm, not breathless.`
+      }))
+    };
+    const estimatedDurationMin = estimateWorkoutDuration(workout);
+    return { ...workout, durationMin: estimatedDurationMin, estimatedDurationMin };
+  }
+  if (input.option.id === "recovery" || input.option.sessionType === "recovery") {
+    return buildRecoveryDraft({ ...input, option: { ...input.option, id: "recovery", intensity: "recovery" } });
+  }
+
+  if (input.option.sessionType === "cardio") {
+    const timeBudgetMin = getTimeBudget(input);
+    const candidates = exercises.filter((exercise) => exercise.category === "cardio" && !exercise.legacyOnly && locationAllowsExercise(input.profile.trainingLocation, exercise) && input.profile.exercisePreferences?.[exercise.id] !== "avoid" && contextAllowsExercise(input.trainingContext, exercise));
+    candidates.sort((a, b) => {
+      const rank = (exercise: Exercise) => {
+        const index = input.profile.cardioPreferences.indexOf(inferCardioType(exercise)!);
+        return (index < 0 ? 20 : index) - exercisePreferenceScore(input.profile, exercise.id);
+      };
+      return rank(a) - rank(b);
+    });
+    const exercise = candidates.find((item) => !item.id.includes("interval"));
+    const durationMin = Math.max(1, Math.min(input.option.estimatedDurationMin, timeBudgetMin) - 3);
+    const workout: WorkoutSession = {
+      id: draftId("workout"), date: (input.now ?? new Date()).toISOString(), title: input.option.title,
+      sessionType: "cardio", blockId: input.blockId, completed: false, timeBudgetMin,
+      notes: exercise ? "Conversational pace. Reduce effort or stop if pain or unusual symptoms appear." : "No compatible cardio movement is available. Choose rest or review your exercise preferences.",
+      exercises: exercise ? [{ id: draftId(`cardio-${exercise.id}`), exerciseId: exercise.id, plannedSets: 1, sets: [], targetRepRange: [durationMin, durationMin], cardioTarget: { durationMin, intensity: "easy" }, intensityZone: "easy", targetRpe: 4, trainingFocus: "endurance", restSeconds: 0, whyIncluded: "Easy conditioning selected from your cardio preferences and current recovery limits." }] : []
+    };
+    const estimatedDurationMin = estimateWorkoutDuration(workout);
+    return { ...workout, durationMin: estimatedDurationMin, estimatedDurationMin };
+  }
+
+  const now = input.now ?? new Date();
+  const timeBudgetMin = getTimeBudget(input);
+  const { exercises: selectedExercises, gapMuscles, protectedMuscles } = pickPersonalizedExercises(input);
+  const gapSet = new Set(gapMuscles);
+  const protectedSet = new Set(protectedMuscles);
+  const readinessValue = input.readinessScore?.value;
+
+  const entries = selectedExercises.map((exercise, index) => prescribeEntryForToday(input, exercise, index, gapSet, protectedSet));
 
   const exerciseMap = new Map(selectedExercises.map((exercise) => [exercise.id, exercise]));
   const timeTrimmedEntries = fitEntriesToTimeBudget(entries, input.option.sessionType, timeBudgetMin);

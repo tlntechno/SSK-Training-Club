@@ -78,3 +78,14 @@
 .training-app .training-grip-picker > span { margin-right: 4px; color: var(--sp-muted, #aaa095); font-size: 12px; font-weight: 650; letter-spacing: 0.08em; text-transform: uppercase; }
 .training-app .training-grip-picker > button { min-height: 36px; padding: 0 12px; border: 1px solid rgb(var(--sp-ink-rgb, 242 236 228) / 0.1) !important; border-radius: 999px; background: rgb(var(--sp-ink-rgb, 242 236 228) / 0.05) !important; color: var(--sp-ink-2, #ddd5ca); font-size: 13px; font-weight: 600; box-shadow: none; }
 .training-app .training-grip-picker > button[aria-checked="true"] { border-color: rgb(var(--sp-accent-rgb, 245 154 92) / 0.7) !important; background: rgb(var(--sp-accent-rgb, 245 154 92) / 0.14) !important; color: var(--sp-ink, #f2ece4); }
+/* Grip pictures: each choice shows the hands on the bar (2026-11-24). */
+.training-app .training-grip-picker { display: grid; grid-template-columns: repeat(auto-fill, minmax(78px, 1fr)); gap: 8px; }
+.training-app .training-grip-picker > span { grid-column: 1 / -1; }
+.training-app .training-grip-picker > button { display: grid; justify-items: center; align-content: center; gap: 4px; min-height: 70px; padding: 8px 6px; border-radius: 14px; font-size: 12px; line-height: 1.2; text-align: center; }
+.training-app .training-grip-icon { width: 44px; height: 28px; color: var(--sp-muted, #aaa095); overflow: visible; }
+.training-app .training-grip-picker > button[aria-checked="true"] .training-grip-icon { color: var(--sp-accent, #f59a5c); }
+.training-app .training-grip-icon .grip-bar { stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; fill: none; opacity: 0.85; }
+.training-app .training-grip-icon .grip-cable { stroke: currentColor; stroke-width: 1.2; stroke-dasharray: 1.6 1.6; opacity: 0.6; }
+.training-app .training-grip-icon .grip-rope { stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; fill: none; opacity: 0.85; }
+.training-app .training-grip-icon .grip-knot { fill: currentColor; opacity: 0.85; }
+.training-app .training-grip-icon .grip-hand { stroke: var(--sp-ink, #f2ece4); stroke-width: 2; stroke-linecap: round; fill: rgb(var(--sp-ink-rgb, 242 236 228) / 0.16); }
