@@ -1,3 +1,15 @@
+/**
+ * Spark on its own domain (2026-11-23): sparkfitness.app serves the training app at its root; the same site keeps
+ * serving pontusthelin.com. On sparkfitness.app, "/" shows the app (rewritten to /training) and old /training links
+ * move to the short paths. pontusthelin.com/training moves to sparkfitness.app only when SPARK_MOVE_TO_NEW_DOMAIN is
+ * "true" in Netlify, so the switch happens once the new domain is live.
+ */
+const SPARK_HOST = { type: "host", value: "sparkfitness\\.app" };
+const SPARK_WWW = { type: "host", value: "www\\.sparkfitness\\.app" };
+const OLD_HOST = { type: "host", value: "(?:www\\.)?pontusthelin\\.com" };
+const SPARK_PAGES = [["/", "/training"], ["/admin", "/training/admin"], ["/sign-in", "/training/sign-in"], ["/reset", "/training/reset"]];
+const moveOldLinks = process.env.SPARK_MOVE_TO_NEW_DOMAIN === "true";
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   // Which deploy an error report came from (Netlify sets COMMIT_REF at build time).
@@ -8,11 +20,29 @@ const nextConfig = {
   // The install manifest needs its own media type; Netlify otherwise serves .webmanifest as octet-stream.
   async headers() {
     return [
-      { source: "/training-manifest.webmanifest", headers: [{ key: "Content-Type", value: "application/manifest+json; charset=utf-8" }] }
+      { source: "/training-manifest.webmanifest", headers: [{ key: "Content-Type", value: "application/manifest+json; charset=utf-8" }] },
+      { source: "/spark-manifest.webmanifest", headers: [{ key: "Content-Type", value: "application/manifest+json; charset=utf-8" }] }
     ];
+  },
+  async rewrites() {
+    return {
+      // Before pages: "/" on sparkfitness.app is the app, not the portfolio home page.
+      beforeFiles: [
+        ...SPARK_PAGES.map(([source, destination]) => ({ source, destination, has: [SPARK_HOST] })),
+        // The home-screen app starts at "/" there, so it gets a manifest with that start and scope.
+        { source: "/training-manifest.webmanifest", destination: "/spark-manifest.webmanifest", has: [SPARK_HOST] }
+      ]
+    };
   },
   async redirects() {
     return [
+      { source: "/:path*", has: [SPARK_WWW], destination: "https://sparkfitness.app/:path*", permanent: true },
+      // Short paths on sparkfitness.app; assets under /training (icons) stay where they are.
+      ...SPARK_PAGES.filter(([short]) => short !== "/").map(([short, long]) => ({ source: long, destination: short, has: [SPARK_HOST], permanent: false })),
+      { source: "/training", destination: "/", has: [SPARK_HOST], permanent: false },
+      // The portfolio and the SSK site stay on pontusthelin.com.
+      ...["/ssk/:path*", "/work/:path*", "/resa/:path*"].map((source) => ({ source, destination: `https://pontusthelin.com${source}`, has: [SPARK_HOST], permanent: false })),
+      ...(moveOldLinks ? SPARK_PAGES.map(([short, long]) => ({ source: long, destination: `https://sparkfitness.app${short}`, has: [OLD_HOST], permanent: false })) : []),
       { source: "/hem", destination: "/ssk", permanent: true },
       { source: "/start", destination: "/ssk", permanent: true },
       { source: "/projects", destination: "/work", permanent: true },
