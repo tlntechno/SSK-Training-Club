@@ -16,6 +16,8 @@ test("sparkfitness.app serves the app at its root and short paths", async ({ req
   }
   expect((await request.get("/sign-in", as("sparkfitness.app"))).status()).toBe(200);
 
+  // The page links the root-scoped manifest there (Netlify serves static files before rewrites).
+  expect(await home.text()).toContain("/spark-manifest.webmanifest");
   // The home-screen app starts at "/" there.
   const manifest = await (await request.get("/training-manifest.webmanifest", as("sparkfitness.app"))).json();
   expect(manifest).toMatchObject({ start_url: "/", scope: "/" });
@@ -34,5 +36,7 @@ test("pontusthelin.com keeps its portfolio and, until the switch, its /training 
   expect(await home.text()).not.toContain("<title>Spark</title>");
   const manifest = await (await request.get("/training-manifest.webmanifest", as("pontusthelin.com"))).json();
   expect(manifest).toMatchObject({ start_url: "/training", scope: "/training" });
-  expect((await request.get("/training", as("pontusthelin.com"))).status()).toBe(200);
+  const app = await request.get("/training", as("pontusthelin.com"));
+  expect(app.status()).toBe(200);
+  expect(await app.text()).toContain("/training-manifest.webmanifest");
 });
