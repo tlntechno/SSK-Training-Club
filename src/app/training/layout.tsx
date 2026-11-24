@@ -18,7 +18,9 @@ export async function generateMetadata(): Promise<Metadata> {
   return {
     title: { absolute: "Spark" },
     description: "Local-first Adaptive Coach for strength, cardio, recovery and habit tracking.",
-    manifest: url("/training-manifest.webmanifest"),
+    // On sparkfitness.app the home-screen app starts at "/" (2026-11-24): its own manifest. Netlify serves static
+    // files before Next's rewrites, so the page has to link the right file itself.
+    manifest: url(/^https?:\/\/(www\.)?sparkfitness\.app$/.test(origin) ? "/spark-manifest.webmanifest" : "/training-manifest.webmanifest"),
     appleWebApp: {
       capable: true,
       title: "Spark",
