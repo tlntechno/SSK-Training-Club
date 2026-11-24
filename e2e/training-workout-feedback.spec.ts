@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { importBackup, logExerciseSet, openDetails, readTrainingFixture, readAiFixture, openReadiness } from "./helpers/training";
+import { importBackup, logExerciseSet, openDetails, readTrainingFixture, readAiFixture, openReadiness, acceptWorkoutDraft, openExercise } from "./helpers/training";
 
 // Design feedback 2026-11-19: the starting point test explained first and split by time, warm-up sets only when asked
 // for, a full rest before test sets, the warm-up guide fitting the screen, rating a new exercise, finishing a workout
@@ -274,4 +274,20 @@ test("the starting point test can be skipped, after saying it takes longer", asy
   await expect(card).toContainText("Coach is learning from your training");
   await expect(card.getByTestId("start-assessment")).toContainText("Want the coach to learn faster? Do the starting point test");
   await expect(card).not.toContainText("Starting point test0%");
+});
+
+// 2026-11-24: grips that change the lift can be switched, and each keeps its own load history.
+test("an exercise with grips shows them, switches grip, and logs sets with the grip", async ({ page }) => {
+  await importBackup(page, "demo-strength-ready-user");
+  await acceptWorkoutDraft(page);
+  const card = await openExercise(page, "Bench press");
+  const picker = card.getByTestId("grip-picker");
+  await expect(picker.getByRole("radio", { name: "Standard" })).toHaveAttribute("aria-checked", "true");
+  await picker.getByRole("radio", { name: "Close" }).click();
+  await expect(picker.getByRole("radio", { name: "Close" })).toHaveAttribute("aria-checked", "true");
+  await logExerciseSet(page, "Bench press", { weightKg: 60, reps: 8, rir: 2 });
+  const stored = await page.evaluate(() => JSON.parse(localStorage.getItem("ssk-training-active-workout") ?? "{}"));
+  const bench = stored.exercises.find((entry: { exerciseId: string }) => entry.exerciseId === "bench-press");
+  expect(bench.grip).toBe("Close");
+  expect(bench.sets.find((set: { completedAt?: string }) => set.completedAt).grip).toBe("Close");
 });

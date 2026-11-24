@@ -329,6 +329,8 @@ export interface SetPrescriptionSnapshot {
 }
 
 export interface SetEntry {
+  /** The grip this set was done with, for exercises with grips. */
+  grip?: string;
   id: string;
   type: SetType;
   weightKg?: number;
@@ -389,6 +391,8 @@ export function normalizeSetFeedback(value: unknown): SetFeedback | undefined {
 }
 
 export interface ExerciseEntry {
+  /** For exercises with grips (exerciseGrips.ts); unset means the default grip. */
+  grip?: string;
   id: string;
   exerciseId: string;
   cardioTarget?: CardioTarget;
@@ -940,6 +944,8 @@ export interface LibraryExerciseAiResponse {
 }
 
 export interface NextSetCoachRequest {
+  /** The grip used today, for exercises with grips. */
+  grip?: string;
   exercise: Pick<Exercise, "id" | "name" | "movementPattern" | "mainLift" | "riskLevel" | "goals">;
   trainingFocus?: TrainingFocus;
   targetRepRange: [number, number];

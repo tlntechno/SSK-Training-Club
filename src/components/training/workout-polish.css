@@ -72,3 +72,9 @@
 
 /* Lighter on purpose: a planned light load gets its own calm badge (design feedback 2026-11-20). */
 .training-app .training-light-badge { display: inline-flex; align-items: center; gap: 5px; color: var(--sp-good, #a9c79a) !important; background: rgb(var(--sp-good-rgb, 169 199 154) / 0.14) !important; }
+
+/* Grip picker under an exercise's title (2026-11-24). */
+.training-app .training-grip-picker { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
+.training-app .training-grip-picker > span { margin-right: 4px; color: var(--sp-muted, #aaa095); font-size: 12px; font-weight: 650; letter-spacing: 0.08em; text-transform: uppercase; }
+.training-app .training-grip-picker > button { min-height: 36px; padding: 0 12px; border: 1px solid rgb(var(--sp-ink-rgb, 242 236 228) / 0.1) !important; border-radius: 999px; background: rgb(var(--sp-ink-rgb, 242 236 228) / 0.05) !important; color: var(--sp-ink-2, #ddd5ca); font-size: 13px; font-weight: 600; box-shadow: none; }
+.training-app .training-grip-picker > button[aria-checked="true"] { border-color: rgb(var(--sp-accent-rgb, 245 154 92) / 0.7) !important; background: rgb(var(--sp-accent-rgb, 245 154 92) / 0.14) !important; color: var(--sp-ink, #f2ece4); }
