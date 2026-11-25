@@ -1,3 +1,4 @@
+import { readUsage, recordAiCallAfter } from "@/features/training/aiStats";
 import { reportServerError } from "@/features/training/errorLog";
 import { NextResponse, type NextRequest } from "next/server";
 import { COACH_MODEL_LUNA, isBackgroundCoachMode } from "@/features/training/coachModels";
@@ -263,6 +264,7 @@ export async function POST(request: NextRequest) {
     }
 
     const validated = validateCoachChatResponse(parsed);
+    if (trainingUser) void recordAiCallAfter({ userId: trainingUser.id, kind: "chat", model: modelUsed, outcome: validated ? "ok" : "rejected:invalid", latencyMs: Date.now() - startedAt, usage: readUsage(payload) });
     logCoachChatEvent(validated ? "info" : "warn", validated ? "success" : "validation_failed", {
       requestId,
       durationMs: Date.now() - startedAt,

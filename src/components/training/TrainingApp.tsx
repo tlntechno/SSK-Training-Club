@@ -3,6 +3,9 @@
 import { personalExerciseDefinitionsContent } from "@/features/training/personalExerciseSync";
 import { savePersonalExerciseDefinition, savePersonalExerciseSyncRevision } from "@/features/training/storage";
 import { mergeTrainingBackups } from "@/features/training/syncMerge";
+import { defaultGrip, entryGrip, describeGrip, migrateMergedExercises, gripLoadMode, sameGripProgress, gripHistoryFilter } from "@/features/training/exerciseGrips";
+import { prescribeChosenExercises } from "@/features/training/planner";
+import { coachCanPrescribe } from "@/features/training/customWorkout";
 import { installGlobalErrorReporting, reportAppError } from "./errorReporter";
 import type { PersonalExerciseDefinition } from "@/features/training/types";
 
@@ -37,7 +40,7 @@ import { ExercisePickerModal } from "./ExercisePickerModal";
 import { GuidedWorkoutScreen } from "./GuidedWorkoutScreen";
 import { CardioLogForm } from "./CardioFields";
 import { adaptRemainingWorkout, completedWorkoutEntries, hasCompleteWorkoutLog, nextSetContextKey, replaceWorkoutExercise } from "@/features/training/workoutIntegrity";
-import { collectCardioSessions, inferCardioType } from "@/features/training/cardio";
+import { collectCardioSessions, inferCardioType, formatRepRange } from "@/features/training/cardio";
 import { LibraryScreen } from "./LibraryScreen";
 import { MomentumCelebration, MomentumRewardsView, MomentumTodayPanel } from "./Momentum";
 import { TrainingCoachDashboard } from "./TrainingCoachDashboard";
@@ -57,7 +60,8 @@ import { summarizeBodyTrend, summarizeLiftTrends, summarizeWeek } from "@/featur
 import { BLOCK_EXPLAINERS, FOCUS_OPTIONS, LOCATION_OPTIONS, SPLIT_OPTIONS, WEIGHT_OPTIONS, applySetupAnswers, limitationLabels, type TrainingSetupAnswers } from "@/features/training/profileSetup";
 import { AmrapWorkoutScreen } from "./AmrapWorkoutScreen";
 import { amrapElapsedMs, buildCustomWorkout, formatAmrapResult, type CustomWorkoutDraft } from "@/features/training/customWorkout";
-import { computeSuggestionBias, describeSuggestionBias } from "./suggestionCalibration";
+import { computeSuggestionBias, describeSuggestionBias, readSuggestionVotes } from "./suggestionCalibration";
+import { setReactionCalibration, setReactionSignedIn } from "./aiReactions";
 import "./palette.css";
 import "./training-premium.css";
 // Liquid-glass layer (branch liquid-glass); imported after the workout screen styles so it wins ties.
@@ -94,7 +98,8 @@ import { STALE_WORKOUT_HOURS, StaleWorkoutPrompt } from "./StaleWorkoutPrompt";
 import { isReadinessCheckInFresh } from "@/features/training/readinessFreshness";
 import type { OnboardingResult } from "./TrainingSetupWizard";
 import { CALIBRATION_COMPLETION_ID, awardCalibrationPoints, addMomentumQuest, addMomentumReward, completeMomentumQuest, completionIdForQuest, getMomentumTotals, redeemMomentumReward, undoMomentumQuest } from "@/features/training/gamification";
-import { buildSetPrescriptionSnapshot, getExerciseHistorySamples } from "@/features/training/loadPrescription";
+import { buildSetPrescriptionSnapshot, getExerciseHistorySamples, getLoadAnchor, type LoadAnchor } from "@/features/training/loadPrescription";
+import { buildTrainingLedger } from "@/features/training/trainingLedger";
 import { validateNextSetCoachResponse } from "@/features/training/aiCoach";
 import { buildDeterministicNextSetSuggestion, buildPersonalizedWorkoutDraft, buildSetTargetSnapshot, buildWeeklyPlan, createManualExerciseEntry, dropSetLoad, estimateWorkoutDuration, getDefaultWorkoutEntries, getEntryRestRecommendation, getWorkoutRestAfterSet, logsPerSide, recommendTrainingBlock, resolveEntryLoadMode, suggestRestRecommendation } from "@/features/training/planner";
 import { exerciseById, exercises, getBlock, mergeCustomExercises } from "@/features/training/seed";
@@ -131,12 +136,13 @@ import {
 import { buildCustomExerciseId } from "@/features/training/exerciseLibraryAi";
 import { AI_TIMEOUT_DEFAULT_MS, AI_TIMEOUT_MAX_MS, AI_TIMEOUT_MIN_MS, AI_TIMEOUT_TERRA_DEFAULT_MS, formatCardioType, muscleLabels } from "@/features/training/types";
 import { getEffortIntentOption } from "@/features/training/effortIntent";
-import { formatCardioSummary } from "./workoutUiUtils";
+import { entryLogsPerHand, formatCardioSummary } from "./workoutUiUtils";
 import type {
   AdaptivePlanOption,
   BodyMetric,
   CardioSession,
   CoachDraftRequest,
+  CoachLoadAnchor,
   CoachDraftResponse,
   CoachDecision,
   CoachExerciseCatalogItem,
@@ -436,7 +442,7 @@ function readStoredDraftWorkout(now = new Date()): WorkoutSession | null {
       return null;
     }
 
-    return workout;
+    return migrateMergedExercises([workout])[0];
   } catch {
     return null;
   }
@@ -682,6 +688,7 @@ async function fetchTrainingAuthStatus(): Promise<TrainingAuthState> {
   const body = (await response.json()) as { configured?: boolean; authenticated?: boolean; message?: string; user?: TrainingAccountUser | null; providers?: SignInProviders };
   const providers = body.providers ?? { google: false, email: false, accessCode: true };
 
+  setReactionSignedIn(Boolean(body.authenticated && body.configured));
   if (body.authenticated && body.configured) {
     setStoredAuthMarker(true);
     return { status: "authenticated", configured: true, user: body.user ?? undefined, providers };
@@ -1770,6 +1777,7 @@ export function TrainingApp() {
 
   // "Coach is learning you" and its one-time reward: Momentum points, and for accounts on a plan a Premium week.
   const calibration = useMemo(() => (data ? getCoachCalibration(data, exercises, trainingNow) : null), [data, trainingNow]);
+  useEffect(() => { setReactionCalibration(calibration?.percent); }, [calibration?.percent]);
   useEffect(() => {
     if (!data || calibration?.level !== "calibrated") return;
     if (data.gamification.completions.some((item) => item.id === CALIBRATION_COMPLETION_ID)) return;
@@ -2111,6 +2119,43 @@ export function TrainingApp() {
     addExerciseToDraft(exerciseId, exercisePicker.afterEntryId);
   };
 
+  /**
+   * Switch an exercise's grip (2026-11-24; 2026-11-25 progress follows width + hands). Sets not logged yet take the new
+   * grip. Only the attachment changed (taken at the gym): the load carries over. Otherwise the suggested load comes from
+   * the last time with that width + hands; a combination never logged keeps the load and says to start lighter.
+   * A new tool also sets how the load is logged (dumbbells per hand).
+   */
+  const changeGrip = (entryId: string, grip: string) => {
+    updateDraftEntry(entryId, (entry) => {
+      const exercise = exerciseById.get(entry.exerciseId);
+      if (!exercise || !defaultGrip(exercise)) return entry;
+      const previous = entryGrip(entry, exercise);
+      const loadMode = gripLoadMode(exercise, grip);
+      const modeChange = loadMode && loadMode !== gripLoadMode(exercise, previous) ? { loadMode: loadMode === "perHand" ? "perHand" as const : undefined } : {};
+      if (sameGripProgress(exercise, previous, grip)) {
+        return {
+          ...entry,
+          grip,
+          sets: entry.sets.map((set) => (set.completedAt ? set : { ...set, grip })),
+          weightReason: "Same width and hands: the load carries over."
+        };
+      }
+      const latest = getExerciseHistorySamples(data.workouts, entry.exerciseId, 12, gripHistoryFilter(exercise, grip))
+        .find((sample) => !sample.set.pain && typeof sample.set.weightKg === "number" && sample.set.weightKg > 0);
+      const weightKg = latest?.set.weightKg;
+      return {
+        ...entry,
+        ...modeChange,
+        grip,
+        sets: entry.sets.map((set) => (set.completedAt ? set : { ...set, grip, ...(typeof weightKg === "number" && set.type !== "warmup" ? { weightKg } : {}) })),
+        ...(typeof weightKg === "number"
+          ? { recommendedWeightKg: weightKg, loadSource: "history" as const, weightReason: `Last time with this grip: ${weightKg} kg × ${latest?.set.reps}.` }
+          : { weightReason: "New grip for you: start a little lighter and adjust after the first set." })
+      };
+    });
+    clearNextSetSuggestion(entryId);
+  };
+
   const addSet = (entryId: string, type: SetType = "working", initial?: Partial<SetEntry>) => {
     // Opening the next set keeps a suggestion built from the saved sets; Apply then fills this set.
     const setId = newId("set");
@@ -2131,7 +2176,8 @@ export function TrainingApp() {
       const modeEntry = loadMode === (entry.loadMode ?? "load") ? entry : { ...entry, loadMode };
       const base = createSet(modeEntry, exercise, resolvedType, draftWorkout);
       const perSide = exercise.category !== "cardio" && logsPerSide(exercise) ? { perSide: true } : {};
-      return { ...modeEntry, sets: [...entry.sets, { ...base, ...initial, ...perSide, id: setId, type: resolvedType, completedAt: undefined }] };
+      const grip = entryGrip(entry, exercise);
+      return { ...modeEntry, sets: [...entry.sets, { ...base, ...initial, ...perSide, ...(grip ? { grip } : {}), id: setId, type: resolvedType, completedAt: undefined }] };
     });
     return setId;
   };
@@ -2232,9 +2278,11 @@ export function TrainingApp() {
       setNotice(suggestion.reason);
       return undefined;
     }
+    // A per-hand exercise keeps logging per hand even when the suggestion only gave the total (2026-11-25).
+    const perHandKg = suggestion.recommendedPerHandKg ?? (entryLogsPerHand(entry) && typeof suggestion.recommendedWeightKg === "number" ? suggestion.recommendedWeightKg / 2 : undefined);
     const suggestedValues = {
       weightKg: suggestion.recommendedWeightKg,
-      perHandKg: suggestion.recommendedPerHandKg,
+      perHandKg,
       assistanceKg: suggestion.recommendedAssistanceKg,
       reps: suggestion.targetReps,
       rir: suggestion.targetRir,
@@ -2242,7 +2290,7 @@ export function TrainingApp() {
       restSeconds: suggestion.restSeconds,
       restReason: suggestion.restReason,
       suggestedWeightKg: suggestion.recommendedWeightKg,
-      suggestedPerHandKg: suggestion.recommendedPerHandKg,
+      suggestedPerHandKg: perHandKg,
       suggestedAssistanceKg: suggestion.recommendedAssistanceKg,
       suggestedReps: suggestion.targetReps,
       suggestedRir: suggestion.targetRir,
@@ -2617,7 +2665,24 @@ export function TrainingApp() {
 
   /** Workout builder: load the built workout (sets & reps or AMRAP) and open it. Replaces the current draft. */
   const startCustomWorkout = (draft: CustomWorkoutDraft) => {
-    const workout = buildCustomWorkout(draft, { blockId: activeBlockId, now: trainingNow, newId });
+    const built = buildCustomWorkout(draft, { blockId: activeBlockId, now: trainingNow, newId });
+    // Exercises handed to the coach get today's sets, reps, weight and rest from the coach's own rules (2026-11-24).
+    // The built workout keeps the builder's order (rows for unknown exercises are dropped), so rows and entries line up.
+    const rows = draft.items.filter((item) => exerciseById.has(item.exerciseId));
+    const coachRows = rows.map((item) => Boolean(item.coach && coachCanPrescribe(item, draft.kind)));
+    const coachIds = rows.filter((_, index) => coachRows[index]).map((item) => item.exerciseId);
+    const prescribed = coachIds.length ? prescribeChosenExercises(personalizedDraftInput(data, activeBlockId, undefined, trainingNow).input, coachIds) : [];
+    const workout = prescribed.length ? (() => {
+      let next = 0;
+      const exercisesNext = built.exercises.map((entry, index) => {
+        if (!coachRows[index] || !prescribed[next]) return entry;
+        const item = prescribed[next];
+        next += 1;
+        return { ...item, id: entry.id, whyIncluded: "You picked this; the coach set sets, reps, weight and rest for today." };
+      });
+      const estimatedDurationMin = estimateWorkoutDuration({ ...built, exercises: exercisesNext }, exercises);
+      return { ...built, exercises: exercisesNext, estimatedDurationMin, durationMin: estimatedDurationMin };
+    })() : built;
     setDraftWorkout({ ...workout, sessionSlot: todaysReadiness.sessionSlot ?? inferSessionSlot(trainingNow) });
     markWorkoutChosen(workout.id);
     if (activeRestTimer) void cancelRestNotification(activeRestTimer);
@@ -3455,6 +3520,7 @@ export function TrainingApp() {
             coachChatNotice={coachChatNotice}
             coachChatProgress={coachChatProgress}
             onAddSet={addSet}
+            onChangeGrip={changeGrip}
             onDuplicateSet={duplicateSet}
             onUpdateSet={updateSet}
             onDeleteSet={deleteSet}
@@ -3964,7 +4030,7 @@ function WorkoutHistory({ workouts }: { workouts: WorkoutSession[] }) {
                           <div>
                             <span className="training-label">{exercise?.movementPattern ?? entry.trainingFocus ?? "exercise"}</span>
                             <h4>{exercise?.name ?? entry.exerciseId}</h4>
-                            <p>{entry.plannedSets} planned · {entry.targetRepRange[0]}-{entry.targetRepRange[1]} reps{entry.trainingFocus ? ` · ${entry.trainingFocus}` : ""}</p>
+                            <p>{entry.plannedSets} planned · {formatRepRange(entry.targetRepRange)} reps{entry.trainingFocus ? ` · ${entry.trainingFocus}` : ""}</p>
                           </div>
                           {entry.whyIncluded || entry.progressionRule ? (
                             <p>{[entry.whyIncluded, entry.progressionRule].filter(Boolean).join(" ")}</p>
@@ -4701,6 +4767,12 @@ function enrichWorkoutForToday(workout: WorkoutSession, data: TrainingBackup, op
 }
 
 function createPersonalizedDraftFromData(data: TrainingBackup, blockId: TrainingBlockId, option?: AdaptivePlanOption, now = new Date()): WorkoutSession {
+  const { input, selectedOption, decisionId } = personalizedDraftInput(data, blockId, option, now);
+  return enrichWorkoutForToday(buildPersonalizedWorkoutDraft(input), data, selectedOption, decisionId, now);
+}
+
+/** Everything the coach plans from today (readiness, recent training, context), shared by its plan and the builder. */
+function personalizedDraftInput(data: TrainingBackup, blockId: TrainingBlockId, option?: AdaptivePlanOption, now = new Date()) {
   const muscleScores = scoreMuscleStimulus(data.workouts, exercises, now, blockId);
   const readiness = getTodaysReadiness(data.readiness, now, data.profile.preferredSessionMin);
   const recentMuscleRecovery = buildRecentMuscleRecovery(data.workouts, readiness, exercises, now);
@@ -4732,7 +4804,7 @@ function createPersonalizedDraftFromData(data: TrainingBackup, blockId: Training
   });
   const selectedOption = option ?? decision.options.find((item) => item.id === decision.recommendedOptionId) ?? decision.options[0];
 
-  const draft = buildPersonalizedWorkoutDraft({
+  const input: Parameters<typeof buildPersonalizedWorkoutDraft>[0] = {
     profile: data.profile,
     blockId,
     option: selectedOption,
@@ -4746,9 +4818,8 @@ function createPersonalizedDraftFromData(data: TrainingBackup, blockId: Training
     recentMuscleRecovery,
     trainingContext,
     now
-  });
-
-  return enrichWorkoutForToday(draft, data, selectedOption, decision.id, now);
+  };
+  return { input, selectedOption, decisionId: decision.id };
 }
 
 function buildCoachExerciseCatalog(activeExercises: Exercise[], profile?: UserProfile): CoachExerciseCatalogItem[] {
@@ -4803,6 +4874,26 @@ function buildLibraryExerciseAiRequest(data: TrainingBackup, prompt: string): Li
     existingExerciseNames: exercises.map((exercise) => exercise.name),
     availableExerciseCatalog: buildCoachExerciseCatalog(exercises, data.profile)
   };
+}
+
+/** Pre-break levels the coach should build back to (2026-11-25): from the whole log, not only the last 14 workouts. */
+function toCoachLoadAnchor(anchor: LoadAnchor | undefined): CoachLoadAnchor | undefined {
+  if (!anchor) return undefined;
+  return { exerciseId: anchor.exerciseId, weightKg: anchor.weightKg, reps: anchor.reps, ...(typeof anchor.rir === "number" ? { rir: anchor.rir } : {}), date: anchor.date, breakDays: anchor.breakDays, sessionsSinceReturn: anchor.sessionsSinceReturn, todayShare: anchor.multiplier };
+}
+
+function buildCoachLoadAnchors(data: TrainingBackup, deterministicDraft: WorkoutSession, now: Date): CoachLoadAnchor[] {
+  const ids = new Set(deterministicDraft.exercises.map((entry) => entry.exerciseId));
+  for (const workout of data.workouts.slice(0, 40)) for (const entry of workout.exercises) ids.add(entry.exerciseId);
+  const anchors: CoachLoadAnchor[] = [];
+  for (const id of ids) {
+    const exercise = exerciseById.get(id);
+    const planned = deterministicDraft.exercises.find((entry) => entry.exerciseId === id);
+    const anchor = toCoachLoadAnchor(getLoadAnchor(data.workouts, id, planned && exercise ? gripHistoryFilter(exercise, entryGrip(planned, exercise)) : undefined, now));
+    if (anchor) anchors.push(anchor);
+    if (anchors.length >= 30) break;
+  }
+  return anchors;
 }
 
 function buildCoachDraftRequest(data: TrainingBackup, readiness: ReadinessCheckIn, localDecision: CoachDraftRequest["localDecision"], deterministicDraft: WorkoutSession, now = new Date(), userRequest?: string): CoachDraftRequest {
@@ -4905,6 +4996,8 @@ function buildCoachDraftRequest(data: TrainingBackup, readiness: ReadinessCheckI
       trainingContext
     },
     recentWorkouts,
+    loadAnchors: buildCoachLoadAnchors(data, deterministicDraft, now),
+    trainingLedger: buildTrainingLedger(data.workouts, data.readiness, readSuggestionVotes(), now),
     recentCardio,
     recentRecovery,
     recentMetrics: data.metrics.slice(-8),
@@ -5040,7 +5133,16 @@ function buildNextSetCoachRequest(
     targetRepRange: entry.targetRepRange,
     plannedSets: entry.plannedSets,
     currentSets: entry.sets.filter(setIsLogged),
-    previousSets: getExerciseHistorySamples(data.workouts, entry.exerciseId, 12),
+    // Only sets done with the same grip (2026-11-24); exercises without grips use all their history.
+    previousSets: (() => {
+      return getExerciseHistorySamples(data.workouts, entry.exerciseId, 12, gripHistoryFilter(exercise, entryGrip(entry, exercise)));
+    })(),
+    // The coach reads what the grip is ("MAG · Mid"); history above follows the same width + hands.
+    ...(entryGrip(entry, exercise) ? { grip: describeGrip(exercise, entryGrip(entry, exercise)!) } : {}),
+    ...(() => {
+      const loadAnchor = toCoachLoadAnchor(getLoadAnchor(data.workouts, entry.exerciseId, gripHistoryFilter(exercise, entryGrip(entry, exercise))));
+      return loadAnchor ? { loadAnchor } : {};
+    })(),
     readiness: {
       sleepQuality: readiness.sleepQuality,
       soreness: readiness.soreness,

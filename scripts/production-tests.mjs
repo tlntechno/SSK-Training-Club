@@ -32,7 +32,7 @@ const cache = {
   match: async () => new Response('<script src="/_next/static/chunks/training.js"></script><link href="/_next/static/css/training.css">'),
   put: async () => undefined
 };
-const caches = { open: async () => cache, keys: async () => ["unrelated-user-cache", "training-companion-v2", "training-companion-v3", "training-companion-v4", "training-companion-v5"], delete: async (key) => deleted.push(key) };
+const caches = { open: async () => cache, keys: async () => ["unrelated-user-cache", "training-companion-v2", "training-companion-v3", "training-companion-v4", "training-companion-v5", "training-companion-v6"], delete: async (key) => deleted.push(key) };
 vm.runInNewContext(readFileSync("public/training-sw.js", "utf8"), {
   self: { location: { hostname: "coach.example", origin: "https://coach.example" }, registration: { scope: "https://coach.example/training" }, addEventListener: (type, handler) => { listeners[type] = handler; }, skipWaiting: async () => {}, clients: { claim: async () => {} } },
   caches, URL, Response, fetch: async () => new Response("asset")
@@ -43,13 +43,18 @@ await pending;
 assert.ok(warmed.includes("/_next/static/chunks/training.js"), "The offline app caches executable chunks, not just its HTML");
 assert.ok(warmed.includes("/_next/static/css/training.css"));
 assert.ok(warmed.includes("/brand/spark/spark-logo-chalk.svg"), "The brand is available on a first offline launch");
+for (const name of ["bar", "angled-bar", "mag", "v-handle", "rope", "single-handle"]) {
+  const src = `/training/grips/approved-20261125/${name}@2x.webp`;
+  assert.ok(warmed.includes(src), "Grip artwork is available offline");
+  assert.ok(readFileSync(`public${src}`).subarray(8, 12).toString() === "WEBP", "Grip artwork resolves to a real WebP file");
+}
 for (const { src } of JSON.parse(readFileSync("public/training-manifest.webmanifest", "utf8")).icons) {
   assert.ok(warmed.includes(src), "Install icons are available offline");
   assert.ok(readFileSync(`public${src}`).length > 0, "Install icons resolve to real assets");
 }
 listeners.activate({ waitUntil: (promise) => { pending = promise; } });
 await pending;
-assert.deepEqual(deleted, ["training-companion-v2", "training-companion-v3", "training-companion-v4", "training-companion-v5"], "Worker upgrades preserve the current cache and unrelated origin caches");
+assert.deepEqual(deleted, ["training-companion-v2", "training-companion-v3", "training-companion-v4", "training-companion-v5", "training-companion-v6"], "Worker upgrades preserve the current cache and unrelated origin caches");
 let response;
 listeners.fetch({ request: { method: "GET", url: "https://coach.example/_next/static/chunks/training.js" }, respondWith: (promise) => { response = promise; } });
 assert.ok(await response, "Cached immutable assets have an offline fetch path");

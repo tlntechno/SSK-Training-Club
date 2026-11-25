@@ -1,5 +1,6 @@
 import { exercises, getExercise } from "./seed";
 import { muscleGroups } from "./types";
+import { entryExercise, exerciseWithGrip, gripOfSet } from "./exerciseGrips";
 import type {
   CardioSession,
   Exercise,
@@ -183,6 +184,8 @@ export function scoreExerciseEntry(entry: ExerciseEntry, exercise = getExercise(
     }
     const setStimulus = getSetStimulus(set, exercise);
     const hardSet = isHardSet(set);
+    // Each set counts for the muscles of the grip it was done with (2026-11-25).
+    const done = exerciseWithGrip(exercise, gripOfSet(set, entry, exercise));
     const qualitySet = isQualitySet(set);
 
     const addMuscle = (muscle: MuscleGroup, multiplier: number) => {
@@ -199,11 +202,11 @@ export function scoreExerciseEntry(entry: ExerciseEntry, exercise = getExercise(
       current.qualitySets = (current.qualitySets ?? 0) + (qualitySet ? multiplier : 0);
     };
 
-    for (const muscle of exercise.primaryMuscles) {
+    for (const muscle of done.primaryMuscles) {
       addMuscle(muscle, 1);
     }
 
-    for (const muscle of exercise.secondaryMuscles) {
+    for (const muscle of done.secondaryMuscles) {
       addMuscle(muscle, 0.5);
     }
   }
@@ -343,10 +346,12 @@ export function buildRecentMuscleRecovery(
     const sessionReason = sessionRpe >= 8 ? `hard session RPE ${sessionRpe}` : "trained recently";
 
     for (const entry of session.exercises) {
-      const exercise = index.get(entry.exerciseId);
-      if (!exercise || entry.skipped) {
+      const catalogExercise = index.get(entry.exerciseId);
+      if (!catalogExercise || entry.skipped) {
         continue;
       }
+      // The muscles of the grip that was used (2026-11-25): a wide row loads the upper back, a close one the lats.
+      const exercise = entryExercise(entry, catalogExercise);
 
       const loggedSets = entry.sets.filter((set) => set.reps > 0 && set.type !== "warmup");
       const hardSets = loggedSets.filter((set) => set.type !== "prehab" && !set.pain).length;

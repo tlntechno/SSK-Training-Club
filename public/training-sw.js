@@ -1,4 +1,4 @@
-const CACHE_NAME = "training-companion-v6";
+const CACHE_NAME = "training-companion-v7";
 const CACHE_PREFIX = "training-companion-";
 // Where the app lives: "/training" on pontusthelin.com, "/" on sparkfitness.app (2026-11-23). Taken from the scope
 // the worker was registered with, so one worker file serves both.
@@ -10,7 +10,9 @@ const CORE_ASSETS = [
   "/brand/spark/spark-favicon-32.png", "/brand/spark/spark-favicon-48.png",
   "/brand/spark/spark-app-icon-ember.svg", "/brand/spark/spark-touch-icon-180.png",
   "/brand/spark/spark-app-icon-ember-192.png", "/brand/spark/spark-app-icon-ember-512.png",
-  "/brand/spark/spark-app-icon-ember-1024.png", "/brand/spark/spark-maskable-512.png"
+  "/brand/spark/spark-app-icon-ember-1024.png", "/brand/spark/spark-maskable-512.png",
+  // Approved grip equipment artwork (2026-11-25), so the grip picker works offline in the gym.
+  ...["bar", "angled-bar", "mag", "v-handle", "rope", "single-handle"].map((name) => `/training/grips/approved-20261125/${name}@2x.webp`)
 ];
 const CORE_ASSET_SET = new Set(CORE_ASSETS);
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "::1"]);

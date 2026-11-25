@@ -329,6 +329,8 @@ export interface SetPrescriptionSnapshot {
 }
 
 export interface SetEntry {
+  /** The grip this set was done with, for exercises with grips. */
+  grip?: string;
   id: string;
   type: SetType;
   weightKg?: number;
@@ -389,6 +391,10 @@ export function normalizeSetFeedback(value: unknown): SetFeedback | undefined {
 }
 
 export interface ExerciseEntry {
+  /** For exercises with grips (exerciseGrips.ts); unset means the default grip. */
+  grip?: string;
+  /** The grip the coach picked for this entry (2026-11-25); `grip` is what's used now, which the user may change. */
+  coachGrip?: string;
   id: string;
   exerciseId: string;
   cardioTarget?: CardioTarget;
@@ -798,6 +804,21 @@ export interface CoachProviderConfig {
   updatedAt: string;
 }
 
+/**
+ * Where an exercise was before a break (2026-11-25, getLoadAnchor): its best working set, how long the break was and
+ * what share of that level the next session should aim for. Lighter comeback sessions are not a new baseline.
+ */
+export interface CoachLoadAnchor {
+  exerciseId: string;
+  weightKg: number;
+  reps: number;
+  rir?: number;
+  date: string;
+  breakDays: number;
+  sessionsSinceReturn: number;
+  todayShare: number;
+}
+
 export interface CoachDraftRequest {
   coachingNotes?: Array<{ date: string; body: string }>;
   staticUserContext?: {
@@ -853,6 +874,10 @@ export interface CoachDraftRequest {
     trainingContext?: TrainingContext;
   };
   recentWorkouts: WorkoutSession[];
+  /** Pre-break levels for exercises the user is building back to (2026-11-25). */
+  loadAnchors?: CoachLoadAnchor[];
+  /** Compact long history for the AI (trainingLedger.ts, 2026-11-25). */
+  trainingLedger?: import("./trainingLedger").TrainingLedger;
   recentCardio: CardioSession[];
   recentRecovery: RecoverySession[];
   recentMetrics: BodyMetric[];
@@ -940,6 +965,10 @@ export interface LibraryExerciseAiResponse {
 }
 
 export interface NextSetCoachRequest {
+  /** The grip used today, for exercises with grips. */
+  grip?: string;
+  /** This exercise's pre-break level when the user is building back after a break (2026-11-25). */
+  loadAnchor?: CoachLoadAnchor;
   exercise: Pick<Exercise, "id" | "name" | "movementPattern" | "mainLift" | "riskLevel" | "goals">;
   trainingFocus?: TrainingFocus;
   targetRepRange: [number, number];

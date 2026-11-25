@@ -209,3 +209,10 @@ export function canSuggestNextSetForEntry(workout: WorkoutSession, entry: Exerci
 
   return true;
 }
+
+/** Whether an entry is logged per hand (2026-11-25): its mode says so, or its latest logged set was per hand. */
+export function entryLogsPerHand(entry: ExerciseEntry) {
+  if (entry.loadMode === "perHand") return true;
+  const last = [...entry.sets].reverse().find((set) => set.completedAt && set.type !== "warmup");
+  return typeof last?.perHandKg === "number";
+}

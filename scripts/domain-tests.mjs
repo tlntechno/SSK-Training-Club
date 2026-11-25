@@ -57,7 +57,10 @@ const tsc = spawnSync(
     join(rootDir, "src", "features", "training", "storage.ts"),
     join(rootDir, "src", "features", "training", "syncMerge.ts"),
     join(rootDir, "src", "features", "training", "workoutPace.ts"),
-    join(rootDir, "src", "features", "training", "calibrationRewardRules.ts")
+    join(rootDir, "src", "features", "training", "calibrationRewardRules.ts"),
+    join(rootDir, "src", "features", "training", "exerciseGrips.ts"),
+    join(rootDir, "src", "features", "training", "trainingLedger.ts"),
+    join(rootDir, "src", "features", "training", "aiStats.ts")
   ],
   { cwd: rootDir, encoding: "utf8" }
 );
@@ -2513,4 +2516,203 @@ console.log("Training domain tests passed: scoring, adaptations, history integri
   assert.equal(rules.calibrationRewardEligibility(backup, exercises, spread).ok, true, "Real training on three days unlocks it");
   assert.equal(rules.updateWorkoutsSeen(spread, backup, new Date("2026-11-25T00:00:00Z")).w1, "2026-11-18T12:00:00.000Z", "First seen never moves");
   console.log("Calibration reward tests passed: implausible sets ignored, tapped-in workouts don't qualify, server-seen days required.");
+}
+
+{
+  // Set notes go to the next-set AI (2026-11-24: "empty barbell, can't go lighter" should shape the suggestion).
+  const ai = require(join(buildDir, "aiCoach.js"));
+  const set = { id: "n1", type: "working", reps: 10, weightKg: 20, rir: 4, pain: false, notes: "Used barbell, no weight on it, don't have less" };
+  const sanitized = ai.sanitizeNextSetCoachRequest({ exercise: { id: "bench-press" }, targetRepRange: [10, 10], plannedSets: 3, currentSets: [set, { ...set, id: "n2", notes: "x".repeat(900) }, { ...set, id: "n3", notes: "   " }], previousSets: [{ workoutTitle: "Upper", sessionType: "upper strength", completedAt: "2026-11-20T10:00:00Z", set: { ...set, notes: "Felt easy" } }], readiness: {}, deterministic: {} });
+  assert.equal(sanitized.currentSets[0].note, "Used barbell, no weight on it, don't have less", "Today's set note reaches the AI");
+  assert.equal(sanitized.currentSets[1].note.length, 240, "Long notes are cut short");
+  assert.equal("note" in sanitized.currentSets[2], false, "Empty notes are left out");
+  assert.equal(sanitized.previousSets[0].set.note, "Felt easy", "Notes on earlier sessions' sets go too");
+  console.log("Set note tests passed: notes reach the next-set AI, trimmed.");
+}
+
+{
+  // Grips (2026-11-24, reworked 2026-11-25): one exercise per movement; the grip is tool + attachment + width + hands.
+  // Progress and load history follow tool + width + hands, not the attachment; muscles follow the grip.
+  const grips = require(join(buildDir, "exerciseGrips.js"));
+  const { getExerciseHistorySamples, getLoadAnchor } = require(join(buildDir, "loadPrescription.js"));
+  const { exercises, getExercise } = require(join(buildDir, "seed.js"));
+  const byId = new Map(exercises.map((exercise) => [exercise.id, exercise]));
+  const row = byId.get("cable-row");
+  const pulldown = byId.get("lat-pulldown");
+
+  // Defaults are unchanged, so sets logged without a grip keep their meaning.
+  const defaults = { "lat-pulldown": "Wide overhand", "cable-row": "Neutral", "bench-press": "Standard", "barbell-row": "Overhand", "pull-up": "Overhand", "triceps-pushdown": "Rope", "seated-machine-row": "Neutral" };
+  for (const [id, value] of Object.entries(defaults)) assert.equal(grips.defaultGrip(byId.get(id)), value, `${id} keeps its default grip`);
+  assert.equal(grips.gripsFor(byId.get("single-arm-cable-row")), undefined, "Single-arm rows have no grip choice");
+  assert.equal(grips.gripsFor(byId.get("back-squat")), undefined, "Squats have no grips");
+
+  // Old named grips still mean what they meant.
+  assert.deepEqual(grips.gripSpecOf(pulldown, "Angled mid"), { equipment: "mag", width: "mid", hand: "neutral" }, "Stored Angled grips are the MAG attachments");
+  assert.deepEqual(grips.gripSpecOf(byId.get("bench-press"), "Standard"), { width: "mid", hand: "overhand" });
+  assert.deepEqual(grips.gripSpecOf(row, "Neutral"), { equipment: "v-handle", width: "close", hand: "neutral" }, "The old cable-row Neutral is the close neutral handle");
+
+  // Progress: the attachment doesn't split it, width and hands do.
+  assert.equal(grips.sameGripProgress(pulldown, "mag/wide/neutral", "angled-bar/wide/neutral"), true, "Wide MAG and a wide angled bar are the same progress");
+  assert.equal(grips.sameGripProgress(row, "Close (V-handle)", "Neutral"), true, "V-handle and the old Neutral share progress");
+  assert.equal(grips.sameGripProgress(row, "bar/close/overhand", "bar/wide/overhand"), false, "Width changes progress");
+  assert.equal(grips.sameGripProgress(row, "bar/mid/overhand", "bar/mid/underhand"), false, "Hands change progress");
+  const set = (id, weightKg, grip) => ({ id, type: "working", reps: 10, weightKg, rir: 2, pain: false, completedAt: "2026-11-20T10:00:00Z", ...(grip ? { grip } : {}) });
+  const workouts = [{ id: "w", date: "2026-11-20T10:00:00Z", completedAt: "2026-11-20T11:00:00Z", completed: true, sessionType: "upper strength", exercises: [{ id: "e", exerciseId: "cable-row", plannedSets: 3, targetRepRange: [10, 10], sets: [set("old", 60), set("wide", 45, "Wide overhand"), set("vhandle", 65, "Close (V-handle)"), set("mag", 50, "mag/wide/neutral")] }] }];
+  const closeNeutral = getExerciseHistorySamples(workouts, "cable-row", 12, grips.gripHistoryFilter(row, "Neutral"));
+  assert.deepEqual(closeNeutral.map((sample) => sample.set.id).sort(), ["old", "vhandle"], "Sets without a grip count as the default; the V-handle is the same width + hands");
+  const wide = getExerciseHistorySamples(workouts, "cable-row", 12, grips.gripHistoryFilter(row, "bar/wide/overhand"));
+  assert.deepEqual(wide.map((sample) => sample.set.id), ["wide"], "Wide overhand sees only wide overhand sets");
+  assert.equal(getExerciseHistorySamples(workouts, "cable-row", 12).length, 4, "Without a grip filter all sets count, as before");
+
+  // Muscles follow the grip, so weekly progress counts what was trained.
+  assert.deepEqual(grips.exerciseWithGrip(row, "bar/wide/overhand").primaryMuscles, ["upperBackTraps", "rearDelts"], "Wide overhand rows: upper back and rear delts");
+  assert.deepEqual(grips.exerciseWithGrip(row, "bar/mid/underhand").primaryMuscles, ["lats", "biceps"], "Underhand rows: lats and biceps");
+  assert.deepEqual(grips.exerciseWithGrip(byId.get("bench-press"), "Close").primaryMuscles, ["triceps", "chest"], "Close bench: triceps first");
+  assert.deepEqual(grips.exerciseWithGrip(pulldown, "mag/wide/neutral").primaryMuscles, grips.exerciseWithGrip(pulldown, "angled-bar/wide/neutral").primaryMuscles, "Same width + hands, same muscles");
+  const { scoreMuscleStimulus } = require(join(buildDir, "scoring.js"));
+  const week = (grip) => [{ id: `w-${grip}`, date: "2026-11-24T10:00:00Z", completedAt: "2026-11-24T11:00:00Z", completed: true, sessionType: "upper strength", blockId: "cutRecomp", exercises: [{ id: "e", exerciseId: "cable-row", plannedSets: 3, targetRepRange: [10, 10], grip, sets: [1, 2, 3].map((n) => ({ ...set(`s${n}`, 50, grip), completedAt: "2026-11-24T10:30:00Z" })) }] }];
+  const muscle = (scores, id) => scores.find((score) => score.muscle === id).hardSets;
+  const wideWeek = scoreMuscleStimulus(week("bar/wide/overhand"), exercises, new Date("2026-11-25T10:00:00Z"));
+  const underWeek = scoreMuscleStimulus(week("bar/mid/underhand"), exercises, new Date("2026-11-25T10:00:00Z"));
+  assert.ok(muscle(wideWeek, "rearDelts") > muscle(underWeek, "rearDelts"), "Weekly rear-delt work follows the wide grip");
+  assert.ok(muscle(underWeek, "biceps") > muscle(wideWeek, "biceps"), "Weekly biceps work follows the underhand grip");
+
+  // Width shows for underhand too (2026-11-25: it disappeared when switching from overhand).
+  const underhandPicker = grips.gripPicker(row, "bar/mid/underhand");
+  assert.deepEqual(underhandPicker.map((group) => group.kind), ["category", "width", "hand"], "Underhand bar rows offer widths");
+  assert.ok(!underhandPicker[0].options.some((option) => option.label === "Neutral"), "Neutral is a hand position, not an attachment card");
+  const wideBar = grips.gripPicker(row, "bar/wide/overhand", "Neutral");
+  assert.equal(wideBar[0].options.find((option) => option.label === "MAG").value, "mag/wide/neutral", "Switching attachment keeps the width");
+  assert.equal(wideBar[0].options.find((option) => option.label === "V-handle").coach, true, "The coach's pick is marked");
+  assert.deepEqual(grips.gripPicker(byId.get("bench-press"), "Standard").map((group) => group.kind), ["width"], "Bench: only width");
+  assert.equal(grips.describeGrip(byId.get("bench-press"), "Standard"), "Mid grip");
+  assert.equal(grips.describeGrip(pulldown, "Angled mid"), "MAG · Mid");
+  assert.equal(grips.describeGrip(row, "bar/wide/overhand"), "Bar · Wide · Overhand");
+  assert.equal(grips.describeGrip(row, "Neutral"), "V-handle", "A V-handle needs no width or hands");
+
+  // Tools: rear delt fly is one exercise; the tool is part of progress and sets per-hand logging.
+  const fly = byId.get("rear-delt-fly");
+  assert.deepEqual(grips.gripPicker(fly, grips.defaultGrip(fly)).map((group) => group.kind), ["tool"], "Rear delt fly: pick dumbbells, cable or machine");
+  assert.equal(grips.sameGripProgress(fly, "dumbbells/none/mid/neutral", "cable/single-handle/mid/neutral"), false, "Dumbbell and cable loads are separate progress");
+  assert.equal(grips.gripLoadMode(fly, "dumbbells/none/mid/neutral"), "perHand", "Dumbbells are logged per hand");
+  assert.equal(grips.gripLoadMode(fly, "machine/none/mid/neutral"), "load");
+
+  // The coach's pick: last time's grip, unless another width + hands covers the week's gaps better.
+  const lastWide = [{ ...workouts[0], exercises: [{ ...workouts[0].exercises[0], sets: [set("x", 45, "mag/wide/neutral")] }] }];
+  assert.equal(grips.chooseGrip(row, lastWide), "mag/wide/neutral", "No gaps: keep last time's grip (it was free at the gym)");
+  const forBiceps = grips.chooseGrip(row, lastWide, { gaps: new Set(["biceps", "lats"]) });
+  assert.equal(grips.gripSpecOf(row, forBiceps).hand, "underhand", "A biceps/lats gap picks an underhand grip");
+
+  // Merged exercises: chin-up is a pull-up grip now; old sessions move with their sets.
+  assert.equal(byId.has("chin-up"), false, "Chin-up is no longer its own exercise");
+  assert.equal(getExercise("chin-up")?.id, "pull-up", "Old chin-up ids still resolve");
+  const migrated = grips.migrateMergedExercises([{ id: "m", date: "2026-11-01T10:00:00Z", completed: true, exercises: [{ id: "c", exerciseId: "chin-up", plannedSets: 2, targetRepRange: [5, 8], sets: [set("c1", 0), set("c2", 10)] }, { id: "r", exerciseId: "reverse-pec-deck", plannedSets: 2, targetRepRange: [12, 15], sets: [set("r1", 30)] }] }]);
+  assert.equal(migrated[0].exercises[0].exerciseId, "pull-up");
+  assert.deepEqual(migrated[0].exercises[0].sets.map((item) => item.grip), ["none/mid/underhand", "none/mid/underhand"], "Every chin-up set keeps saying underhand");
+  assert.equal(migrated[0].exercises[1].exerciseId, "rear-delt-fly");
+  assert.equal(migrated[0].exercises[1].sets[0].grip, "machine/none/mid/neutral", "Reverse pec deck is rear delt fly on the machine");
+  assert.equal(migrated[0].exercises[0].sets.length, 2, "No sets are lost");
+
+  // Return to form after a break: the comeback sessions are not the new baseline.
+  const day = (n) => new Date(Date.UTC(2026, 9, 1) + n * 86400000).toISOString();
+  const benchSession = (n, weightKg, reps = 5, pain = false) => ({ id: `b${n}`, date: day(n), completedAt: day(n), completed: true, sessionType: "upper strength", exercises: [{ id: `e${n}`, exerciseId: "bench-press", plannedSets: 3, targetRepRange: [4, 6], sets: [{ id: `s${n}`, type: "working", reps, weightKg, rir: 2, pain, completedAt: day(n) }] }] });
+  const before = [benchSession(0, 100), benchSession(3, 100), benchSession(7, 102.5)];
+  const afterOne = [...before, benchSession(28, 60)];
+  const anchor = getLoadAnchor(afterOne, "bench-press", undefined, new Date(day(30)));
+  assert.ok(anchor, "A 3-week break with one light session back leaves an anchor");
+  assert.equal(anchor.weightKg, 102.5, "The anchor is the best working set before the break");
+  assert.equal(anchor.sessionsSinceReturn, 1);
+  assert.equal(anchor.multiplier, 0.93, "The second session back aims for ~93%");
+  const afterTwo = [...afterOne, benchSession(30, 75)];
+  assert.equal(getLoadAnchor(afterTwo, "bench-press", undefined, new Date(day(32))).multiplier, 1, "From the third session: back to the earlier level");
+  assert.equal(getLoadAnchor([...before, benchSession(28, 60, 5, true)], "bench-press", undefined, new Date(day(30))), undefined, "Pain around the break: no snap back");
+  assert.equal(getLoadAnchor([...before, benchSession(28, 101)], "bench-press", undefined, new Date(day(30))), undefined, "Already back: no anchor");
+  assert.equal(getLoadAnchor(before, "bench-press", undefined, new Date(day(9))), undefined, "No break: normal progression");
+
+  // "Strength" means heavy compound work at 6 reps or fewer.
+  const { normalizeTrainingFocus } = require(join(buildDir, "aiCoach.js"));
+  assert.equal(normalizeTrainingFocus("strength", [10, 10], byId.get("leg-extension")), "hypertrophy", "Leg extension at 10 reps is not strength");
+  assert.equal(normalizeTrainingFocus("strength", [12, 25], fly), "hypertrophy", "Rear delt fly at 12-25 is not strength");
+  assert.equal(normalizeTrainingFocus("strength", [15, 20], fly), "endurance", "High-rep isolation is endurance");
+  assert.equal(normalizeTrainingFocus("strength", [3, 5], byId.get("bench-press")), "strength", "Heavy bench stays strength");
+  assert.equal(normalizeTrainingFocus("strength", [8, 10], byId.get("bench-press")), "hypertrophy", "Bench at 8-10 is hypertrophy");
+  console.log("Grip tests passed: progress by width + hands, muscles by grip, tools, merges, coach's pick, return to form, focus.");
+}
+
+{
+  // Safety band (2026-11-25): the rule suggestion is a reference, not the ceiling for an AI next-set load.
+  const { nextSetSafetyBand } = require(join(buildDir, "loadPrescription.js"));
+  const { validateNextSetCoachResponse } = require(join(buildDir, "aiCoach.js"));
+  const { exerciseById } = require(join(buildDir, "seed.js"));
+  const bench = exerciseById.get("bench-press");
+  const readiness = { sleepQuality: 4, soreness: 1, motivation: 4, stress: 2, pain: false, energy: 4, muscleSoreness: [] };
+  const done = (weightKg, reps, rir, extra = {}) => ({ id: `s${weightKg}${reps}`, type: "working", weightKg, reps, rir, completedAt: "2026-11-25T10:00:00Z", ...extra });
+  const deterministic = { recommendedWeightKg: 80, targetReps: 6, targetRepRange: [4, 6], targetRir: 2, targetRpe: 8, setType: "working", restSeconds: 180, reason: "Repeat", confidence: "medium", shouldApplyAutomatically: false, source: "rules" };
+  const bandFor = (sets) => (targetReps, targetRir) => nextSetSafetyBand({ exercise: bench, currentSets: sets, previousSets: [], targetReps, targetRir, intensityZone: "heavy", trainingFocus: "strength", readiness, deterministic });
+  const ai = (weightKg, extra = {}) => ({ recommendedWeightKg: weightKg, recommendedPerHandKg: null, recommendedAssistanceKg: null, targetReps: 5, targetRir: 2, targetRpe: 8, setType: "working", restSeconds: 180, restReason: "Rest.", reason: "Easy set, go up.", caution: null, confidence: "medium", shouldApplyAutomatically: false, ...extra });
+  const easy = [done(80, 5, 5)];
+  const band = bandFor(easy)(5, 2);
+  // 80 kg x 5 with 5 in reserve: +10% would be 88, the e1RM at 5 reps with 2 in reserve is ~86.5, the lower wins.
+  assert.ok(band.maxWeightKg > 86 && band.maxWeightKg < 87, `The lower of +10% and the e1RM ceiling (got ${band.maxWeightKg})`);
+  assert.ok(validateNextSetCoachResponse(ai(85), deterministic, bandFor(easy)), "An AI jump above the rule suggestion but inside the band is used");
+  const issues = [];
+  assert.equal(validateNextSetCoachResponse(ai(95), deterministic, bandFor(easy), issues), null, "Above the band is refused");
+  assert.deepEqual(issues, ["load_above_band"], "The refusal reason is recorded");
+  assert.equal(validateNextSetCoachResponse(ai(85), deterministic), null, "Without a band the old ceiling (rules +0.5) still applies");
+  const hard = [done(80, 5, 1)];
+  assert.ok(bandFor(hard)(5, 2).maxWeightKg <= 80.01, "No increase after a set below the target reserve");
+  assert.equal(validateNextSetCoachResponse(ai(82.5), deterministic, bandFor(hard)), null);
+  assert.equal(bandFor([done(80, 5, 5, { pain: true })])(5, 2).blocked, true, "Pain on the last set stops");
+  const sore = (targetReps, targetRir) => nextSetSafetyBand({ exercise: bench, currentSets: easy, previousSets: [], targetReps, targetRir, intensityZone: "heavy", trainingFocus: "strength", readiness: { ...readiness, soreness: 4, muscleSoreness: [{ muscle: "chest", severity: "sore" }] }, deterministic });
+  assert.ok(sore(5, 2).maxWeightKg < band.maxWeightKg, "Soreness lowers the band");
+  assert.equal(validateNextSetCoachResponse(ai(80, { targetRir: 0, targetRpe: 10 }), deterministic, bandFor(easy)), null, "Never planned to failure");
+  console.log("Safety band tests passed: AI may go past the rules inside the band, never past it.");
+}
+
+{
+  // Training ledger (2026-11-25): compact long history for the AI, within its token budget.
+  const { buildTrainingLedger, ledgerTokens } = require(join(buildDir, "trainingLedger.js"));
+  const now = new Date("2026-11-25T12:00:00Z");
+  const workouts = [];
+  for (let day = 365; day >= 1; day -= 2) {
+    const at = new Date(now.getTime() - day * 86400000).toISOString();
+    const progress = (365 - day) / 365;
+    workouts.push({ id: `w${day}`, date: at, completedAt: at, completed: true, sessionType: "full body", title: "Session", exercises: ["bench-press", "back-squat", "lat-pulldown", "cable-row", "overhead-press", "romanian-deadlift", "rear-delt-fly", "biceps-curl"].map((exerciseId, index) => ({
+      id: `${day}-${index}`, exerciseId, plannedSets: 3, targetRepRange: [5, 8],
+      sets: [1, 2, 3].map((n) => ({ id: `${day}-${index}-${n}`, type: "working", reps: 6, weightKg: Math.round((40 + index * 5) * (1 + progress * 0.3)), rir: 2, completedAt: at, notes: n === 1 && day % 20 === 1 ? "Felt strong today, good bar path and no pain at all." : undefined }))
+    })) });
+  }
+  const ledger = buildTrainingLedger(workouts, [], [{ exerciseId: "bench-press", verdict: "tooLight" }], now);
+  assert.ok(ledgerTokens(ledger) <= 8000, `A year of training fits the budget (${ledgerTokens(ledger)} tokens)`);
+  const bench = ledger.exercises.find((row) => row.exerciseId === "bench-press");
+  assert.ok(bench.sessions.length <= 12 && bench.sessions.length > 0, "At most 12 sessions per exercise");
+  assert.ok(bench.trendKgPerWeek > 0, "A rising lift shows a rising trend");
+  assert.equal(ledger.lastSessions.length, 3, "The last three sessions in detail");
+  assert.equal(ledger.votes["bench-press"].tooLight, 1, "Votes per exercise");
+  assert.ok(Object.keys(ledger.weeklyMuscles).length > 0, "Weekly muscle volume");
+  const plateau = buildTrainingLedger(workouts.map((workout) => ({ ...workout, exercises: workout.exercises.map((entry) => ({ ...entry, sets: entry.sets.map((set) => ({ ...set, weightKg: 60 })) })) })), [], [], now);
+  assert.ok(plateau.exercises.find((row) => row.exerciseId === "bench-press").weeksSinceBest >= 8, "A flat lift shows weeks since its best");
+  console.log(`Ledger tests passed: a year of training in ${ledgerTokens(ledger)} tokens.`);
+}
+
+{
+  // AI quality stats (2026-11-25): aggregation and cost from OpenAI usage.
+  const { summarizeAiStats, usageCostUsd, readUsage, profilingLevel } = require(join(buildDir, "aiStats.js"));
+  const { COACH_MODELS } = require(join(buildDir, "coachModels.js"));
+  const sol = COACH_MODELS.find((model) => model.mode === "aiAssistSol");
+  const usage = readUsage({ usage: { input_tokens: 30000, output_tokens: 3000, input_tokens_details: { cached_tokens: 25000 } } });
+  assert.deepEqual(usage, { inputTokens: 30000, cachedTokens: 25000, outputTokens: 3000 });
+  const cost = usageCostUsd(sol.id, usage);
+  assert.ok(Math.abs(cost - (5000 * sol.inputUsdPerMillion + 25000 * sol.cachedInputUsdPerMillion + 3000 * sol.outputUsdPerMillion) / 1e6) < 1e-9, "Cached input is priced as cached");
+  const day = { day: "2026-11-25", userId: "u", calls: { [`plan|${sol.id}`]: { calls: 4, outcomes: { ok: 3, "rejected:load_above_band": 1 }, latencies: [10000, 20000, 30000, 40000], inputTokens: 120000, cachedTokens: 60000, outputTokens: 12000, costUsd: 0.4 } }, reactions: { "nextSet|ai|full|applied": 3, "nextSet|ai|full|tooLight": 1, "nextSet|rules|low|skipped": 2 } };
+  const summary = summarizeAiStats([day, { ...day, userId: "v" }], 7);
+  assert.equal(summary.calls[0].calls, 8);
+  assert.equal(summary.calls[0].okRate, 0.75);
+  assert.equal(summary.calls[0].outcomes[1].outcome, "rejected:load_above_band");
+  assert.equal(summary.calls[0].medianMs, 30000);
+  assert.equal(summary.calls[0].cachedShare, 0.5);
+  assert.ok(Math.abs(summary.totalCostUsd - 0.8) < 1e-9);
+  assert.equal(summary.reactions.find((row) => row.source === "ai").counts.applied, 6);
+  assert.deepEqual([profilingLevel(20), profilingLevel(70), profilingLevel(100), profilingLevel(undefined)], ["low", "mid", "full", "low"]);
+  console.log("AI stats tests passed: outcomes, latency, cache share, cost and reactions by profiling level.");
 }

@@ -1,6 +1,7 @@
 import { buildSetPrescriptionSnapshot } from "./loadPrescription";
 import { estimateWorkoutDuration } from "./planner";
 import { exerciseById } from "./seed";
+import { defaultGrip, gripLoadMode } from "./exerciseGrips";
 import type { AmrapFormat, ExerciseEntry, MovementPattern, SessionType, SetEntry, TrainingBlockId, TrainingFocus, WorkoutSession } from "./types";
 
 /** Standard competition/cast kettlebell sizes, shown as quick picks in the builder. */
@@ -16,7 +17,12 @@ export interface CustomWorkoutItem {
   weightKg?: number;
   /** Short qualifier shown with the reps, e.g. "5/side" or "each direction". */
   note?: string;
+  /** The coach sets sets, reps, weight and rest for this exercise when the workout starts (2026-11-24). */
+  coach?: boolean;
 }
+
+/** Builder rows the coach prescribes: sets & reps workouts only, strength exercises only. */
+export const coachCanPrescribe = (item: CustomWorkoutItem, kind: CustomWorkoutKind) => kind === "sets" && exerciseById.get(item.exerciseId)?.category !== "cardio";
 
 export interface CustomWorkoutDraft {
   title: string;
@@ -164,10 +170,12 @@ function sessionTypeFor(items: CustomWorkoutItem[], kind: CustomWorkoutKind): Se
   return "full body";
 }
 
-function focusFor(exerciseId: string, kind: CustomWorkoutKind): TrainingFocus {
+function focusFor(exerciseId: string, kind: CustomWorkoutKind, reps: number): TrainingFocus {
   if (kind === "amrap") return "endurance";
   const goals = exerciseById.get(exerciseId)?.goals ?? [];
-  return goals.includes("strength") ? "strength" : goals.includes("hypertrophy") ? "hypertrophy" : goals[0] ?? "strength";
+  // Strength means 6 reps or fewer (2026-11-25); more reps on a strength exercise is hypertrophy work.
+  if (goals.includes("strength") && reps <= 6) return "strength";
+  return goals.includes("hypertrophy") || goals.includes("strength") ? "hypertrophy" : goals[0] ?? "hypertrophy";
 }
 
 export function isKettlebellExercise(exerciseId: string) {
@@ -216,10 +224,12 @@ export function buildCustomWorkout(draft: CustomWorkoutDraft, { blockId, now = n
       targetRepRange: [reps, reps],
       sets: [],
       recommendedWeightKg: weight,
+      // The default tool decides how the load is logged (dumbbells per hand, 2026-11-25).
+      ...(gripLoadMode(exercise, defaultGrip(exercise)) === "perHand" ? { loadMode: "perHand" as const } : {}),
       targetRir: amrap ? undefined : 2,
       targetRpe: amrap ? undefined : 8,
       intensityZone: "moderate",
-      trainingFocus: focusFor(item.exerciseId, draft.kind),
+      trainingFocus: focusFor(item.exerciseId, draft.kind, reps),
       restSeconds: amrap ? 0 : exercise.suggestedRestSeconds[0] || undefined,
       notes: item.note,
       whyIncluded: amrap ? "Station in your AMRAP circuit." : "You picked this in the workout builder.",

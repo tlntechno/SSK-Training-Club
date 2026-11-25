@@ -97,3 +97,16 @@
 .training-app .training-builder-goals strong { font-size: 17px; font-weight: 650; }
 .training-app .training-builder-goals small { color: var(--sp-muted); font-size: 13px; }
 .training-app .training-builder-goals button > svg { flex-shrink: 0; color: var(--sp-faint); }
+
+/* You pick the exercises, the coach sets the numbers (2026-11-24). */
+.training-app .training-builder-coach-all { margin: 4px 0 10px; }
+.training-app .training-builder-coach-all > span { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 8px; align-items: center; }
+.training-app .training-builder-coach-all > span > svg { color: var(--sp-accent); }
+.training-app .training-builder-coach-all > span > small { grid-column: 1 / -1; }
+.training-app .training-builder-coach-one { display: flex; align-items: center; gap: 10px; margin: 8px 0 4px; color: var(--sp-ink-2, #ddd5ca); font-size: 13.5px; font-weight: 600; cursor: pointer; }
+.training-app .training-builder-coach-one input[type="checkbox"] { position: relative; flex: none; width: 40px; height: 24px; min-height: 24px; margin: 0; padding: 0; border: 0 !important; border-radius: 12px; background: rgb(var(--sp-ink-rgb, 242 236 228) / 0.18) !important; box-shadow: none !important; appearance: none; -webkit-appearance: none; cursor: pointer; transition: background-color 200ms ease; }
+.training-app .training-builder-coach-one input[type="checkbox"]::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; box-shadow: 0 1px 4px #00000066; transition: transform 200ms ease; }
+.training-app .training-builder-coach-one input[type="checkbox"]:checked { background: var(--sp-accent) !important; }
+.training-app .training-builder-coach-one input[type="checkbox"]:checked::after { transform: translateX(16px); }
+.training-app .training-builder-coach-one input[type="checkbox"]:focus-visible { outline: 2px solid var(--sp-accent); outline-offset: 2px; }
+.training-app .training-builder-coach-note { margin: 4px 0 8px; color: var(--sp-muted); font-size: 13px; }

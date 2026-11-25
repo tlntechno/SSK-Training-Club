@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { importBackup, logExerciseSet, openDetails, readTrainingFixture, readAiFixture, openReadiness } from "./helpers/training";
+import { importBackup, logExerciseSet, openDetails, readTrainingFixture, readAiFixture, openReadiness, acceptWorkoutDraft, openExercise } from "./helpers/training";
 
 // Design feedback 2026-11-19: the starting point test explained first and split by time, warm-up sets only when asked
 // for, a full rest before test sets, the warm-up guide fitting the screen, rating a new exercise, finishing a workout
@@ -275,3 +275,36 @@ test("the starting point test can be skipped, after saying it takes longer", asy
   await expect(card.getByTestId("start-assessment")).toContainText("Want the coach to learn faster? Do the starting point test");
   await expect(card).not.toContainText("Starting point test0%");
 });
+
+// 2026-11-24: grips that change the lift can be switched, and each keeps its own load history.
+// 2026-11-25: the grip is a quiet chip that opens a sheet; bench's stored "Standard" reads as Mid grip.
+test("an exercise with grips shows them, switches grip, and logs sets with the grip", async ({ page }) => {
+  await importBackup(page, "demo-strength-ready-user");
+  await acceptWorkoutDraft(page);
+  const card = await openExercise(page, "Bench press");
+  const chip = card.getByTestId("grip-chip");
+  await expect(chip).toHaveText(/Mid grip/);
+  await expect(page.getByTestId("grip-sheet")).not.toBeVisible();
+  await chip.click();
+  const sheet = page.getByTestId("grip-sheet");
+  await expect(sheet.getByTestId("grip-coach-pick")).toContainText("Coach's pick: Mid grip");
+  await expect(sheet.getByTestId("grip-category")).toHaveCount(0);
+  const width = sheet.getByRole("radiogroup", { name: "Width for Bench press" });
+  await expect(width.getByRole("radio", { name: /Mid/ })).toBeChecked();
+  await width.getByRole("radio", { name: /Close/ }).click();
+  await expect(width.getByRole("radio", { name: /Close/ })).toBeChecked();
+  await expect(sheet.getByTestId("grip-coach-pick")).toContainText("Coach picked Mid grip");
+  await sheet.getByTestId("grip-done").click();
+  await expect(chip).toHaveText(/Close grip/);
+  await logExerciseSet(page, "Bench press", { weightKg: 60, reps: 8, rir: 2 });
+  await chip.click();
+  await page.getByTestId("grip-sheet").getByRole("radiogroup", { name: "Width for Bench press" }).getByRole("radio", { name: /Wide/ }).click();
+  await page.getByTestId("grip-done").click();
+  const stored = await page.evaluate(() => JSON.parse(localStorage.getItem("ssk-training-active-workout") ?? "{}"));
+  const bench = stored.exercises.find((entry: { exerciseId: string }) => entry.exerciseId === "bench-press");
+  expect(bench.grip).toBe("none/wide/overhand");
+  const sets = bench.sets as { completedAt?: string; grip?: string }[];
+  expect(sets.find((set) => set.completedAt)!.grip, "A finished set keeps the grip it was done with").toBe("none/close/overhand");
+  expect(sets.filter((set) => !set.completedAt).every((set) => set.grip === "none/wide/overhand")).toBe(true);
+});
+

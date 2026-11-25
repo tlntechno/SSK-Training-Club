@@ -6,12 +6,13 @@ import { ACCOUNT_TIERS, TIER_MODEL_LABELS, TIER_ORDER, type AccountTier, type Ti
 import type { AdminOverview, AdminUserRow } from "@/features/training/adminConsole";
 import { AdminBarChart, type ChartSeries } from "./AdminChart";
 import { AiCostSettings } from "../AiCostSettings";
+import { AiQualityStats } from "./AiQualitySection";
 import { COACH_MODELS } from "@/features/training/coachModels";
 import type { CoachProviderMode } from "@/features/training/types";
 import "../palette.css";
 import "./admin-console.css";
 
-type Section = "overview" | "users" | "ai" | "waitlist" | "errors" | "system";
+type Section = "overview" | "users" | "ai" | "quality" | "waitlist" | "errors" | "system";
 /** An entry of the error log (src/features/training/errorLog.ts) with account emails added by the API. */
 type ErrorRow = { fingerprint: string; kind: string; source: "app" | "server"; message: string; detail?: string; route?: string; count: number; firstAt: string; lastAt: string; accounts: string[]; userAgent?: string; appVersion?: string; resolvedAt?: string; reopened?: boolean };
 const ERROR_KIND_LABELS: Record<string, string> = { crash: "Crash", promise: "Unhandled", ai: "AI", sync: "Sync", api: "Request", server: "Server" };
@@ -98,6 +99,7 @@ export function AdminConsole() {
     { id: "overview", label: "Overview", icon: BarChart3 },
     { id: "users", label: "Accounts", icon: Users, badge: overview?.totals.accounts },
     { id: "ai", label: "AI usage", icon: Sparkles },
+    { id: "quality", label: "AI quality", icon: Activity },
     { id: "waitlist", label: "Waitlist", icon: ListChecks, badge: overview?.totals.waitlist || undefined },
     { id: "errors", label: "Errors", icon: AlertTriangle, badge: errors.filter((item) => !item.resolvedAt).length || undefined },
     { id: "system", label: "System", icon: Server, badge: overview?.system.filter((item) => !item.ok).length || undefined }
@@ -140,6 +142,7 @@ export function AdminConsole() {
             {section === "overview" ? <OverviewSection overview={overview} now={now} onOpenUser={(id) => { setSelectedId(id); setSection("users"); }} /> : null}
             {section === "users" ? <UsersSection overview={overview} now={now} selectedId={selectedId} onSelect={setSelectedId} /> : null}
             {section === "ai" ? <AiSection overview={overview} /> : null}
+            {section === "quality" ? <AiQualityStats /> : null}
             {section === "waitlist" ? <WaitlistSection overview={overview} now={now} onOpenUser={(id) => { setSelectedId(id); setSection("users"); }} /> : null}
             {section === "errors" ? <ErrorsSection errors={errors} now={now} onChange={(next) => { setErrors(next); setNow(Date.now()); }} /> : null}
             {section === "system" ? <SystemSection overview={overview} /> : null}
@@ -353,6 +356,8 @@ function UserPanel({ user, now, onClose, onAction }: { user: AdminUserRow; now: 
           <p className="admin-muted">Admins have no AI limit and set their own. Only you can open this console.</p>
         </div>
       )}
+      <h4 className="admin-panel__heading">AI quality</h4>
+      <AiQualityStats userId={user.id} compact />
       <BackupActions user={user} />
       {message ? <p className="admin-message" role="status">{message}</p> : null}
     </aside>

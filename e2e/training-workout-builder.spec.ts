@@ -106,3 +106,126 @@ test("sets & reps: search, adjust, start in the guided workout, and save for lat
   await expect(page.getByTestId("workout-builder").getByRole("button", { name: /^Bell pull & push/ })).toBeVisible();
   // ...and on Today, by the plan.
 });
+
+// 2026-11-24: you pick the exercises, the coach sets sets, reps, weight and rest — per exercise or all at once.
+test("coach toggles: the master switch hands every exercise to the coach, one can be taken back", async ({ page }) => {
+  await page.getByTestId("build-workout").click();
+  const builder = page.getByTestId("workout-builder");
+  await builder.getByTestId("builder-goal-lift").click();
+  await builder.getByTestId("builder-template-lift-upper-push-pull").click();
+  const master = builder.getByTestId("builder-coach-all").getByRole("switch");
+  await expect(master).not.toBeChecked();
+  await master.check();
+  const bench = builder.getByTestId("builder-row-bench-press");
+  await expect(bench).toContainText("Sets, reps, weight and rest are set when you start.");
+  await expect(bench.getByRole("button", { name: "More sets for Bench press" })).toHaveCount(0);
+  const rows = builder.locator(".training-builder-row");
+  const firstOther = rows.nth(1);
+  const otherId = (await firstOther.getAttribute("data-testid"))!.replace("builder-row-", "");
+  await builder.getByTestId(`builder-coach-${otherId}`).getByRole("switch").uncheck();
+  await expect(master).not.toBeChecked();
+  await expect(firstOther).not.toContainText("Sets, reps, weight and rest are set when you start.");
+  await builder.getByTestId("builder-start").click();
+
+  await expect(page.getByTestId("workout-screen")).toBeVisible();
+  const stored = await page.evaluate(() => JSON.parse(localStorage.getItem("ssk-training-active-workout") ?? "{}"));
+  const entries = stored.exercises as { exerciseId: string; whyIncluded?: string; plannedSets: number; recommendedWeightKg?: number }[];
+  const benchEntry = entries.find((entry) => entry.exerciseId === "bench-press")!;
+  expect(benchEntry.whyIncluded).toContain("the coach set sets, reps, weight and rest");
+  expect(benchEntry.plannedSets).toBeGreaterThan(0);
+  expect(benchEntry.recommendedWeightKg ?? 0).toBeGreaterThan(0);
+  expect(entries.find((entry) => entry.exerciseId === otherId)!.whyIncluded ?? "").not.toContain("the coach set");
+});
+
+// 2026-11-25: one cable row; the coach picks the grip, a quiet chip opens a sheet with the approved artwork. Swapping
+// the attachment keeps width + hands (and the load); a new width or hands is its own progress.
+test("grip sheet: attachment pictures, width and hands, attachment swap keeps the load", async ({ page }) => {
+  const artRequests: string[] = [];
+  page.on("request", (request) => { if (/\/grips\/|_next\/image/.test(request.url())) artRequests.push(new URL(request.url()).pathname); });
+  await page.getByTestId("build-workout").click();
+  const builder = page.getByTestId("workout-builder");
+  await builder.getByTestId("builder-goal-lift").click();
+  await builder.getByTestId("builder-from-scratch").click();
+  await builder.getByTestId("builder-search").fill("cable row");
+  await builder.getByRole("button", { name: "Add Cable row", exact: true }).click();
+  await builder.getByRole("button", { name: /^Done/ }).click();
+  await builder.getByTestId("builder-start").click();
+  await page.getByTestId("workout-screen").getByRole("button", { name: "Start workout" }).click();
+  await page.getByRole("button", { name: "I'm done with warmup" }).click();
+  const card = page.locator(".training-exercise-card--active");
+  const stored = () => page.evaluate(() => JSON.parse(localStorage.getItem("ssk-training-active-workout") ?? "{}").exercises[0] as { grip?: string; recommendedWeightKg?: number; weightReason?: string });
+
+  const chip = card.getByTestId("grip-chip");
+  await expect(chip).toHaveText(/V-handle/);
+  await chip.click();
+  const sheet = page.getByTestId("grip-sheet");
+  const attachment = sheet.getByRole("radiogroup", { name: "Attachment for Cable row" });
+  await expect(attachment.getByRole("radio")).toHaveCount(4);
+  await expect(attachment.getByRole("radio", { name: /V-handle/ })).toBeChecked();
+  await expect(sheet.getByTestId("grip-width"), "A V-handle has one width").toHaveCount(0);
+  const images = attachment.locator("img");
+  await expect(images).toHaveCount(4);
+  for (const image of await images.all()) {
+    await expect(image).toHaveAttribute("src", /^\/training\/grips\/approved-20261125\/(v-handle|mag|bar|angled-bar)@2x\.webp$/);
+    await expect(image).toHaveAttribute("alt", "");
+    await expect.poll(() => image.evaluate((element) => (element as HTMLImageElement).naturalWidth), "The 2× file loads (160 px wide)").toBe(160);
+    const box = (await image.boundingBox())!;
+    expect([Math.round(box.width), Math.round(box.height)]).toEqual([80, 64]);
+  }
+
+  await attachment.getByRole("radio", { name: /^Bar/ }).click();
+  await expect.poll(async () => (await stored()).grip).toBe("bar/close/overhand");
+  const width = sheet.getByRole("radiogroup", { name: "Width for Cable row" });
+  const hands = sheet.getByRole("radiogroup", { name: "Hands for Cable row" });
+  await hands.getByRole("radio", { name: /Underhand/ }).click();
+  await expect.poll(async () => (await stored()).grip).toBe("bar/close/underhand");
+  await expect(width.getByRole("radio"), "Underhand keeps its widths").toHaveCount(3);
+
+  await attachment.getByRole("radio", { name: /MAG/ }).click();
+  await width.getByRole("radio", { name: /Wide/ }).click();
+  await expect.poll(async () => (await stored()).grip).toBe("mag/wide/neutral");
+  // MAG taken: a wide angled bar is the same width + hands, so the load carries over.
+  await attachment.getByRole("radio", { name: /Angled bar/ }).click();
+  await expect.poll(async () => (await stored()).grip).toBe("angled-bar/wide/neutral");
+  await expect.poll(async () => (await stored()).weightReason).toBe("Same width and hands: the load carries over.");
+  await expect(sheet.getByTestId("grip-coach-pick")).toContainText("Coach picked V-handle");
+  await sheet.getByTestId("grip-reset").click();
+  await expect.poll(async () => (await stored()).grip).toBe("Neutral");
+
+  // Keyboard: arrows move between attachments.
+  await attachment.getByRole("radio", { name: /V-handle/ }).focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(attachment.getByRole("radio", { name: /MAG/ })).toBeChecked();
+  await sheet.getByTestId("grip-done").click();
+  await expect(sheet).not.toBeVisible();
+  await expect(chip).toHaveText(/MAG/);
+
+  expect(artRequests.every((path) => path.startsWith("/training/grips/approved-20261125/")), "Artwork is served as the prepared files, not re-encoded").toBe(true);
+});
+
+// 2026-11-25: rear delt fly is one exercise (dumbbells, cable or machine); dumbbells log per hand and the next-set
+// suggestion reads per hand too ("5 kg/hand (10 kg total) x 12").
+test("per-hand exercise: the next-set suggestion is given per hand", async ({ page }) => {
+  await page.getByTestId("build-workout").click();
+  const builder = page.getByTestId("workout-builder");
+  await builder.getByTestId("builder-goal-lift").click();
+  await builder.getByTestId("builder-from-scratch").click();
+  await builder.getByTestId("builder-search").fill("rear delt");
+  await builder.getByRole("button", { name: "Add Rear delt fly", exact: true }).click();
+  await builder.getByRole("button", { name: /^Done/ }).click();
+  await builder.getByTestId("builder-start").click();
+  await page.getByTestId("workout-screen").getByRole("button", { name: "Start workout" }).click();
+  await page.getByRole("button", { name: "I'm done with warmup" }).click();
+  const card = page.locator(".training-exercise-card--active");
+  await expect(card.getByTestId("grip-chip")).toHaveText(/Dumbbells/);
+  await card.getByRole("button", { name: /Per hand/ }).first().click().catch(() => undefined);
+  const load = card.getByLabel(/Set 1 (load|weight).*(kg|hand)/i).first();
+  await load.fill("5");
+  await card.getByLabel("Set 1 reps", { exact: true }).fill("12");
+  await card.getByLabel("Set 1 reps in reserve").fill("2");
+  await card.getByRole("button", { name: "Save set 1", exact: true }).click();
+  await page.getByTestId("after-set-feedback").getByRole("button", { name: /difficulty 3:/ }).click();
+  const suggestion = page.locator(".training-float-suggestion");
+  await expect(suggestion).toBeVisible({ timeout: 10_000 });
+  await expect(suggestion.locator(".training-float-suggestion__row strong")).toContainText("kg/hand");
+});
