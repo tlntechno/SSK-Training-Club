@@ -1,7 +1,8 @@
 import { exerciseById } from "./seed";
 import { cardioTargetMinutes, inferCardioType, validCardioTarget } from "./cardio";
 import { normalizeExercisePreferences } from "./exercisePreferences";
-import { getContextualLoadCeiling, getExerciseHistorySamples, selectContextualLoadReference } from "./loadPrescription";
+import { getContextualLoadCeiling, getExerciseHistorySamples, selectContextualLoadReference, anchorFromRequest } from "./loadPrescription";
+import { chooseGrip, gripCatalog, validGripFor } from "./exerciseGrips";
 import { boundedRestSeconds, estimateWorkoutDuration, REST_LIMITS_BY_FOCUS } from "./planner";
 import { buildTrainingDurationPolicy } from "./durationPolicy";
 import { buildIllnessPolicy, normalizeIllnessLevel, recentExposureBlocksExercise } from "./trainingContext";
@@ -85,11 +86,13 @@ const EXERCISE_ENTRY_SCHEMA = {
     "supersetGroupId",
     "supersetRole",
     "supersetReason",
-    "supersetRestSeconds"
+    "supersetRestSeconds",
+    "grip"
   ],
   properties: {
     id: { type: "string" },
     exerciseId: { type: "string" },
+    grip: nullableString,
     cardioTarget: { anyOf: [{ type: "object", additionalProperties: false, required: ["durationMin", "distanceMeters", "watts", "intensity", "estimatedDurationMin"], properties: { durationMin: nullableNumber, distanceMeters: nullableNumber, watts: nullableNumber, estimatedDurationMin: nullableNumber, intensity: { anyOf: [{ type: "string", enum: ["easy", "moderate", "hard"] }, { type: "null" }] } } }, { type: "null" }] },
     plannedSets: { type: "integer", minimum: 1, maximum: 5 },
     targetRepRange: { type: "array", minItems: 2, maxItems: 2, items: { type: "integer", minimum: 1, maximum: 60 } },
@@ -458,6 +461,13 @@ export function sanitizeCoachDraftRequest(request: CoachDraftRequest) {
       sleepHours: metric.sleepHours,
       recoveryRating: metric.recoveryRating
     })),
+    returnToForm: (Array.isArray(request.loadAnchors) ? request.loadAnchors : []).slice(0, 30).filter((anchor) => anchorFromRequest(anchor)).map((anchor) => ({
+      exerciseId: String(anchor.exerciseId).slice(0, 80),
+      preBreakSet: { weightKg: anchor.weightKg, reps: anchor.reps, rir: anchor.rir ?? null, date: String(anchor.date).slice(0, 30) },
+      breakDays: Math.max(0, Math.min(365, Math.round(anchor.breakDays))),
+      sessionsSinceReturn: Math.max(0, Math.min(20, Math.round(anchor.sessionsSinceReturn))),
+      todayShare: anchorFromRequest(anchor)!.multiplier
+    })),
     availableExerciseCatalog: request.availableExerciseCatalog.filter((exercise) => exercise.id !== "mobility" && request.profile.exercisePreferences?.[exercise.id] !== "avoid").slice(0, 200).map((exercise) => ({
       id: exercise.id,
       name: exercise.name,
@@ -473,6 +483,8 @@ export function sanitizeCoachDraftRequest(request: CoachDraftRequest) {
       suggestedRestSeconds: exercise.suggestedRestSeconds,
       suitableForDropsets: exercise.suitableForDropsets,
       suitableForSupersets: exercise.suitableForSupersets,
+      // Grips the coach can pick (2026-11-25); progress follows tool + width + hands, the attachment can be swapped.
+      ...(gripCatalog(exercise) ? { grips: gripCatalog(exercise) } : {}),
       cardioType: exercise.cardioType,
       doseUnit: exercise.doseUnit,
       gentleWhenIll: exercise.gentleWhenIll
@@ -551,7 +563,7 @@ function exerciseHasInventedLog(entry: ExerciseEntry) {
   return entry.sets.some((set) => Boolean(set.completedAt) || set.reps > 0 || typeof set.weightKg === "number" || set.pain);
 }
 
-type LoadValidationContext = Pick<CoachDraftRequest, "readiness" | "recentWorkouts">;
+type LoadValidationContext = Pick<CoachDraftRequest, "readiness" | "recentWorkouts" | "loadAnchors">;
 
 function entryIsSafe(entry: ExerciseEntry, catalogById: Map<string, CoachExerciseCatalogItem>, localEntry?: ExerciseEntry, context?: LoadValidationContext) {
   const exercise = catalogById.get(entry.exerciseId);
@@ -591,7 +603,9 @@ function entryIsSafe(entry: ExerciseEntry, catalogById: Map<string, CoachExercis
     const desired = { setType: entry.trainingFocus === "prehab" ? "prehab" as const : "working" as const, trainingFocus: entry.trainingFocus, intensityZone: entry.intensityZone ?? "moderate", targetRepRange: entry.targetRepRange, targetRir: entry.targetRir ?? 3, loadMode: entry.loadMode };
     const reference = selectContextualLoadReference(getExerciseHistorySamples(context.recentWorkouts, entry.exerciseId), desired);
     const fullExercise = { ...exercise, difficulty: "medium" as const, substitutions: [], techniqueCues: [], warnings: [] };
-    const ceiling = getContextualLoadCeiling({ exercise: fullExercise, reference, targetRepRange: entry.targetRepRange, targetRir: desired.targetRir, intensityZone: desired.intensityZone, readiness: context.readiness, trainingFocus: entry.trainingFocus });
+    // After a break the pre-break level counts, not only the lighter comeback sessions (2026-11-25).
+    const anchor = anchorFromRequest(Array.isArray(context.loadAnchors) ? context.loadAnchors.find((item) => item?.exerciseId === entry.exerciseId) : undefined);
+    const ceiling = getContextualLoadCeiling({ anchor, exercise: fullExercise, reference, targetRepRange: entry.targetRepRange, targetRir: desired.targetRir, intensityZone: desired.intensityZone, readiness: context.readiness, trainingFocus: entry.trainingFocus });
     if (entry.targetRir != null && entry.targetRir < ceiling.rirFloor) return false;
     if (entry.recommendedWeightKg != null && (ceiling.maxWeightKg === undefined || entry.recommendedWeightKg > ceiling.maxWeightKg + 0.01)) return false;
     if (entry.recommendedAssistanceKg != null && (!reference || reference.sample.set.assistanceKg === undefined || ceiling.soreness.blocked || entry.recommendedAssistanceKg < reference.sample.set.assistanceKg)) return false;
@@ -772,6 +786,9 @@ export function buildCoachPlanningLimits(localDraft?: WorkoutSession, availableE
       "exerciseCeilings describe the fallback prescription only. Recalculate candidate-specific load ceilings from exact-exercise history and loadPolicy when changing reps, focus or intensity. Respect minimumRir and readiness restrictions; no reliable history means omit load. Per-hand load must be half total load.",
       "Low days exclude main lifts, high-risk exercises, and heavy intensity. Respect protectedMuscleEffort when any primary muscle is protected.",
       "During returnRamp do not add sets to existing exercises, or prescribe heavy main lifts; respect its targetRirFloor.",
+      "returnToForm lists exercises the user is building back to after a break: lighter sessions since the break are NOT a new baseline. Aim loads at preBreakSet translated to today's reps and reserve, times todayShare, unless pain, illness or injury says otherwise. Do not keep prescribing comeback-session loads.",
+      "trainingFocus strength means heavy compound work at 3-6 reps. Hypertrophy is 6-15 reps; isolation exercises (leg extension, rear delt fly, raises, curls) use hypertrophy 8-15 or endurance 12-20 at a meaningful load, never strength. A strength label above 6 reps is relabelled locally.",
+      "For exercises with grips, set grip to one of the exercise's grips. Progress follows tool + width + hands; the attachment (Bar, Angled bar, MAG, V-handle, Rope, Single handle) can be swapped without losing progress. Pick the width and hands for the muscles you want (wide overhand rows: upper back and rear delts; close or underhand: lats and biceps). Null keeps the coach's local choice.",
       "Active illness requires recovery sessionType, recovery intensity, only illness.allowedExerciseIds, no positive loads, and its duration, RPE, RIR, exercise and set limits. Rest-only requires an empty exercises array.",
       "Keep restSeconds inside restSecondsByFocus for the exercise's trainingFocus: strength rests longest, hypertrophy less, light high-rep endurance work least; values outside are moved inside locally.",
       "Specify restSeconds per exercise (null uses the local default). Include every planned set and each cardio bout; use rep ranges as minutes for cardio. Supersets alternate legs and use full rest between rounds, not after each leg.",
@@ -919,13 +936,38 @@ function normalizeAiSet(set: SetEntry): SetEntry {
   };
 }
 
-function normalizeAiExerciseEntry(entry: ExerciseEntry, catalogById?: Map<string, CoachExerciseCatalogItem>): ExerciseEntry {
+const ISOLATION_PATTERNS = new Set(["armIsolation", "shoulderIsolation", "calf", "core", "prehab"]);
+
+/**
+ * "Strength" means heavy, low-rep work on a compound lift (≤ 6 reps). Anything else the AI labels strength is really
+ * hypertrophy, or endurance for high-rep isolation (2026-11-25: leg extension at 10 reps and rear delt fly at 12–25
+ * were shown as Strength, with strength rest periods).
+ */
+export function normalizeTrainingFocus(focus: ExerciseEntry["trainingFocus"] | null | undefined, repRange: [number, number] | undefined, exercise?: Pick<Exercise, "movementPattern" | "mainLift" | "category"> & { equipment?: string[] }) {
+  if (focus !== "strength") return focus ?? undefined;
+  const top = repRange?.[1] ?? 6;
+  const isolation = Boolean(exercise && (ISOLATION_PATTERNS.has(exercise.movementPattern) || (!exercise.mainLift && /isolation|arms|shoulders|calves|core/.test(exercise.category))));
+  if (top <= 6 && !isolation) return "strength";
+  return isolation && (repRange?.[0] ?? 0) >= 15 ? "endurance" : "hypertrophy";
+}
+
+type GripFallback = { deterministicDraft?: WorkoutSession; recentWorkouts?: WorkoutSession[] };
+
+function normalizeAiExerciseEntry(entry: ExerciseEntry, catalogById?: Map<string, CoachExerciseCatalogItem>, fallback?: GripFallback): ExerciseEntry {
+  const catalogExercise = catalogById?.get(entry.exerciseId) ?? exerciseById.get(entry.exerciseId);
+  const trainingFocus = normalizeTrainingFocus(entry.trainingFocus, entry.targetRepRange, catalogExercise);
   const alternativeExerciseIds = Array.isArray(entry.alternativeExerciseIds)
     ? entry.alternativeExerciseIds.filter((id) => !catalogById || catalogById.has(id)).slice(0, 4)
     : undefined;
 
+  // The AI's grip if the exercise offers it, else the local plan's, else the coach's own pick (2026-11-25).
+  const grip = validGripFor(catalogExercise, entry.grip)
+    ?? fallback?.deterministicDraft?.exercises.find((item) => item.exerciseId === entry.exerciseId)?.grip
+    ?? (catalogExercise ? chooseGrip(catalogExercise, fallback?.recentWorkouts ?? []) : undefined);
   return {
     ...entry,
+    grip,
+    coachGrip: grip,
     notes: normalizeNullableText(entry.notes),
     skipped: entry.skipped === true ? true : undefined,
     machineTaken: entry.machineTaken === true ? true : undefined,
@@ -942,11 +984,10 @@ function normalizeAiExerciseEntry(entry: ExerciseEntry, catalogById?: Map<string
     whyReduced: normalizeNullableText(entry.whyReduced),
     progressionRule: normalizeNullableText(entry.progressionRule),
     alternativeExerciseIds: alternativeExerciseIds?.length ? alternativeExerciseIds : undefined,
-    trainingFocus: entry.trainingFocus ?? undefined,
+    trainingFocus,
     restSeconds: (() => {
       const rest = normalizeNullableNumber(entry.restSeconds);
-      const exercise = catalogById?.get(entry.exerciseId) ?? exerciseById.get(entry.exerciseId);
-      return typeof rest === "number" ? boundedRestSeconds(rest, entry.trainingFocus ?? undefined, exercise) : rest;
+      return typeof rest === "number" ? boundedRestSeconds(rest, trainingFocus, catalogExercise) : rest;
     })(),
     cardioTarget: entry.cardioTarget ? { durationMin: normalizeNullableNumber(entry.cardioTarget.durationMin), distanceMeters: normalizeNullableNumber(entry.cardioTarget.distanceMeters), watts: normalizeNullableNumber(entry.cardioTarget.watts), intensity: entry.cardioTarget.intensity ?? undefined, estimatedDurationMin: cardioTargetMinutes(entry.cardioTarget, inferCardioType(catalogById?.get(entry.exerciseId) ?? exerciseById.get(entry.exerciseId))) } : undefined,
     supersetGroupId: normalizeNullableText(entry.supersetGroupId),
@@ -957,13 +998,13 @@ function normalizeAiExerciseEntry(entry: ExerciseEntry, catalogById?: Map<string
   };
 }
 
-function normalizeAiWorkoutDraft(draft: WorkoutSession, catalogById?: Map<string, CoachExerciseCatalogItem>): WorkoutSession {
+function normalizeAiWorkoutDraft(draft: WorkoutSession, catalogById?: Map<string, CoachExerciseCatalogItem>, fallback?: GripFallback): WorkoutSession {
   const normalized = {
     ...draft,
     title: draft.title?.trim().slice(0, 80),
     durationMin: normalizeNullableNumber(draft.durationMin),
     notes: normalizeNullableText(draft.notes),
-    exercises: draft.exercises.map((entry) => normalizeAiExerciseEntry(entry, catalogById))
+    exercises: draft.exercises.map((entry) => normalizeAiExerciseEntry(entry, catalogById, fallback))
   };
   const durationMin = estimateWorkoutDuration(normalized, catalogById ? timingExerciseCatalog(catalogById) : undefined);
   return { ...normalized, durationMin, estimatedDurationMin: durationMin };
@@ -1089,7 +1130,7 @@ export function validateCoachDraftResponse(value: unknown, deterministicDraft?: 
     return null;
   }
 
-  const workoutDraft = normalizeAiWorkoutDraft(value.workoutDraft, catalogById);
+  const workoutDraft = normalizeAiWorkoutDraft(value.workoutDraft, catalogById, { deterministicDraft, recentWorkouts: loadContext?.recentWorkouts });
   workoutDraft.illnessLevel = normalizeIllnessLevel(deterministicDraft?.illnessLevel ?? trainingContext?.illness?.level);
   workoutDraft.illnessSymptomsSevere = deterministicDraft?.illnessSymptomsSevere === true || trainingContext?.illness?.severeSymptoms === true;
 
@@ -1240,6 +1281,7 @@ export function sanitizeNextSetCoachRequest(request: NextSetCoachRequest) {
     userCalibration: request.userCalibration ? { bias: Math.max(-3, Math.min(3, Math.round(request.userCalibration.bias))), note: request.userCalibration.note.slice(0, 320) } : undefined,
     exercise: request.exercise,
     ...(request.grip ? { grip: request.grip.slice(0, 40) } : {}),
+    ...(anchorFromRequest(request.loadAnchor) ? { returnToForm: { preBreakSet: { weightKg: request.loadAnchor!.weightKg, reps: request.loadAnchor!.reps, rir: request.loadAnchor!.rir ?? null }, breakDays: Math.round(request.loadAnchor!.breakDays), sessionsSinceReturn: Math.round(request.loadAnchor!.sessionsSinceReturn), todayShare: anchorFromRequest(request.loadAnchor)!.multiplier } } : {}),
     trainingFocus: request.trainingFocus,
     intensityZone: request.intensityZone,
     loadMode: request.loadMode,

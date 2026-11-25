@@ -23,8 +23,13 @@ export function formatCardioTarget(entry: Pick<ExerciseEntry, "cardioTarget" | "
   return [target?.distanceMeters ? `${target.distanceMeters} m` : target?.durationMin ? `${target.durationMin} min` : `${entry.targetRepRange.join("–")} min`, target?.distanceMeters && !target.durationMin ? `~${cardioTargetMinutes(target, mode)} min` : undefined, target?.watts ? `${target.watts} W` : undefined, target?.intensity].filter(Boolean).join(" · ");
 }
 
+/** "8–12" or, for a single target, "10" (2026-11-25: "10–10 reps" read oddly). */
+export function formatRepRange(range: readonly [number, number] | number[]) {
+  return range[0] === range[1] ? `${range[0]}` : `${range[0]}–${range[1]}`;
+}
+
 export function formatExerciseDose(entry: Pick<ExerciseEntry, "cardioTarget" | "targetRepRange">, exercise?: Exercise) {
-  return exercise?.category === "cardio" ? formatCardioTarget(entry, inferCardioType(exercise)) : `${entry.targetRepRange.join("–")} ${exercise?.doseUnit ?? "reps"}`;
+  return exercise?.category === "cardio" ? formatCardioTarget(entry, inferCardioType(exercise)) : `${formatRepRange(entry.targetRepRange)} ${exercise?.doseUnit ?? "reps"}`;
 }
 
 export function cardioMeasuredMinutes(set: SetEntry) {

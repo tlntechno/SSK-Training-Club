@@ -1,5 +1,7 @@
 "use client";
 
+import { entryExercise } from "@/features/training/exerciseGrips";
+
 import { SavedWorkoutsRow } from "./SavedWorkoutsRow";
 import "./today-polish.css";
 import type { CustomWorkoutDraft } from "@/features/training/customWorkout";
@@ -170,7 +172,7 @@ export function TrainingCoachDashboard({
   const draftExercises = recommendedDraft?.exercises
     .map((entry) => ({ entry, exercise: exerciseById.get(entry.exerciseId) }))
     .filter((item): item is { entry: WorkoutSession["exercises"][number]; exercise: NonNullable<ReturnType<typeof exerciseById.get>> } => Boolean(item.exercise)) ?? [];
-  const targetMuscles = Array.from(new Set(draftExercises.flatMap(({ exercise }) => exercise.primaryMuscles))).slice(0, 5);
+  const targetMuscles = Array.from(new Set(draftExercises.flatMap(({ entry, exercise }) => entryExercise(entry, exercise).primaryMuscles))).slice(0, 5);
   const protectedMuscles = decision.fatigueMuscles.slice(0, 5);
   const aiEnabled = providerConfig.mode !== "rulesOnly";
   const currentDateKey = localDateKey(currentDate);

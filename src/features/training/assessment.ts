@@ -32,7 +32,7 @@ const PREFERRED: Record<"gym" | "home" | "kettlebells", Partial<Record<MovementP
     horizontalPush: ["bench-press", "incline-dumbbell-press"],
     horizontalPull: ["chest-supported-row", "cable-row", "barbell-row"],
     verticalPush: ["overhead-press"],
-    verticalPull: ["lat-pulldown", "pull-up", "chin-up"],
+    verticalPull: ["lat-pulldown", "pull-up"],
     singleLeg: ["split-squat"],
     core: ["pallof-press", "forearm-plank-scissor-kicks"]
   },
@@ -42,7 +42,7 @@ const PREFERRED: Record<"gym" | "home" | "kettlebells", Partial<Record<MovementP
     horizontalPush: ["bench-press", "incline-dumbbell-press"],
     horizontalPull: ["barbell-row", "chest-supported-row"],
     verticalPush: ["overhead-press"],
-    verticalPull: ["pull-up", "chin-up"],
+    verticalPull: ["pull-up"],
     singleLeg: ["split-squat"],
     core: ["forearm-plank-scissor-kicks", "pallof-press"]
   },

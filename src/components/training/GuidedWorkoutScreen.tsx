@@ -5,8 +5,8 @@ import { formatEffortTarget, reserveFromRating, useEffortLanguage } from "./effo
 import { AlertTriangle, ArrowLeft, Check, Feather, Sparkles, CornerDownRight, Flame, LoaderCircle, ChevronDown, ChevronUp, Gauge, ThumbsDown, ThumbsUp, Brain, CheckCircle2, CircleHelp, Ellipsis, Eye, EyeOff, Plus, RotateCcw, ShieldAlert, Shuffle, Trash2, Unlink } from "lucide-react";
 import { buildPlannedWorkoutTiming, buildSetTargetSnapshot, dropSetLoad, buildWorkoutWarmupPlan, estimateWorkoutDuration, getEntryRestRecommendation, logsPerSide, resolveEntryLoadMode, supportsAssistanceLogging, supportsPerHandLogging } from "@/features/training/planner";
 import { countsTowardPlannedWork, getPlannedWorkSetCount } from "@/features/training/setSemantics";
-import { entryGrip, gripPicker } from "@/features/training/exerciseGrips";
-import { GripPicker } from "./GripPicker";
+import { coachGripOf, describeGrip, entryExercise, entryGrip, gripPicker } from "@/features/training/exerciseGrips";
+import { GripControl } from "./GripPicker";
 import { exerciseById } from "@/features/training/seed";
 import { SessionBriefingCard } from "./SessionBriefingCard";
 import { muscleLabels } from "@/features/training/types";
@@ -38,7 +38,7 @@ import { CardioFields, CardioLogForm } from "./CardioFields";
 import { ExerciseFirstRating } from "./ExerciseFirstRating";
 import { STARTING_LOAD_NOTE } from "@/features/training/startingLoad";
 import { ExercisePreferenceControl } from "./ExercisePreferenceControl";
-import { formatCardioTarget, formatExerciseDose, inferCardioType } from "@/features/training/cardio";
+import { formatCardioTarget, formatExerciseDose, inferCardioType, formatRepRange } from "@/features/training/cardio";
 import type { CardioSession, ExercisePreference } from "@/features/training/types";
 
 type SetFeedback = NonNullable<SetEntry["feedback"]>;
@@ -1188,7 +1188,7 @@ export function GuidedWorkoutScreen({
                   <h3 ref={activeHeadingRef} tabIndex={-1}>{activeExercise.name}</h3>
                   <p>
                     {activeGroup.length > 1
-                      ? `Part of ${activeGroup.map(getEntryLabel).join(" + ")} · current leg ${activeEntry.plannedSets} ${activeEntry.plannedSets === 1 ? "set" : "sets"} · ${activeEntry.targetRepRange[0]}-${activeEntry.targetRepRange[1]} reps`
+                      ? `Part of ${activeGroup.map(getEntryLabel).join(" + ")} · current leg ${activeEntry.plannedSets} ${activeEntry.plannedSets === 1 ? "set" : "sets"} · ${formatRepRange(activeEntry.targetRepRange)} reps`
                       : activeIsCardio
                       ? `${activeEntry.plannedSets} cardio log · ${formatCardioTarget(activeEntry)} · effort ${Math.round(activeEntry.targetRpe ?? 5)}/10`
                       : `${activeEntry.plannedSets} ${activeEntry.plannedSets === 1 ? "set" : "sets"} · ${formatExerciseDose(activeEntry, activeExercise)} · rest ${activeRest?.seconds ?? 90} sec`}
@@ -1203,13 +1203,24 @@ export function GuidedWorkoutScreen({
                       <span>{activePreviewState ? "Hide preview" : "Preview"}</span>
                     </button>
                   </div>
-                  {/* Grips that change the lift: each keeps its own load history (2026-11-24); approved artwork 2026-11-25. */}
-                  <GripPicker
-                    key={activeEntry.id}
-                    exerciseName={activeExercise.name}
-                    groups={gripPicker(activeExercise, entryGrip(activeEntry, activeExercise))}
-                    onChange={onChangeGrip ? (grip) => onChangeGrip(activeEntry.id, grip) : undefined}
-                  />
+                  {/* The grip (2026-11-25): a quiet chip that opens a sheet; the coach picks it, the user can change it. */}
+                  {(() => {
+                    const current = entryGrip(activeEntry, activeExercise);
+                    const coach = coachGripOf(activeEntry, activeExercise);
+                    if (!current || !coach) return null;
+                    return (
+                      <GripControl
+                        key={activeEntry.id}
+                        exerciseName={activeExercise.name}
+                        groups={gripPicker(activeExercise, current, coach)}
+                        summary={describeGrip(activeExercise, current)}
+                        coachSummary={describeGrip(activeExercise, coach)}
+                        isCoachPick={describeGrip(activeExercise, current) === describeGrip(activeExercise, coach)}
+                        coachValue={coach}
+                        onChange={onChangeGrip ? (grip) => onChangeGrip(activeEntry.id, grip) : undefined}
+                      />
+                    );
+                  })()}
                 </div>
               </div>
                 <details key={activeEntry.id} className="training-exercise-help"><summary><span>Exercise tools</span><ChevronDown size={20} aria-hidden="true" /></summary><div className="training-exercise-card__tools">
@@ -1247,7 +1258,7 @@ export function GuidedWorkoutScreen({
                         <button key={entry.id} type="button" className={isCurrent ? "is-active" : ""} onClick={() => startEntry(entry.id)}>
                           <span>{legExercise?.name ?? "Exercise"}</span>
                           <small>
-                            {logged}/{entry.plannedSets} {entry.plannedSets === 1 ? "set" : "sets"} · {entry.targetRepRange[0]}-{entry.targetRepRange[1]} reps
+                            {logged}/{entry.plannedSets} {entry.plannedSets === 1 ? "set" : "sets"} · {formatRepRange(entry.targetRepRange)} reps
                           </small>
                         </button>
                       );
@@ -1266,10 +1277,10 @@ export function GuidedWorkoutScreen({
                         ? typeof activeEntry.recommendedAssistanceKg === "number" ? `${activeEntry.recommendedAssistanceKg} kg assist` : "Choose assistance by feel"
                         : activeEntry.recommendedWeightKg
                           ? `${activeEntry.loadSource === "similar" || activeEntry.loadSource === "estimate" ? "~" : ""}${activeEntry.recommendedWeightKg} kg${logsPerSide(activeExercise) ? " per side" : ""}`
-                          : "Choose by feel"} · ${activeEntry.targetRepRange[0]}-${activeEntry.targetRepRange[1]} reps${logsPerSide(activeExercise) ? " per side" : ""}`}
+                          : "Choose by feel"} · ${formatRepRange(activeEntry.targetRepRange)} reps${logsPerSide(activeExercise) ? " per side" : ""}`}
                   </strong>
                   <small>
-                    {activeExercise.primaryMuscles.map((muscle) => muscleLabels[muscle]).slice(0, 3).join(" / ") || "General conditioning"} · {(activeEntry.intensityZone ?? "moderate").replace(/^./, (letter) => letter.toUpperCase())}
+                    {entryExercise(activeEntry, activeExercise).primaryMuscles.map((muscle) => muscleLabels[muscle]).slice(0, 3).join(" / ") || "General conditioning"} · {(activeEntry.intensityZone ?? "moderate").replace(/^./, (letter) => letter.toUpperCase())}
                     {activeIsCardio ? "" : ` · ${formatEffortTarget(activeEntry.targetRir ?? 2, activeEntry.targetRpe ?? 8, effortLanguage)}`}
                   </small>
                   {activeEntry.loadSource === "similar" && activeEntry.loadSourceExerciseId ? <small className="training-load-estimate">First time here: estimated from your {(exerciseById.get(activeEntry.loadSourceExerciseId)?.name ?? "similar lift").toLowerCase()}. Rate set 1 and the coach fine-tunes fast.</small> : null}

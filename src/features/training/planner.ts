@@ -2,9 +2,9 @@ import { estimateOneRepMax } from "./scoring";
 import { cardioTargetMinutes, inferCardioType } from "./cardio";
 import { exercisePreferenceScore, isExplorationSlot } from "./exercisePreferences";
 import { buildTrainingDurationPolicy } from "./durationPolicy";
-import { getContextualLoadCeiling, getExerciseHistorySamples, getSorenessLoadAdjustment, selectContextualLoadReference, type ContextualLoadReference, type DesiredLoadContext } from "./loadPrescription";
+import { getContextualLoadCeiling, getExerciseHistorySamples, getLoadAnchor, getSorenessLoadAdjustment, selectContextualLoadReference, type ContextualLoadReference, type DesiredLoadContext } from "./loadPrescription";
 import { countsTowardPerformance, countsTowardPlannedWork } from "./setSemantics";
-import { defaultGrip } from "./exerciseGrips";
+import { chooseGrip, defaultGrip, entryExercise, exerciseWithGrip, gripHistoryFilter, gripLoadMode } from "./exerciseGrips";
 import { exercises, getBlock, getExercise, getBaseExercise } from "./seed";
 import { limitationPenalty, locationAllowsExercise } from "./profileSetup";
 import { estimateStartingLoad } from "./startingLoad";
@@ -59,6 +59,8 @@ interface ExercisePerformanceSummary {
   trend: ExerciseTrend;
   reference?: ContextualLoadReference;
   referenceMatch?: ContextualLoadReference["match"];
+  /** Building back to the pre-break level (getLoadAnchor), not starting from the lighter comeback sessions. */
+  returning?: { preBreakKg: number; preBreakReps: number; share: number; breakDays: number };
 }
 
 interface SameDayTrainingContext {
@@ -330,7 +332,8 @@ export function buildWorkoutWarmupPlan(workout: Pick<WorkoutSession, "sessionTyp
   const patternCounts = new Map<MovementPattern, number>();
   const muscleCounts = new Map<MuscleGroup, number>();
 
-  for (const { entry, exercise } of planned) {
+  for (const { entry, exercise: catalogExercise } of planned) {
+    const exercise = entryExercise(entry, catalogExercise);
     const weight = Math.max(1, entry.plannedSets);
     patternCounts.set(exercise.movementPattern, (patternCounts.get(exercise.movementPattern) ?? 0) + weight);
     for (const muscle of exercise.primaryMuscles) {
@@ -1291,10 +1294,11 @@ function getSameDayTrainingContext(workouts: WorkoutSession[], now = new Date())
 
     context.completedCount += 1;
     for (const entry of workout.exercises) {
-      const exercise = getExercise(entry.exerciseId);
-      if (!exercise || entry.skipped) {
+      const catalogExercise = getExercise(entry.exerciseId);
+      if (!catalogExercise || entry.skipped) {
         continue;
       }
+      const exercise = entryExercise(entry, catalogExercise);
 
       context.exerciseIds.add(entry.exerciseId);
       const hardSets = entry.sets.filter((set) => set.type !== "warmup" && set.type !== "prehab" && set.reps > 0 && !set.pain).length;
@@ -1440,10 +1444,10 @@ function patternIsCompatible(required: "push" | "pull" | "lower", exercise: Exer
   return exercise.movementPattern === "squat" || exercise.movementPattern === "hinge" || exercise.movementPattern === "singleLeg";
 }
 
-function getRecentExerciseSummary(exerciseId: string, workouts: WorkoutSession[], desired?: DesiredLoadContext): ExercisePerformanceSummary {
-  // A new plan uses the default grip, so its load comes from sets done with that grip.
-  const standardGrip = defaultGrip(getExercise(exerciseId));
-  const samples = getExerciseHistorySamples(workouts, exerciseId, 24, standardGrip ? { value: standardGrip, fallback: standardGrip } : undefined);
+function getRecentExerciseSummary(exerciseId: string, workouts: WorkoutSession[], desired?: DesiredLoadContext, grip?: string, now = new Date()): ExercisePerformanceSummary {
+  // The load comes from sets with the same width + hands as today's grip; the attachment doesn't matter (2026-11-25).
+  const historyFilter = gripHistoryFilter(getExercise(exerciseId), grip);
+  const samples = getExerciseHistorySamples(workouts, exerciseId, 24, historyFilter);
   const reference = desired
     ? selectContextualLoadReference(samples, desired)
     : samples.find((sample) => !sample.set.pain && typeof sample.set.weightKg === "number")
@@ -1463,6 +1467,30 @@ function getRecentExerciseSummary(exerciseId: string, workouts: WorkoutSession[]
   const hadPain = samples.slice(0, 6).some((sample) => sample.set.pain);
   const missedTarget = latest.set.reps < latest.prescription.targetRepRange[0] || (latest.set.rpe ?? 8) >= 10;
   const trend: ExerciseTrend = hadPain ? "pain" : previousEstimate && latestEstimate < previousEstimate * 0.95 ? "down" : previousEstimate && latestEstimate > previousEstimate * 1.015 ? "progressing" : "steady";
+
+  // After a break the lighter comeback sessions are not the new baseline: aim back toward the pre-break level.
+  const anchor = hadPain ? undefined : getLoadAnchor(workouts, exerciseId, historyFilter, now);
+  if (anchor) {
+    // The first session back is trimmed by the return ramp; the anchor takes over from the second.
+    const share = anchor.sessionsSinceReturn === 0 ? 1 : anchor.multiplier;
+    const anchoredEstimate = anchor.estimatedOneRepMax * share;
+    if (anchoredEstimate > latestEstimate * 1.02) {
+      const anchorReference = (desired ? selectContextualLoadReference([anchor.sample], desired) : undefined) ?? { sample: anchor.sample, match: "fallback" as const };
+      return {
+        lastWeightKg: roundLoad(anchor.weightKg * share) ?? anchor.weightKg * share,
+        lastReps: anchor.reps,
+        lastRir: anchor.rir,
+        lastRpe: anchor.sample.set.rpe,
+        lastEstimatedOneRepMax: anchoredEstimate,
+        hadPain: false,
+        missedTarget: false,
+        trend: "steady",
+        reference: { ...anchorReference, estimatedOneRepMax: anchoredEstimate },
+        referenceMatch: anchorReference.match,
+        returning: { preBreakKg: anchor.weightKg, preBreakReps: anchor.reps, share, breakDays: anchor.breakDays }
+      };
+    }
+  }
 
   return {
     lastWeightKg: latest.set.weightKg,
@@ -1728,9 +1756,12 @@ export function createManualExerciseEntry(exercise: Exercise, blockId: TrainingB
   const effort = getManualEffort(exercise, trainingFocus);
   const rest = suggestRestRecommendation(exercise, "working", trainingFocus);
 
+  // The default tool decides how the load is logged (dumbbells per hand, 2026-11-25).
+  const toolMode = gripLoadMode(exercise, defaultGrip(exercise));
   return {
     id: draftId(`${idPrefix}-${exercise.id}`),
     exerciseId: exercise.id,
+    ...(toolMode === "perHand" ? { loadMode: "perHand" as const } : {}),
     plannedSets: getManualSetCount(exercise, trainingFocus),
     cardioTarget: exercise.category === "cardio" ? { durationMin: Math.ceil((targetRepRange[0] + targetRepRange[1]) / 2), intensity: effort.rpe >= 8 ? "hard" : effort.rpe >= 6 ? "moderate" : "easy" } : undefined,
     targetRepRange,
@@ -1856,6 +1887,8 @@ function recommendNextWeight(exercise: Exercise, repRange: [number, number], opt
   } else if (summary.missedTarget || summary.trend === "down" || contextTrend?.trend === "falling") {
     next *= 0.95;
     weightReason = "Recent performance is falling or reps were missed, so use about 95% and do not chase a PR today.";
+  } else if (summary.returning) {
+    weightReason = `Back after your break: building up to your earlier ${summary.returning.preBreakKg} kg × ${summary.returning.preBreakReps}${summary.returning.share < 1 ? ` (about ${Math.round(summary.returning.share * 100)}% today)` : ""}.`;
   } else if ((summary.referenceMatch === "exact" || summary.referenceMatch === "focus") && summary.lastReps && summary.lastReps >= repRange[1] && (summary.lastRir ?? 2) >= 1 && (summary.lastRpe ?? 8) < 9.5) {
     next += getLoadIncrement(exercise);
     weightReason = `Last top set reached the rep target, so try a small jump to ${roundLoad(next) ?? next} kg if warmups move well.`;
@@ -2426,8 +2459,11 @@ function buildRecoveryDraft(input: BuildPersonalizedWorkoutDraftInput): WorkoutS
  * conservative estimate, with readiness, soreness and context limits applied. Shared by the coach's own plan and by
  * builder exercises the user hands to the coach (2026-11-24).
  */
-function prescribeEntryForToday(input: BuildPersonalizedWorkoutDraftInput, exercise: Exercise, index: number, gapSet: Set<MuscleGroup>, protectedSet: Set<MuscleGroup>): ExerciseEntry {
+function prescribeEntryForToday(input: BuildPersonalizedWorkoutDraftInput, catalogExercise: Exercise, index: number, gapSet: Set<MuscleGroup>, protectedSet: Set<MuscleGroup>): ExerciseEntry {
   const timeBudgetMin = getTimeBudget(input);
+  // The coach picks the grip (2026-11-25): last time's, unless another width + hands covers this week's gaps better.
+  const grip = chooseGrip(catalogExercise, input.workouts, { gaps: gapSet, protectedMuscles: protectedSet });
+  const exercise = grip ? exerciseWithGrip(catalogExercise, grip) : catalogExercise;
     const trainingFocus = deriveTrainingFocus(exercise, input.blockId, input.option);
     const effort = applyContextEffort(getTargetEffort(input.option, input.readiness, trainingFocus), input.trainingContext);
     const targetRepRange = getTargetRepRange(exercise, input.blockId, input.option, trainingFocus);
@@ -2440,7 +2476,7 @@ function prescribeEntryForToday(input: BuildPersonalizedWorkoutDraftInput, exerc
       intensityZone: effort.zone,
       targetRepRange,
       targetRir
-    });
+    }, grip, input.now);
     const primaryGapHits = exercise.primaryMuscles.filter((muscle) => gapSet.has(muscle));
     const secondaryGapHits = exercise.secondaryMuscles.filter((muscle) => gapSet.has(muscle));
     const protectedHits = [...exercise.primaryMuscles, ...exercise.secondaryMuscles].filter((muscle) => protectedSet.has(muscle));
@@ -2481,7 +2517,10 @@ function prescribeEntryForToday(input: BuildPersonalizedWorkoutDraftInput, exerc
     }
 
     const rest = suggestRestRecommendation(exercise, "working", trainingFocus);
-    const loadPreference = supportsAssistanceLogging(exercise) || supportsPerHandLogging(exercise) ? getRecentAssistancePreference(exercise.id, input.workouts) : undefined;
+    const recentPreference = supportsAssistanceLogging(exercise) || supportsPerHandLogging(exercise) ? getRecentAssistancePreference(exercise.id, input.workouts) : undefined;
+    // A tool decides how the load is logged (2026-11-25): dumbbells per hand, a cable stack or machine as one total.
+    const toolMode = gripLoadMode(catalogExercise, grip);
+    const loadPreference = toolMode ? { ...recentPreference, loadMode: toolMode === "perHand" ? "perHand" as const : undefined, assistanceKg: undefined } : recentPreference;
     const assistanceIncrease = loadPreference?.loadMode === "assistance"
       ? Math.max(
         effort.zone === "recovery" ? 5 : effort.zone === "easy" ? 2.5 : 0,
@@ -2492,6 +2531,7 @@ function prescribeEntryForToday(input: BuildPersonalizedWorkoutDraftInput, exerc
     return {
       id: draftId(`v3-${exercise.id}`),
       exerciseId: exercise.id,
+      ...(grip ? { grip, coachGrip: grip } : {}),
       plannedSets: getPlannedSetCount(exercise, input.option, protectedHits.length > 0, timeBudgetMin, trainingFocus, input.trainingContext, priority === "anchor"),
       targetRepRange,
       sets: [],
@@ -2601,7 +2641,7 @@ export function buildPersonalizedWorkoutDraft(input: BuildPersonalizedWorkoutDra
   const timePairedEntries = applyModerateSupersets(timeTrimmedEntries, exerciseMap, input, timeBudgetMin);
   const timeFittedEntries = fitEntriesToTimeBudget(timePairedEntries, input.option.sessionType, timeBudgetMin);
   const fittedEntries = applyConservativeDropset(timeFittedEntries, exerciseMap, input);
-  const targetMuscles = Array.from(new Set(entries.flatMap((entry) => getExercise(entry.exerciseId)?.primaryMuscles ?? [])));
+  const targetMuscles = Array.from(new Set(entries.flatMap((entry) => { const exercise = getExercise(entry.exerciseId); return exercise ? entryExercise(entry, exercise).primaryMuscles : []; })));
   const fatigueNote = protectedMuscles.length ? ` Protect: ${formatMuscles(protectedMuscles)}.` : "";
   const readinessNote = typeof readinessValue === "number" ? ` Readiness ${readinessValue}/100.` : "";
   const addonNote = input.option.id === "addon" ? " Short add-on only: finish with gas left." : "";

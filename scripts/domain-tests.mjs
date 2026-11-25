@@ -2529,77 +2529,110 @@ console.log("Training domain tests passed: scoring, adaptations, history integri
 }
 
 {
-  // Grips (2026-11-24): exercises where the grip changes the lift keep a load history per grip.
+  // Grips (2026-11-24, reworked 2026-11-25): one exercise per movement; the grip is tool + attachment + width + hands.
+  // Progress and load history follow tool + width + hands, not the attachment; muscles follow the grip.
   const grips = require(join(buildDir, "exerciseGrips.js"));
-  const { getExerciseHistorySamples } = require(join(buildDir, "loadPrescription.js"));
-  const { exercises } = require(join(buildDir, "seed.js"));
+  const { getExerciseHistorySamples, getLoadAnchor } = require(join(buildDir, "loadPrescription.js"));
+  const { exercises, getExercise } = require(join(buildDir, "seed.js"));
   const byId = new Map(exercises.map((exercise) => [exercise.id, exercise]));
-  // Every grip stored before the approved picker (2026-11-25) is still offered, and every default is unchanged.
-  const legacy = {
-    "lat-pulldown": ["Wide overhand", "Close neutral", "Underhand", "Angled close", "Angled mid", "Angled wide"],
-    "cable-row": ["Neutral", "Wide overhand", "Close (V-handle)", "Underhand", "Angled close", "Angled mid", "Angled wide"],
-    "bench-press": ["Standard", "Close", "Wide"],
-    "barbell-row": ["Overhand", "Underhand"],
-    "pull-up": ["Overhand", "Neutral"],
-    "triceps-pushdown": ["Rope", "Straight bar", "V-bar"],
-    "seated-machine-row": ["Neutral", "Wide overhand", "Underhand"],
-    "chest-supported-row": ["Neutral", "Wide overhand", "Underhand"]
-  };
-  for (const [id, values] of Object.entries(legacy)) {
-    const offered = grips.gripsFor(byId.get(id));
-    for (const value of values) assert.ok(offered.includes(value), `${id} still offers the stored grip "${value}"`);
-    assert.equal(offered[0], values[0], `${id} keeps its default grip`);
-  }
-  assert.equal(grips.gripsFor(byId.get("cable-row"))[0], "Neutral", "Cable row defaults to neutral");
-  assert.deepEqual(grips.gripsFor(byId.get("bench-press")), ["Standard", "Close", "Wide"]);
+  const row = byId.get("cable-row");
+  const pulldown = byId.get("lat-pulldown");
+
+  // Defaults are unchanged, so sets logged without a grip keep their meaning.
+  const defaults = { "lat-pulldown": "Wide overhand", "cable-row": "Neutral", "bench-press": "Standard", "barbell-row": "Overhand", "pull-up": "Overhand", "triceps-pushdown": "Rope", "seated-machine-row": "Neutral" };
+  for (const [id, value] of Object.entries(defaults)) assert.equal(grips.defaultGrip(byId.get(id)), value, `${id} keeps its default grip`);
   assert.equal(grips.gripsFor(byId.get("single-arm-cable-row")), undefined, "Single-arm rows have no grip choice");
   assert.equal(grips.gripsFor(byId.get("back-squat")), undefined, "Squats have no grips");
-  assert.ok(grips.gripsFor({ id: "library-machine-row", name: "Library machine row", movementPattern: "horizontalPull", equipment: ["machine"] }), "Library rows get grips too");
+
+  // Old named grips still mean what they meant.
+  assert.deepEqual(grips.gripSpecOf(pulldown, "Angled mid"), { equipment: "mag", width: "mid", hand: "neutral" }, "Stored Angled grips are the MAG attachments");
+  assert.deepEqual(grips.gripSpecOf(byId.get("bench-press"), "Standard"), { width: "mid", hand: "overhand" });
+  assert.deepEqual(grips.gripSpecOf(row, "Neutral"), { equipment: "v-handle", width: "close", hand: "neutral" }, "The old cable-row Neutral is the close neutral handle");
+
+  // Progress: the attachment doesn't split it, width and hands do.
+  assert.equal(grips.sameGripProgress(pulldown, "mag/wide/neutral", "angled-bar/wide/neutral"), true, "Wide MAG and a wide angled bar are the same progress");
+  assert.equal(grips.sameGripProgress(row, "Close (V-handle)", "Neutral"), true, "V-handle and the old Neutral share progress");
+  assert.equal(grips.sameGripProgress(row, "bar/close/overhand", "bar/wide/overhand"), false, "Width changes progress");
+  assert.equal(grips.sameGripProgress(row, "bar/mid/overhand", "bar/mid/underhand"), false, "Hands change progress");
   const set = (id, weightKg, grip) => ({ id, type: "working", reps: 10, weightKg, rir: 2, pain: false, completedAt: "2026-11-20T10:00:00Z", ...(grip ? { grip } : {}) });
-  const workouts = [{ id: "w", date: "2026-11-20T10:00:00Z", completedAt: "2026-11-20T11:00:00Z", completed: true, sessionType: "upper strength", exercises: [{ id: "e", exerciseId: "cable-row", plannedSets: 3, targetRepRange: [10, 10], sets: [set("old", 60), set("wide", 45, "Wide overhand"), set("neutral", 65, "Neutral")] }] }];
-  const neutral = getExerciseHistorySamples(workouts, "cable-row", 12, { value: "Neutral", fallback: "Neutral" });
-  assert.deepEqual(neutral.map((sample) => sample.set.id).sort(), ["neutral", "old"], "Sets without a grip count as the default grip");
-  const wide = getExerciseHistorySamples(workouts, "cable-row", 12, { value: "Wide overhand", fallback: "Neutral" });
-  assert.deepEqual(wide.map((sample) => sample.set.id), ["wide"], "A wide grip only sees wide-grip sets");
-  assert.equal(getExerciseHistorySamples(workouts, "cable-row", 12).length, 3, "Without a grip filter all sets count, as before");
-  // The picker is a view over stored grips: each option resolves to one exact stored string.
-  const picker = (id, current) => grips.gripPicker(byId.get(id), current);
-  const kinds = (groups) => groups.map((group) => group.kind);
-  const option = (groups, kind, label) => groups.find((group) => group.kind === kind)?.options.find((item) => item.label === label);
-  const bench = picker("bench-press", "Standard");
-  assert.deepEqual(kinds(bench), ["width"], "Bench: one kind of equipment, so only the width choice");
-  assert.equal(option(bench, "width", "Mid").selected, true, "Bench Standard shows as Mid");
-  assert.equal(option(bench, "width", "Mid").value, "Standard", "…and stays the stored grip Standard");
-  assert.equal(option(bench, "width", "Close").value, "Close");
-  assert.deepEqual(kinds(picker("barbell-row", "Overhand")), ["hand"], "Barbell row: hands only, no assumed width");
-  assert.deepEqual(kinds(picker("pull-up", "Neutral")), ["grip"], "Pull-ups: named grips, no equipment pictures");
-  const row = picker("cable-row", "Neutral");
-  assert.deepEqual(row[0].options.map((item) => item.label), ["Neutral", "V-handle", "Bar", "MAG"], "Cable row equipment, with Neutral kept as its own named choice");
-  assert.equal(row[0].options[0].category, undefined, "Neutral is not assumed to be any equipment");
-  assert.deepEqual(kinds(row), ["category"], "Neutral has no width or hands to pick");
-  const wideBar = picker("cable-row", "Wide overhand");
-  assert.deepEqual(kinds(wideBar), ["category", "width", "hand"]);
-  assert.equal(option(wideBar, "category", "MAG").value, "Angled wide", "Switching equipment keeps the width: MAG wide is the stored Angled wide");
-  assert.equal(option(wideBar, "width", "Mid").value, "Mid overhand", "A new width is a new stored grip, not a renamed one");
-  assert.equal(option(wideBar, "hand", "Underhand").value, "Underhand", "Underhand on the bar is the stored Underhand");
-  assert.deepEqual(kinds(picker("cable-row", "Underhand")), ["category", "hand"], "Underhand has no width, so none is shown or assumed");
-  const mag = picker("lat-pulldown", "Angled mid");
-  assert.equal(option(mag, "category", "MAG").selected, true, "The stored Angled grips are the MAG attachments");
-  assert.equal(option(mag, "width", "Mid").selected, true);
-  assert.equal(option(mag, "category", "Angled bar").value, "Angled bar mid", "The round angled lat bar is a separate grip with its own history");
-  assert.equal(option(mag, "category", "Close neutral").category, undefined, "Close neutral keeps its own name");
-  const pushdown = picker("triceps-pushdown", "V-bar");
-  assert.deepEqual(pushdown[0].options.map((item) => [item.label, item.category ?? null]), [["Rope", "rope"], ["Bar", "bar"], ["V-bar", null]], "V-bar is not merged with the rowing V-handle");
-  // A grip the exercise doesn't offer any more (an older plan) stays readable and selected.
-  const older = picker("chest-supported-row", "Angled mid");
-  assert.equal(older[0].options.find((item) => item.value === "Angled mid").selected, true, "Older stored grips are never dropped");
-  assert.equal(grips.describeGrip(byId.get("lat-pulldown"), "Angled mid"), "MAG · Mid");
-  assert.equal(grips.describeGrip(byId.get("cable-row"), "Wide overhand"), "Bar · Wide · Overhand");
-  assert.equal(grips.describeGrip(byId.get("pull-up"), "Neutral"), "Neutral", "A grip without equipment is described by its own name");
-  // Stored values are all different within a family, so history never merges two choices.
-  for (const id of Object.keys(legacy)) {
-    const values = grips.gripsFor(byId.get(id));
-    assert.equal(new Set(values).size, values.length, `${id}: every grip is its own history key`);
-  }
-  console.log("Grip tests passed: which exercises have grips, history per grip, old sets as the default grip, picker over stored grips.");
+  const workouts = [{ id: "w", date: "2026-11-20T10:00:00Z", completedAt: "2026-11-20T11:00:00Z", completed: true, sessionType: "upper strength", exercises: [{ id: "e", exerciseId: "cable-row", plannedSets: 3, targetRepRange: [10, 10], sets: [set("old", 60), set("wide", 45, "Wide overhand"), set("vhandle", 65, "Close (V-handle)"), set("mag", 50, "mag/wide/neutral")] }] }];
+  const closeNeutral = getExerciseHistorySamples(workouts, "cable-row", 12, grips.gripHistoryFilter(row, "Neutral"));
+  assert.deepEqual(closeNeutral.map((sample) => sample.set.id).sort(), ["old", "vhandle"], "Sets without a grip count as the default; the V-handle is the same width + hands");
+  const wide = getExerciseHistorySamples(workouts, "cable-row", 12, grips.gripHistoryFilter(row, "bar/wide/overhand"));
+  assert.deepEqual(wide.map((sample) => sample.set.id), ["wide"], "Wide overhand sees only wide overhand sets");
+  assert.equal(getExerciseHistorySamples(workouts, "cable-row", 12).length, 4, "Without a grip filter all sets count, as before");
+
+  // Muscles follow the grip, so weekly progress counts what was trained.
+  assert.deepEqual(grips.exerciseWithGrip(row, "bar/wide/overhand").primaryMuscles, ["upperBackTraps", "rearDelts"], "Wide overhand rows: upper back and rear delts");
+  assert.deepEqual(grips.exerciseWithGrip(row, "bar/mid/underhand").primaryMuscles, ["lats", "biceps"], "Underhand rows: lats and biceps");
+  assert.deepEqual(grips.exerciseWithGrip(byId.get("bench-press"), "Close").primaryMuscles, ["triceps", "chest"], "Close bench: triceps first");
+  assert.deepEqual(grips.exerciseWithGrip(pulldown, "mag/wide/neutral").primaryMuscles, grips.exerciseWithGrip(pulldown, "angled-bar/wide/neutral").primaryMuscles, "Same width + hands, same muscles");
+  const { scoreMuscleStimulus } = require(join(buildDir, "scoring.js"));
+  const week = (grip) => [{ id: `w-${grip}`, date: "2026-11-24T10:00:00Z", completedAt: "2026-11-24T11:00:00Z", completed: true, sessionType: "upper strength", blockId: "cutRecomp", exercises: [{ id: "e", exerciseId: "cable-row", plannedSets: 3, targetRepRange: [10, 10], grip, sets: [1, 2, 3].map((n) => ({ ...set(`s${n}`, 50, grip), completedAt: "2026-11-24T10:30:00Z" })) }] }];
+  const muscle = (scores, id) => scores.find((score) => score.muscle === id).hardSets;
+  const wideWeek = scoreMuscleStimulus(week("bar/wide/overhand"), exercises, new Date("2026-11-25T10:00:00Z"));
+  const underWeek = scoreMuscleStimulus(week("bar/mid/underhand"), exercises, new Date("2026-11-25T10:00:00Z"));
+  assert.ok(muscle(wideWeek, "rearDelts") > muscle(underWeek, "rearDelts"), "Weekly rear-delt work follows the wide grip");
+  assert.ok(muscle(underWeek, "biceps") > muscle(wideWeek, "biceps"), "Weekly biceps work follows the underhand grip");
+
+  // Width shows for underhand too (2026-11-25: it disappeared when switching from overhand).
+  const underhandPicker = grips.gripPicker(row, "bar/mid/underhand");
+  assert.deepEqual(underhandPicker.map((group) => group.kind), ["category", "width", "hand"], "Underhand bar rows offer widths");
+  assert.ok(!underhandPicker[0].options.some((option) => option.label === "Neutral"), "Neutral is a hand position, not an attachment card");
+  const wideBar = grips.gripPicker(row, "bar/wide/overhand", "Neutral");
+  assert.equal(wideBar[0].options.find((option) => option.label === "MAG").value, "mag/wide/neutral", "Switching attachment keeps the width");
+  assert.equal(wideBar[0].options.find((option) => option.label === "V-handle").coach, true, "The coach's pick is marked");
+  assert.deepEqual(grips.gripPicker(byId.get("bench-press"), "Standard").map((group) => group.kind), ["width"], "Bench: only width");
+  assert.equal(grips.describeGrip(byId.get("bench-press"), "Standard"), "Mid grip");
+  assert.equal(grips.describeGrip(pulldown, "Angled mid"), "MAG · Mid");
+  assert.equal(grips.describeGrip(row, "bar/wide/overhand"), "Bar · Wide · Overhand");
+  assert.equal(grips.describeGrip(row, "Neutral"), "V-handle", "A V-handle needs no width or hands");
+
+  // Tools: rear delt fly is one exercise; the tool is part of progress and sets per-hand logging.
+  const fly = byId.get("rear-delt-fly");
+  assert.deepEqual(grips.gripPicker(fly, grips.defaultGrip(fly)).map((group) => group.kind), ["tool"], "Rear delt fly: pick dumbbells, cable or machine");
+  assert.equal(grips.sameGripProgress(fly, "dumbbells/none/mid/neutral", "cable/single-handle/mid/neutral"), false, "Dumbbell and cable loads are separate progress");
+  assert.equal(grips.gripLoadMode(fly, "dumbbells/none/mid/neutral"), "perHand", "Dumbbells are logged per hand");
+  assert.equal(grips.gripLoadMode(fly, "machine/none/mid/neutral"), "load");
+
+  // The coach's pick: last time's grip, unless another width + hands covers the week's gaps better.
+  const lastWide = [{ ...workouts[0], exercises: [{ ...workouts[0].exercises[0], sets: [set("x", 45, "mag/wide/neutral")] }] }];
+  assert.equal(grips.chooseGrip(row, lastWide), "mag/wide/neutral", "No gaps: keep last time's grip (it was free at the gym)");
+  const forBiceps = grips.chooseGrip(row, lastWide, { gaps: new Set(["biceps", "lats"]) });
+  assert.equal(grips.gripSpecOf(row, forBiceps).hand, "underhand", "A biceps/lats gap picks an underhand grip");
+
+  // Merged exercises: chin-up is a pull-up grip now; old sessions move with their sets.
+  assert.equal(byId.has("chin-up"), false, "Chin-up is no longer its own exercise");
+  assert.equal(getExercise("chin-up")?.id, "pull-up", "Old chin-up ids still resolve");
+  const migrated = grips.migrateMergedExercises([{ id: "m", date: "2026-11-01T10:00:00Z", completed: true, exercises: [{ id: "c", exerciseId: "chin-up", plannedSets: 2, targetRepRange: [5, 8], sets: [set("c1", 0), set("c2", 10)] }, { id: "r", exerciseId: "reverse-pec-deck", plannedSets: 2, targetRepRange: [12, 15], sets: [set("r1", 30)] }] }]);
+  assert.equal(migrated[0].exercises[0].exerciseId, "pull-up");
+  assert.deepEqual(migrated[0].exercises[0].sets.map((item) => item.grip), ["none/mid/underhand", "none/mid/underhand"], "Every chin-up set keeps saying underhand");
+  assert.equal(migrated[0].exercises[1].exerciseId, "rear-delt-fly");
+  assert.equal(migrated[0].exercises[1].sets[0].grip, "machine/none/mid/neutral", "Reverse pec deck is rear delt fly on the machine");
+  assert.equal(migrated[0].exercises[0].sets.length, 2, "No sets are lost");
+
+  // Return to form after a break: the comeback sessions are not the new baseline.
+  const day = (n) => new Date(Date.UTC(2026, 9, 1) + n * 86400000).toISOString();
+  const benchSession = (n, weightKg, reps = 5, pain = false) => ({ id: `b${n}`, date: day(n), completedAt: day(n), completed: true, sessionType: "upper strength", exercises: [{ id: `e${n}`, exerciseId: "bench-press", plannedSets: 3, targetRepRange: [4, 6], sets: [{ id: `s${n}`, type: "working", reps, weightKg, rir: 2, pain, completedAt: day(n) }] }] });
+  const before = [benchSession(0, 100), benchSession(3, 100), benchSession(7, 102.5)];
+  const afterOne = [...before, benchSession(28, 60)];
+  const anchor = getLoadAnchor(afterOne, "bench-press", undefined, new Date(day(30)));
+  assert.ok(anchor, "A 3-week break with one light session back leaves an anchor");
+  assert.equal(anchor.weightKg, 102.5, "The anchor is the best working set before the break");
+  assert.equal(anchor.sessionsSinceReturn, 1);
+  assert.equal(anchor.multiplier, 0.93, "The second session back aims for ~93%");
+  const afterTwo = [...afterOne, benchSession(30, 75)];
+  assert.equal(getLoadAnchor(afterTwo, "bench-press", undefined, new Date(day(32))).multiplier, 1, "From the third session: back to the earlier level");
+  assert.equal(getLoadAnchor([...before, benchSession(28, 60, 5, true)], "bench-press", undefined, new Date(day(30))), undefined, "Pain around the break: no snap back");
+  assert.equal(getLoadAnchor([...before, benchSession(28, 101)], "bench-press", undefined, new Date(day(30))), undefined, "Already back: no anchor");
+  assert.equal(getLoadAnchor(before, "bench-press", undefined, new Date(day(9))), undefined, "No break: normal progression");
+
+  // "Strength" means heavy compound work at 6 reps or fewer.
+  const { normalizeTrainingFocus } = require(join(buildDir, "aiCoach.js"));
+  assert.equal(normalizeTrainingFocus("strength", [10, 10], byId.get("leg-extension")), "hypertrophy", "Leg extension at 10 reps is not strength");
+  assert.equal(normalizeTrainingFocus("strength", [12, 25], fly), "hypertrophy", "Rear delt fly at 12-25 is not strength");
+  assert.equal(normalizeTrainingFocus("strength", [15, 20], fly), "endurance", "High-rep isolation is endurance");
+  assert.equal(normalizeTrainingFocus("strength", [3, 5], byId.get("bench-press")), "strength", "Heavy bench stays strength");
+  assert.equal(normalizeTrainingFocus("strength", [8, 10], byId.get("bench-press")), "hypertrophy", "Bench at 8-10 is hypertrophy");
+  console.log("Grip tests passed: progress by width + hands, muscles by grip, tools, merges, coach's pick, return to form, focus.");
 }

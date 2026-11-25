@@ -1,6 +1,6 @@
 import type { ExerciseEntry, NextSetCoachResponse } from "@/features/training/types";
 import type { NextSetSuggestionState } from "./trainingUiTypes";
-import { getEntryLabel } from "./workoutUiUtils";
+import { entryLogsPerHand, getEntryLabel } from "./workoutUiUtils";
 import { formatReserve, useEffortLanguage } from "./effortLanguage";
 import { Gauge } from "lucide-react";
 
@@ -21,9 +21,13 @@ export function NextSetSuggestionPanel({ entry, state, onApply, onSkip }: {
   const effortLanguage = useEffortLanguage();
   const testKey = getEntryLabel(entry).toLowerCase().replace(/[^a-z0-9]+/g, "-");
   // Same layout as a logged set: "75 kg x 6" on top, reps left as a badge underneath.
+  // Per-hand exercises read per hand, like their logged sets: "5 kg/hand (10 kg total) x 12" (2026-11-25).
+  const perHandKg = nextSet?.recommendedPerHandKg ?? (entryLogsPerHand(entry) && nextSet?.recommendedWeightKg ? nextSet.recommendedWeightKg / 2 : undefined);
   const load = typeof nextSet?.recommendedAssistanceKg === "number"
     ? `${nextSet.recommendedAssistanceKg} kg assist x `
-    : nextSet?.recommendedWeightKg ? `${nextSet.recommendedWeightKg} kg x ` : "";
+    : typeof perHandKg === "number" && nextSet?.recommendedWeightKg
+      ? `${perHandKg} kg/hand (${nextSet.recommendedWeightKg} kg total) x `
+      : nextSet?.recommendedWeightKg ? `${nextSet.recommendedWeightKg} kg x ` : "";
   const reps = nextSet?.targetReps ?? entry.targetRepRange[1];
   const target = nextSet?.stopTraining ? "Rest today" : state.busy ? "Checking..." : `${load}${reps}${load ? "" : " reps"}`;
   const reserve = nextSet?.stopTraining || state.busy ? undefined : formatReserve(nextSet?.targetRir ?? entry.targetRir ?? 2, effortLanguage);

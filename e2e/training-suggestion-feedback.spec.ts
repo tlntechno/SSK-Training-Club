@@ -30,6 +30,11 @@ test("comma decimals, easy sets progress, Skip and thumbs feedback on suggestion
   const survey = page.getByTestId("suggestion-survey");
   // Skipping means the suggestion missed, so the coach asks straight away what was off.
   await expect(survey).toContainText("What was off?");
+  // The question gets its own full row above the answers, never one word per line (2026-11-25).
+  const question = (await survey.locator(":scope > span").boundingBox())!;
+  const panel = (await survey.boundingBox())!;
+  expect(question.width, "The question uses the full width").toBeGreaterThan(panel.width * 0.6);
+  for (const button of await survey.locator(":scope > div > button").all()) expect((await button.boundingBox())!.height, "Answers stay on one line").toBeLessThanOrEqual(48);
   await survey.getByRole("button", { name: "Too light", exact: true }).click();
   await expect(survey).toContainText("Thanks");
   const votes = await page.evaluate(() => JSON.parse(localStorage.getItem("ssk-training-suggestion-feedback") ?? "[]"));

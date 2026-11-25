@@ -1,6 +1,7 @@
 import { applyPersonalExerciseDefinition } from "./exerciseOverrides";
 import type { PersonalExerciseDefinition } from "./types";
 import { enrichExercise, expandedExercises } from "./libraryContent";
+import { MERGED_EXERCISES } from "./exerciseGrips";
 import type {
   BodyMetric,
   CardioSession,
@@ -318,20 +319,7 @@ export const exercises: Exercise[] = [
     main: true,
     reps: [3, 10],
     rest: [120, 180],
-    substitutions: ["chin-up", "lat pulldown", "assisted pull-up"]
-  }),
-  exercise({
-    name: "Chin-up",
-    category: "vertical pull",
-    primary: ["lats", "biceps"],
-    secondary: ["forearmsGrip", "upperBackTraps"],
-    pattern: "verticalPull",
-    equipment: ["pull-up bar"],
-    difficulty: "hard",
-    main: true,
-    reps: [3, 10],
-    rest: [120, 180],
-    substitutions: ["pull-up", "lat pulldown", "assisted pull-up"]
+    substitutions: ["lat pulldown", "assisted pull-up"]
   }),
   exercise({
     name: "Lat pulldown",
@@ -1209,7 +1197,8 @@ export function getBlock(blockId: TrainingBlockId) {
 }
 
 export function getExercise(exerciseId: string) {
-  return exerciseById.get(exerciseId);
+  // Chin-up, neutral-grip pulldown and close-grip bench are grips of their base exercise now (2026-11-25).
+  return exerciseById.get(exerciseId) ?? exerciseById.get(MERGED_EXERCISES[exerciseId]?.exerciseId ?? "");
 }
 
 /** The demo shows habits and rewards switched on, so every Momentum screen has something in it. */

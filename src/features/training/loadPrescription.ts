@@ -79,9 +79,9 @@ function inferredLoadMode(set: SetEntry, entry: Pick<ExerciseEntry, "loadMode">)
 
 /**
  * `grip`: only sets done with this grip (sets without a grip count as `grip.fallback`, the exercise's default), so a
- * wide-grip row's loads don't steer a close-grip row (2026-11-24).
+ * wide-grip row's loads don't steer a close-grip row (2026-11-24). With `keyOf`, grips with the same key count as one.
  */
-export function getExerciseHistorySamples(workouts: WorkoutSession[], exerciseId: string, limit = 24, grip?: { value: string; fallback: string }): ExerciseHistorySample[] {
+export function getExerciseHistorySamples(workouts: WorkoutSession[], exerciseId: string, limit = 24, grip?: { value: string; fallback: string; keyOf?: (grip: string) => string }): ExerciseHistorySample[] {
   const samples: ExerciseHistorySample[] = [];
   const completed = workouts
     .filter((workout) => workout.completed)
@@ -94,7 +94,11 @@ export function getExerciseHistorySamples(workouts: WorkoutSession[], exerciseId
         // Prehab supplies load evidence only; shared hard-set/progression semantics stay unchanged.
         if ((!countsTowardPerformance(set) && set.type !== "prehab") || !Number.isFinite(set.reps) || set.reps <= 0) continue;
         if (typeof set.weightKg !== "number" && typeof set.assistanceKg !== "number") continue;
-        if (grip && (set.grip ?? entry.grip ?? grip.fallback) !== grip.value) continue;
+        if (grip) {
+          // Same width + hands share history (2026-11-25): `keyOf` maps a grip to its progress key.
+          const key = grip.keyOf ?? ((value: string) => value);
+          if (key(set.grip ?? entry.grip ?? grip.fallback) !== key(grip.value)) continue;
+        }
         const fallback = buildSetPrescriptionSnapshot(entry, workout);
         samples.push({
           workoutId: workout.id,
@@ -163,6 +167,104 @@ export function selectContextualLoadReference(samples: ExerciseHistorySample[], 
   return undefined;
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Where the user was before a break, and how far back today's session should go (2026-11-25: after a couple of weeks
+ * off the coach treated the lighter comeback sessions as a new baseline and kept suggesting ~50% loads).
+ *
+ * A break is the latest gap of 7+ days between completed workouts in the last 16 weeks (or since the last workout).
+ * The anchor is the best working set of this exercise before it. The next session aims for a share of it:
+ * the first one back is handled by the return ramp (multiplier 1 here, the ramp trims it); after a 14+ day break the
+ * second session aims for ~93%, then the full level; shorter breaks are back to full on the second session.
+ * No anchor when the user is already back (≥ 97%), after 6 sessions back (a lasting change), or when pain was logged
+ * around the break: reduced loads after pain or injury stay reduced.
+ */
+export interface LoadAnchor {
+  exerciseId: string;
+  weightKg: number;
+  reps: number;
+  rir?: number;
+  date: string;
+  estimatedOneRepMax: number;
+  recentEstimatedOneRepMax?: number;
+  breakDays: number;
+  sessionsSinceReturn: number;
+  /** Share of the pre-break level for the next session. */
+  multiplier: number;
+  sample: ExerciseHistorySample;
+}
+
+export function getLoadAnchor(workouts: WorkoutSession[], exerciseId: string, grip?: { value: string; fallback: string; keyOf?: (grip: string) => string }, now = new Date()): LoadAnchor | undefined {
+  const nowMs = now.getTime();
+  const times = workouts
+    .filter((workout) => workout.completed)
+    .map((workout) => new Date(workout.completedAt ?? workout.date).getTime())
+    .filter((time) => Number.isFinite(time) && time <= nowMs && nowMs - time <= 112 * DAY_MS)
+    .sort((a, b) => a - b);
+  if (!times.length) return undefined;
+  let gapIndex = -1;
+  let breakDays = 0;
+  const sinceLast = (nowMs - times[times.length - 1]) / DAY_MS;
+  if (sinceLast >= 7) {
+    gapIndex = times.length;
+    breakDays = Math.round(sinceLast);
+  } else {
+    for (let index = times.length - 1; index > 0; index -= 1) {
+      const gap = (times[index] - times[index - 1]) / DAY_MS;
+      if (gap >= 7) {
+        gapIndex = index;
+        breakDays = Math.round(gap);
+        break;
+      }
+    }
+  }
+  if (gapIndex <= 0) return undefined;
+  const sessionsSinceReturn = times.length - gapIndex;
+  if (sessionsSinceReturn > 6) return undefined;
+  const breakStart = times[gapIndex - 1];
+  const samples = getExerciseHistorySamples(workouts, exerciseId, 400, grip).filter((sample) => nowMs - sampleTime(sample) <= 112 * DAY_MS);
+  if (samples.some((sample) => sample.set.pain && sampleTime(sample) >= breakStart - 14 * DAY_MS)) return undefined;
+  const loaded = (sample: ExerciseHistorySample) => countsTowardPerformance(sample.set) && !sample.set.pain && typeof sample.set.weightKg === "number" && sample.set.weightKg > 0;
+  const withMax = (sample: ExerciseHistorySample) => ({ sample, max: estimatePerformanceMax(sample.set, inferredLoadMode(sample.set, sample.prescription)) ?? 0 });
+  const before = samples.filter((sample) => sampleTime(sample) <= breakStart && loaded(sample)).map(withMax);
+  if (!before.length) return undefined;
+  const best = before.reduce((top, item) => (item.max > top.max ? item : top), before[0]);
+  if (best.max <= 0) return undefined;
+  const after = samples.filter((sample) => sampleTime(sample) > breakStart && loaded(sample)).map(withMax);
+  const recentBest = after.length ? Math.max(...after.map((item) => item.max)) : undefined;
+  if (recentBest !== undefined && recentBest >= best.max * 0.97) return undefined;
+  const next = sessionsSinceReturn + 1;
+  const long = breakDays >= 14;
+  const multiplier = next === 1 ? (long ? 0.85 : 0.9) : next === 2 && long ? 0.93 : 1;
+  return {
+    exerciseId,
+    weightKg: best.sample.set.weightKg!,
+    reps: best.sample.set.reps,
+    ...(typeof best.sample.set.rir === "number" ? { rir: best.sample.set.rir } : {}),
+    date: best.sample.completedAt,
+    estimatedOneRepMax: best.max,
+    ...(recentBest !== undefined ? { recentEstimatedOneRepMax: recentBest } : {}),
+    breakDays,
+    sessionsSinceReturn,
+    multiplier,
+    sample: best.sample
+  };
+}
+
+/** An anchor from a client request, re-derived on the server from its set (never trusting a sent estimate). */
+export function anchorFromRequest(anchor: { weightKg: number; reps: number; rir?: number; todayShare: number } | undefined): Pick<LoadAnchor, "estimatedOneRepMax" | "multiplier"> | undefined {
+  if (!anchor || !Number.isFinite(anchor.weightKg) || anchor.weightKg <= 0 || anchor.weightKg > 500 || !Number.isFinite(anchor.reps) || anchor.reps < 1 || anchor.reps > 60) return undefined;
+  const rir = typeof anchor.rir === "number" && Number.isFinite(anchor.rir) ? Math.max(0, Math.min(6, anchor.rir)) : 2;
+  const multiplier = Number.isFinite(anchor.todayShare) ? Math.max(0.5, Math.min(1, anchor.todayShare)) : 0.85;
+  return { estimatedOneRepMax: anchor.weightKg * calibratedRepFactor(anchor.reps, rir), multiplier };
+}
+
+/** The heaviest load the anchor allows for a target: the pre-break level times today's share, translated to the reps. */
+export function anchoredMaxWeight(anchor: Pick<LoadAnchor, "estimatedOneRepMax" | "multiplier">, targetReps: number, targetRir: number) {
+  return (anchor.estimatedOneRepMax * anchor.multiplier) / calibratedRepFactor(targetReps, targetRir);
+}
+
 function severityMultiplier(severity: "mild" | "sore" | "verySore", primary: boolean) {
   if (primary) {
     return severity === "mild" ? 0.95 : severity === "sore" ? 0.9 : 0.75;
@@ -221,7 +323,8 @@ export function getContextualLoadCeiling({
   targetRir,
   intensityZone,
   readiness,
-  trainingFocus
+  trainingFocus,
+  anchor
 }: {
   exercise: Exercise;
   reference?: ContextualLoadReference;
@@ -230,6 +333,8 @@ export function getContextualLoadCeiling({
   intensityZone: IntensityZone;
   readiness: ReadinessCheckIn;
   trainingFocus?: TrainingFocus;
+  /** Pre-break level (getLoadAnchor): lighter comeback sessions don't lower the ceiling below it. */
+  anchor?: Pick<LoadAnchor, "estimatedOneRepMax" | "multiplier">;
 }) {
   const soreness = getSorenessLoadAdjustment(exercise, readiness, trainingFocus);
   const targetReps = soreness.useLowerRepTarget || intensityZone === "easy" || intensityZone === "recovery" ? targetRepRange[0] : targetRepRange[1];
@@ -242,6 +347,8 @@ export function getContextualLoadCeiling({
   const estimatedOneRepMax = Math.min(reference.estimatedOneRepMax, calibratedMax ?? reference.estimatedOneRepMax);
   const translated = estimatedOneRepMax / calibratedRepFactor(targetReps, rirFloor);
   const intensityCap = estimatedOneRepMax * intensityCaps[intensityZone];
-  const maxWeightKg = Math.max(0, Math.min(translated, intensityCap) * soreness.multiplier);
+  const recentMax = Math.min(translated, intensityCap);
+  const anchorMax = anchor ? Math.min(anchoredMaxWeight(anchor, targetReps, rirFloor), anchor.estimatedOneRepMax * anchor.multiplier * intensityCaps[intensityZone]) : 0;
+  const maxWeightKg = Math.max(0, Math.max(recentMax, anchorMax) * soreness.multiplier);
   return { maxWeightKg, targetReps, rirFloor, soreness, reliable: true };
 }
