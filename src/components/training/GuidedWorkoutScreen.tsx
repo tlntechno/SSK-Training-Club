@@ -5,8 +5,8 @@ import { formatEffortTarget, reserveFromRating, useEffortLanguage } from "./effo
 import { AlertTriangle, ArrowLeft, Check, Feather, Sparkles, CornerDownRight, Flame, LoaderCircle, ChevronDown, ChevronUp, Gauge, ThumbsDown, ThumbsUp, Brain, CheckCircle2, CircleHelp, Ellipsis, Eye, EyeOff, Plus, RotateCcw, ShieldAlert, Shuffle, Trash2, Unlink } from "lucide-react";
 import { buildPlannedWorkoutTiming, buildSetTargetSnapshot, dropSetLoad, buildWorkoutWarmupPlan, estimateWorkoutDuration, getEntryRestRecommendation, logsPerSide, resolveEntryLoadMode, supportsAssistanceLogging, supportsPerHandLogging } from "@/features/training/planner";
 import { countsTowardPlannedWork, getPlannedWorkSetCount } from "@/features/training/setSemantics";
-import { entryGrip, gripsFor } from "@/features/training/exerciseGrips";
-import { GripIcon } from "./GripIcon";
+import { coachGripOf, describeGrip, entryExercise, entryGrip, gripPicker } from "@/features/training/exerciseGrips";
+import { GripControl } from "./GripPicker";
 import { exerciseById } from "@/features/training/seed";
 import { SessionBriefingCard } from "./SessionBriefingCard";
 import { muscleLabels } from "@/features/training/types";
@@ -18,6 +18,7 @@ import type { PersonalExerciseDefinition } from "@/features/training/types";
 import { RestIsland } from "./RestIsland";
 import { DecimalInput } from "./DecimalInput";
 import { judgeSuggestionOutcome, recordSuggestionVote, type SuggestionVerdict } from "./suggestionCalibration";
+import { reportAiReaction } from "./aiReactions";
 import { WorkoutAiReviewPanel } from "./WorkoutAiReviewPanel";
 import { WorkoutDockPrimary, WorkoutNextActions } from "./WorkoutNextActions";
 import { WorkoutClock } from "./WorkoutClock";
@@ -38,7 +39,7 @@ import { CardioFields, CardioLogForm } from "./CardioFields";
 import { ExerciseFirstRating } from "./ExerciseFirstRating";
 import { STARTING_LOAD_NOTE } from "@/features/training/startingLoad";
 import { ExercisePreferenceControl } from "./ExercisePreferenceControl";
-import { formatCardioTarget, formatExerciseDose, inferCardioType } from "@/features/training/cardio";
+import { formatCardioTarget, formatExerciseDose, inferCardioType, formatRepRange } from "@/features/training/cardio";
 import type { CardioSession, ExercisePreference } from "@/features/training/types";
 
 type SetFeedback = NonNullable<SetEntry["feedback"]>;
@@ -387,6 +388,7 @@ export function GuidedWorkoutScreen({
       if (outcome && "ask" in outcome) setSurvey({ entryId: entry.id, exerciseId: entry.exerciseId, action: "applied", step: "direction" });
       else if (outcome) {
         recordSuggestionVote({ exerciseId: entry.exerciseId, action: "applied", verdict: outcome.verdict, weight: outcome.weight, source: "outcome" });
+        reportAiReaction("nextSet", suggestionSourceRef.current.get(entry.id) ?? "rules", outcome.verdict);
         if (outcome.verdict !== "good") setSurvey({ entryId: entry.id, exerciseId: entry.exerciseId, action: "applied", step: "noted", verdict: outcome.verdict });
       }
     }
@@ -672,8 +674,12 @@ export function GuidedWorkoutScreen({
     updateFlow({ phase: "exercise", activeEntryId: entry.id, expandedSetId: null });
   };
 
+  // Where the latest applied/skipped suggestion per exercise came from, for the AI-quality stats (2026-11-25).
+  const suggestionSourceRef = useRef(new Map<string, "ai" | "rules">());
   const applyNextSet = (entry: ExerciseEntry, suggestion: NextSetCoachResponse) => {
     const ratedSetId = nextSetSuggestions[entry.id]?.setId;
+    suggestionSourceRef.current.set(entry.id, suggestion.source === "ai" ? "ai" : "rules");
+    reportAiReaction("nextSet", suggestion.source === "ai" ? "ai" : "rules", "applied");
     const setId = onApplyNextSet(entry.id, suggestion);
     if (setId) {
       revealOpenSetRef.current = true;
@@ -685,6 +691,9 @@ export function GuidedWorkoutScreen({
   /** Skip: drop the suggestion without using it, then ask how it was. */
   const skipNextSet = (entry: ExerciseEntry) => {
     const ratedSetId = nextSetSuggestions[entry.id]?.setId;
+    const skippedSource = nextSetSuggestions[entry.id]?.response?.source === "ai" ? "ai" : "rules";
+    suggestionSourceRef.current.set(entry.id, skippedSource);
+    reportAiReaction("nextSet", skippedSource, "skipped");
     onDismissNextSet?.(entry.id);
     if (ratedSetId) updateFlow({ feedbackSkippedSetId: ratedSetId });
     // Skipping means the suggestion missed: ask straight away what was off.
@@ -695,6 +704,7 @@ export function GuidedWorkoutScreen({
   const vote = (verdict: SuggestionVerdict) => {
     if (!survey) return;
     recordSuggestionVote({ exerciseId: survey.exerciseId, action: survey.action, verdict, source: "thumbs" });
+    reportAiReaction("nextSet", suggestionSourceRef.current.get(survey.entryId) ?? "rules", verdict);
     setSurvey({ ...survey, step: "thanks" });
   };
   useEffect(() => {
@@ -1188,7 +1198,7 @@ export function GuidedWorkoutScreen({
                   <h3 ref={activeHeadingRef} tabIndex={-1}>{activeExercise.name}</h3>
                   <p>
                     {activeGroup.length > 1
-                      ? `Part of ${activeGroup.map(getEntryLabel).join(" + ")} · current leg ${activeEntry.plannedSets} ${activeEntry.plannedSets === 1 ? "set" : "sets"} · ${activeEntry.targetRepRange[0]}-${activeEntry.targetRepRange[1]} reps`
+                      ? `Part of ${activeGroup.map(getEntryLabel).join(" + ")} · current leg ${activeEntry.plannedSets} ${activeEntry.plannedSets === 1 ? "set" : "sets"} · ${formatRepRange(activeEntry.targetRepRange)} reps`
                       : activeIsCardio
                       ? `${activeEntry.plannedSets} cardio log · ${formatCardioTarget(activeEntry)} · effort ${Math.round(activeEntry.targetRpe ?? 5)}/10`
                       : `${activeEntry.plannedSets} ${activeEntry.plannedSets === 1 ? "set" : "sets"} · ${formatExerciseDose(activeEntry, activeExercise)} · rest ${activeRest?.seconds ?? 90} sec`}
@@ -1203,20 +1213,22 @@ export function GuidedWorkoutScreen({
                       <span>{activePreviewState ? "Hide preview" : "Preview"}</span>
                     </button>
                   </div>
+                  {/* The grip (2026-11-25): a quiet chip that opens a sheet; the coach picks it, the user can change it. */}
                   {(() => {
-                    // Grips that change the lift: each keeps its own load history (2026-11-24).
-                    const grips = gripsFor(activeExercise);
                     const current = entryGrip(activeEntry, activeExercise);
-                    if (!grips || !current) return null;
+                    const coach = coachGripOf(activeEntry, activeExercise);
+                    if (!current || !coach) return null;
                     return (
-                      <div className="training-grip-picker" role="radiogroup" aria-label={`Grip for ${activeExercise.name}`} data-testid="grip-picker">
-                        <span>Grip</span>
-                        <div className="training-grip-picker__row">
-                          {grips.map((grip) => (
-                            <button key={grip} type="button" role="radio" aria-checked={grip === current} disabled={!onChangeGrip} onClick={() => grip !== current && onChangeGrip?.(activeEntry.id, grip)}><GripIcon grip={grip} /><span>{grip}</span></button>
-                          ))}
-                        </div>
-                      </div>
+                      <GripControl
+                        key={activeEntry.id}
+                        exerciseName={activeExercise.name}
+                        groups={gripPicker(activeExercise, current, coach)}
+                        summary={describeGrip(activeExercise, current)}
+                        coachSummary={describeGrip(activeExercise, coach)}
+                        isCoachPick={describeGrip(activeExercise, current) === describeGrip(activeExercise, coach)}
+                        coachValue={coach}
+                        onChange={onChangeGrip ? (grip) => onChangeGrip(activeEntry.id, grip) : undefined}
+                      />
                     );
                   })()}
                 </div>
@@ -1256,7 +1268,7 @@ export function GuidedWorkoutScreen({
                         <button key={entry.id} type="button" className={isCurrent ? "is-active" : ""} onClick={() => startEntry(entry.id)}>
                           <span>{legExercise?.name ?? "Exercise"}</span>
                           <small>
-                            {logged}/{entry.plannedSets} {entry.plannedSets === 1 ? "set" : "sets"} · {entry.targetRepRange[0]}-{entry.targetRepRange[1]} reps
+                            {logged}/{entry.plannedSets} {entry.plannedSets === 1 ? "set" : "sets"} · {formatRepRange(entry.targetRepRange)} reps
                           </small>
                         </button>
                       );
@@ -1275,10 +1287,10 @@ export function GuidedWorkoutScreen({
                         ? typeof activeEntry.recommendedAssistanceKg === "number" ? `${activeEntry.recommendedAssistanceKg} kg assist` : "Choose assistance by feel"
                         : activeEntry.recommendedWeightKg
                           ? `${activeEntry.loadSource === "similar" || activeEntry.loadSource === "estimate" ? "~" : ""}${activeEntry.recommendedWeightKg} kg${logsPerSide(activeExercise) ? " per side" : ""}`
-                          : "Choose by feel"} · ${activeEntry.targetRepRange[0]}-${activeEntry.targetRepRange[1]} reps${logsPerSide(activeExercise) ? " per side" : ""}`}
+                          : "Choose by feel"} · ${formatRepRange(activeEntry.targetRepRange)} reps${logsPerSide(activeExercise) ? " per side" : ""}`}
                   </strong>
                   <small>
-                    {activeExercise.primaryMuscles.map((muscle) => muscleLabels[muscle]).slice(0, 3).join(" / ") || "General conditioning"} · {(activeEntry.intensityZone ?? "moderate").replace(/^./, (letter) => letter.toUpperCase())}
+                    {entryExercise(activeEntry, activeExercise).primaryMuscles.map((muscle) => muscleLabels[muscle]).slice(0, 3).join(" / ") || "General conditioning"} · {(activeEntry.intensityZone ?? "moderate").replace(/^./, (letter) => letter.toUpperCase())}
                     {activeIsCardio ? "" : ` · ${formatEffortTarget(activeEntry.targetRir ?? 2, activeEntry.targetRpe ?? 8, effortLanguage)}`}
                   </small>
                   {activeEntry.loadSource === "similar" && activeEntry.loadSourceExerciseId ? <small className="training-load-estimate">First time here: estimated from your {(exerciseById.get(activeEntry.loadSourceExerciseId)?.name ?? "similar lift").toLowerCase()}. Rate set 1 and the coach fine-tunes fast.</small> : null}

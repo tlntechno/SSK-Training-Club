@@ -1,4 +1,5 @@
 import { reportServerError } from "@/features/training/errorLog";
+import { readUsage, recordAiCallAfter } from "@/features/training/aiStats";
 import { NextResponse, type NextRequest } from "next/server";
 import { COACH_MODEL_LUNA, isBackgroundCoachMode } from "@/features/training/coachModels";
 import { buildRulesFallbackResponse, friendlyCoachDraftValidationMessage, getCoachDraftValidationIssue, getCoachModelForMode, presentRejectedCoachDraftResponse, sanitizeCoachDraftRequest, TRAINING_COACH_RESPONSE_SCHEMA, validateCoachAdviceResponse, validateCoachDraftResponse } from "@/features/training/aiCoach";
@@ -309,7 +310,12 @@ export async function POST(request: NextRequest) {
       if (trainingUser) await recordAiJobOwner(providerRecord.id, trainingUser.id);
       return NextResponse.json({ ok: true, configured: true, requestId, modelUsed, job: { id: providerRecord.id, status: providerRecord.status } }, { status: 202 });
     }
+    // AI quality stats for the admin console (2026-11-25): outcome, time, tokens and cost; never content.
+    const timing = providerRecord as { created_at?: unknown; completed_at?: unknown };
+    const latencyMs = typeof timing.created_at === "number" && typeof timing.completed_at === "number" ? (timing.completed_at - timing.created_at) * 1000 : Date.now() - startedAt;
+    const record = (outcome: string) => { if (trainingUser) void recordAiCallAfter({ userId: trainingUser.id, kind: "plan", model: modelUsed, outcome, latencyMs, usage: readUsage(payload) }); };
     if (providerRecord.status === "failed" || providerRecord.status === "cancelled" || providerRecord.status === "incomplete") {
+      record("failed");
       const detail = `AI job ended with status ${String(providerRecord.status)}; the prebuilt plan stayed active.`;
       return NextResponse.json({ ...debugResponse(buildRulesFallbackResponse(coachRequest, detail), "provider_error", detail), requestId });
     }
@@ -332,6 +338,7 @@ export async function POST(request: NextRequest) {
         outputPreview: outputText.slice(0, 500),
         error: errorDetails(error)
       });
+      record("invalid_output");
       const detail = "AI returned unreadable JSON; using the prebuilt plan.";
       return NextResponse.json({ ...debugResponse(buildRulesFallbackResponse(coachRequest, detail), "invalid_output", detail), requestId });
     }
@@ -344,6 +351,7 @@ export async function POST(request: NextRequest) {
     if (!validated) {
       const reviewableRejectedDraft = presentRejectedCoachDraftResponse(parsed, deterministicDraft, coachRequest.availableExerciseCatalog, recentMuscleRecovery, trainingContext, coachRequest);
       if (reviewableRejectedDraft) {
+        record(`review:${validationIssue}`);
         logCoachEvent("warn", "validation_reviewable_rejected_draft", {
           requestId,
           durationMs: Date.now() - startedAt,
@@ -363,6 +371,7 @@ export async function POST(request: NextRequest) {
 
       const adviceOnly = validateCoachAdviceResponse(parsed, coachRequest.availableExerciseCatalog);
       if (adviceOnly) {
+        record(`advice:${validationIssue}`);
         const detail = friendlyCoachDraftValidationMessage(validationIssue);
         logCoachEvent("warn", "validation_advice_only", {
           requestId,
@@ -384,6 +393,7 @@ export async function POST(request: NextRequest) {
         });
       }
 
+      record(`rejected:${validationIssue}`);
       logCoachEvent("warn", "validation_failed", {
         requestId,
         durationMs: Date.now() - startedAt,
@@ -401,6 +411,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ ...debugResponse(buildRulesFallbackResponse(coachRequest, detail), "invalid_output", detail), requestId });
     }
 
+    record("ok");
     logCoachEvent("info", "success", {
       requestId,
       durationMs: Date.now() - startedAt,
