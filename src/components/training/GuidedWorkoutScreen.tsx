@@ -18,6 +18,7 @@ import type { PersonalExerciseDefinition } from "@/features/training/types";
 import { RestIsland } from "./RestIsland";
 import { DecimalInput } from "./DecimalInput";
 import { judgeSuggestionOutcome, recordSuggestionVote, type SuggestionVerdict } from "./suggestionCalibration";
+import { reportAiReaction } from "./aiReactions";
 import { WorkoutAiReviewPanel } from "./WorkoutAiReviewPanel";
 import { WorkoutDockPrimary, WorkoutNextActions } from "./WorkoutNextActions";
 import { WorkoutClock } from "./WorkoutClock";
@@ -387,6 +388,7 @@ export function GuidedWorkoutScreen({
       if (outcome && "ask" in outcome) setSurvey({ entryId: entry.id, exerciseId: entry.exerciseId, action: "applied", step: "direction" });
       else if (outcome) {
         recordSuggestionVote({ exerciseId: entry.exerciseId, action: "applied", verdict: outcome.verdict, weight: outcome.weight, source: "outcome" });
+        reportAiReaction("nextSet", suggestionSourceRef.current.get(entry.id) ?? "rules", outcome.verdict);
         if (outcome.verdict !== "good") setSurvey({ entryId: entry.id, exerciseId: entry.exerciseId, action: "applied", step: "noted", verdict: outcome.verdict });
       }
     }
@@ -672,8 +674,12 @@ export function GuidedWorkoutScreen({
     updateFlow({ phase: "exercise", activeEntryId: entry.id, expandedSetId: null });
   };
 
+  // Where the latest applied/skipped suggestion per exercise came from, for the AI-quality stats (2026-11-25).
+  const suggestionSourceRef = useRef(new Map<string, "ai" | "rules">());
   const applyNextSet = (entry: ExerciseEntry, suggestion: NextSetCoachResponse) => {
     const ratedSetId = nextSetSuggestions[entry.id]?.setId;
+    suggestionSourceRef.current.set(entry.id, suggestion.source === "ai" ? "ai" : "rules");
+    reportAiReaction("nextSet", suggestion.source === "ai" ? "ai" : "rules", "applied");
     const setId = onApplyNextSet(entry.id, suggestion);
     if (setId) {
       revealOpenSetRef.current = true;
@@ -685,6 +691,9 @@ export function GuidedWorkoutScreen({
   /** Skip: drop the suggestion without using it, then ask how it was. */
   const skipNextSet = (entry: ExerciseEntry) => {
     const ratedSetId = nextSetSuggestions[entry.id]?.setId;
+    const skippedSource = nextSetSuggestions[entry.id]?.response?.source === "ai" ? "ai" : "rules";
+    suggestionSourceRef.current.set(entry.id, skippedSource);
+    reportAiReaction("nextSet", skippedSource, "skipped");
     onDismissNextSet?.(entry.id);
     if (ratedSetId) updateFlow({ feedbackSkippedSetId: ratedSetId });
     // Skipping means the suggestion missed: ask straight away what was off.
@@ -695,6 +704,7 @@ export function GuidedWorkoutScreen({
   const vote = (verdict: SuggestionVerdict) => {
     if (!survey) return;
     recordSuggestionVote({ exerciseId: survey.exerciseId, action: survey.action, verdict, source: "thumbs" });
+    reportAiReaction("nextSet", suggestionSourceRef.current.get(survey.entryId) ?? "rules", verdict);
     setSurvey({ ...survey, step: "thanks" });
   };
   useEffect(() => {

@@ -1,6 +1,7 @@
 "use client";
 
 import { entryExercise } from "@/features/training/exerciseGrips";
+import { reportAiReaction } from "./aiReactions";
 
 import { SavedWorkoutsRow } from "./SavedWorkoutsRow";
 import "./today-polish.css";
@@ -320,7 +321,7 @@ export function TrainingCoachDashboard({
                   onRefineWithAi(saved, instructions);
                 }}
                 onConfigureAi={onConfigureAi}
-                onChoose={(option, source) => source === "ai" ? onAcceptOption(option, checkInForAction()) : onAcceptRulesOption(option, checkInForAction())}
+                onChoose={(option, source) => { reportAiReaction("plan", source === "ai" ? "ai" : "rules", source === "ai" ? "choseAi" : "choseLocal"); return source === "ai" ? onAcceptOption(option, checkInForAction()) : onAcceptRulesOption(option, checkInForAction()); }}
               />
               {onStartSavedWorkout ? <SavedWorkoutsRow onStart={onStartSavedWorkout} onBuild={onBuildWorkout} /> : null}
             </>

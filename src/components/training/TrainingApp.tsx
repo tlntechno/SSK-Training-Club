@@ -60,7 +60,8 @@ import { summarizeBodyTrend, summarizeLiftTrends, summarizeWeek } from "@/featur
 import { BLOCK_EXPLAINERS, FOCUS_OPTIONS, LOCATION_OPTIONS, SPLIT_OPTIONS, WEIGHT_OPTIONS, applySetupAnswers, limitationLabels, type TrainingSetupAnswers } from "@/features/training/profileSetup";
 import { AmrapWorkoutScreen } from "./AmrapWorkoutScreen";
 import { amrapElapsedMs, buildCustomWorkout, formatAmrapResult, type CustomWorkoutDraft } from "@/features/training/customWorkout";
-import { computeSuggestionBias, describeSuggestionBias } from "./suggestionCalibration";
+import { computeSuggestionBias, describeSuggestionBias, readSuggestionVotes } from "./suggestionCalibration";
+import { setReactionCalibration, setReactionSignedIn } from "./aiReactions";
 import "./palette.css";
 import "./training-premium.css";
 // Liquid-glass layer (branch liquid-glass); imported after the workout screen styles so it wins ties.
@@ -98,6 +99,7 @@ import { isReadinessCheckInFresh } from "@/features/training/readinessFreshness"
 import type { OnboardingResult } from "./TrainingSetupWizard";
 import { CALIBRATION_COMPLETION_ID, awardCalibrationPoints, addMomentumQuest, addMomentumReward, completeMomentumQuest, completionIdForQuest, getMomentumTotals, redeemMomentumReward, undoMomentumQuest } from "@/features/training/gamification";
 import { buildSetPrescriptionSnapshot, getExerciseHistorySamples, getLoadAnchor, type LoadAnchor } from "@/features/training/loadPrescription";
+import { buildTrainingLedger } from "@/features/training/trainingLedger";
 import { validateNextSetCoachResponse } from "@/features/training/aiCoach";
 import { buildDeterministicNextSetSuggestion, buildPersonalizedWorkoutDraft, buildSetTargetSnapshot, buildWeeklyPlan, createManualExerciseEntry, dropSetLoad, estimateWorkoutDuration, getDefaultWorkoutEntries, getEntryRestRecommendation, getWorkoutRestAfterSet, logsPerSide, recommendTrainingBlock, resolveEntryLoadMode, suggestRestRecommendation } from "@/features/training/planner";
 import { exerciseById, exercises, getBlock, mergeCustomExercises } from "@/features/training/seed";
@@ -686,6 +688,7 @@ async function fetchTrainingAuthStatus(): Promise<TrainingAuthState> {
   const body = (await response.json()) as { configured?: boolean; authenticated?: boolean; message?: string; user?: TrainingAccountUser | null; providers?: SignInProviders };
   const providers = body.providers ?? { google: false, email: false, accessCode: true };
 
+  setReactionSignedIn(Boolean(body.authenticated && body.configured));
   if (body.authenticated && body.configured) {
     setStoredAuthMarker(true);
     return { status: "authenticated", configured: true, user: body.user ?? undefined, providers };
@@ -1774,6 +1777,7 @@ export function TrainingApp() {
 
   // "Coach is learning you" and its one-time reward: Momentum points, and for accounts on a plan a Premium week.
   const calibration = useMemo(() => (data ? getCoachCalibration(data, exercises, trainingNow) : null), [data, trainingNow]);
+  useEffect(() => { setReactionCalibration(calibration?.percent); }, [calibration?.percent]);
   useEffect(() => {
     if (!data || calibration?.level !== "calibrated") return;
     if (data.gamification.completions.some((item) => item.id === CALIBRATION_COMPLETION_ID)) return;
@@ -4993,6 +4997,7 @@ function buildCoachDraftRequest(data: TrainingBackup, readiness: ReadinessCheckI
     },
     recentWorkouts,
     loadAnchors: buildCoachLoadAnchors(data, deterministicDraft, now),
+    trainingLedger: buildTrainingLedger(data.workouts, data.readiness, readSuggestionVotes(), now),
     recentCardio,
     recentRecovery,
     recentMetrics: data.metrics.slice(-8),

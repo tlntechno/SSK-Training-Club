@@ -189,3 +189,11 @@ a.admin-button { display: inline-flex; align-items: center; gap: 6px; text-decor
 .admin-errors__detail pre { max-height: 320px; overflow: auto; margin: 10px 0 0; padding: 12px; border-radius: 10px; background: rgb(0 0 0 / 0.3); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .admin-note-field { display: grid; gap: 6px; margin: 10px 0; font-size: 13px; color: var(--sp-muted, #aaa095); }
 .admin-note-field textarea { width: 100%; padding: 10px 12px; border: 1px solid rgb(255 255 255 / 0.12); border-radius: 10px; background: rgb(0 0 0 / 0.25); color: inherit; font: inherit; resize: vertical; }
+
+/* AI quality (2026-11-25). */
+.admin-console .admin-plain-list { display: grid; gap: 4px; margin: 6px 0 0; padding: 0; list-style: none; font-size: 13.5px; }
+.admin-console .admin-plain-list strong { margin-left: 6px; }
+.admin-console [data-testid="admin-ai-quality"] h4,
+.admin-console .admin-panel__heading { margin: 14px 0 6px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--sp-muted, #aaa095); }
+.admin-console .admin-card .admin-table--compact { width: 100%; }
+@media (max-width: 720px) { .admin-console [data-testid="admin-ai-quality"] .admin-card { overflow-x: auto; } }

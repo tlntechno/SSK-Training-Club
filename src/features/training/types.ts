@@ -876,6 +876,8 @@ export interface CoachDraftRequest {
   recentWorkouts: WorkoutSession[];
   /** Pre-break levels for exercises the user is building back to (2026-11-25). */
   loadAnchors?: CoachLoadAnchor[];
+  /** Compact long history for the AI (trainingLedger.ts, 2026-11-25). */
+  trainingLedger?: import("./trainingLedger").TrainingLedger;
   recentCardio: CardioSession[];
   recentRecovery: RecoverySession[];
   recentMetrics: BodyMetric[];

@@ -180,3 +180,25 @@ test("Settings no longer manages other accounts", async ({ browser }) => {
   await expect(page.getByRole("link", { name: /admin/i })).toHaveCount(0);
   await context.close();
 });
+
+// 2026-11-25: AI quality — how users react to suggestions, by how well the coach knows them. Counts only.
+test("AI quality shows reactions by profiling level, and only the owner can read it", async ({ browser, page }) => {
+  const code = await accessCode();
+  test.skip(!code, "Needs the local access code");
+  await newTestAccount(page);
+  for (const reaction of ["applied", "applied", "tooLight"]) {
+    const status = await page.evaluate(async (value) => (await fetch("/api/training/ai-feedback", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind: "nextSet", source: "ai", reaction: value, calibrationPercent: 100 }) })).status, reaction);
+    expect(status).toBe(200);
+  }
+  expect(await page.evaluate(async () => (await fetch("/api/training/ai-feedback", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind: "nextSet", source: "ai", reaction: "<script>" }) })).status)).toBe(400);
+  expect((await page.request.get("/api/training/admin/ai-stats")).status(), "Not for other accounts").toBe(404);
+
+  const { context, page: owner } = await ownerPage(browser, code);
+  await owner.goto("/training/admin");
+  await owner.getByRole("navigation", { name: "Console sections" }).getByRole("button", { name: /AI quality/ }).click();
+  const quality = owner.getByTestId("admin-ai-quality");
+  await expect(quality).toBeVisible();
+  const row = quality.getByTestId("admin-ai-reaction-row").filter({ hasText: "Calibrated (100%)" }).filter({ hasText: "AI" });
+  await expect(row.first()).toBeVisible();
+  await context.close();
+});

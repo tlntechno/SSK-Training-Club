@@ -352,3 +352,61 @@ export function getContextualLoadCeiling({
   const maxWeightKg = Math.max(0, Math.max(recentMax, anchorMax) * soreness.multiplier);
   return { maxWeightKg, targetReps, rirFloor, soreness, reliable: true };
 }
+
+/**
+ * The hard ceiling for an AI next-set load (2026-11-25). The rule engine's own suggestion is a reference, not a
+ * ceiling: the AI may go further, up to the lowest of
+ * - proven load plus a step: the last working set today +10% with 2+ extra reps in reserve, +5% at the target reserve,
+ *   no increase below it (at least one practical load step when there was plenty in reserve);
+ * - the history ceiling: the best e1RM from today, earlier sets with this grip and the pre-break anchor, translated to
+ *   the AI's reps and reserve and capped per intensity zone;
+ * - soreness from today's check-in.
+ * It never falls below the rule suggestion (already within its own limits). Pain or blocked soreness: no load.
+ */
+export interface NextSetSafetyBand {
+  maxWeightKg?: number;
+  rirFloor: number;
+  blocked: boolean;
+}
+
+export function nextSetSafetyBand(input: {
+  exercise?: Exercise;
+  currentSets: SetEntry[];
+  previousSets: ExerciseHistorySample[];
+  targetReps: number;
+  targetRir: number;
+  intensityZone?: IntensityZone;
+  trainingFocus?: TrainingFocus;
+  readiness?: ReadinessCheckIn;
+  anchor?: Pick<LoadAnchor, "estimatedOneRepMax" | "multiplier">;
+  deterministic: { recommendedWeightKg?: number; targetRir?: number };
+}): NextSetSafetyBand {
+  const soreness = input.exercise && input.readiness ? getSorenessLoadAdjustment(input.exercise, input.readiness, input.trainingFocus) : { multiplier: 1, blocked: false, useLowerRepTarget: false } as SorenessLoadAdjustment;
+  const rirFloor = Math.max(1, soreness.rirFloor ?? 0, (input.deterministic.targetRir ?? 2) - 1);
+  const working = input.currentSets.filter((set) => set.completedAt && set.type !== "warmup" && typeof set.weightKg === "number" && set.weightKg > 0);
+  const last = working[working.length - 1];
+  if (soreness.blocked || last?.pain) return { blocked: true, rirFloor };
+  const reserveTarget = Math.max(rirFloor, input.targetRir);
+  let proven: number | undefined;
+  if (last) {
+    const weight = last.weightKg!;
+    const reserve = typeof last.rir === "number" ? last.rir : typeof last.rpe === "number" ? 10 - last.rpe : 2;
+    const plenty = reserve >= (input.deterministic.targetRir ?? 2) + 2;
+    const share = plenty ? 0.1 : reserve >= (input.deterministic.targetRir ?? 2) ? 0.05 : 0;
+    const practicalStep = input.exercise?.mainLift || weight >= 20 ? 2.5 : 1;
+    proven = Math.max(weight * (1 + share), plenty ? weight + practicalStep : weight);
+    // More reps than the proven set: the e1RM ceiling below decides how much load those reps allow.
+  }
+  const maxes = [
+    ...working.map((set) => estimatePerformanceMax(set) ?? 0),
+    ...input.previousSets.filter((sample) => !sample.set.pain && countsTowardPerformance(sample.set)).map((sample) => estimatePerformanceMax(sample.set, inferredLoadMode(sample.set, sample.prescription)) ?? 0),
+    input.anchor ? input.anchor.estimatedOneRepMax * input.anchor.multiplier : 0
+  ];
+  const best = Math.max(0, ...maxes);
+  const history = best > 0 ? Math.min(best / calibratedRepFactor(input.targetReps, reserveTarget), best * intensityCaps[input.intensityZone ?? "moderate"]) : undefined;
+  const candidates = [proven, history].filter((value): value is number => typeof value === "number");
+  const ceiling = candidates.length ? Math.min(...candidates) * soreness.multiplier : undefined;
+  const floor = input.deterministic.recommendedWeightKg;
+  const maxWeightKg = ceiling === undefined ? floor : Math.max(ceiling, floor ?? 0);
+  return { maxWeightKg, rirFloor, blocked: false };
+}

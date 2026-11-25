@@ -58,7 +58,9 @@ const tsc = spawnSync(
     join(rootDir, "src", "features", "training", "syncMerge.ts"),
     join(rootDir, "src", "features", "training", "workoutPace.ts"),
     join(rootDir, "src", "features", "training", "calibrationRewardRules.ts"),
-    join(rootDir, "src", "features", "training", "exerciseGrips.ts")
+    join(rootDir, "src", "features", "training", "exerciseGrips.ts"),
+    join(rootDir, "src", "features", "training", "trainingLedger.ts"),
+    join(rootDir, "src", "features", "training", "aiStats.ts")
   ],
   { cwd: rootDir, encoding: "utf8" }
 );
@@ -2635,4 +2637,82 @@ console.log("Training domain tests passed: scoring, adaptations, history integri
   assert.equal(normalizeTrainingFocus("strength", [3, 5], byId.get("bench-press")), "strength", "Heavy bench stays strength");
   assert.equal(normalizeTrainingFocus("strength", [8, 10], byId.get("bench-press")), "hypertrophy", "Bench at 8-10 is hypertrophy");
   console.log("Grip tests passed: progress by width + hands, muscles by grip, tools, merges, coach's pick, return to form, focus.");
+}
+
+{
+  // Safety band (2026-11-25): the rule suggestion is a reference, not the ceiling for an AI next-set load.
+  const { nextSetSafetyBand } = require(join(buildDir, "loadPrescription.js"));
+  const { validateNextSetCoachResponse } = require(join(buildDir, "aiCoach.js"));
+  const { exerciseById } = require(join(buildDir, "seed.js"));
+  const bench = exerciseById.get("bench-press");
+  const readiness = { sleepQuality: 4, soreness: 1, motivation: 4, stress: 2, pain: false, energy: 4, muscleSoreness: [] };
+  const done = (weightKg, reps, rir, extra = {}) => ({ id: `s${weightKg}${reps}`, type: "working", weightKg, reps, rir, completedAt: "2026-11-25T10:00:00Z", ...extra });
+  const deterministic = { recommendedWeightKg: 80, targetReps: 6, targetRepRange: [4, 6], targetRir: 2, targetRpe: 8, setType: "working", restSeconds: 180, reason: "Repeat", confidence: "medium", shouldApplyAutomatically: false, source: "rules" };
+  const bandFor = (sets) => (targetReps, targetRir) => nextSetSafetyBand({ exercise: bench, currentSets: sets, previousSets: [], targetReps, targetRir, intensityZone: "heavy", trainingFocus: "strength", readiness, deterministic });
+  const ai = (weightKg, extra = {}) => ({ recommendedWeightKg: weightKg, recommendedPerHandKg: null, recommendedAssistanceKg: null, targetReps: 5, targetRir: 2, targetRpe: 8, setType: "working", restSeconds: 180, restReason: "Rest.", reason: "Easy set, go up.", caution: null, confidence: "medium", shouldApplyAutomatically: false, ...extra });
+  const easy = [done(80, 5, 5)];
+  const band = bandFor(easy)(5, 2);
+  // 80 kg x 5 with 5 in reserve: +10% would be 88, the e1RM at 5 reps with 2 in reserve is ~86.5, the lower wins.
+  assert.ok(band.maxWeightKg > 86 && band.maxWeightKg < 87, `The lower of +10% and the e1RM ceiling (got ${band.maxWeightKg})`);
+  assert.ok(validateNextSetCoachResponse(ai(85), deterministic, bandFor(easy)), "An AI jump above the rule suggestion but inside the band is used");
+  const issues = [];
+  assert.equal(validateNextSetCoachResponse(ai(95), deterministic, bandFor(easy), issues), null, "Above the band is refused");
+  assert.deepEqual(issues, ["load_above_band"], "The refusal reason is recorded");
+  assert.equal(validateNextSetCoachResponse(ai(85), deterministic), null, "Without a band the old ceiling (rules +0.5) still applies");
+  const hard = [done(80, 5, 1)];
+  assert.ok(bandFor(hard)(5, 2).maxWeightKg <= 80.01, "No increase after a set below the target reserve");
+  assert.equal(validateNextSetCoachResponse(ai(82.5), deterministic, bandFor(hard)), null);
+  assert.equal(bandFor([done(80, 5, 5, { pain: true })])(5, 2).blocked, true, "Pain on the last set stops");
+  const sore = (targetReps, targetRir) => nextSetSafetyBand({ exercise: bench, currentSets: easy, previousSets: [], targetReps, targetRir, intensityZone: "heavy", trainingFocus: "strength", readiness: { ...readiness, soreness: 4, muscleSoreness: [{ muscle: "chest", severity: "sore" }] }, deterministic });
+  assert.ok(sore(5, 2).maxWeightKg < band.maxWeightKg, "Soreness lowers the band");
+  assert.equal(validateNextSetCoachResponse(ai(80, { targetRir: 0, targetRpe: 10 }), deterministic, bandFor(easy)), null, "Never planned to failure");
+  console.log("Safety band tests passed: AI may go past the rules inside the band, never past it.");
+}
+
+{
+  // Training ledger (2026-11-25): compact long history for the AI, within its token budget.
+  const { buildTrainingLedger, ledgerTokens } = require(join(buildDir, "trainingLedger.js"));
+  const now = new Date("2026-11-25T12:00:00Z");
+  const workouts = [];
+  for (let day = 365; day >= 1; day -= 2) {
+    const at = new Date(now.getTime() - day * 86400000).toISOString();
+    const progress = (365 - day) / 365;
+    workouts.push({ id: `w${day}`, date: at, completedAt: at, completed: true, sessionType: "full body", title: "Session", exercises: ["bench-press", "back-squat", "lat-pulldown", "cable-row", "overhead-press", "romanian-deadlift", "rear-delt-fly", "biceps-curl"].map((exerciseId, index) => ({
+      id: `${day}-${index}`, exerciseId, plannedSets: 3, targetRepRange: [5, 8],
+      sets: [1, 2, 3].map((n) => ({ id: `${day}-${index}-${n}`, type: "working", reps: 6, weightKg: Math.round((40 + index * 5) * (1 + progress * 0.3)), rir: 2, completedAt: at, notes: n === 1 && day % 20 === 1 ? "Felt strong today, good bar path and no pain at all." : undefined }))
+    })) });
+  }
+  const ledger = buildTrainingLedger(workouts, [], [{ exerciseId: "bench-press", verdict: "tooLight" }], now);
+  assert.ok(ledgerTokens(ledger) <= 8000, `A year of training fits the budget (${ledgerTokens(ledger)} tokens)`);
+  const bench = ledger.exercises.find((row) => row.exerciseId === "bench-press");
+  assert.ok(bench.sessions.length <= 12 && bench.sessions.length > 0, "At most 12 sessions per exercise");
+  assert.ok(bench.trendKgPerWeek > 0, "A rising lift shows a rising trend");
+  assert.equal(ledger.lastSessions.length, 3, "The last three sessions in detail");
+  assert.equal(ledger.votes["bench-press"].tooLight, 1, "Votes per exercise");
+  assert.ok(Object.keys(ledger.weeklyMuscles).length > 0, "Weekly muscle volume");
+  const plateau = buildTrainingLedger(workouts.map((workout) => ({ ...workout, exercises: workout.exercises.map((entry) => ({ ...entry, sets: entry.sets.map((set) => ({ ...set, weightKg: 60 })) })) })), [], [], now);
+  assert.ok(plateau.exercises.find((row) => row.exerciseId === "bench-press").weeksSinceBest >= 8, "A flat lift shows weeks since its best");
+  console.log(`Ledger tests passed: a year of training in ${ledgerTokens(ledger)} tokens.`);
+}
+
+{
+  // AI quality stats (2026-11-25): aggregation and cost from OpenAI usage.
+  const { summarizeAiStats, usageCostUsd, readUsage, profilingLevel } = require(join(buildDir, "aiStats.js"));
+  const { COACH_MODELS } = require(join(buildDir, "coachModels.js"));
+  const sol = COACH_MODELS.find((model) => model.mode === "aiAssistSol");
+  const usage = readUsage({ usage: { input_tokens: 30000, output_tokens: 3000, input_tokens_details: { cached_tokens: 25000 } } });
+  assert.deepEqual(usage, { inputTokens: 30000, cachedTokens: 25000, outputTokens: 3000 });
+  const cost = usageCostUsd(sol.id, usage);
+  assert.ok(Math.abs(cost - (5000 * sol.inputUsdPerMillion + 25000 * sol.cachedInputUsdPerMillion + 3000 * sol.outputUsdPerMillion) / 1e6) < 1e-9, "Cached input is priced as cached");
+  const day = { day: "2026-11-25", userId: "u", calls: { [`plan|${sol.id}`]: { calls: 4, outcomes: { ok: 3, "rejected:load_above_band": 1 }, latencies: [10000, 20000, 30000, 40000], inputTokens: 120000, cachedTokens: 60000, outputTokens: 12000, costUsd: 0.4 } }, reactions: { "nextSet|ai|full|applied": 3, "nextSet|ai|full|tooLight": 1, "nextSet|rules|low|skipped": 2 } };
+  const summary = summarizeAiStats([day, { ...day, userId: "v" }], 7);
+  assert.equal(summary.calls[0].calls, 8);
+  assert.equal(summary.calls[0].okRate, 0.75);
+  assert.equal(summary.calls[0].outcomes[1].outcome, "rejected:load_above_band");
+  assert.equal(summary.calls[0].medianMs, 30000);
+  assert.equal(summary.calls[0].cachedShare, 0.5);
+  assert.ok(Math.abs(summary.totalCostUsd - 0.8) < 1e-9);
+  assert.equal(summary.reactions.find((row) => row.source === "ai").counts.applied, 6);
+  assert.deepEqual([profilingLevel(20), profilingLevel(70), profilingLevel(100), profilingLevel(undefined)], ["low", "mid", "full", "low"]);
+  console.log("AI stats tests passed: outcomes, latency, cache share, cost and reactions by profiling level.");
 }
