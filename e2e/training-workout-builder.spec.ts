@@ -136,3 +136,58 @@ test("coach toggles: the master switch hands every exercise to the coach, one ca
   expect(benchEntry.recommendedWeightKg ?? 0).toBeGreaterThan(0);
   expect(entries.find((entry) => entry.exerciseId === otherId)!.whyIncluded ?? "").not.toContain("the coach set");
 });
+
+// 2026-11-25: the approved equipment artwork, with width and hands as separate choices over the stored grips.
+test("grip picker: equipment pictures, separate width and hands, stored grips unchanged", async ({ page }) => {
+  const artRequests: string[] = [];
+  page.on("request", (request) => { if (/\/grips\/|_next\/image/.test(request.url())) artRequests.push(new URL(request.url()).pathname); });
+  await page.getByTestId("build-workout").click();
+  const builder = page.getByTestId("workout-builder");
+  await builder.getByTestId("builder-goal-lift").click();
+  await builder.getByTestId("builder-from-scratch").click();
+  await builder.getByTestId("builder-search").fill("cable row");
+  await builder.getByRole("button", { name: "Add Cable row", exact: true }).click();
+  await builder.getByRole("button", { name: /^Done/ }).click();
+  await builder.getByTestId("builder-start").click();
+  await page.getByTestId("workout-screen").getByRole("button", { name: "Start workout" }).click();
+  await page.getByRole("button", { name: "I'm done with warmup" }).click();
+  const card = page.locator(".training-exercise-card--active");
+  const equipment = card.getByRole("radiogroup", { name: "Equipment for Cable row" });
+  const grip = async () => page.evaluate(() => JSON.parse(localStorage.getItem("ssk-training-active-workout") ?? "{}").exercises[0].grip as string | undefined);
+
+  await expect(equipment.getByRole("radio")).toHaveCount(4);
+  await expect(equipment.getByRole("radio", { name: "Neutral" })).toBeChecked();
+  await expect(card.getByTestId("grip-width")).toHaveCount(0);
+  const images = equipment.locator("img");
+  await expect(images).toHaveCount(3);
+  for (const image of await images.all()) {
+    await expect(image).toHaveAttribute("src", /^\/training\/grips\/approved-20261125\/(v-handle|bar|mag)@2x\.webp$/);
+    await expect(image).toHaveAttribute("alt", "");
+    await expect.poll(() => image.evaluate((element) => (element as HTMLImageElement).naturalWidth), "The 2× file loads (160 px wide)").toBe(160);
+    const box = (await image.boundingBox())!;
+    expect([Math.round(box.width), Math.round(box.height)]).toEqual([80, 64]);
+  }
+
+  await equipment.getByRole("radio", { name: "Bar", exact: true }).click();
+  await expect.poll(grip).toBe("Wide overhand");
+  const width = card.getByRole("radiogroup", { name: "Width for Cable row" });
+  const hands = card.getByRole("radiogroup", { name: "Hands for Cable row" });
+  await expect(width.getByRole("radio", { name: "Wide" })).toBeChecked();
+  await expect(hands.getByRole("radio", { name: "Overhand" })).toBeChecked();
+  await hands.getByRole("radio", { name: "Underhand" }).click();
+  await expect.poll(grip).toBe("Underhand");
+  await expect(card.getByTestId("grip-width"), "Underhand carries no width, so none is offered or assumed").toHaveCount(0);
+
+  await equipment.getByRole("radio", { name: "MAG" }).click();
+  await expect(card.getByTestId("grip-hand")).toHaveCount(0);
+  await width.getByRole("radio", { name: "Mid" }).click();
+  await expect.poll(grip, "MAG mid is the stored grip from before the picker").toBe("Angled mid");
+
+  // Keyboard: arrows move between equipment in the group.
+  await equipment.getByRole("radio", { name: "MAG" }).focus();
+  await page.keyboard.press("ArrowLeft");
+  await expect(equipment.getByRole("radio", { name: "Bar", exact: true })).toBeChecked();
+
+  expect(artRequests.every((path) => path.startsWith("/training/grips/approved-20261125/")), "Artwork is served as the prepared files, not re-encoded").toBe(true);
+  expect(new Set(artRequests).size).toBe(artRequests.length);
+});

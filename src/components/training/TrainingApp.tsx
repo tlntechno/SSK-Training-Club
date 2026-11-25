@@ -3,7 +3,7 @@
 import { personalExerciseDefinitionsContent } from "@/features/training/personalExerciseSync";
 import { savePersonalExerciseDefinition, savePersonalExerciseSyncRevision } from "@/features/training/storage";
 import { mergeTrainingBackups } from "@/features/training/syncMerge";
-import { defaultGrip, entryGrip } from "@/features/training/exerciseGrips";
+import { defaultGrip, entryGrip, describeGrip } from "@/features/training/exerciseGrips";
 import { prescribeChosenExercises } from "@/features/training/planner";
 import { coachCanPrescribe } from "@/features/training/customWorkout";
 import { installGlobalErrorReporting, reportAppError } from "./errorReporter";
@@ -5097,7 +5097,8 @@ function buildNextSetCoachRequest(
       const fallback = defaultGrip(exercise);
       return getExerciseHistorySamples(data.workouts, entry.exerciseId, 12, grip && fallback ? { value: grip, fallback } : undefined);
     })(),
-    ...(entryGrip(entry, exercise) ? { grip: entryGrip(entry, exercise) } : {}),
+    // The coach reads what the grip is ("MAG · Mid"); history above still matches the stored grip exactly.
+    ...(entryGrip(entry, exercise) ? { grip: describeGrip(exercise, entryGrip(entry, exercise)!) } : {}),
     readiness: {
       sleepQuality: readiness.sleepQuality,
       soreness: readiness.soreness,

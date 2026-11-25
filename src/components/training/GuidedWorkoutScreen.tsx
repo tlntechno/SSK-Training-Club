@@ -5,8 +5,8 @@ import { formatEffortTarget, reserveFromRating, useEffortLanguage } from "./effo
 import { AlertTriangle, ArrowLeft, Check, Feather, Sparkles, CornerDownRight, Flame, LoaderCircle, ChevronDown, ChevronUp, Gauge, ThumbsDown, ThumbsUp, Brain, CheckCircle2, CircleHelp, Ellipsis, Eye, EyeOff, Plus, RotateCcw, ShieldAlert, Shuffle, Trash2, Unlink } from "lucide-react";
 import { buildPlannedWorkoutTiming, buildSetTargetSnapshot, dropSetLoad, buildWorkoutWarmupPlan, estimateWorkoutDuration, getEntryRestRecommendation, logsPerSide, resolveEntryLoadMode, supportsAssistanceLogging, supportsPerHandLogging } from "@/features/training/planner";
 import { countsTowardPlannedWork, getPlannedWorkSetCount } from "@/features/training/setSemantics";
-import { entryGrip, gripsFor } from "@/features/training/exerciseGrips";
-import { GripIcon } from "./GripIcon";
+import { entryGrip, gripPicker } from "@/features/training/exerciseGrips";
+import { GripPicker } from "./GripPicker";
 import { exerciseById } from "@/features/training/seed";
 import { SessionBriefingCard } from "./SessionBriefingCard";
 import { muscleLabels } from "@/features/training/types";
@@ -1203,22 +1203,13 @@ export function GuidedWorkoutScreen({
                       <span>{activePreviewState ? "Hide preview" : "Preview"}</span>
                     </button>
                   </div>
-                  {(() => {
-                    // Grips that change the lift: each keeps its own load history (2026-11-24).
-                    const grips = gripsFor(activeExercise);
-                    const current = entryGrip(activeEntry, activeExercise);
-                    if (!grips || !current) return null;
-                    return (
-                      <div className="training-grip-picker" role="radiogroup" aria-label={`Grip for ${activeExercise.name}`} data-testid="grip-picker">
-                        <span>Grip</span>
-                        <div className="training-grip-picker__row">
-                          {grips.map((grip) => (
-                            <button key={grip} type="button" role="radio" aria-checked={grip === current} disabled={!onChangeGrip} onClick={() => grip !== current && onChangeGrip?.(activeEntry.id, grip)}><GripIcon grip={grip} /><span>{grip}</span></button>
-                          ))}
-                        </div>
-                      </div>
-                    );
-                  })()}
+                  {/* Grips that change the lift: each keeps its own load history (2026-11-24); approved artwork 2026-11-25. */}
+                  <GripPicker
+                    key={activeEntry.id}
+                    exerciseName={activeExercise.name}
+                    groups={gripPicker(activeExercise, entryGrip(activeEntry, activeExercise))}
+                    onChange={onChangeGrip ? (grip) => onChangeGrip(activeEntry.id, grip) : undefined}
+                  />
                 </div>
               </div>
                 <details key={activeEntry.id} className="training-exercise-help"><summary><span>Exercise tools</span><ChevronDown size={20} aria-hidden="true" /></summary><div className="training-exercise-card__tools">

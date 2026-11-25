@@ -277,26 +277,24 @@ test("the starting point test can be skipped, after saying it takes longer", asy
 });
 
 // 2026-11-24: grips that change the lift can be switched, and each keeps its own load history.
+// 2026-11-25: the picker shows width separately; bench's stored "Standard" is shown as Mid and is never renamed.
 test("an exercise with grips shows them, switches grip, and logs sets with the grip", async ({ page }) => {
   await importBackup(page, "demo-strength-ready-user");
   await acceptWorkoutDraft(page);
   const card = await openExercise(page, "Bench press");
-  const picker = card.getByTestId("grip-picker");
-  await expect(picker.getByRole("radio", { name: "Standard" })).toHaveAttribute("aria-checked", "true");
-  await picker.getByRole("radio", { name: "Close" }).click();
-  await expect(picker.getByRole("radio", { name: "Close" })).toHaveAttribute("aria-checked", "true");
+  const width = card.getByRole("radiogroup", { name: "Width for Bench press" });
+  await expect(card.getByTestId("grip-category")).toHaveCount(0);
+  await expect(width.getByRole("radio", { name: "Mid" })).toBeChecked();
+  await width.getByRole("radio", { name: "Close" }).click();
+  await expect(width.getByRole("radio", { name: "Close" })).toBeChecked();
   await logExerciseSet(page, "Bench press", { weightKg: 60, reps: 8, rir: 2 });
+  await width.getByRole("radio", { name: "Wide" }).click();
+  await expect(width.getByRole("radio", { name: "Wide" })).toBeChecked();
   const stored = await page.evaluate(() => JSON.parse(localStorage.getItem("ssk-training-active-workout") ?? "{}"));
   const bench = stored.exercises.find((entry: { exerciseId: string }) => entry.exerciseId === "bench-press");
-  expect(bench.grip).toBe("Close");
-  expect(bench.sets.find((set: { completedAt?: string }) => set.completedAt).grip).toBe("Close");
+  expect(bench.grip).toBe("Wide");
+  const sets = bench.sets as { completedAt?: string; grip?: string }[];
+  expect(sets.find((set) => set.completedAt)!.grip, "A finished set keeps the grip it was done with").toBe("Close");
+  expect(sets.filter((set) => !set.completedAt).every((set) => set.grip === "Wide")).toBe(true);
 });
 
-test("each grip choice has a picture", async ({ page }) => {
-  await importBackup(page, "demo-strength-ready-user");
-  await acceptWorkoutDraft(page);
-  const card = await openExercise(page, "Bench press");
-  const options = card.getByTestId("grip-picker").getByRole("radio");
-  await expect(options).toHaveCount(3);
-  for (const option of await options.all()) await expect(option.locator("svg.training-grip-icon")).toHaveCount(1);
-});
