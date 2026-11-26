@@ -59,15 +59,16 @@ const setText = (set: SetEntry) => {
   return `${load}×${set.reps}${reserve}${set.pain ? " pain" : ""}`;
 };
 
-export function buildTrainingLedger(workouts: WorkoutSession[], readiness: ReadinessCheckIn[] = [], votes: LedgerVote[] = [], now = new Date()): TrainingLedger {
-  const nowMs = now.getTime();
-  const done = workouts.filter((workout) => workout.completed && time(workout) <= nowMs && nowMs - time(workout) <= 112 * DAY).sort((a, b) => time(a) - time(b));
+type SeriesRow = { exerciseId: string; grip?: string; points: Array<{ at: number; set: SetEntry; max: number }> };
 
-  // Best set per session per exercise + progress key.
-  const series = new Map<string, { exerciseId: string; grip?: string; points: Array<{ at: number; set: SetEntry; max: number }> }>();
+const completedWithin = (workouts: WorkoutSession[], nowMs: number) => workouts.filter((workout) => workout.completed && time(workout) <= nowMs && nowMs - time(workout) <= 112 * DAY).sort((a, b) => time(a) - time(b));
+
+/** Best set per session per exercise + progress key (tool + width + hands). */
+function collectSeries(done: WorkoutSession[], onlyExerciseId?: string) {
+  const series = new Map<string, SeriesRow>();
   for (const workout of done) {
     for (const entry of workout.exercises) {
-      if (entry.skipped) continue;
+      if (entry.skipped || (onlyExerciseId && entry.exerciseId !== onlyExerciseId)) continue;
       const exercise = getExercise(entry.exerciseId);
       if (!exercise || exercise.category === "cardio" || exercise.category === "recovery") continue;
       const best = new Map<string, { set: SetEntry; max: number; grip?: string }>();
@@ -87,38 +88,58 @@ export function buildTrainingLedger(workouts: WorkoutSession[], readiness: Readi
       }
     }
   }
+  return series;
+}
 
-  const exerciseRows = [...series.values()]
+function ledgerRow(row: SeriesRow, workouts: WorkoutSession[], now: Date): TrainingLedger["exercises"][number] {
+  const nowMs = now.getTime();
+  const exercise = getExercise(row.exerciseId)!;
+  const loaded = row.points.filter((point) => point.max > 0);
+  const best = loaded.reduce((top, point) => (point.max > top.max ? point : top), loaded[0] ?? row.points[0]);
+  const recent = loaded.filter((point) => nowMs - point.at <= 56 * DAY);
+  let trend: number | undefined;
+  if (recent.length >= 3) {
+    const xs = recent.map((point) => (point.at - recent[0].at) / DAY);
+    const ys = recent.map((point) => point.max);
+    const mx = xs.reduce((sum, x) => sum + x, 0) / xs.length;
+    const my = ys.reduce((sum, y) => sum + y, 0) / ys.length;
+    const den = xs.reduce((total, x) => total + (x - mx) ** 2, 0);
+    if (den > 0) trend = Math.round((xs.reduce((total, x, index) => total + (x - mx) * (ys[index] - my), 0) / den) * 7 * 10) / 10;
+  }
+  const anchor = getLoadAnchor(workouts, row.exerciseId, gripHistoryFilter(exercise, row.grip), now);
+  return {
+    exerciseId: row.exerciseId,
+    name: exercise.name,
+    ...(row.grip ? { grip: describeGrip(exercise, row.grip) } : {}),
+    sessions: row.points.slice(-LIMITS.points).map((point) => `${day(point.at).slice(5)} ${setText(point.set)}`),
+    bestE1rm: round(best?.max ?? 0),
+    bestDate: best ? day(best.at) : "",
+    weeksSinceBest: best ? Math.floor((nowMs - best.at) / (7 * DAY)) : 0,
+    ...(trend !== undefined ? { trendKgPerWeek: trend } : {}),
+    ...(anchor ? { returnToForm: { preBreak: `${day(anchor.date)} ${anchor.weightKg}×${anchor.reps}${typeof anchor.rir === "number" ? `@${anchor.rir}` : ""}`, breakDays: anchor.breakDays, todayShare: anchor.multiplier } } : {})
+  };
+}
+
+/**
+ * One exercise's ledger row for the grip in use (2026-11-26): the next-set coach's view of the long history
+ * (16 weeks of best sets, trend, best level, return to form) without building the whole ledger.
+ */
+export function ledgerRowFor(workouts: WorkoutSession[], exerciseId: string, grip: string | undefined, now = new Date()) {
+  const exercise = getExercise(exerciseId);
+  if (!exercise) return undefined;
+  const series = collectSeries(completedWithin(workouts, now.getTime()), exerciseId);
+  const row = series.get(`${exerciseId}|${grip ? gripLoadKey(exercise, grip) : ""}`);
+  return row?.points.length ? ledgerRow(row, workouts, now) : undefined;
+}
+
+export function buildTrainingLedger(workouts: WorkoutSession[], readiness: ReadinessCheckIn[] = [], votes: LedgerVote[] = [], now = new Date()): TrainingLedger {
+  const nowMs = now.getTime();
+  const done = completedWithin(workouts, nowMs);
+  const exerciseRows = [...collectSeries(done).values()]
     .filter((row) => row.points.length)
     .sort((a, b) => b.points[b.points.length - 1].at - a.points[a.points.length - 1].at)
     .slice(0, LIMITS.exercises)
-    .map((row) => {
-      const exercise = getExercise(row.exerciseId)!;
-      const loaded = row.points.filter((point) => point.max > 0);
-      const best = loaded.reduce((top, point) => (point.max > top.max ? point : top), loaded[0] ?? row.points[0]);
-      const recent = loaded.filter((point) => nowMs - point.at <= 56 * DAY);
-      let trend: number | undefined;
-      if (recent.length >= 3) {
-        const xs = recent.map((point) => (point.at - recent[0].at) / DAY);
-        const ys = recent.map((point) => point.max);
-        const mx = xs.reduce((a, b) => a + b, 0) / xs.length;
-        const my = ys.reduce((a, b) => a + b, 0) / ys.length;
-        const den = xs.reduce((total, x) => total + (x - mx) ** 2, 0);
-        if (den > 0) trend = Math.round((xs.reduce((total, x, index) => total + (x - mx) * (ys[index] - my), 0) / den) * 7 * 10) / 10;
-      }
-      const anchor = getLoadAnchor(workouts, row.exerciseId, gripHistoryFilter(exercise, row.grip), now);
-      return {
-        exerciseId: row.exerciseId,
-        name: exercise.name,
-        ...(row.grip ? { grip: describeGrip(exercise, row.grip) } : {}),
-        sessions: row.points.slice(-LIMITS.points).map((point) => `${day(point.at).slice(5)} ${setText(point.set)}`),
-        bestE1rm: round(best?.max ?? 0),
-        bestDate: best ? day(best.at) : "",
-        weeksSinceBest: best ? Math.floor((nowMs - best.at) / (7 * DAY)) : 0,
-        ...(trend !== undefined ? { trendKgPerWeek: trend } : {}),
-        ...(anchor ? { returnToForm: { preBreak: `${day(anchor.date)} ${anchor.weightKg}×${anchor.reps}${typeof anchor.rir === "number" ? `@${anchor.rir}` : ""}`, breakDays: anchor.breakDays, todayShare: anchor.multiplier } } : {})
-      };
-    });
+    .map((row) => ledgerRow(row, workouts, now));
 
   const lastSessions = done.slice(-LIMITS.lastSessions).reverse().map((workout) => ({
     date: day(time(workout)),

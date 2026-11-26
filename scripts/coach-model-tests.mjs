@@ -292,3 +292,120 @@ for (const previewOnly of [false, true]) {
   assert.ok((await quota.calibrationReward("friend")).until, "the owner can give a Premium week");
 }
 console.log("Coach model tests passed: registry, routing, fallback, polling, cancellation, rejected-draft presentation, AI plans per account and model, plan interest, admin console access and usage logs (stubbed only).");
+
+{
+  // The safety band through the real next-set route (2026-11-26): an AI answer above the rule suggestion but inside
+  // the band is used; above the band the rules answer comes back, and the refusal reason is recorded for admin.
+  const aiCoach = load("src/features/training/aiCoach.ts");
+  const recorded = [];
+  const nextSetRoute = (answer) => load("src/app/api/training/next-set/route.ts", {
+    "next/server": { NextResponse: { json: (body, init) => ({ body, status: init?.status ?? 200 }) } },
+    "@/features/training/coachModels": models,
+    "@/features/training/errorLog": { reportServerError: async () => undefined, recordErrorSafely: async () => undefined },
+    "@/features/training/aiStats": { readUsage: (payload) => payload.usage, recordAiCallAfter: async (input) => { recorded.push(input); } },
+    "@/features/training/loadPrescription": load("src/features/training/loadPrescription.ts"),
+    "@/features/training/seed": load("src/features/training/seed.ts"),
+    "@/features/training/aiCoach": aiCoach,
+    "@/features/training/types": { AI_TIMEOUT_DEFAULT_MS: 60000, AI_TIMEOUT_MIN_MS: 1000, AI_TIMEOUT_MAX_MS: 120000 },
+    "@/features/training/serverAuth": { trainingAuthConfigured: () => true, isTrainingSessionValid: () => true, getTrainingUser: async () => ({ id: "owner", owner: true, via: "accessCode" }) },
+    "@/features/training/aiQuota": { consumeAiQuota: async () => ({ ok: true }), aiQuotaExceededResponse: () => ({ status: 429 }) }
+  }, {
+    process: { env: { OPENAI_API_KEY: "test-only-not-a-real-key" } },
+    crypto: { randomUUID: () => "test-request" }, AbortController,
+    console: { log() {}, warn() {}, error() {} },
+    fetch: async () => ({ ok: true, status: 200, text: async () => "", json: async () => ({ output_text: JSON.stringify(answer), usage: { inputTokens: 2000, cachedTokens: 0, outputTokens: 200 } }) })
+  });
+  const deterministic = { recommendedWeightKg: 80, targetReps: 5, targetRepRange: [4, 6], targetRir: 2, targetRpe: 8, setType: "working", restSeconds: 180, reason: "Repeat the load.", confidence: "medium", shouldApplyAutomatically: false, source: "rules" };
+  const request = {
+    exercise: { id: "bench-press", name: "Bench press", movementPattern: "horizontalPush", mainLift: true, riskLevel: "medium", goals: ["strength"] },
+    trainingFocus: "strength", intensityZone: "heavy", targetRepRange: [4, 6], plannedSets: 3,
+    currentSets: [{ id: "s1", type: "working", weightKg: 80, reps: 5, rir: 5, completedAt: "2026-11-26T10:00:00Z" }],
+    previousSets: [],
+    readiness: { sleepQuality: 4, soreness: 1, motivation: 4, stress: 2, pain: false, energy: 4, muscleSoreness: [] },
+    deterministic
+  };
+  const answer = (weightKg) => ({ recommendedWeightKg: weightKg, recommendedPerHandKg: null, recommendedAssistanceKg: null, targetReps: 5, targetRir: 2, targetRpe: 8, setType: "working", restSeconds: 180, restReason: "Full rest for a heavy set.", reason: "That moved easily; go up.", caution: null, confidence: "medium", shouldApplyAutomatically: false });
+  const call = async (weightKg) => (await nextSetRoute(answer(weightKg)).POST({ headers: { get: () => null }, json: async () => ({ mode: "aiAssistCheap", request }) })).body;
+
+  const inside = await call(85);
+  assert.equal(inside.response.source, "ai", "85 kg after 80x5 with 5 in reserve: above the rules (80) but inside the band, so the AI answer is used");
+  assert.equal(inside.response.recommendedWeightKg, 85);
+  assert.equal(recorded.at(-1).outcome, "ok");
+  assert.equal(recorded.at(-1).kind, "nextSet");
+
+  const above = await call(95);
+  assert.equal(above.response.source, "rules", "95 kg is above the band: the rules answer comes back");
+  assert.equal(above.response.recommendedWeightKg, 80);
+  assert.equal(recorded.at(-1).outcome, "rejected:load_above_band", "The refusal reason is recorded for the admin AI-quality view");
+  assert.deepEqual(recorded.at(-1).usage, { inputTokens: 2000, cachedTokens: 0, outputTokens: 200 }, "Token usage is recorded with the call");
+
+  const lower = await call(75);
+  assert.equal(lower.response.source, "ai", "A lower load is always allowed");
+  console.log("Next-set route tests passed: the AI may go past the rules inside the safety band, refusals are recorded.");
+}
+
+{
+  // A refused AI plan is recorded with its reason (2026-11-26).
+  const recorded = [];
+  const coachRoute = load("src/app/api/training/coach/route.ts", {
+    "next/server": { NextResponse: { json: (body, init) => ({ body, status: init?.status ?? 200 }) } },
+    "@/features/training/coachModels": models,
+    "@/features/training/errorLog": { reportServerError: async () => undefined, recordErrorSafely: async () => undefined },
+    "@/features/training/aiStats": { readUsage: () => undefined, recordAiCallAfter: async (input) => { recorded.push(input); } },
+    "@/features/training/aiCoach": new Proxy(helpers, { get: (target, key) => ({
+      getCoachDraftValidationIssue: () => "load_above_ceiling",
+      validateCoachDraftResponse: () => null,
+      presentRejectedCoachDraftResponse: () => null,
+      validateCoachAdviceResponse: () => null,
+      friendlyCoachDraftValidationMessage: () => "Refused."
+    })[key] ?? target[key] }),
+    "@/features/training/types": { AI_TIMEOUT_DEFAULT_MS: 60000, AI_TIMEOUT_MIN_MS: 1000, AI_TIMEOUT_MAX_MS: 120000 },
+    "@/features/training/serverAuth": { trainingAuthConfigured: () => true, isTrainingSessionValid: () => true, getTrainingUser: async () => ({ id: "owner", owner: true, via: "accessCode" }) },
+    "@/features/training/aiQuota": { consumeAiQuota: async () => ({ ok: true }), aiQuotaExceededResponse: () => ({ status: 429 }), aiJobBelongsTo: async () => true, recordAiJobOwner: async () => undefined }
+  }, {
+    process: { env: { OPENAI_API_KEY: "test-only-not-a-real-key" } },
+    crypto: { randomUUID: () => "test-request" }, AbortController,
+    console: { log() {}, warn() {}, error() {} },
+    fetch: async () => ({ ok: true, status: 200, text: async () => "", json: async () => ({ output_text: "{}", status: "completed" }) })
+  });
+  await coachRoute.POST({ headers: { get: () => null }, json: async () => ({ mode: "aiAssistCheap", request: context }) });
+  assert.equal(recorded.at(-1)?.kind, "plan");
+  assert.equal(recorded.at(-1)?.outcome, "rejected:load_above_ceiling", "A refused plan is recorded with its reason");
+  console.log("Coach route stats tests passed: refused plans are recorded with their reason.");
+}
+
+{
+  // Admin AI cost (2026-11-26): measured cost where it exists, estimates only for requests without a measurement,
+  // and estimates calibrated by measured averages once there are 20+ calls.
+  const admin = load("src/features/training/adminConsole.ts", {
+    "./authAdapter": { listSparkAccounts: async () => [] },
+    "./serverSyncStore": { OWNER_STORE_KEY: "primary-user", readTrainingSyncRecord: async () => null },
+    "./aiQuota": {}, "./coachCalibration": {}, "./seed": { exercises: [] },
+    "./adminStats": { dayKey: (date) => date.toISOString().slice(0, 10), lastDays: () => [], readAccountSeen: async () => null, readAiDayLog: async () => ({ total: 0, byModel: {}, byRoute: {}, byUser: {} }) }
+  });
+  const aiStats = load("src/features/training/aiStats.ts");
+  const luna = models.COACH_MODELS.find((model) => model.mode === "aiAssistCheap");
+  const log = (total) => ({ total, byModel: { aiAssistCheap: total }, byRoute: { coach: total }, byUser: {} });
+  const record = (calls, costUsd) => ({ day: "2026-11-26", userId: "u", calls: { [`plan|${luna.id}`]: { calls, outcomes: { ok: calls }, latencies: [], inputTokens: 0, cachedTokens: 0, outputTokens: 0, costUsd } }, reactions: {} });
+
+  const allMeasured = admin.costOf([{ day: "2026-11-26", log: log(4) }], new Map([["2026-11-26", [record(4, 0.02)]]]), new Map());
+  assert.ok(Math.abs(allMeasured.measured - 0.02) < 1e-9 && allMeasured.low === allMeasured.high && allMeasured.estimatedRequests === 0, "Fully measured days show the measured cost, no range");
+
+  const noStats = admin.costOf([{ day: "2026-11-20", log: log(10) }], new Map(), new Map());
+  assert.equal(noStats.measured, 0);
+  assert.equal(noStats.estimatedRequests, 10);
+  assert.ok(noStats.low > 0 && noStats.high > noStats.low, "Days before tracking are estimated as a range");
+  const uncached = (18000 * luna.inputUsdPerMillion + 1500 * luna.outputUsdPerMillion) / 1e6 * 10;
+  assert.ok(noStats.low < uncached, "The estimate uses cached-input pricing for the cached share");
+
+  const averages = aiStats.measuredAverages([record(25, 0.25)]);
+  assert.ok(Math.abs(averages.get(`plan|${luna.id}`) - 0.01) < 1e-12, "Average cost per call once 20+ calls are measured");
+  assert.equal(aiStats.measuredAverages([record(5, 0.05)]).size, 0, "Too few calls: no calibration yet");
+  const calibrated = admin.costOf([{ day: "2026-11-20", log: log(10) }], new Map(), averages);
+  assert.ok(Math.abs(calibrated.low - 0.1) < 1e-9 && Math.abs(calibrated.high - 0.1) < 1e-9, "Estimates follow the measured average");
+
+  const partly = admin.costOf([{ day: "2026-11-26", log: log(6) }], new Map([["2026-11-26", [record(4, 0.04)]]]), averages);
+  assert.equal(partly.estimatedRequests, 2, "Only requests beyond the measured calls are estimated");
+  assert.ok(Math.abs(partly.high - (0.04 + 0.02)) < 1e-9);
+  console.log("Admin cost tests passed: measured first, calibrated estimates for the rest.");
+}

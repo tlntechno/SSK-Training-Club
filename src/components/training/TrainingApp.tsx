@@ -99,7 +99,7 @@ import { isReadinessCheckInFresh } from "@/features/training/readinessFreshness"
 import type { OnboardingResult } from "./TrainingSetupWizard";
 import { CALIBRATION_COMPLETION_ID, awardCalibrationPoints, addMomentumQuest, addMomentumReward, completeMomentumQuest, completionIdForQuest, getMomentumTotals, redeemMomentumReward, undoMomentumQuest } from "@/features/training/gamification";
 import { buildSetPrescriptionSnapshot, getExerciseHistorySamples, getLoadAnchor, type LoadAnchor } from "@/features/training/loadPrescription";
-import { buildTrainingLedger } from "@/features/training/trainingLedger";
+import { buildTrainingLedger, ledgerRowFor } from "@/features/training/trainingLedger";
 import { validateNextSetCoachResponse } from "@/features/training/aiCoach";
 import { buildDeterministicNextSetSuggestion, buildPersonalizedWorkoutDraft, buildSetTargetSnapshot, buildWeeklyPlan, createManualExerciseEntry, dropSetLoad, estimateWorkoutDuration, getDefaultWorkoutEntries, getEntryRestRecommendation, getWorkoutRestAfterSet, logsPerSide, recommendTrainingBlock, resolveEntryLoadMode, suggestRestRecommendation } from "@/features/training/planner";
 import { exerciseById, exercises, getBlock, mergeCustomExercises } from "@/features/training/seed";
@@ -5142,6 +5142,10 @@ function buildNextSetCoachRequest(
     ...(() => {
       const loadAnchor = toCoachLoadAnchor(getLoadAnchor(data.workouts, entry.exerciseId, gripHistoryFilter(exercise, entryGrip(entry, exercise))));
       return loadAnchor ? { loadAnchor } : {};
+    })(),
+    ...(() => {
+      const history = ledgerRowFor(data.workouts, entry.exerciseId, entryGrip(entry, exercise));
+      return history ? { history } : {};
     })(),
     readiness: {
       sleepQuality: readiness.sleepQuality,

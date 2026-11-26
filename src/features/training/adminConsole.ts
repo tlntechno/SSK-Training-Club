@@ -1,5 +1,7 @@
 import { aiAllowance, isAccountAdmin, tierInterest } from "./aiQuota";
 import { estimateAiCost, type AiCostWorkload } from "./aiCosts";
+import { loadAiStatRecords, measuredAverages, measuredCost, type AiCallKind, type DayRecord } from "./aiStats";
+import { COACH_MODELS } from "./coachModels";
 import { TIER_MODEL_STEP_DOWN, type AccountAllowance, type TierModelMode } from "./accountTiers";
 import { dayKey, lastDays, readAccountSeen, readAiDayLog, type AiDayLog, type AiRoute } from "./adminStats";
 import { listSparkAccounts } from "./authAdapter";
@@ -29,7 +31,15 @@ export interface AdminUserRow extends AccountAllowance {
   calibrationPercent: number | null;
   setupDone: boolean;
   ai7d: number;
+  /** Measured AI cost in USD over 7 days (from OpenAI's usage, since 2026-11-25). */
+  aiCostMeasured7d: number;
 }
+
+/**
+ * AI cost: `measured` is what OpenAI's usage says the recorded calls cost; `low`/`high` add an estimate for requests
+ * without a measurement (before 2026-11-25, or calls that never returned), so they include `measured`.
+ */
+export interface AiCostFigure { measured: number; low: number; high: number; estimatedRequests: number }
 
 export interface AdminOverview {
   generatedAt: string;
@@ -42,8 +52,8 @@ export interface AdminOverview {
     workouts7d: number;
     aiToday: number;
     ai7d: number;
-    aiCost7d: { low: number; high: number };
-    aiCost30d: { low: number; high: number };
+    aiCost7d: AiCostFigure;
+    aiCost30d: AiCostFigure;
     paidPlans: number;
     waitlist: number;
   };
@@ -55,25 +65,43 @@ export interface AdminOverview {
 
 const ROUTE_WORKLOAD: Record<AiRoute, AiCostWorkload> = { coach: "workout", "coach-chat": "chat", "next-set": "nextSet", "library-exercise": "exercise" };
 
-function costOf(logs: AiDayLog[]) {
-  // Requests are logged per model and per route, not both together: spread each model's requests over that period's
-  // route mix to estimate a cost range.
-  const routes = Object.entries(logs.reduce<Partial<Record<AiRoute, number>>>((all, log) => {
+const ROUTE_KIND: Record<AiRoute, AiCallKind> = { coach: "plan", "coach-chat": "chat", "next-set": "nextSet", "library-exercise": "exercise" };
+
+/**
+ * Cost per day (2026-11-26: "the admin estimate should be roughly right"). Measured cost from aiStats where it exists;
+ * requests counted on a day beyond its measured calls are estimated. Each estimate uses the measured average cost
+ * per call for that kind + model once 20+ calls are measured, else typical token use with cached-input pricing.
+ */
+export function costOf(logs: Array<{ day: string; log: AiDayLog }>, statsByDay: Map<string, DayRecord[]>, averages: Map<string, number>): AiCostFigure {
+  const routes = Object.entries(logs.reduce<Partial<Record<AiRoute, number>>>((all, { log }) => {
     for (const [route, count] of Object.entries(log.byRoute)) all[route as AiRoute] = (all[route as AiRoute] ?? 0) + (count ?? 0);
     return all;
   }, {})) as Array<[AiRoute, number]>;
   const routeTotal = routes.reduce((sum, [, count]) => sum + count, 0);
+  // Requests are counted per model and per route, not both together: spread each model's requests over the route mix.
   const mix: Array<[AiRoute, number]> = routeTotal ? routes.map(([route, count]) => [route, count / routeTotal]) : [["coach", 1]];
-  return logs.reduce((total, log) => {
+  const figure: AiCostFigure = { measured: 0, low: 0, high: 0, estimatedRequests: 0 };
+  for (const { day, log } of logs) {
+    const measured = measuredCost(statsByDay.get(day) ?? []);
+    figure.measured += measured.costUsd;
+    const unmeasured = Math.max(0, log.total - measured.calls);
+    if (!unmeasured || !log.total) continue;
+    figure.estimatedRequests += unmeasured;
+    const share = unmeasured / log.total;
     for (const [mode, count] of Object.entries(log.byModel) as Array<[TierModelMode, number]>) {
-      for (const [route, share] of mix) {
-        const estimate = estimateAiCost(mode, ROUTE_WORKLOAD[route]);
-        total.low += (estimate?.low ?? 0) * count * share;
-        total.high += (estimate?.high ?? 0) * count * share;
+      const modelId = COACH_MODELS.find((model) => model.mode === mode)?.id;
+      for (const [route, routeShare] of mix) {
+        const requests = count * routeShare * share;
+        const average = modelId ? averages.get(`${ROUTE_KIND[route]}|${modelId}`) : undefined;
+        const estimate = average !== undefined ? { low: average, high: average } : estimateAiCost(mode, ROUTE_WORKLOAD[route]);
+        figure.low += (estimate?.low ?? 0) * requests;
+        figure.high += (estimate?.high ?? 0) * requests;
       }
     }
-    return total;
-  }, { low: 0, high: 0 });
+  }
+  figure.low += figure.measured;
+  figure.high += figure.measured;
+  return figure;
 }
 
 export async function buildAdminOverview(now = new Date()): Promise<AdminOverview> {
@@ -81,7 +109,10 @@ export async function buildAdminOverview(now = new Date()): Promise<AdminOvervie
   const days7 = new Set(days30.slice(-7));
   const today = dayKey(now);
   const ownerEmail = process.env.TRAINING_OWNER_EMAIL?.trim().toLowerCase();
-  const [accounts, logs] = await Promise.all([listSparkAccounts(), Promise.all(days30.map((day) => readAiDayLog(day)))]);
+  const [accounts, logs, statRecords] = await Promise.all([listSparkAccounts(), Promise.all(days30.map((day) => readAiDayLog(day))), loadAiStatRecords(30, undefined, now).catch(() => [] as DayRecord[])]);
+  const statsByDay = new Map<string, DayRecord[]>();
+  for (const record of statRecords) statsByDay.set(record.day, [...(statsByDay.get(record.day) ?? []), record]);
+  const averages = measuredAverages(statRecords);
   const logByDay = new Map(days30.map((day, index) => [day, logs[index]]));
   const sevenDayLogs = days30.slice(-7).map((day) => logByDay.get(day)!);
 
@@ -138,7 +169,8 @@ export async function buildAdminOverview(now = new Date()): Promise<AdminOvervie
       checkIns7d: (backup?.readiness ?? []).filter((checkIn) => days7.has(workoutDay(checkIn.date))).length,
       calibrationPercent,
       setupDone: Boolean(backup?.profile.setupCompletedAt) || completed.length > 0,
-      ai7d: sevenDayLogs.reduce((sum, log) => sum + (log.byUser[account.id] ?? 0), 0)
+      ai7d: sevenDayLogs.reduce((sum, log) => sum + (log.byUser[account.id] ?? 0), 0),
+      aiCostMeasured7d: measuredCost(statRecords.filter((item) => item.userId === account.id && days7.has(item.day))).costUsd
     };
   }));
 
@@ -166,8 +198,8 @@ export async function buildAdminOverview(now = new Date()): Promise<AdminOvervie
       workouts7d: users.reduce((sum, user) => sum + user.workouts7d, 0),
       aiToday: logByDay.get(today)?.total ?? 0,
       ai7d: sevenDayLogs.reduce((sum, log) => sum + log.total, 0),
-      aiCost7d: costOf(sevenDayLogs),
-      aiCost30d: costOf(logs),
+      aiCost7d: costOf(days30.slice(-7).map((day) => ({ day, log: logByDay.get(day)! })), statsByDay, averages),
+      aiCost30d: costOf(days30.map((day) => ({ day, log: logByDay.get(day)! })), statsByDay, averages),
       paidPlans: users.filter((user) => !user.owner && !user.admin && user.baseTier !== "free").length,
       waitlist: users.filter((user) => user.interest && user.baseTier === "free").length
     },

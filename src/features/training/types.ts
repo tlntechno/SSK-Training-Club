@@ -969,6 +969,8 @@ export interface NextSetCoachRequest {
   grip?: string;
   /** This exercise's pre-break level when the user is building back after a break (2026-11-25). */
   loadAnchor?: CoachLoadAnchor;
+  /** This exercise's training-ledger row for the grip in use (2026-11-26): best sets, trend, best level. */
+  history?: import("./trainingLedger").TrainingLedger["exercises"][number];
   exercise: Pick<Exercise, "id" | "name" | "movementPattern" | "mainLift" | "riskLevel" | "goals">;
   trainingFocus?: TrainingFocus;
   targetRepRange: [number, number];

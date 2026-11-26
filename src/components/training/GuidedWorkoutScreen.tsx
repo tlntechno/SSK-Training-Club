@@ -385,6 +385,8 @@ export function GuidedWorkoutScreen({
     if (feedback && set.completedAt && set.suggestionFrom && !judgedSetsRef.current.has(set.id)) {
       judgedSetsRef.current.add(set.id);
       const outcome = judgeSuggestionOutcome({ suggestedWeightKg: set.suggestedWeightKg, suggestedReps: set.suggestedReps, weightKg: set.weightKg, reps: set.reps, difficulty: feedback.difficulty, direction: set.suggestionFrom.direction });
+      // A load changed by 10% or more from the suggestion counts as "adjusted" in the AI-quality stats (2026-11-25).
+      if (typeof set.suggestedWeightKg === "number" && set.suggestedWeightKg > 0 && typeof set.weightKg === "number" && Math.abs(set.weightKg - set.suggestedWeightKg) / set.suggestedWeightKg >= 0.1) reportAiReaction("nextSet", suggestionSourceRef.current.get(entry.id) ?? "rules", "adjusted");
       if (outcome && "ask" in outcome) setSurvey({ entryId: entry.id, exerciseId: entry.exerciseId, action: "applied", step: "direction" });
       else if (outcome) {
         recordSuggestionVote({ exerciseId: entry.exerciseId, action: "applied", verdict: outcome.verdict, weight: outcome.weight, source: "outcome" });

@@ -1,3 +1,4 @@
+import { readUsage, recordAiCallAfter } from "@/features/training/aiStats";
 import { reportServerError } from "@/features/training/errorLog";
 import { NextResponse, type NextRequest } from "next/server";
 import { getCoachModelForMode } from "@/features/training/aiCoach";
@@ -229,6 +230,7 @@ export async function POST(request: NextRequest) {
     }
 
     const validated = validateLibraryExerciseAiResponse(parsed, libraryRequest.existingExerciseIds);
+    void recordAiCallAfter({ userId: trainingUser.id, kind: "exercise", model: getCoachModelForMode(body.mode), outcome: validated ? "ok" : "rejected:invalid", latencyMs: Date.now() - startedAt, usage: readUsage(payload) });
     if (!validated) {
       logLibraryExerciseEvent("warn", "validation_failed", {
         requestId,

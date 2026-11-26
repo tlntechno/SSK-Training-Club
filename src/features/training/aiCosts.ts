@@ -3,11 +3,19 @@ import type { CoachProviderMode } from "./types";
 
 export const AI_PRICING_CHECKED_AT = "2026-10-15";
 
+/** Kronor per US dollar for the admin console's cost figures (one place to change it). */
+export const USD_TO_SEK = 10.5;
+
+/**
+ * Typical tokens per request (2026-11-26: matched to the request shape with the training ledger) and the share of
+ * input usually read from OpenAI's prompt cache (the stable catalog and ledger prefix), priced at the cached rate.
+ * Used only where no measured cost exists (aiStats.ts measures the real cost per call from OpenAI's usage).
+ */
 export const AI_COST_WORKLOADS = [
-  { id: "workout", label: "Generated workout", inputTokens: [12000, 40000], outputTokens: [1500, 5000] },
-  { id: "nextSet", label: "Next-set suggestion", inputTokens: [1000, 3500], outputTokens: [150, 450] },
-  { id: "chat", label: "Coach chat reply", inputTokens: [12000, 42000], outputTokens: [250, 900] },
-  { id: "exercise", label: "Library exercise draft", inputTokens: [2500, 9000], outputTokens: [500, 1300] }
+  { id: "workout", label: "Generated workout", inputTokens: [18000, 34000], outputTokens: [1500, 4000], cachedShare: 0.5 },
+  { id: "nextSet", label: "Next-set suggestion", inputTokens: [1500, 4000], outputTokens: [150, 450], cachedShare: 0.3 },
+  { id: "chat", label: "Coach chat reply", inputTokens: [12000, 42000], outputTokens: [250, 900], cachedShare: 0.5 },
+  { id: "exercise", label: "Library exercise draft", inputTokens: [2500, 9000], outputTokens: [500, 1300], cachedShare: 0 }
 ] as const;
 
 export type AiCostWorkload = typeof AI_COST_WORKLOADS[number]["id"];
@@ -19,9 +27,10 @@ export function estimateAiCost(mode: CoachProviderMode, workload: AiCostWorkload
   if (!model) return undefined;
   const usage = AI_COST_WORKLOADS.find((item) => item.id === workload);
   if (!usage) return undefined;
+  const inputPrice = (1 - usage.cachedShare) * model.inputUsdPerMillion + usage.cachedShare * model.cachedInputUsdPerMillion;
   return {
-    low: (usage.inputTokens[0] * model.inputUsdPerMillion + usage.outputTokens[0] * model.outputUsdPerMillion) / 1_000_000,
-    high: (usage.inputTokens[1] * model.inputUsdPerMillion + usage.outputTokens[1] * model.outputUsdPerMillion) / 1_000_000
+    low: (usage.inputTokens[0] * inputPrice + usage.outputTokens[0] * model.outputUsdPerMillion) / 1_000_000,
+    high: (usage.inputTokens[1] * inputPrice + usage.outputTokens[1] * model.outputUsdPerMillion) / 1_000_000
   };
 }
 
