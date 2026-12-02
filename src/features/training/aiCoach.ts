@@ -330,17 +330,25 @@ export function sanitizeCoachDraftRequest(request: CoachDraftRequest) {
   return { availableExerciseCatalog, ...(request.trainingLedger ? { trainingLedger: boundTrainingLedger(request.trainingLedger) } : {}), ...today };
 }
 
+const boundText = (value: unknown, max: number) => String(value ?? "").slice(0, max);
+const boundList = (value: unknown, count: number, max: number) => (Array.isArray(value) ? value.slice(0, count).map((item) => boundText(item, max)) : []);
+
+/** One ledger row from the client, size-bounded on the server (plan ledger and the next-set coach's history). */
+function boundLedgerRow(row: TrainingLedger["exercises"][number]) {
+  return {
+    exerciseId: boundText(row.exerciseId, 80), name: boundText(row.name, 80), ...(row.grip ? { grip: boundText(row.grip, 60) } : {}),
+    sessions: boundList(row.sessions, 12, 40), bestE1rm: Number(row.bestE1rm) || 0, bestDate: boundText(row.bestDate, 10), weeksSinceBest: Number(row.weeksSinceBest) || 0,
+    ...(typeof row.trendKgPerWeek === "number" ? { trendKgPerWeek: row.trendKgPerWeek } : {}),
+    ...(row.returnToForm ? { returnToForm: { preBreak: boundText(row.returnToForm.preBreak, 40), breakDays: Number(row.returnToForm.breakDays) || 0, todayShare: Number(row.returnToForm.todayShare) || 1 } } : {})
+  };
+}
+
 /** A client-built ledger, size-bounded on the server so it can't be used to send arbitrary bulk text. */
 function boundTrainingLedger(ledger: TrainingLedger) {
-  const text = (value: unknown, max: number) => String(value ?? "").slice(0, max);
-  const list = (value: unknown, count: number, max: number) => (Array.isArray(value) ? value.slice(0, count).map((item) => text(item, max)) : []);
+  const text = boundText;
+  const list = boundList;
   return {
-    exercises: (Array.isArray(ledger.exercises) ? ledger.exercises : []).slice(0, 25).map((row) => ({
-      exerciseId: text(row.exerciseId, 80), name: text(row.name, 80), ...(row.grip ? { grip: text(row.grip, 60) } : {}),
-      sessions: list(row.sessions, 12, 40), bestE1rm: Number(row.bestE1rm) || 0, bestDate: text(row.bestDate, 10), weeksSinceBest: Number(row.weeksSinceBest) || 0,
-      ...(typeof row.trendKgPerWeek === "number" ? { trendKgPerWeek: row.trendKgPerWeek } : {}),
-      ...(row.returnToForm ? { returnToForm: { preBreak: text(row.returnToForm.preBreak, 40), breakDays: Number(row.returnToForm.breakDays) || 0, todayShare: Number(row.returnToForm.todayShare) || 1 } } : {})
-    })),
+    exercises: (Array.isArray(ledger.exercises) ? ledger.exercises : []).slice(0, 25).map(boundLedgerRow),
     lastSessions: (Array.isArray(ledger.lastSessions) ? ledger.lastSessions : []).slice(0, 3).map((session) => ({
       date: text(session.date, 10), ...(session.title ? { title: text(session.title, 60) } : {}),
       exercises: (Array.isArray(session.exercises) ? session.exercises : []).slice(0, 10).map((entry) => ({ name: text(entry.name, 80), ...(entry.grip ? { grip: text(entry.grip, 60) } : {}), sets: list(entry.sets, 8, 100) }))
@@ -1317,6 +1325,8 @@ export function sanitizeNextSetCoachRequest(request: NextSetCoachRequest) {
     userCalibration: request.userCalibration ? { bias: Math.max(-3, Math.min(3, Math.round(request.userCalibration.bias))), note: request.userCalibration.note.slice(0, 320) } : undefined,
     exercise: request.exercise,
     ...(request.grip ? { grip: request.grip.slice(0, 40) } : {}),
+    // The long view (2026-11-26): 16 weeks of best sets with this grip, the trend and the best level.
+    ...(request.history && typeof request.history === "object" ? { history: boundLedgerRow(request.history) } : {}),
     ...(anchorFromRequest(request.loadAnchor) ? { returnToForm: { preBreakSet: { weightKg: request.loadAnchor!.weightKg, reps: request.loadAnchor!.reps, rir: request.loadAnchor!.rir ?? null }, breakDays: Math.round(request.loadAnchor!.breakDays), sessionsSinceReturn: Math.round(request.loadAnchor!.sessionsSinceReturn), todayShare: anchorFromRequest(request.loadAnchor)!.multiplier } } : {}),
     trainingFocus: request.trainingFocus,
     intensityZone: request.intensityZone,

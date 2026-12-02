@@ -72,6 +72,23 @@ export const BUILT_IN_TEMPLATES: CustomWorkoutTemplate[] = [
     ]
   },
   {
+    // Saved from a post (2026-12-02): an upper-body complex with one bell, 6 reps of each move back to back.
+    id: "kb-upper-complex",
+    goal: "amrap",
+    title: "Upper-body kettlebell complex",
+    summary: "5 moves · one bell · 6 reps each",
+    kind: "amrap",
+    durationMin: 15,
+    guidance: ["Start lighter than you think: form first, load second", "One bell for the whole complex, rest as needed between rounds", "Builds shoulders, arms, chest, upper back and core stability"],
+    items: [
+      { exerciseId: "kettlebell-pullover-triceps-extension", sets: 1, reps: 6, weightKg: 12 },
+      { exerciseId: "kettlebell-curl-press-out", sets: 1, reps: 6, weightKg: 12 },
+      { exerciseId: "kettlebell-crush-curl-to-press", sets: 1, reps: 6, weightKg: 12 },
+      { exerciseId: "kettlebell-upright-row", sets: 1, reps: 6, weightKg: 12 },
+      { exerciseId: "kettlebell-halo", sets: 1, reps: 6, weightKg: 12, note: "alternate direction" }
+    ]
+  },
+  {
     id: "kb-amrap-12-swing-squat",
     goal: "amrap",
     title: "12-min swing & squat AMRAP",

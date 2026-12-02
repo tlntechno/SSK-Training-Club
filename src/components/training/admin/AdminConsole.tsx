@@ -3,7 +3,8 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { Activity, AlertTriangle, ArrowLeft, BarChart3, CheckCircle2, Copy, Crown, Download, Gift, ListChecks, RefreshCw, Search, Server, Shield, Sparkles, Upload, Users, X } from "lucide-react";
 import { ACCOUNT_TIERS, TIER_MODEL_LABELS, TIER_ORDER, type AccountTier, type TierModelMode } from "@/features/training/accountTiers";
-import type { AdminOverview, AdminUserRow } from "@/features/training/adminConsole";
+import type { AdminOverview, AdminUserRow, AiCostFigure } from "@/features/training/adminConsole";
+import { USD_TO_SEK } from "@/features/training/aiCosts";
 import { AdminBarChart, type ChartSeries } from "./AdminChart";
 import { AiCostSettings } from "../AiCostSettings";
 import { AiQualityStats } from "./AiQualitySection";
@@ -28,6 +29,10 @@ const MODEL_SERIES: ChartSeries[] = [
 const ROUTE_LABELS: Record<string, string> = { coach: "Workout plans", "coach-chat": "Coach chat", "next-set": "Next-set suggestions", "library-exercise": "Exercise drafts" };
 
 const usd = (value: number) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: value < 1 ? 3 : 2 }).format(value);
+const kr = (value: number) => `${(value * USD_TO_SEK).toLocaleString("sv-SE", { maximumFractionDigits: value * USD_TO_SEK < 10 ? 2 : 0 })} kr`;
+/** "12 kr" when everything is measured, "12–15 kr" when part of it is estimated (2026-11-26). */
+const costText = (figure: AiCostFigure) => (figure.estimatedRequests && figure.high - figure.low > 0.0005 ? `${kr(figure.low)}–${kr(figure.high)}` : kr(figure.high));
+const costDetail = (figure: AiCostFigure) => `${kr(figure.measured)} measured (${usd(figure.measured)})${figure.estimatedRequests ? ` + ${Math.round(figure.estimatedRequests)} requests estimated` : ""}`;
 const shortDay = (day: string) => new Date(`${day}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
 const longDay = (day: string) => new Date(`${day}T12:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
 const dateTime = (iso: string) => new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
@@ -177,7 +182,7 @@ function OverviewSection({ overview, now, onOpenUser }: { overview: AdminOvervie
         <Kpi icon={Activity} label="Active" value={`${totals.activeToday} today`} detail={`${totals.active7d} in the last 7 days`} />
         <Kpi icon={CheckCircle2} label="Workouts" value={String(totals.workouts7d)} detail="Completed in the last 7 days" />
         <Kpi icon={Sparkles} label="AI requests" value={String(totals.ai7d)} detail={`${totals.aiToday} today · last 7 days`} />
-        <Kpi icon={BarChart3} label="AI cost (est.)" value={usd(totals.aiCost30d.high)} detail={`Up to, last 30 days · ${usd(totals.aiCost7d.high)} this week`} />
+        <Kpi icon={BarChart3} label="AI cost, 30 days" value={costText(totals.aiCost30d)} detail={`${costText(totals.aiCost7d)} this week · ${kr(totals.aiCost30d.measured)} measured`} />
         <Kpi icon={Crown} label="Plans" value={`${totals.paidPlans} paid`} detail={`${totals.waitlist} on the waitlist`} />
       </div>
       <div className="admin-grid-2">
@@ -281,7 +286,7 @@ function UsersSection({ overview, now, selectedId, onSelect }: { overview: Admin
                 <td className="is-num">{user.workouts7d} / {user.workoutsCompleted}</td>
                 <td className="is-num">{user.calibrationPercent === null ? "No data" : `${user.calibrationPercent}%`}</td>
                 <td className="is-num">{user.admin ? "No limit" : `${user.usedToday} / ${user.limit}`}</td>
-                <td className="is-num">{user.ai7d}</td>
+                <td className="is-num">{user.ai7d}{user.aiCostMeasured7d ? <small>{kr(user.aiCostMeasured7d)}</small> : null}</td>
                 <td>{user.createdAt ? shortDay(user.createdAt.slice(0, 10)) : "Unknown"}</td>
               </tr>
             ))}
@@ -373,8 +378,8 @@ function AiSection({ overview }: { overview: AdminOverview }) {
     <div className="admin-stack">
       <div className="admin-kpis admin-kpis--3">
         <Kpi icon={Sparkles} label="Today" value={String(overview.totals.aiToday)} detail="AI requests, all accounts" />
-        <Kpi icon={BarChart3} label="Cost last 7 days (est.)" value={`${usd(overview.totals.aiCost7d.low)} – ${usd(overview.totals.aiCost7d.high)}`} detail="From typical token use per request" />
-        <Kpi icon={BarChart3} label="Cost last 30 days (est.)" value={`${usd(overview.totals.aiCost30d.low)} – ${usd(overview.totals.aiCost30d.high)}`} detail="Check the OpenAI dashboard for the real bill" />
+        <Kpi icon={BarChart3} label="Cost last 7 days" value={costText(overview.totals.aiCost7d)} detail={costDetail(overview.totals.aiCost7d)} />
+        <Kpi icon={BarChart3} label="Cost last 30 days" value={costText(overview.totals.aiCost30d)} detail={costDetail(overview.totals.aiCost30d)} />
       </div>
       <AdminBarChart title="AI requests by model" subtitle="Per day, last 30 days" points={points} series={MODEL_SERIES} height={240} emptyText="No AI requests recorded yet. They are counted from now on." />
       <div className="admin-grid-2">
@@ -390,7 +395,7 @@ function AiSection({ overview }: { overview: AdminOverview }) {
         <section className="admin-card">
           <h3>Most AI requests</h3>
           <p className="admin-muted">Last 7 days</p>
-          {top.length ? <table className="admin-table admin-table--compact"><tbody>{top.map((user) => <tr key={user.id}><td>{user.name || user.email}</td><td>{planLabel(user)}</td><td className="is-num">{user.ai7d}</td></tr>)}</tbody></table> : <p className="admin-muted">No AI requests this week.</p>}
+          {top.length ? <table className="admin-table admin-table--compact"><tbody>{top.map((user) => <tr key={user.id}><td>{user.name || user.email}</td><td>{planLabel(user)}</td><td className="is-num">{user.ai7d}</td><td className="is-num" data-testid="admin-user-ai-cost">{user.aiCostMeasured7d ? kr(user.aiCostMeasured7d) : "–"}</td></tr>)}</tbody></table> : <p className="admin-muted">No AI requests this week.</p>}
         </section>
       </div>
       <CostCalculator />
