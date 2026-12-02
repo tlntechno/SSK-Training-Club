@@ -2020,8 +2020,9 @@ assert.equal(getCoachModelForMode("aiAssistCheap"), "gpt-6-luna", "Value AI assi
 assert.equal(getCoachModelForMode("aiAssistQuality"), "gpt-6-astra", "Quality AI assist uses GPT-6 Astra");
 assert.equal(getCoachModelForMode("aiAssistSol"), "gpt-6.1-sol", "Balanced AI assist uses GPT-6.1 Sol");
 const solWorkoutEstimate = estimateAiCost("aiAssistSol", "workout");
-assert.ok(Math.abs(solWorkoutEstimate.low - 0.039) < 0.000001, "Sol workout cost uses verified input and output prices");
-assert.ok(Math.abs(solWorkoutEstimate.high - 0.13) < 0.000001, "Sol high estimate includes the workout output budget");
+// 2026-11-26: 18-34k input with half read from the prompt cache (Sol: $2 uncached, $0.10 cached per million), 1.5-4k output.
+assert.ok(Math.abs(solWorkoutEstimate.low - 0.0339) < 0.000001, "Sol workout cost uses verified input, cached and output prices");
+assert.ok(Math.abs(solWorkoutEstimate.high - 0.0757) < 0.000001, "Sol high estimate includes the workout output budget");
 assert.ok(estimateAiCost("aiAssistCheap", "workout").high < solWorkoutEstimate.low, "Model comparison distinguishes Luna's lower cost");
 assert.deepEqual(estimateAiCost("rulesOnly", "nextSet"), { low: 0, high: 0 }, "Local suggestions have no API cost");
 assert.deepEqual(estimateAiSessionCost("aiAssistSol", { workout: 2, nextSet: 0, chat: 0, exercise: 0 }), { low: solWorkoutEstimate.low * 2, high: solWorkoutEstimate.high * 2 }, "Session costs scale with request counts");
@@ -2692,6 +2693,9 @@ console.log("Training domain tests passed: scoring, adaptations, history integri
   assert.ok(Object.keys(ledger.weeklyMuscles).length > 0, "Weekly muscle volume");
   const plateau = buildTrainingLedger(workouts.map((workout) => ({ ...workout, exercises: workout.exercises.map((entry) => ({ ...entry, sets: entry.sets.map((set) => ({ ...set, weightKg: 60 })) })) })), [], [], now);
   assert.ok(plateau.exercises.find((row) => row.exerciseId === "bench-press").weeksSinceBest >= 8, "A flat lift shows weeks since its best");
+  const { ledgerRowFor } = require(join(buildDir, "trainingLedger.js"));
+  assert.deepEqual(ledgerRowFor(workouts, "bench-press", "Standard", now), bench, "The next-set coach gets the same row as the plan ledger");
+  assert.equal(ledgerRowFor(workouts, "bench-press", "none/wide/overhand", now), undefined, "Another width has its own history (none here)");
   console.log(`Ledger tests passed: a year of training in ${ledgerTokens(ledger)} tokens.`);
 }
 

@@ -3,15 +3,15 @@
 import { useEffect, useState } from "react";
 import { Activity, BarChart3, CheckCircle2, Timer } from "lucide-react";
 import { COACH_MODELS } from "@/features/training/coachModels";
+import { USD_TO_SEK } from "@/features/training/aiCosts";
 import type { AiStatsSummary, ProfilingLevel } from "@/features/training/aiStats";
 
 /**
  * AI quality (2026-11-25): how often AI answers are used or refused and why, how fast and expensive they are, and how
  * users react to suggestions, split by how well the coach knows them. Counts only; data from /api/training/admin/ai-stats.
  */
-const KIND_LABELS = { plan: "Workout plans", nextSet: "Next-set suggestions", chat: "Coach chat" } as const;
+const KIND_LABELS = { plan: "Workout plans", nextSet: "Next-set suggestions", chat: "Coach chat", exercise: "Library exercises" } as const;
 const LEVEL_LABELS: Record<ProfilingLevel, string> = { low: "Coach learning (<50%)", mid: "Partly calibrated (50–99%)", full: "Calibrated (100%)" };
-const USD_TO_SEK = 10.5;
 const modelLabel = (id: string) => COACH_MODELS.find((model) => model.id === id)?.label ?? id;
 const pct = (value: number) => `${Math.round(value * 100)}%`;
 const seconds = (ms?: number) => (typeof ms === "number" ? `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)} s` : "–");
@@ -82,11 +82,11 @@ export function AiQualityStats({ userId, compact = false }: { userId?: string; c
         <p className="admin-muted">Split by how well the coach knows the user: early suggestions are expected to miss more.</p>
         {stats?.reactions.length ? (
           <table className="admin-table admin-table--compact">
-            <thead><tr><th>What</th><th>From</th><th>Coach knows the user</th><th className="is-num">Applied</th><th className="is-num">Skipped</th><th className="is-num">Good</th><th className="is-num">Too light</th><th className="is-num">Too heavy</th><th className="is-num">Chose</th></tr></thead>
+            <thead><tr><th>What</th><th>From</th><th>Coach knows the user</th><th className="is-num">Applied</th><th className="is-num">Skipped</th><th className="is-num">Adjusted</th><th className="is-num">Good</th><th className="is-num">Too light</th><th className="is-num">Too heavy</th><th className="is-num">Chose</th></tr></thead>
             <tbody>{stats.reactions.sort((a, b) => a.kind.localeCompare(b.kind) || a.level.localeCompare(b.level)).map((row) => (
               <tr key={`${row.kind}-${row.source}-${row.level}`} data-testid="admin-ai-reaction-row">
                 <td>{KIND_LABELS[row.kind]}</td><td>{row.source === "ai" ? "AI" : "Rules"}</td><td>{LEVEL_LABELS[row.level]}</td>
-                <td className="is-num">{row.counts.applied ?? 0}</td><td className="is-num">{row.counts.skipped ?? 0}</td><td className="is-num">{row.counts.good ?? 0}</td>
+                <td className="is-num">{row.counts.applied ?? 0}</td><td className="is-num">{row.counts.skipped ?? 0}</td><td className="is-num">{row.counts.adjusted ?? 0}</td><td className="is-num">{row.counts.good ?? 0}</td>
                 <td className="is-num">{row.counts.tooLight ?? 0}</td><td className="is-num">{row.counts.tooHeavy ?? 0}</td><td className="is-num">{(row.counts.choseAi ?? 0) + (row.counts.choseLocal ?? 0)}</td>
               </tr>
             ))}</tbody>
