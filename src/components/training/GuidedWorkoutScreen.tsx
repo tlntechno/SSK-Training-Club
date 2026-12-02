@@ -549,12 +549,14 @@ export function GuidedWorkoutScreen({
   };
 
   const startWorkout = () => {
+    // Part 2 of a session that just ended (2026-12-02): already warm, so straight to the first exercise.
+    const warm = Boolean(workout.continuesWorkoutId);
     updateFlow({
-      phase: "warmup",
+      phase: warm ? "exercise" : "warmup",
       activeEntryId: firstFlowEntryId,
       expandedSetId: null,
       startedAt: new Date().toISOString(),
-      warmupDone: false
+      warmupDone: warm
     });
   };
 

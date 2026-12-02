@@ -229,3 +229,42 @@ test("per-hand exercise: the next-set suggestion is given per hand", async ({ pa
   await expect(suggestion).toBeVisible({ timeout: 10_000 });
   await expect(suggestion.locator(".training-float-suggestion__row strong")).toContainText("kg/hand");
 });
+
+// 2026-12-02: a workout started right after another one asks whether it is part 2 of that session; part 2 skips the
+// warmup and keeps today as one session.
+test("starting right after an AMRAP offers part 2 of the same session", async ({ page }) => {
+  await page.getByTestId("build-workout").click();
+  let builder = page.getByTestId("workout-builder");
+  await builder.getByTestId("builder-goal-amrap").click();
+  await builder.getByTestId("builder-template-kb-upper-complex").click();
+  await builder.getByTestId("builder-start").click();
+  await page.getByTestId("amrap-start").click();
+  await expect(page.getByTestId("amrap-screen")).toHaveAttribute("data-state", "running", { timeout: 6000 });
+  for (let station = 0; station < 5; station += 1) await page.getByTestId("amrap-done").click();
+  await page.getByTestId("amrap-finish-early").click();
+  await page.getByTestId("amrap-finish").getByRole("button", { name: /Tough/ }).click();
+  await page.getByTestId("amrap-save").click();
+  await expect(page.getByTestId("workout-completion-receipt")).toBeVisible();
+
+  await page.locator('nav[aria-label="Training app sections"]').getByRole("button", { name: "Today", exact: true }).click();
+  await page.getByTestId("build-workout").click();
+  builder = page.getByTestId("workout-builder");
+  await builder.getByTestId("builder-goal-lift").click();
+  await builder.getByTestId("builder-from-scratch").click();
+  await builder.getByTestId("builder-search").fill("bench");
+  await builder.getByRole("button", { name: "Add Bench press", exact: true }).click();
+  await builder.getByRole("button", { name: /^Done/ }).click();
+  await builder.getByTestId("builder-start").click();
+
+  const ask = page.getByTestId("continue-session");
+  await expect(ask).toContainText("Add this to Upper-body kettlebell complex?");
+  await ask.getByTestId("continue-session-add").click();
+  await expect(page.getByTestId("workout-screen")).toBeVisible();
+  await page.getByTestId("workout-screen").getByRole("button", { name: "Start workout" }).click();
+  await expect(page.getByTestId("guided-warmup"), "Already warm: no warmup for part 2").toHaveCount(0);
+  await expect(page.locator(".training-exercise-card--active")).toBeVisible();
+  const draft = await page.evaluate(() => JSON.parse(localStorage.getItem("ssk-training-active-workout") ?? "{}"));
+  expect(draft.title).toBe("Upper-body kettlebell complex · part 2");
+  const amrap = (await storedWorkouts(page)).find((workout) => workout.format?.kind === "amrap") as { id?: string } | undefined;
+  expect(draft.continuesWorkoutId).toBe(amrap?.id);
+});

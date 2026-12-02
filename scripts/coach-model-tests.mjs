@@ -14,6 +14,8 @@ function load(path, overrides = {}, globals = {}) {
   const filename = resolve(root, path);
   if (cache.has(filename) && !Object.keys(overrides).length) return cache.get(filename);
   const testModule = { exports: {} };
+  // Cached before it runs, like Node, so circular imports get the partly loaded module instead of recursing.
+  if (!Object.keys(overrides).length) cache.set(filename, testModule.exports);
   const code = ts.transpileModule(readFileSync(filename, "utf8"), {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS }
   }).outputText;

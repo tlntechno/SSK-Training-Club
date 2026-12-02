@@ -178,7 +178,7 @@ export function TrainingCoachDashboard({
   const aiEnabled = providerConfig.mode !== "rulesOnly";
   const currentDateKey = localDateKey(currentDate);
   const hasFreshCheckIn = isReadinessCheckInFresh({ readiness: data.readiness, workouts: data.workouts, now: currentDate });
-  const sameDayWorkouts = data.workouts.filter((workout) => workout.completed && localDateKey(workout.completedAt ?? workout.date) === currentDateKey);
+  const sameDayWorkouts = data.workouts.filter((workout) => workout.completed && !workout.continuesWorkoutId && localDateKey(workout.completedAt ?? workout.date) === currentDateKey);
   const sameDayCardio = data.cardio.filter((session) => localDateKey(session.date) === currentDateKey);
   const sameDayRecovery = data.recovery.filter((session) => localDateKey(session.date) === currentDateKey);
   const secondaryOptions = decision.options.filter((option) => option.id !== recommended.id);
@@ -225,7 +225,7 @@ export function TrainingCoachDashboard({
   };
 
   const checkInForAction = () => readinessCheckIn;
-  const recentWorkouts = data.workouts.filter((workout) => workout.completed && currentDate.getTime() - new Date(workout.completedAt ?? workout.date).getTime() < 7 * 86400000);
+  const recentWorkouts = data.workouts.filter((workout) => workout.completed && !workout.continuesWorkoutId && currentDate.getTime() - new Date(workout.completedAt ?? workout.date).getTime() < 7 * 86400000);
   const showPlan = planOpen && hasFreshCheckIn;
   const saveNote = () => {
     onSaveCoachNote({

@@ -5,6 +5,7 @@ import { migrateMergedExercises } from "./exerciseGrips";
 import { AI_TIMEOUT_DEFAULT_MS, AI_TIMEOUT_MAX_MS, AI_TIMEOUT_MIN_MS, buildIllnessPolicy, normalizeIllnessLevel } from "./types";
 import { normalizeExercisePreferences } from "./exercisePreferences";
 import { normalizeEffortIntent } from "./effortIntent";
+import { isHardSet } from "./scoring";
 import type {
   AdaptivePlanOption,
   BodyMetric,
@@ -87,16 +88,24 @@ function getSameDayCompletedWorkouts(workouts: WorkoutSession[], now = new Date(
   return workouts.filter((session) => session.completed && dateKey(session.date) === key);
 }
 
+/** Separate sessions today: a "part 2" added to an earlier session is the same session (2026-12-02). */
+function countSameDaySessions(workouts: WorkoutSession[]) {
+  return workouts.filter((session) => !session.continuesWorkoutId).length;
+}
+
+/**
+ * Hard sets logged today (2026-12-02): only sets near failure count (isHardSet: 3 or fewer reps in reserve). An AMRAP
+ * logs a set per station and round, so 5 rounds of 5 stations used to count as 25 "hard" sets even when it felt
+ * moderate, which turned every later session that day into recovery.
+ */
 function countLoggedHardSets(workouts: WorkoutSession[]) {
-  return workouts.reduce(
-    (total, session) =>
-      total +
-      session.exercises.reduce(
-        (entryTotal, entry) => entryTotal + entry.sets.filter((set) => set.type !== "warmup" && set.type !== "prehab" && !set.pain && set.reps > 0).length,
-        0
-      ),
-    0
-  );
+  return workouts.reduce((total, session) => total + session.exercises.reduce((entryTotal, entry) => entryTotal + entry.sets.filter((set) => !set.pain && isHardSet(set)).length, 0), 0);
+}
+
+/** Today was genuinely heavy: lots of hard sets, or a session rated brutal (session RPE 10). */
+const SAME_DAY_HEAVY_HARD_SETS = 15;
+function sameDayWasHeavy(workouts: WorkoutSession[], hardSets: number) {
+  return hardSets >= SAME_DAY_HEAVY_HARD_SETS || workouts.some((session) => (session.postSession?.sessionRpe ?? 0) >= 10);
 }
 
 export function createDefaultReadinessCheckIn(now = new Date()): ReadinessCheckIn {
@@ -362,6 +371,7 @@ function buildReadinessScore(input: BuildAdaptiveCoachDecisionInput, now: Date):
   }
 
   if (sameDayWorkouts.length > 0) {
+    const sessions = countSameDaySessions(sameDayWorkouts);
     const impact = sameDayHardSets >= 6 ? -14 : -9;
     score += impact;
     addFactor(factors, {
@@ -369,7 +379,7 @@ function buildReadinessScore(input: BuildAdaptiveCoachDecisionInput, now: Date):
       label: "Trained today",
       impact,
       tone: sameDayHardSets >= 6 ? "caution" : "neutral",
-      detail: `${sameDayWorkouts.length} completed session${sameDayWorkouts.length === 1 ? "" : "s"} already logged today. Session two should stay lower fatigue.`
+      detail: `${sessions} completed session${sessions === 1 ? "" : "s"} already logged today. Session two should stay lower fatigue.`
     });
   }
 
@@ -613,7 +623,9 @@ export function buildAdaptiveCoachDecision(input: BuildAdaptiveCoachDecisionInpu
   let recommendedOptionId = getRecommendedOptionId(readiness.value, input.readiness.pain);
   const illness = buildIllnessPolicy(input.readiness);
   if (illness.active) recommendedOptionId = "recovery";
-  if ((sameDayPain || sameDayHardSets >= 4) && recommendedOptionId !== "recovery") {
+  // Later the same day (2026-12-02): recovery only after pain or a genuinely heavy day; otherwise an easier session
+  // below, which keeps the muscles trained earlier protected and works the rest.
+  if ((sameDayPain || sameDayWasHeavy(sameDayWorkouts, sameDayHardSets)) && recommendedOptionId !== "recovery") {
     recommendedOptionId = "recovery";
   } else if (context?.returnRamp.active && recommendedOptionId === "planned") {
     recommendedOptionId = "easier";
@@ -626,7 +638,7 @@ export function buildAdaptiveCoachDecision(input: BuildAdaptiveCoachDecisionInpu
   }
   const effortIntent = normalizeEffortIntent(input.readiness.effortIntent);
   if (effortIntent <= 2 && recommendedOptionId === "planned") recommendedOptionId = "easier";
-  const options = buildPlanOptions(input, recommendedOptionId, sameDayWorkouts.length, readiness.value);
+  const options = buildPlanOptions(input, recommendedOptionId, countSameDaySessions(sameDayWorkouts), readiness.value);
   const selected = options.find((option) => option.id === recommendedOptionId) ?? options[0];
   const recoveryWarnings = input.recovery.filter((session) => isWithinRollingWeek(session.date, now) && session.dizzinessOrHeadache).length;
   const warnings: string[] = [];

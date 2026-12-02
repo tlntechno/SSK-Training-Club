@@ -482,6 +482,8 @@ export interface AmrapFormat {
 }
 
 export interface WorkoutSession {
+  /** A "part 2" added after an earlier session the same day (2026-12-02): logged on its own, counted as that session. */
+  continuesWorkoutId?: string;
   id: string;
   date: string;
   title?: string;

@@ -62,6 +62,7 @@ import { AmrapWorkoutScreen } from "./AmrapWorkoutScreen";
 import { amrapElapsedMs, buildCustomWorkout, formatAmrapResult, type CustomWorkoutDraft } from "@/features/training/customWorkout";
 import { computeSuggestionBias, describeSuggestionBias, readSuggestionVotes } from "./suggestionCalibration";
 import { setReactionCalibration, setReactionSignedIn } from "./aiReactions";
+import { ContinueSessionDialog } from "./ContinueSessionDialog";
 import "./palette.css";
 import "./training-premium.css";
 // Liquid-glass layer (branch liquid-glass); imported after the workout screen styles so it wins ties.
@@ -448,6 +449,16 @@ function readStoredDraftWorkout(now = new Date()): WorkoutSession | null {
   }
 }
 
+/** The newest workout finished in the last 2 hours today, if any: a new workout may be part 2 of it (2026-12-02). */
+function recentFinishedWorkout(workouts: WorkoutSession[], now: Date) {
+  const nowMs = now.getTime();
+  return [...workouts]
+    .filter((workout) => workout.completed && workout.completedAt && localDateKey(new Date(workout.completedAt)) === localDateKey(now))
+    // The app clock ticks every so often, so a workout finished seconds ago can look slightly in the future.
+    .filter((workout) => { const at = new Date(workout.completedAt!).getTime(); return at - nowMs <= 10 * 60 * 1000 && nowMs - at <= 2 * 60 * 60 * 1000; })
+    .sort((a, b) => (b.completedAt ?? "").localeCompare(a.completedAt ?? ""))[0];
+}
+
 /** The workout the user picked (Today, the picker, the builder, the test). Other drafts show the picker first. */
 const CHOSEN_DRAFT_KEY = "spark-chosen-workout";
 function readChosenDraftId() {
@@ -780,6 +791,7 @@ export function TrainingApp() {
   // Shared devices: a different account must choose what happens to the training log already on this device
   // before anything syncs (it could be someone else's).
   const [accountCheck, setAccountCheck] = useState<"pending" | "ok" | { other: string }>("pending");
+  const [pendingContinue, setPendingContinue] = useState<{ draft: CustomWorkoutDraft; recent: WorkoutSession } | null>(null);
   const [syncState, setSyncState] = useState<TrainingSyncState>({ status: "idle", message: "Local first. Sign in to sync." });
   // A failed sync goes to the owner's admin console too (2026-11-20).
   useEffect(() => { if (syncState.status === "error") reportAppError("sync", syncState.message); }, [syncState.status, syncState.message]);
@@ -2664,8 +2676,24 @@ export function TrainingApp() {
   };
 
   /** Workout builder: load the built workout (sets & reps or AMRAP) and open it. Replaces the current draft. */
+  /**
+   * Start a built workout. Shortly after finishing another one today (within 2 hours), ask first whether this is part 2
+   * of that session or a new session (2026-12-02).
+   */
   const startCustomWorkout = (draft: CustomWorkoutDraft) => {
-    const built = buildCustomWorkout(draft, { blockId: activeBlockId, now: trainingNow, newId });
+    const recent = recentFinishedWorkout(data.workouts, trainingNow);
+    if (recent) {
+      setPendingContinue({ draft, recent });
+      return;
+    }
+    startCustomWorkoutNow(draft);
+  };
+
+  const startCustomWorkoutNow = (draft: CustomWorkoutDraft, continues?: WorkoutSession) => {
+    const builtNew = buildCustomWorkout(draft, { blockId: activeBlockId, now: trainingNow, newId });
+    const rootId = continues ? continues.continuesWorkoutId ?? continues.id : undefined;
+    const rootTitle = continues ? (data.workouts.find((item) => item.id === rootId)?.title ?? continues.title ?? "Today's workout").replace(/ · part \d+$/, "") : undefined;
+    const built = continues && rootId ? { ...builtNew, continuesWorkoutId: rootId, title: `${rootTitle} · part ${1 + data.workouts.filter((item) => item.id === rootId || item.continuesWorkoutId === rootId).length}` } : builtNew;
     // Exercises handed to the coach get today's sets, reps, weight and rest from the coach's own rules (2026-11-24).
     // The built workout keeps the builder's order (rows for unknown exercises are dropped), so rows and entries line up.
     const rows = draft.items.filter((item) => exerciseById.has(item.exerciseId));
@@ -2683,7 +2711,7 @@ export function TrainingApp() {
       const estimatedDurationMin = estimateWorkoutDuration({ ...built, exercises: exercisesNext }, exercises);
       return { ...built, exercises: exercisesNext, estimatedDurationMin, durationMin: estimatedDurationMin };
     })() : built;
-    setDraftWorkout({ ...workout, sessionSlot: todaysReadiness.sessionSlot ?? inferSessionSlot(trainingNow) });
+    setDraftWorkout({ ...workout, sessionSlot: continues?.sessionSlot ?? todaysReadiness.sessionSlot ?? inferSessionSlot(trainingNow) });
     markWorkoutChosen(workout.id);
     if (activeRestTimer) void cancelRestNotification(activeRestTimer);
     setActiveRestTimer(null);
@@ -3655,6 +3683,14 @@ export function TrainingApp() {
           onSignOut={() => { setAccountCheck("pending"); void signOut(); }}
         />
       ) : null}
+      {pendingContinue ? (
+        <ContinueSessionDialog
+          previousTitle={pendingContinue.recent.title ?? "today's workout"}
+          onContinue={() => { const { draft, recent } = pendingContinue; setPendingContinue(null); startCustomWorkoutNow(draft, recent); }}
+          onNewSession={() => { const { draft } = pendingContinue; setPendingContinue(null); startCustomWorkoutNow(draft); }}
+          onCancel={() => setPendingContinue(null)}
+        />
+      ) : null}
       {builderState ? <WorkoutBuilder
         initial={builderState.initial}
         readiness={todaysReadiness}
@@ -3849,6 +3885,8 @@ function ProgressScreen({
   const [historyView, setHistoryView] = useState<ProgressHistoryView>("workouts");
   const checkIns = [...data.readiness].sort((a, b) => b.date.localeCompare(a.date));
   const completedWorkouts = [...data.workouts].filter((workout) => workout.completed).sort((a, b) => b.date.localeCompare(a.date));
+  // "Part 2" of a session is logged on its own but counts as the same workout (2026-12-02).
+  const completedSessionCount = completedWorkouts.filter((workout) => !workout.continuesWorkoutId).length;
   const cycle = trainingContext?.cycle;
   const currentCycleLabel = cycleLabel(activeBlockId);
   const week = summarizeWeek({ workouts: data.workouts, cardio: data.cardio, recovery: data.recovery, catalog: exercises, target: data.profile.weeklyTrainingAvailability, now: currentDate });
@@ -3861,7 +3899,7 @@ function ProgressScreen({
         <div>
           <span className="training-label">Progress</span>
           <h2>How it&rsquo;s going</h2>
-          <p>{completedWorkouts.length} {completedWorkouts.length === 1 ? "workout" : "workouts"} logged · your week, lifts, body and cycle.</p>
+          <p>{completedSessionCount} {completedSessionCount === 1 ? "workout" : "workouts"} logged · your week, lifts, body and cycle.</p>
         </div>
       </div>
       <div className="training-progress-menu" aria-label="Progress sections">
@@ -4898,7 +4936,7 @@ function buildCoachLoadAnchors(data: TrainingBackup, deterministicDraft: Workout
 
 function buildCoachDraftRequest(data: TrainingBackup, readiness: ReadinessCheckIn, localDecision: CoachDraftRequest["localDecision"], deterministicDraft: WorkoutSession, now = new Date(), userRequest?: string): CoachDraftRequest {
   const todayKey = localDateKey(now);
-  const sameDaySessions = data.workouts.filter((workout) => workout.completed && localDateKey(new Date(workout.date)) === todayKey);
+  const sameDaySessions = data.workouts.filter((workout) => workout.completed && !workout.continuesWorkoutId && localDateKey(new Date(workout.date)) === todayKey);
   const block = getBlock(deterministicDraft.blockId);
   const recentWorkouts = data.workouts.slice(0, 14);
   const recentCardio = collectCardioSessions(data.cardio, data.workouts, exercises).slice(0, 14);
