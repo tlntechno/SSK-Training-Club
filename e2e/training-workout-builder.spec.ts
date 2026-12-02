@@ -268,3 +268,44 @@ test("starting right after an AMRAP offers part 2 of the same session", async ({
   const amrap = (await storedWorkouts(page)).find((workout) => workout.format?.kind === "amrap") as { id?: string } | undefined;
   expect(draft.continuesWorkoutId).toBe(amrap?.id);
 });
+
+// 2026-12-02: a finished round is a clear break with a suggested rest; the big button skips it. How-to previews stay one
+// tap away with the clock on screen, and "I've done these before" quiets them.
+test("AMRAP: round done, suggested rest, skip with the big button, and how-to previews", async ({ page }) => {
+  await page.clock.install();
+  await page.getByTestId("build-workout").click();
+  const builder = page.getByTestId("workout-builder");
+  await builder.getByTestId("builder-goal-amrap").click();
+  await builder.getByTestId("builder-template-kb-upper-complex").click();
+  await builder.getByTestId("builder-start").click();
+
+  const screen = page.getByTestId("amrap-screen");
+  await expect(page.getByTestId("amrap-new-moves")).toBeVisible();
+  await screen.getByRole("button", { name: "Show how to do Kettlebell halo" }).click();
+  await expect(screen.locator(".training-amrap__circuit .training-preview-panel, .training-amrap__circuit .training-amrap__preview").first()).toBeVisible();
+  await page.getByTestId("amrap-known").click();
+  await expect(page.getByTestId("amrap-new-moves")).toHaveCount(0);
+
+  await page.getByTestId("amrap-start").click();
+  await page.clock.fastForward(4000);
+  await expect(screen).toHaveAttribute("data-state", "running");
+  // How to, mid-workout, with the clock still showing.
+  await screen.locator(".training-amrap__now").getByRole("button", { name: /how to do/ }).click();
+  await expect(page.getByTestId("amrap-preview")).toBeVisible();
+  await expect(page.getByTestId("amrap-clock")).toBeVisible();
+
+  for (let station = 0; station < 5; station += 1) {
+    await page.clock.fastForward(20000);
+    await page.getByTestId("amrap-done").click();
+  }
+  const rest = page.getByTestId("amrap-rest");
+  await expect(rest).toBeVisible();
+  await expect(rest).toContainText(/Round 1 done in 1:4\d/);
+  await expect(page.getByTestId("amrap-round")).toHaveText("Round 1 done");
+  await expect(page.getByTestId("amrap-rest-left")).toHaveText(/0:[12]\d/);
+  await expect(page.getByTestId("amrap-done")).toContainText("Skip rest · round 2");
+  await page.getByTestId("amrap-done").click();
+  await expect(page.getByTestId("amrap-rest")).toHaveCount(0);
+  await expect(page.getByTestId("amrap-round")).toHaveText("Round 2");
+  await expect(screen.locator(".training-amrap__now")).toContainText("Now · 1 of 5");
+});

@@ -2720,3 +2720,42 @@ console.log("Training domain tests passed: scoring, adaptations, history integri
   assert.deepEqual([profilingLevel(20), profilingLevel(70), profilingLevel(100), profilingLevel(undefined)], ["low", "mid", "full", "low"]);
   console.log("AI stats tests passed: outcomes, latency, cache share, cost and reactions by profiling level.");
 }
+
+{
+  // AMRAP rounds (2026-12-02): a clear break after each round with a suggested rest; Done skips it.
+  const amrap = require(join(buildDir, "customWorkout.js"));
+  const base = { kind: "amrap", durationMin: 15, startedAt: new Date(0).toISOString(), pausedMs: 0, cursor: 0, roundTimes: [] };
+  const at = (ms) => ms; // the clock: ms since start
+  let format = base;
+  for (let station = 0; station < 4; station += 1) format = amrap.advanceAmrap(format, 5, at(20000 + station * 20000));
+  const firstRound = amrap.advanceAmrap(format, 5, at(100000));
+  const firstRest = amrap.suggestAmrapRest(firstRound, [], amrap.amrapRemainingMs(firstRound, at(100000)));
+  assert.equal(firstRest.ms, 20000, "After a 100 s first round with no history: a 20 s breather");
+  format = amrap.advanceAmrap(format, 5, at(100000), firstRest.ms);
+  assert.equal(amrap.amrapIsResting(format), true, "Finishing the last station starts the rest");
+  assert.equal(format.cursor, 0);
+  assert.equal(amrap.amrapRestLeftMs(format, at(110000)), 10000, "The rest counts down on the workout clock");
+  format = amrap.advanceAmrap(format, 5, at(115000));
+  assert.equal(amrap.amrapIsResting(format), false, "Done during the rest starts the next round");
+  assert.equal(format.cursor, 0, "Skipping the rest doesn't tick off a station");
+  assert.deepEqual(format.rests, [15000], "The rest taken is kept per round");
+  for (let station = 0; station < 4; station += 1) format = amrap.advanceAmrap(format, 5, at(140000 + station * 25000));
+  const second = amrap.advanceAmrap(format, 5, at(245000));
+  assert.deepEqual(amrap.amrapRoundWorkTimes(second), [100000, 130000], "Round times leave out the rest");
+  const slower = amrap.suggestAmrapRest(second, [], amrap.amrapRemainingMs(second, at(245000)));
+  assert.ok(slower.ms > firstRest.ms, "A round 30% slower than the first earns more rest");
+  assert.match(slower.reason, /30% longer than round 1/);
+  const usualSlower = amrap.suggestAmrapRest(firstRound, [{ firstRoundMs: 150000 }], amrap.amrapRemainingMs(firstRound, at(100000)));
+  assert.ok(usualSlower.ms > firstRest.ms, "A first round much faster than usual counts as harder");
+  const easyHistory = amrap.suggestAmrapRest(firstRound, [{ firstRoundMs: 70000, difficulty: 2 }], amrap.amrapRemainingMs(firstRound, at(100000)));
+  assert.ok(easyHistory.ms < firstRest.ms, "Slower than usual and rated easy before: a shorter rest");
+  assert.equal(amrap.suggestAmrapRest(firstRound, [], 50000).ms, 0, "No rest in the last minute");
+  let quick = base;
+  for (let station = 0; station < 5; station += 1) quick = amrap.advanceAmrap(quick, 5, at(1000 + station * 500));
+  assert.equal(amrap.suggestAmrapRest(quick, [], 800000).ms, 0, "No rest after rounds tapped through in seconds");
+  const undone = amrap.undoAmrap(amrap.advanceAmrap(format, 5, at(245000), 20000), 5);
+  assert.equal(amrap.amrapIsResting(undone), false, "Undo during the rest takes the round back");
+  assert.equal(undone.cursor, 4);
+  assert.equal(undone.roundTimes.length, 1);
+  console.log("AMRAP round tests passed: round done, suggested rest from pace and history, skip, undo.");
+}

@@ -475,6 +475,11 @@ export interface AmrapFormat {
   cursor?: number;
   /** Elapsed workout time (ms, excluding pauses) at which each round was completed. */
   roundTimes?: number[];
+  /** Rest after a finished round (2026-12-02): workout time (ms) when it started, and the suggested length. */
+  restStartedAtMs?: number;
+  restSuggestedMs?: number;
+  /** Rest taken after each finished round (ms of workout time), by round. */
+  rests?: number[];
   /** Set when finished early (before the time cap). */
   endedAt?: string;
   /** Final result, written when the workout is saved. */

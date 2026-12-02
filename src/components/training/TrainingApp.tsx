@@ -3516,6 +3516,7 @@ export function TrainingApp() {
           <AmrapWorkoutScreen
             key={draftWorkout.id}
             workout={draftWorkout}
+            history={data.workouts}
             onUpdateFormat={(format) => setDraftWorkout((current) => (current.format?.kind === "amrap" ? { ...current, format } : current))}
             onLeave={() => { setDashboardPlanOpen(false); setActiveTab("dashboard"); window.scrollTo({ top: 0, behavior: "instant" }); }}
             onSave={(logged) => void persistWorkout(logged.postSession, logged.format?.startedAt, logged)}
