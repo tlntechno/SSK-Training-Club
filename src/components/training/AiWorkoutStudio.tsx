@@ -10,7 +10,9 @@ import { formatExerciseDose } from "@/features/training/cardio";
 import type { AdaptivePlanOption, CoachDraftResponse, WorkoutSession } from "@/features/training/types";
 import type { EffortIntent } from "@/features/training/effortIntent";
 import { AdjustPlanSheet } from "./EffortIntentSlider";
-import { formatReserve, useEffortLanguage } from "./effortLanguage";
+import { formatEffortTarget, useEffortLanguage } from "./effortLanguage";
+import { FocusBadge } from "./FocusBadge";
+import { EffortFlame } from "./EffortFlame";
 import "./ai-preparation.css";
 
 interface WorkoutChoice {
@@ -41,8 +43,9 @@ export function PlanPreviewRow({ entry, index }: { entry: WorkoutSession["exerci
     <div className="training-set-line">
       <span className="training-plan-row__name">{exercise?.name ?? "Exercise"}</span>
       <div className="training-set-line__meta">
+        {exercise?.category !== "cardio" && entry.trainingFocus ? <FocusBadge entry={entry} compact /> : null}
         <span className="training-set-badge"><Repeat size={12} aria-hidden="true" />{entry.plannedSets} x {formatExerciseDose(entry, exercise)}</span>
-        {entry.targetRir != null ? <span className="training-set-badge"><Gauge size={12} aria-hidden="true" />{formatReserve(entry.targetRir, effortLanguage)}</span> : entry.targetRpe != null ? <span className="training-set-badge"><Gauge size={12} aria-hidden="true" />effort {entry.targetRpe}/10</span> : null}
+        {entry.targetRir != null && exercise?.category !== "cardio" ? <span className="training-set-badge"><Gauge size={12} aria-hidden="true" />{formatEffortTarget(entry.targetRir, undefined, effortLanguage, entry.trainingFocus).replace(/^stop with /, "")}</span> : entry.targetRpe != null ? <EffortFlame rpe={entry.targetRpe} /> : null}
         {rest ? <span className="training-set-badge"><Timer size={12} aria-hidden="true" />{rest}s rest</span> : null}
         {(() => { const light = lighterOnPurpose(entry); return light ? <span className="training-set-badge training-light-badge" title={light.reason}><Feather size={12} aria-hidden="true" />{light.label}</span> : null; })()}
       </div>

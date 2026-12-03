@@ -17,6 +17,8 @@ import { PersonalExerciseEditor } from "./PersonalExerciseEditor";
 import type { PersonalExerciseDefinition } from "@/features/training/types";
 import { RestIsland } from "./RestIsland";
 import { RatingDial } from "./RatingDial";
+import { FocusBadge } from "./FocusBadge";
+import { EffortFlame } from "./EffortFlame";
 import { aimRating, RATING_LABELS, type SetRating } from "@/features/training/aimRating";
 import { ratingOutcome, type RatingOutcome } from "@/features/training/ratingOutcome";
 import { DecimalInput } from "./DecimalInput";
@@ -33,7 +35,7 @@ import { createAutoNextSetScheduler, FLOAT_RATING_SEND_MS, prunePendingFeedback,
 import { attachKeyboardInset, computeKeyboardInset } from "./keyboardInset";
 import { attachRestFloatPlacement, computeRevealScroll } from "./restFloatPlacement";
 import { autoDraftKey, resolveOpenSetId, resolveSetLoadBasis, shouldAutoDraftFirstSet } from "./workoutDraftFlow";
-import { canSuggestNextSetForEntry, formatCardioSummary, formatSetParts, formatTrainingFocus, getEntryLabel, lighterOnPurpose, getEntryLoggedCount, getNextSupersetLeg, getNextWorkoutGroup, getPreferredGroupEntry, getSupersetEntries, getVisibleEntries, getWorkoutGroupProgress, groupWorkoutEntries, newId, selectNumericInput, type WorkoutEntryGroup } from "./workoutUiUtils";
+import { canSuggestNextSetForEntry, formatCardioSummary, formatSetParts, getEntryLabel, lighterOnPurpose, getEntryLoggedCount, getNextSupersetLeg, getNextWorkoutGroup, getPreferredGroupEntry, getSupersetEntries, getVisibleEntries, getWorkoutGroupProgress, groupWorkoutEntries, newId, selectNumericInput, type WorkoutEntryGroup } from "./workoutUiUtils";
 import "./setFeedback.css";
 import "./workout-polish.css";
 import { validLoggedSet } from "@/features/training/workoutIntegrity";
@@ -1238,7 +1240,8 @@ export function GuidedWorkoutScreen({
                       : `${activeEntry.plannedSets} ${activeEntry.plannedSets === 1 ? "set" : "sets"} · ${formatExerciseDose(activeEntry, activeExercise)} · rest ${activeRest?.seconds ?? 90} sec`}
                   </p>
                   <div className="training-focus-row">
-                    <span>{formatTrainingFocus(activeEntry.trainingFocus)}</span>
+                    <FocusBadge entry={activeEntry} />
+                    {!activeIsCardio && typeof activeEntry.targetRpe === "number" ? <EffortFlame rpe={activeEntry.targetRpe} /> : null}
                     {(() => { const light = lighterOnPurpose(activeEntry); return light ? <span className="training-light-badge" data-testid="lighter-on-purpose" title={light.reason}><Feather size={13} aria-hidden="true" />{light.label}</span> : null; })()}
                     {activeEntry.supersetGroupId ? <span>paired work</span> : null}
                     {/* How-to preview sits on the card: small, but always one tap away. */}
