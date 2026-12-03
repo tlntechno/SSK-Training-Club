@@ -129,7 +129,9 @@ try {
   for (const readiness of [{ ...baseReadiness, energy: 1 }, { ...baseReadiness, sleepQuality: 1 }]) {
     assert.ok(strengthDraft(readiness).exercises.every((entry) => !entry.recommendedWeightKg || entry.recommendedWeightKg <= 40), "Low readiness cannot extrapolate upward");
   }
-  const returnContext = buildTrainingContext({ ...base, workouts: history, readiness: baseReadiness });
+  // 2026-12-03: time away is offered in the heads-up and applied once the user takes "a bit easier".
+  assert.equal(buildTrainingContext({ ...base, workouts: history, readiness: baseReadiness }).returnRamp.suggested, true);
+  const returnContext = buildTrainingContext({ ...base, workouts: history, readiness: { ...baseReadiness, headsUp: "easier" } });
   assert.equal(returnContext.returnRamp.active, true);
   assert.ok(strengthDraft(baseReadiness, returnContext).exercises.every((entry) => !entry.recommendedWeightKg || entry.recommendedWeightKg <= 40));
   const lighter = strengthDraft(baseReadiness, undefined, { ...strengthOption, id: "easier", intensity: "easy" });

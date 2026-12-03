@@ -4,6 +4,9 @@ export const COACH_MODEL_LUNA = "gpt-6-luna";
 export const COACH_MODEL_ASTRA = "gpt-6-astra";
 export const COACH_MODEL_TERRA = COACH_MODEL_ASTRA;
 export const COACH_MODEL_SOL = "gpt-6.1-sol";
+/** Next-set suggestions always use Luna (2026-12-03): a small, bounded task (the server's safety band is the hard
+ * limit) where answer time mid-workout matters more than depth. Sol took ~7 s per suggestion. */
+export const NEXT_SET_MODEL = COACH_MODEL_LUNA;
 
 export const COACH_MODELS = [
   { mode: "aiAssistCheap", id: COACH_MODEL_LUNA, label: "GPT-6 Luna", description: "Fast, economical coaching assistance.", inputUsdPerMillion: 0.10, cachedInputUsdPerMillion: 0.01, outputUsdPerMillion: 0.50, sourceUrl: "https://developers.openai.com/api/docs/models/gpt-6-luna", background: false },

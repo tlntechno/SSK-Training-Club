@@ -1,0 +1,31 @@
+/* Rating dial (2026-12-03): the rating pane's answer after a set. */
+.training-app .training-rating-dial { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 8px 10px; border-top: 1px solid #ffffff14; background: var(--sp-surface-2); color: var(--training-text); font-size: 13.5px; line-height: 1.35; }
+.training-app .training-rest-float > .training-rating-dial:first-child { border-top: 0; }
+.training-app .training-rating-dial svg { overflow: visible; }
+.training-app .training-rating-dial__track { fill: none; stroke: rgb(var(--sp-ink-rgb) / 0.14); stroke-width: 5; stroke-linecap: round; }
+.training-app .training-rating-dial__low,
+.training-app .training-rating-dial__high { fill: none; stroke-width: 5; stroke-linecap: round; opacity: 0.35; transition: opacity 400ms ease; }
+.training-app .training-rating-dial__low { stroke: var(--sp-accent); }
+.training-app .training-rating-dial__high { stroke: var(--sp-danger); }
+.training-app .training-rating-dial[data-direction="down"] .training-rating-dial__low,
+.training-app .training-rating-dial[data-direction="up"] .training-rating-dial__high { opacity: 1; }
+.training-app .training-rating-dial__needle { transform-origin: 32px 34px; transition: transform 550ms cubic-bezier(0.34, 1.56, 0.64, 1); }
+.training-app .training-rating-dial__needle line { stroke: var(--training-text); stroke-width: 2.5; stroke-linecap: round; }
+.training-app .training-rating-dial__hub { fill: var(--training-text); }
+.training-app .training-rating-dial__message { font-weight: 600; }
+.training-app .training-rating-dial__not-quite { min-height: 36px; padding: 0 8px; border: 0; border-radius: 10px; background: transparent; color: var(--sp-link, var(--sp-accent)); font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+.training-app .training-rating-dial__not-quite:focus-visible { outline: 2px solid var(--sp-accent); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  .training-app .training-rating-dial__needle,
+  .training-app .training-rating-dial__low,
+  .training-app .training-rating-dial__high { transition: none; }
+}
+
+/* "What we aimed for" on the rating chips: a ring in the set's focus color, plus a discreet legend. */
+.training-app [data-aim-focus] { --aim-color: var(--sp-accent); }
+.training-app [data-aim-focus="strength"] { --aim-color: var(--sp-danger); }
+.training-app [data-aim-focus="hypertrophy"] { --aim-color: var(--sp-warn-strong); }
+.training-app [data-aim-focus] button[data-aim="true"] { box-shadow: inset 0 0 0 2px var(--aim-color); }
+.training-app.training-glass [data-aim-focus] button[data-aim="true"] { box-shadow: inset 0 0 0 2px var(--aim-color); }
+.training-app .training-aim-legend { display: inline-flex; align-items: center; gap: 4px; color: var(--training-muted); font-size: 11px; font-weight: 500; }
+.training-app .training-aim-legend i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; box-shadow: inset 0 0 0 2px var(--aim-color, var(--sp-accent)); }

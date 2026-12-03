@@ -58,6 +58,19 @@ export const freeExerciseDbExerciseIdByLocalId: Record<string, string> = {
   "walk": "Walking_Treadmill"
 };
 
+/**
+ * Exercises shown with their own technique cues only (2026-12-02): the external libraries have no close match, and a
+ * name-based near match would show a different movement (the lying pullover + triceps extension matched a standing
+ * overhead extension).
+ */
+export const LOCAL_PREVIEW_ONLY = new Set([
+  "kettlebell-pullover-triceps-extension",
+  "kettlebell-curl-press-out",
+  "kettlebell-crush-curl-to-press",
+  "kettlebell-upright-row",
+  "kettlebell-halo"
+]);
+
 export function getFreeExerciseDbExerciseId(localExerciseId: string) {
   return freeExerciseDbExerciseIdByLocalId[localExerciseId];
 }

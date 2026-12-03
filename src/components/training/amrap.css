@@ -7,11 +7,11 @@
 .training-app .training-amrap__explain { margin: 0; color: var(--sp-ink-3); font-size: 15px; line-height: 1.5; }
 .training-app .training-amrap__explain strong { color: var(--sp-ink); }
 .training-app .training-amrap__circuit { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
-.training-app .training-amrap__circuit li { display: grid; grid-template-columns: 48px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 16px; background: #ffffff0a; }
-.training-app .training-amrap__circuit em { color: var(--sp-accent); font-size: 24px; font-style: normal; font-weight: 650; text-align: center; font-variant-numeric: tabular-nums; }
-.training-app .training-amrap__circuit strong { display: block; font-size: 15px; font-weight: 600; }
-.training-app .training-amrap__circuit small { color: var(--sp-muted); font-size: 12px; }
-.training-app .training-amrap__circuit i { color: var(--sp-faint); font-size: 11px; font-style: normal; font-weight: 600; }
+.training-app .training-amrap__circuit > li { display: grid; grid-template-columns: 48px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 16px; background: #ffffff0a; }
+.training-app .training-amrap__circuit > li > em { color: var(--sp-accent); font-size: 24px; font-style: normal; font-weight: 650; text-align: center; font-variant-numeric: tabular-nums; }
+.training-app .training-amrap__circuit > li > span strong { display: block; font-size: 15px; font-weight: 600; }
+.training-app .training-amrap__circuit > li > span small { color: var(--sp-muted); font-size: 12px; }
+.training-app .training-amrap__circuit > li > i { color: var(--sp-faint); font-size: 11px; font-style: normal; font-weight: 600; }
 .training-app .training-amrap__tip { margin: 0; padding: 12px 14px; border-radius: 14px; background: rgb(var(--sp-link-rgb) / 0.078); color: var(--sp-link-soft); font-size: 13px; line-height: 1.45; }
 .training-app .training-amrap__start { min-height: 62px; border-radius: 20px !important; font-size: 17px; }
 .training-app .training-amrap__discard { justify-self: center; color: var(--sp-muted); }
@@ -84,3 +84,26 @@
 @media (prefers-reduced-motion: reduce) {
   .training-app .training-amrap *, .training-app .training-amrap__countdown span { animation: none !important; transition: none !important; }
 }
+
+/* Round done and suggested rest (2026-12-02): a clear break between rounds; the big button starts the next one. */
+.training-app .training-amrap__rest { display: grid; gap: 6px; width: 100%; padding: 16px 20px; border: 1px solid rgb(var(--sp-good-rgb, 169 199 154) / 0.35); border-radius: 22px; background: rgb(var(--sp-good-rgb, 169 199 154) / 0.1); text-align: center; animation: training-amrap-slide 360ms cubic-bezier(0.2, 0.9, 0.25, 1) both; }
+.training-app .training-amrap__rest .training-label { display: inline-flex; align-items: center; justify-content: center; gap: 6px; color: var(--sp-good, #a9c79a); }
+.training-app .training-amrap__rest p { margin: 0; color: var(--sp-ink); font-size: 22px; font-weight: 600; }
+.training-app .training-amrap__rest p strong { font-size: 40px; font-variant-numeric: tabular-nums; }
+.training-app .training-amrap__rest[data-over] p strong { font-size: 24px; color: var(--sp-accent); }
+.training-app .training-amrap__rest small { color: var(--sp-muted); font-size: 13px; line-height: 1.4; }
+.training-app .training-amrap__done[data-resting] { min-height: 72px; font-size: 20px; }
+
+/* How-to previews: one tap away, also mid-workout with the clock still on screen. */
+.training-app .training-amrap__how { display: inline-flex; align-items: center; gap: 5px; justify-self: end; min-height: 32px; padding: 0 10px; border: 0 !important; border-radius: 10px; background: rgb(var(--sp-ink-rgb) / 0.08) !important; color: var(--sp-link, var(--sp-ink-2)); font-size: 12px; font-weight: 650; box-shadow: none; }
+.training-app .training-amrap__how[data-new] { background: rgb(var(--sp-accent-rgb) / 0.16) !important; color: var(--sp-accent); }
+.training-app .training-amrap__how[aria-pressed="true"] { background: rgb(var(--sp-accent-rgb) / 0.2) !important; color: var(--sp-accent); }
+.training-app .training-amrap__now .training-amrap__how { justify-self: start; margin-top: 6px; }
+.training-app .training-amrap__circuit > li > .training-amrap__preview { grid-column: 1 / -1; min-width: 0; }
+.training-app .training-amrap__preview { width: 100%; }
+.training-app .training-amrap__preview--live { max-height: 46vh; overflow: auto; border-radius: 18px; }
+.training-app .training-amrap__known { display: grid; gap: 10px; padding: 14px; border-radius: 16px; background: rgb(var(--sp-accent-rgb) / 0.08); }
+.training-app .training-amrap__known p { margin: 0; color: var(--sp-ink-2); font-size: 14px; line-height: 1.45; }
+.training-app .training-amrap__known button { justify-self: start; }
+/* Why this AMRAP and load (coach-planned, 2026-12-03). */
+.training-app .training-amrap__why { margin: 0; padding: 10px 12px; border-radius: 12px; background: rgb(var(--sp-accent-rgb) / 0.08); color: var(--sp-ink-2, var(--sp-ink-3)); font-size: 14px; line-height: 1.45; }

@@ -12,6 +12,7 @@ import { WorkoutCheckIn, illnessLabels } from "./WorkoutCheckIn";
 import { readCheckInDraft } from "./checkInDraft";
 import { Activity, AlertTriangle, ArrowLeft, ArrowUpRight, CheckCircle2, ChevronRight, ClipboardCheck, Dumbbell, Flame, Hammer, HeartPulse, Play, Save, Sparkles, Zap } from "lucide-react";
 import { AiWorkoutStudio } from "./AiWorkoutStudio";
+import { CoachHeadsUp } from "./CoachHeadsUp";
 import { AiWorkoutPreparation } from "./AiWorkoutPreparation";
 import "./today-hero.css";
 import { buildAiThinkingLines } from "./aiThinking";
@@ -34,6 +35,40 @@ import type {
 } from "@/features/training/types";
 import type { AiProgressState } from "./trainingUiTypes";
 import { getEffortIntentOption } from "@/features/training/effortIntent";
+import { amrapHistory, pickAmrap } from "@/features/training/amrapPlan";
+import type { SessionTypePreview } from "./SessionTypePicker";
+
+const RATING_WORDS = ["", "Breezy", "Comfy", "Just right", "Tough", "Brutal"];
+
+/** What the check-in's session cards show (2026-12-03), from today's rules: no AI call, nothing saved. */
+function buildSessionTypePreview({ data, decision, recommended, prebuiltDraft, readiness }: {
+  data: TrainingBackup;
+  decision: CoachDecision;
+  recommended: CoachDecision["options"][number];
+  prebuiltDraft: WorkoutSession | null;
+  readiness: ReadinessCheckIn;
+}): SessionTypePreview {
+  const lifts = prebuiltDraft && prebuiltDraft.sessionType !== "cardio" && !prebuiltDraft.format
+    ? prebuiltDraft.exercises.map((entry) => exerciseById.get(entry.exerciseId)).filter((exercise) => exercise && exercise.category !== "cardio").slice(0, 3).map((exercise) => exercise!.name)
+    : [];
+  const protectedNames = decision.fatigueMuscles.slice(0, 3).map((muscle) => muscleLabels[muscle].toLowerCase());
+  const last = amrapHistory(data.workouts)[0];
+  const lastFormat = last?.workout.format?.kind === "amrap" ? last.workout.format : undefined;
+  const suggestion = pickAmrap({ workouts: data.workouts, mode: readiness.sessionDetails?.amrapMode, minutes: readiness.sessionDetails?.amrapMinutes, protectedMuscles: decision.fatigueMuscles, painAreas: readiness.painAreas, illness: Boolean(readiness.illnessLevel && readiness.illnessLevel >= 1) });
+  const cardioTypes = (["running", "crosstrainer", "walking", "cycling"] as const).filter((type) => data.profile.cardioPreferences.includes(type));
+  return {
+    coachLean: `Today: ${recommended.title.replace(/^Do planned /, "")} · ~${recommended.estimatedDurationMin} min`,
+    liftSummary: lifts.length ? `${lifts.join(", ")}${protectedNames.length ? `. Easy on ${protectedNames.join(", ")} (trained recently).` : "."}` : protectedNames.length ? `Routed around ${protectedNames.join(", ")} (trained recently).` : undefined,
+    amrap: {
+      last: last && lastFormat ? `${(last.workout.title ?? "AMRAP").replace(/ · part \d+$/, "")} · ${lastFormat.durationMin} min${typeof last.rounds === "number" ? ` · ${last.rounds} rounds` : ""}${last.difficulty ? `, rated ${RATING_WORDS[last.difficulty]}` : ""}` : undefined,
+      lastMinutes: lastFormat?.durationMin,
+      suggestion: suggestion?.title,
+      reason: suggestion?.reason
+    },
+    cardioTypes: cardioTypes.length ? [...cardioTypes] : ["running", "crosstrainer", "walking"],
+    intervalsBlocked: decision.options.find((option) => option.id === "planned")?.avoidToday?.includes("Hard cardio") ? "Hard cardio is already covered this week, so keep it easy today." : undefined
+  };
+}
 
 interface TrainingCoachDashboardProps {
   data: TrainingBackup;
@@ -54,9 +89,7 @@ interface TrainingCoachDashboardProps {
   /** Open the check-in right away (asked for from the Workout picker). */
   openCheckIn?: boolean;
   /** The model "Best quality" uses; undefined when the plan only has the quick one. */
-  aiQualityModel?: string;
   /** Which choice is shown as picked before the user picks: the one matching the model in Settings. */
-  aiSpeedDefault?: "fast" | "quality";
   onCheckInClosed?: () => void;
   onPlanOpen: (open: boolean) => void;
   activeWorkoutTitle?: string;
@@ -102,8 +135,6 @@ export function TrainingCoachDashboard({
   coachNote,
   planOpen,
   openCheckIn = false,
-  aiQualityModel,
-  aiSpeedDefault = "quality",
   onCheckInClosed,
   onPlanOpen,
   activeWorkoutTitle,
@@ -176,9 +207,10 @@ export function TrainingCoachDashboard({
   const targetMuscles = Array.from(new Set(draftExercises.flatMap(({ entry, exercise }) => entryExercise(entry, exercise).primaryMuscles))).slice(0, 5);
   const protectedMuscles = decision.fatigueMuscles.slice(0, 5);
   const aiEnabled = providerConfig.mode !== "rulesOnly";
+  const sessionPreview = buildSessionTypePreview({ data, decision, recommended, prebuiltDraft, readiness: readinessCheckIn });
   const currentDateKey = localDateKey(currentDate);
   const hasFreshCheckIn = isReadinessCheckInFresh({ readiness: data.readiness, workouts: data.workouts, now: currentDate });
-  const sameDayWorkouts = data.workouts.filter((workout) => workout.completed && localDateKey(workout.completedAt ?? workout.date) === currentDateKey);
+  const sameDayWorkouts = data.workouts.filter((workout) => workout.completed && !workout.continuesWorkoutId && localDateKey(workout.completedAt ?? workout.date) === currentDateKey);
   const sameDayCardio = data.cardio.filter((session) => localDateKey(session.date) === currentDateKey);
   const sameDayRecovery = data.recovery.filter((session) => localDateKey(session.date) === currentDateKey);
   const secondaryOptions = decision.options.filter((option) => option.id !== recommended.id);
@@ -225,7 +257,7 @@ export function TrainingCoachDashboard({
   };
 
   const checkInForAction = () => readinessCheckIn;
-  const recentWorkouts = data.workouts.filter((workout) => workout.completed && currentDate.getTime() - new Date(workout.completedAt ?? workout.date).getTime() < 7 * 86400000);
+  const recentWorkouts = data.workouts.filter((workout) => workout.completed && !workout.continuesWorkoutId && currentDate.getTime() - new Date(workout.completedAt ?? workout.date).getTime() < 7 * 86400000);
   const showPlan = planOpen && hasFreshCheckIn;
   const saveNote = () => {
     onSaveCoachNote({
@@ -279,6 +311,7 @@ export function TrainingCoachDashboard({
         review={aiPlanReady && aiCoachResponse?.workoutDraft ? {
           workout: aiCoachResponse.workoutDraft,
           summary: aiCoachResponse.proposal?.summary,
+          repairs: aiCoachResponse.repairs,
           effortIntent: readinessCheckIn.effortIntent,
           onStart: () => { setPrepPhase("idle"); onAcceptOption(recommended, readinessCheckIn); },
           onPickPrebuilt: () => { setPrepPhase("idle"); setStudioChoice((current) => ({ tick: current.tick + 1, index: 1 })); },
@@ -293,7 +326,7 @@ export function TrainingCoachDashboard({
         } : undefined}
         onCancel={onCancelAi}
       /> : null}
-      {checkInOpen ? <WorkoutCheckIn initial={readinessCheckIn} dayKey={currentDateKey} aiEnabled={aiEnabled} aiQualityModel={aiQualityModel} aiSpeedDefault={aiSpeedDefault} onClose={() => { setCheckInOpen(false); onCheckInClosed?.(); }} onSave={saveCheckIn} /> : null}
+      {checkInOpen ? <WorkoutCheckIn initial={readinessCheckIn} dayKey={currentDateKey} aiEnabled={aiEnabled} sessionPreview={sessionPreview} onClose={() => { setCheckInOpen(false); onCheckInClosed?.(); }} onSave={saveCheckIn} /> : null}
 
       <section className="training-recommendation-panel training-recommendation-panel--workflow" data-plan-state={hasFreshCheckIn ? "ready" : "waiting"} hidden={!showPlan}>
         <div className="training-recommendation-main">
@@ -301,7 +334,8 @@ export function TrainingCoachDashboard({
           {!hasFreshCheckIn ? <p>Your recent training is ready. Add today’s body signals before starting or generating a plan.</p> : null}
           {showPlan ? (
             <>
-              {decision.warnings[0] ? (
+              {decision.headsUp ? <CoachHeadsUp headsUp={decision.headsUp} onAnswer={(headsUp) => onSaveReadiness({ ...readinessCheckIn, headsUp, date: currentDate.toISOString() })} /> : null}
+              {decision.warnings[0] && !decision.headsUp ? (
                 <div className="training-ai-status" data-tone="warning">
                   <AlertTriangle size={16} />
                   <span>{decision.warnings[0]}</span>

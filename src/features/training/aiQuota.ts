@@ -145,8 +145,14 @@ async function aiAbuseGuard(userId: string, now: Date): Promise<"burst" | "ceili
 }
 
 /** Background AI jobs belong to the account that started them; nobody else can poll or cancel them. */
-export async function recordAiJobOwner(jobId: string, userId: string) {
-  await writeAccountValue(`ai-job:${jobId}`, { userId, at: new Date().toISOString() });
+export async function recordAiJobOwner(jobId: string, userId: string, meta: { attempt?: number } = {}) {
+  await writeAccountValue(`ai-job:${jobId}`, { userId, at: new Date().toISOString(), ...meta });
+}
+
+/** Which try a background plan job is (2026-12-03): 2 for the one re-run with feedback, so it never retries again. */
+export async function aiJobAttempt(jobId: string) {
+  const job = await readAccountValue<{ attempt?: number }>(`ai-job:${jobId}`);
+  return job?.attempt === 2 ? 2 : 1;
 }
 
 export async function aiJobBelongsTo(jobId: string, user: TrainingUser) {

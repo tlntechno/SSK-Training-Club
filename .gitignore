@@ -20,3 +20,4 @@ yarn-debug.log*
 /.jarvis-team-policy-backups/
 /artifacts/
 /docs/**/*-DISPATCH.json
+.coach-benchmark/

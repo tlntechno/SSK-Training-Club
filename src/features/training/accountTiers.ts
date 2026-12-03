@@ -19,22 +19,22 @@ export const ACCOUNT_TIERS: Record<AccountTier, { label: string; price: string; 
     label: "Free",
     price: "Free",
     summary: "The full coach with its built-in rules, plus a few AI plans a day.",
-    features: ["Daily plan, logging and progress", "3 AI requests a day with GPT-6 Luna", "Momentum quests and habits"],
+    features: ["Daily plan, logging and progress", "3 AI requests a day", "Momentum quests and habits"],
     limits: { aiAssistCheap: 3, aiAssistSol: 0, aiAssistQuality: 0 }
   },
   premium: {
     label: "Premium",
     price: "59 kr / month",
-    summary: "A sharper AI coach for every session.",
-    features: ["Everything in Free", "10 AI requests a day with GPT-6.1 Sol", "20 a day with GPT-6 Luna"],
-    limits: { aiAssistCheap: 20, aiAssistSol: 10, aiAssistQuality: 0 }
+    summary: "The AI coach for every session.",
+    features: ["Everything in Free", "20 AI requests a day"],
+    limits: { aiAssistCheap: 20, aiAssistSol: 0, aiAssistQuality: 0 }
   },
   pro: {
     label: "Pro",
     price: "99 kr / month",
-    summary: "The strongest model for long-term planning.",
-    features: ["Everything in Premium", "3 AI requests a day with GPT-6 Astra"],
-    limits: { aiAssistCheap: 20, aiAssistSol: 10, aiAssistQuality: 3 }
+    summary: "The most AI, for two sessions a day and lots of coaching.",
+    features: ["Everything in Premium", "40 AI requests a day"],
+    limits: { aiAssistCheap: 40, aiAssistSol: 0, aiAssistQuality: 0 }
   }
 };
 

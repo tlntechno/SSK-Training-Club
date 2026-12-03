@@ -14,6 +14,8 @@ function load(path, overrides = {}, globals = {}) {
   const filename = resolve(root, path);
   if (cache.has(filename) && !Object.keys(overrides).length) return cache.get(filename);
   const testModule = { exports: {} };
+  // Cached before it runs, like Node, so circular imports get the partly loaded module instead of recursing.
+  if (!Object.keys(overrides).length) cache.set(filename, testModule.exports);
   const code = ts.transpileModule(readFileSync(filename, "utf8"), {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS }
   }).outputText;
@@ -84,11 +86,12 @@ async function invoke(route, mode, responses = [{}], extra = {}, validationOverr
     "@/features/training/loadPrescription": load("src/features/training/loadPrescription.ts"),
     "@/features/training/seed": load("src/features/training/seed.ts"),
     "@/features/training/aiCoach": new Proxy(helpers, { get: (target, key) => key in validationOverrides ? validationOverrides[key] : target[key] }),
+    "@/features/training/aiCompactPlan": load("src/features/training/aiCompactPlan.ts"),
     "@/features/training/exerciseLibraryAi": helpers,
     "@/features/training/coachChat": helpers,
     "@/features/training/types": { AI_TIMEOUT_DEFAULT_MS: 60000, AI_TIMEOUT_MIN_MS: 1000, AI_TIMEOUT_MAX_MS: 120000 },
     "@/features/training/serverAuth": { trainingAuthConfigured: () => true, isTrainingSessionValid: () => true, getTrainingUser: async () => ({ id: "owner", owner: true, via: "accessCode" }) },
-    "@/features/training/aiQuota": { consumeAiQuota: async () => ({ ok: true }), aiQuotaExceededResponse: (limit) => ({ body: { ok: false, quotaExceeded: true, limit }, status: 429 }), aiJobBelongsTo: async () => true, recordAiJobOwner: async () => undefined }
+    "@/features/training/aiQuota": { consumeAiQuota: async () => ({ ok: true }), aiQuotaExceededResponse: (limit) => ({ body: { ok: false, quotaExceeded: true, limit }, status: 429 }), aiJobBelongsTo: async () => true, recordAiJobOwner: async () => undefined, aiJobAttempt: async () => 1 }
   }, {
     process: { env: { OPENAI_API_KEY: "test-only-not-a-real-key" } },
     crypto: { randomUUID: () => "test-request" }, AbortController,
@@ -108,10 +111,17 @@ for (const route of ["coach", "coach-chat", "next-set", "library-exercise"]) {
   for (const option of models.COACH_MODELS) {
     const result = await invoke(route, option.mode);
     assert.equal(result.calls.length, 1, `${route}: exactly one stubbed call`);
-    assert.equal(result.calls[0].body.model, option.id);
+    // Next-set suggestions always use Luna (fast and bounded); the other routes use the chosen model.
+    const expected = route === "next-set" ? models.NEXT_SET_MODEL : option.id;
+    assert.equal(result.calls[0].body.model, expected);
     assert.equal(result.calls[0].body.reasoning.effort, "low");
     assert.equal(result.calls[0].body.max_output_tokens, { coach: 5000, "coach-chat": 900, "next-set": 450, "library-exercise": 1300 }[route]);
-    assert.equal(result.body.modelUsed, option.id, `${route}: reports selected model`);
+    assert.equal(result.body.modelUsed, expected, `${route}: reports selected model`);
+    if (route === "coach") {
+      // Static rules sit in system messages before the request, for the prompt cache (2026-12-03).
+      assert.deepEqual(result.calls[0].body.input.map((message) => message.role), ["system", "system", "system", "user"]);
+      assert.match(result.calls[0].body.prompt_cache_key, /^plan-[0-9a-f]{16}$/);
+    }
   }
   assert.equal((await invoke(route, "providerInterface")).calls.length, 0);
   assert.equal((await invoke(route, "rulesOnly")).calls.length, 0);
@@ -151,7 +161,7 @@ for (const previewOnly of [false, true]) {
   assert.equal(result.body.modelUsed, models.COACH_MODEL_SOL);
   assert.equal(result.body.error.code, "validation_rejected");
 }
-// AI access per account by plan (user decisions 2026-11-18/19): Free 3 Luna, Premium 20 Luna + 10 Sol, Pro adds 3 Astra.
+// AI access per account by plan (user decisions 2026-11-18/19, one model since 2026-12-03): Free 3, Premium 20, Pro 40, all Luna.
 {
   const values = new Map();
   const memoryStore = {
@@ -178,13 +188,13 @@ for (const previewOnly of [false, true]) {
   // The old approval still means Premium.
   await quota.setAccountApproved("friend", true, day);
   assert.equal((await quota.accountTier("friend", day)).tier, "premium", "an account approved before plans existed is Premium");
-  assert.deepEqual(plain(await quota.consumeAiQuota(friend, "aiAssistSol", day)), { ok: true, mode: "aiAssistSol", downgraded: false, remaining: 9 }, "Premium runs Sol");
-  assert.equal((await quota.consumeAiQuota(friend, "aiAssistQuality", day)).mode, "aiAssistSol", "Premium steps Astra down to Sol");
-  for (let index = 0; index < 8; index += 1) await quota.consumeAiQuota(friend, "aiAssistSol", day);
-  assert.equal((await quota.consumeAiQuota(friend, "aiAssistSol", day)).mode, "aiAssistCheap", "used-up Sol steps down to Luna");
+  // One model for now (2026-12-03): Premium is 20 Luna requests a day, an old Sol request runs on Luna.
+  assert.deepEqual(plain(await quota.consumeAiQuota(friend, "aiAssistSol", day)), { ok: true, mode: "aiAssistCheap", downgraded: true, remaining: 16 }, "Premium runs everything on Luna");
+  for (let index = 0; index < 16; index += 1) assert.equal((await quota.consumeAiQuota(friend, "aiAssistCheap", day)).ok, true);
+  assert.equal((await quota.consumeAiQuota(friend, "aiAssistCheap", day)).ok, false, "the 21st request on Premium is refused");
   const premiumAllowance = await quota.aiAllowance("friend", day);
-  assert.deepEqual(plain(premiumAllowance.used), { aiAssistCheap: 4, aiAssistSol: 10, aiAssistQuality: 0 }, "usage is counted per model (3 Free Luna earlier today, then 1 after Sol ran out)");
-  assert.equal(premiumAllowance.limit, 30, "the total is the sum over models");
+  assert.deepEqual(plain(premiumAllowance.used), { aiAssistCheap: 20, aiAssistSol: 0, aiAssistQuality: 0 }, "usage is counted per model (3 Free earlier today, then 17 on Premium)");
+  assert.equal(premiumAllowance.limit, 20, "the total is the sum over models");
 
   // Misuse guard (2026-11-20): a few requests a minute and a daily ceiling for everyone, admins and the owner included.
   {
@@ -206,9 +216,9 @@ for (const previewOnly of [false, true]) {
     assert.equal(await guarded.aiJobBelongsTo("unknown-job", { id: "stranger", owner: false }), false);
   }
 
-  // Pro adds Astra; Free clears plan and approval.
+  // Pro is more Luna requests (40); Free clears plan and approval.
   await quota.setAccountTier("friend", "pro", { grantedBy: "owner@example.com" }, day);
-  assert.equal((await quota.consumeAiQuota(friend, "aiAssistQuality", day)).mode, "aiAssistQuality", "Pro runs Astra");
+  assert.deepEqual(plain(await quota.consumeAiQuota(friend, "aiAssistQuality", day)), { ok: true, mode: "aiAssistCheap", downgraded: true, remaining: 19 }, "Pro runs on Luna with 40 a day");
   await quota.setAccountTier("friend", "free", {}, day);
   assert.equal((await quota.accountTier("friend", day)).tier, "free", "setting Free clears the old approval too");
   await quota.setAccountTier("friend", "premium", { until: "2026-11-20T00:00:00.000Z" }, day);
@@ -221,7 +231,7 @@ for (const previewOnly of [false, true]) {
   assert.equal((await quota.grantCalibrationReward("rookie", day)).granted, false, "the calibration reward is granted once");
   assert.equal((await quota.accountTier("rookie", new Date("2026-11-24T10:00:00Z"))).tier, "premium", "the reward week raises Free to Premium");
   assert.equal((await quota.accountTier("rookie", new Date("2026-11-26T10:00:00Z"))).tier, "free", "the reward week ends after 7 days");
-  assert.equal((await quota.consumeAiQuota(rookie, "aiAssistSol", new Date("2026-11-20T10:00:00Z"))).mode, "aiAssistSol", "the reward week includes Sol");
+  assert.deepEqual(plain(await quota.consumeAiQuota(rookie, "aiAssistSol", new Date("2026-11-20T10:00:00Z"))), { ok: true, mode: "aiAssistCheap", downgraded: true, remaining: 19 }, "the reward week gives Premium's 20 a day");
 
   assert.deepEqual(plain(await quota.consumeAiQuota({ id: "owner", owner: true, admin: true, via: "accessCode" }, "aiAssistQuality", day)), { ok: true, mode: "aiAssistQuality" }, "the owner is not limited and keeps the chosen model");
   await quota.setAccountAdmin("helper", true, day);
@@ -260,7 +270,7 @@ for (const previewOnly of [false, true]) {
 
   // Admin console usage records (user request 2026-11-19): AI requests per model and route, visits once an hour.
   const log = await stats.readAiDayLog("2026-11-18");
-  assert.ok(log.total > 0 && log.byModel.aiAssistSol >= 10 && log.byUser.friend > 0, "AI requests are logged per day, model and account");
+  assert.ok(log.total > 0 && log.byModel.aiAssistCheap >= 10 && log.byUser.friend > 0, "AI requests are logged per day, model and account");
   assert.ok(log.byUser.helper >= 25 && log.byUser.owner >= 1, "admins and the owner are logged too (no limit, still counted)");
   await quota.consumeAiQuota({ id: "logger", owner: false, admin: true, via: "account" }, "aiAssistSol", new Date("2026-11-17T10:00:00Z"), "coach-chat");
   assert.deepEqual(plain((await stats.readAiDayLog("2026-11-17")).byRoute), { "coach-chat": 1 }, "the route is logged");
@@ -352,6 +362,7 @@ console.log("Coach model tests passed: registry, routing, fallback, polling, can
     "@/features/training/coachModels": models,
     "@/features/training/errorLog": { reportServerError: async () => undefined, recordErrorSafely: async () => undefined },
     "@/features/training/aiStats": { readUsage: () => undefined, recordAiCallAfter: async (input) => { recorded.push(input); } },
+    "@/features/training/aiCompactPlan": load("src/features/training/aiCompactPlan.ts"),
     "@/features/training/aiCoach": new Proxy(helpers, { get: (target, key) => ({
       getCoachDraftValidationIssue: () => "load_above_ceiling",
       validateCoachDraftResponse: () => null,
@@ -361,7 +372,7 @@ console.log("Coach model tests passed: registry, routing, fallback, polling, can
     })[key] ?? target[key] }),
     "@/features/training/types": { AI_TIMEOUT_DEFAULT_MS: 60000, AI_TIMEOUT_MIN_MS: 1000, AI_TIMEOUT_MAX_MS: 120000 },
     "@/features/training/serverAuth": { trainingAuthConfigured: () => true, isTrainingSessionValid: () => true, getTrainingUser: async () => ({ id: "owner", owner: true, via: "accessCode" }) },
-    "@/features/training/aiQuota": { consumeAiQuota: async () => ({ ok: true }), aiQuotaExceededResponse: () => ({ status: 429 }), aiJobBelongsTo: async () => true, recordAiJobOwner: async () => undefined }
+    "@/features/training/aiQuota": { consumeAiQuota: async () => ({ ok: true }), aiQuotaExceededResponse: () => ({ status: 429 }), aiJobBelongsTo: async () => true, recordAiJobOwner: async () => undefined, aiJobAttempt: async () => 1 }
   }, {
     process: { env: { OPENAI_API_KEY: "test-only-not-a-real-key" } },
     crypto: { randomUUID: () => "test-request" }, AbortController,
@@ -408,4 +419,135 @@ console.log("Coach model tests passed: registry, routing, fallback, polling, can
   assert.equal(partly.estimatedRequests, 2, "Only requests beyond the measured calls are estimated");
   assert.ok(Math.abs(partly.high - (0.04 + 0.02)) < 1e-9);
   console.log("Admin cost tests passed: measured first, calibrated estimates for the rest.");
+}
+
+{
+  // Compact plan format (2026-12-03): the AI decides, the rules dose; repairs are shown, a hard issue gets exactly one
+  // re-run with feedback, a second failure keeps the review rules, background re-runs report "retrying", and HTTP
+  // errors are recorded. Real aiCoach validators and compact assembly; OpenAI is stubbed.
+  const realCoach = load("src/features/training/aiCoach.ts");
+  const compactModule = load("src/features/training/aiCompactPlan.ts");
+  const seed = load("src/features/training/seed.ts");
+  const catalog = seed.exercises.filter((e) => !e.legacyOnly).map((e) => ({ id: e.id, name: e.name, category: e.category, movementPattern: e.movementPattern, primaryMuscles: e.primaryMuscles, secondaryMuscles: e.secondaryMuscles, equipment: e.equipment, riskLevel: e.riskLevel, mainLift: e.mainLift, goals: e.goals, suggestedRepRange: e.suggestedRepRange, suggestedRestSeconds: e.suggestedRestSeconds, suitableForDropsets: e.suitableForDropsets, suitableForSupersets: e.suitableForSupersets, doseUnit: e.doseUnit, gentleWhenIll: e.gentleWhenIll }));
+  const bench = "bench-press";
+  const row = seed.exercises.find((e) => !e.mainLift && !e.legacyOnly && e.movementPattern === "horizontalPull").id;
+  const entry = (exerciseId, focus, rir, sets, reps) => ({ id: `e-${exerciseId}-${focus}`, exerciseId, plannedSets: sets, targetRepRange: reps, sets: [], targetRir: rir, targetRpe: Math.min(9, 10 - rir), intensityZone: rir <= 1 ? "heavy" : "moderate", trainingFocus: focus, whyIncluded: "Coverage.", restReason: "Rest." });
+  const deterministicDraft = { id: "det", date: new Date().toISOString(), title: "Upper", sessionType: "upper strength", blockId: "strength", completed: false, timeBudgetMin: 60, durationMin: 40, exercises: [entry(bench, "strength", 2, 3, [4, 6]), entry(row, "hypertrophy", 2, 3, [8, 12])] };
+  const candidates = (benchStrengthRir = 2) => [
+    { exerciseId: bench, rulesFocus: "strength", doses: { strength: entry(bench, "strength", benchStrengthRir, 3, [4, 6]), hypertrophy: entry(bench, "hypertrophy", 2, 3, [8, 12]) }, anchorSets: { strength: 3 }, canAddSet: true },
+    { exerciseId: row, rulesFocus: "hypertrophy", doses: { hypertrophy: entry(row, "hypertrophy", 2, 3, [8, 12]), endurance: entry(row, "endurance", 3, 2, [12, 20]) }, canAddSet: false }
+  ];
+  const request = (benchStrengthRir) => ({
+    profile: { ...seed.demoProfile, injuryNotes: seed.demoProfile.injuryNotes ?? "", primaryGoals: ["strength"] }, readiness: { date: new Date().toISOString(), pain: false, effortIntent: 3, sleep: 4, energy: 4, stress: 2, soreness: 2, motivation: 4 }, recentWorkouts: [],
+    recentCardio: [], recentRecovery: [], recentMetrics: [], availableExerciseCatalog: catalog, localDecision: {}, deterministicDraft, planFormat: "compact", compactCandidates: candidates(benchStrengthRir)
+  });
+  const selection = (picks) => JSON.stringify({ title: "Push and pull", sessionType: "upper strength", note: "Solid upper day.", explanation: ["Bench leads."], warnings: [], exercises: picks.map(([exerciseId, focus, setsDelta]) => ({ exerciseId, focus, setsDelta, why: "Fits today." })) });
+
+  // vet: false skips the up-front vetting, to stand in for a problem it can't foresee (a combination of choices).
+  async function compactRoute({ mode = "aiAssistCheap", replies, benchStrengthRir = 2, jobId, attempt = 1, vet = true, requestPatch = {} }) {
+    const calls = [];
+    const recorded = [];
+    const owners = [];
+    const route = load("src/app/api/training/coach/route.ts", {
+      "next/server": { NextResponse: { json: (body, init) => ({ body, status: init?.status ?? 200 }) } },
+      "@/features/training/coachModels": models,
+      "@/features/training/errorLog": { reportServerError: async () => undefined },
+      "@/features/training/aiStats": { readUsage: (payload) => payload?.usage, recordAiCallAfter: async (input) => { recorded.push(input); } },
+      "@/features/training/aiCoach": realCoach,
+      "@/features/training/aiCompactPlan": vet ? compactModule : { ...compactModule, vetCompactCandidates: (candidates) => ({ candidates, softened: 0, removed: 0 }) },
+      "@/features/training/types": { AI_TIMEOUT_DEFAULT_MS: 60000, AI_TIMEOUT_MIN_MS: 1000, AI_TIMEOUT_MAX_MS: 120000 },
+      "@/features/training/serverAuth": { trainingAuthConfigured: () => true, getTrainingUser: async () => ({ id: "owner-account", owner: true, via: "accessCode" }) },
+      "@/features/training/aiQuota": { consumeAiQuota: async () => ({ ok: true }), aiQuotaExceededResponse: () => ({ status: 429 }), aiJobBelongsTo: async () => true, recordAiJobOwner: async (id, userId, meta) => { owners.push({ id, meta }); }, aiJobAttempt: async () => attempt }
+    }, {
+      process: { env: { OPENAI_API_KEY: "test-only-not-a-real-key" } },
+      crypto: { randomUUID: () => "test-request" }, AbortController,
+      console: { log() {}, warn() {}, error() {} },
+      fetch: async (url, options) => {
+        calls.push({ url, method: options.method, body: options.body ? JSON.parse(options.body) : undefined });
+        const reply = replies.shift();
+        assert.ok(reply, "Unexpected provider request");
+        if (reply.httpStatus) return { ok: false, status: reply.httpStatus, text: async () => "stub error", json: async () => ({}) };
+        return { ok: true, status: 200, text: async () => "", json: async () => reply };
+      }
+    });
+    const result = await route.POST({ headers: { get: (name) => name === "x-training-ai-poll" && jobId ? "1" : null }, json: async () => ({ mode, request: { ...request(benchStrengthRir), ...requestPatch }, ...(jobId ? { jobId } : {}) }) });
+    return { ...result, calls, recorded, owners };
+  }
+  const done = (text) => ({ status: "completed", output_text: text, usage: { inputTokens: 1000, cachedTokens: 600, outputTokens: 120 } });
+
+  // A clean first answer: no re-run, rules' doses, compact request shape, hashed cache key.
+  const ok = await compactRoute({ replies: [done(selection([[bench, "strength", 0], [row, "hypertrophy", 0]]))] });
+  assert.equal(ok.calls.length, 1);
+  assert.equal(ok.calls[0].body.max_output_tokens, 1500);
+  assert.equal(ok.calls[0].body.input[0].content, compactModule.COMPACT_PLAN_SYSTEM_PROMPT, "The static rules sit in the system prompt");
+  assert.deepEqual(ok.calls[0].body.text.format.schema.properties.exercises.items.properties.exerciseId.enum, [bench, row], "Exercise ids can only be today's candidates");
+  assert.match(ok.calls[0].body.prompt_cache_key, /^plan-[0-9a-f]{16}$/);
+  assert.ok(!ok.calls[0].body.prompt_cache_key.includes("owner"), "The cache key is a hash, never the account id");
+  assert.ok(!JSON.stringify(ok.calls[0].body.input[1]).includes("plannedSets"), "The model never sees doses");
+  assert.equal(ok.body.response.source, "ai", JSON.stringify({ debug: ok.body.debug, recorded: ok.recorded.map((item) => item.outcome) }));
+  // JSON compare: the route runs in its own context, so its arrays have another prototype.
+  assert.equal(JSON.stringify(ok.body.response.workoutDraft.exercises.map((item) => [item.exerciseId, item.plannedSets, item.targetRir])), JSON.stringify([[bench, 3, 2], [row, 3, 2]]), "The rules' doses are used");
+  assert.equal(JSON.stringify(ok.body.response.repairs), "[]");
+  assert.equal(ok.recorded.at(-1).outcome, "ok");
+
+  // Fixable problems are repaired and shown, not rejected: a repeat, a focus not allowed today, an extra set on a kept-light exercise.
+  const repaired = await compactRoute({ replies: [done(selection([[bench, "strength", 0], [bench, "hypertrophy", 0], [row, "strength", 1]]))] });
+  assert.equal(repaired.calls.length, 1, "Repairs need no re-run");
+  assert.equal(repaired.body.response.workoutDraft.exercises.length, 2);
+  assert.equal(repaired.body.response.workoutDraft.exercises[1].trainingFocus, "hypertrophy", "A focus today forbids falls back to the coach's");
+  assert.equal(repaired.body.response.workoutDraft.exercises[1].plannedSets, 3, "No extra set on an exercise kept light");
+  assert.ok(repaired.body.response.repairs.length >= 3, "Every repair is listed for the user");
+  assert.equal(repaired.recorded.at(-1).outcome, "repaired");
+
+  // A hard issue (a dose below the reserve floor) gets exactly one re-run, told what failed; the corrected plan passes.
+  // Vetting first: an unsafe dose (below the reserve floor) is softened before the model ever sees it, so it passes.
+  const vettedRun = await compactRoute({ benchStrengthRir: 0, replies: [done(selection([[bench, "strength", 0], [row, "hypertrophy", 0]]))] });
+  assert.equal(vettedRun.calls.length, 1, "No re-run needed when the vetting already made the choice safe");
+  assert.ok(vettedRun.body.response.workoutDraft.exercises[0].targetRir >= 1, "The softened dose is used");
+  assert.equal(vettedRun.recorded.at(-1).outcome, "ok");
+
+  const retried = await compactRoute({ vet: false, benchStrengthRir: 0, replies: [done(selection([[bench, "strength", 0], [row, "hypertrophy", 0]])), done(selection([[bench, "hypertrophy", 0], [row, "hypertrophy", 0]]))] });
+  assert.equal(retried.calls.length, 2, "Exactly one re-run");
+  const feedback = retried.calls[1].body.input.at(-1);
+  assert.equal(feedback.role, "user");
+  assert.match(feedback.content, /failed the coach's safety checks/);
+  assert.match(feedback.content, new RegExp(bench));
+  assert.deepEqual(retried.calls[1].body.input.slice(0, 2), retried.calls[0].body.input.slice(0, 2), "The re-run keeps the cached prefix");
+  assert.equal(retried.body.response.retried, true);
+  assert.equal(retried.body.response.workoutDraft.exercises[0].trainingFocus, "hypertrophy");
+  assert.deepEqual(retried.recorded.map((item) => item.outcome.split(":")[0]), ["retry", "retried_ok"]);
+
+  // A second failure doesn't re-run again: the review rules decide (hard issues stay review-only or fall back).
+  const twice = await compactRoute({ vet: false, benchStrengthRir: 0, replies: [done(selection([[bench, "strength", 0]])), done(selection([[bench, "strength", 0]]))] });
+  assert.equal(twice.calls.length, 2, "Never a second re-run");
+  assert.ok(!twice.body.response.workoutDraft || twice.body.response.previewOnly || twice.body.response.source === "rules", "A hard issue is never usable");
+  assert.match(twice.recorded.at(-1).outcome, /^retried_(review|rejected):/);
+
+  // Background models: the re-run is a new job reported as "retrying", recorded as attempt 2; attempt 2 never re-runs.
+  const polled = await compactRoute({ vet: false, mode: "aiAssistSol", benchStrengthRir: 0, jobId: "job-1", replies: [done(selection([[bench, "strength", 0]])), { id: "job-2", status: "queued" }] });
+  assert.equal(polled.status, 202);
+  assert.equal(polled.body.job.status, "retrying");
+  assert.equal(JSON.stringify(polled.owners), JSON.stringify([{ id: "job-2", meta: { attempt: 2 } }]));
+  const lastTry = await compactRoute({ vet: false, mode: "aiAssistSol", benchStrengthRir: 0, jobId: "job-2", attempt: 2, replies: [done(selection([[bench, "strength", 0]]))] });
+  assert.equal(lastTry.calls.length, 1, "Attempt 2 never re-runs");
+  assert.match(lastTry.recorded.at(-1).outcome, /^retried_/);
+
+  // An AMRAP finisher the coach offers (2026-12-03): the AI decides whether to add it; stations and load stay the rules'.
+  const offer = { title: "Upper-body kettlebell complex", durationMin: 12, region: "upper", source: "last", reason: "Same as last time.", items: [{ exerciseId: "kettlebell-upright-row", reps: 6, weightKg: 16 }, { exerciseId: "kettlebell-halo", reps: 6, weightKg: 16 }, { exerciseId: "not-an-exercise", reps: 6 }] };
+  const withAmrap = (flag) => JSON.stringify({ ...JSON.parse(selection([[bench, "strength", 0], [row, "hypertrophy", 0]])), amrapFinisher: flag });
+  const added = await compactRoute({ requestPatch: { amrapOffer: offer }, replies: [done(withAmrap(true))] });
+  assert.ok(added.calls[0].body.text.format.schema.required.includes("amrapFinisher"), "The schema asks for the AMRAP choice when one is offered");
+  assert.match(added.calls[0].body.input[1].content, /amrapFinisherOption/);
+  const finisher = added.body.response.workoutDraft.finisher;
+  assert.equal(finisher?.title, "Upper-body kettlebell complex", "Chosen: the offered AMRAP follows the lifts");
+  assert.deepEqual(finisher.items.map((item) => item.exerciseId), ["kettlebell-upright-row", "kettlebell-halo"], "Unknown stations are dropped");
+  const skipped = await compactRoute({ requestPatch: { amrapOffer: offer }, replies: [done(withAmrap(false))] });
+  assert.equal(skipped.body.response.workoutDraft.finisher, undefined, "Not chosen: a plain lifting session");
+  const picked = await compactRoute({ requestPatch: { amrapOffer: offer, readiness: { ...request(2).readiness, sessionKinds: ["lift"] } }, replies: [done(selection([[bench, "strength", 0], [row, "hypertrophy", 0]]))] });
+  assert.ok(!picked.calls[0].body.text.format.schema.required.includes("amrapFinisher"), "When the user picked the session types, no AMRAP offer");
+
+  // Failures before an answer are recorded (2026-12-03: they never were).
+  const failed = await compactRoute({ replies: [{ httpStatus: 500 }] });
+  assert.equal(failed.recorded.at(-1).outcome, "http_error");
+  console.log("Compact plan route tests passed: rules' doses, visible repairs, one re-run with feedback, background retry, failures recorded (stubbed only).");
 }

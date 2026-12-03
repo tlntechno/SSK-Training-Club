@@ -100,7 +100,7 @@ export function CoachChatPanel({
         {notice ? <p className="training-coach-chat__notice">{notice}</p> : null}
         {busy && progress ? (
           <div className="training-ai-progress" role="status">
-            <div><span>{progress.stage === "queued" ? "Queued" : progress.stage === "generating" ? "Generating" : "Validating"}</span><small>{progress.elapsedSec}s</small></div>
+            <div><span>{progress.stage === "queued" ? "Queued" : progress.stage === "generating" ? "Generating" : progress.stage === "retrying" ? "Fixing" : "Validating"}</span><small>{progress.elapsedSec}s</small></div>
             <progress aria-label="Coach AI request in progress" />
             {onCancel ? <button type="button" className="training-ghost-button" onClick={onCancel}>Cancel</button> : null}
           </div>

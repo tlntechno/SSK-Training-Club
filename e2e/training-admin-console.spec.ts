@@ -57,7 +57,7 @@ test("the owner sees accounts and usage, and gives an account a plan and a Premi
   expect((await page.goto("/training/admin"))?.status()).toBe(200);
   const consolePage = page.getByTestId("admin-console");
   await expect(consolePage.getByRole("heading", { name: "Overview" })).toBeVisible();
-  for (const label of ["Accounts", "Active", "Workouts", "AI requests", "AI cost (est.)", "Plans"]) await expect(consolePage.locator(".admin-kpi").filter({ hasText: label }).first()).toBeVisible();
+  for (const label of ["Accounts", "Active", "Workouts", "AI requests", "AI cost, 30 days", "Plans"]) await expect(consolePage.locator(".admin-kpi").filter({ hasText: label }).first()).toBeVisible();
   await expect(consolePage.getByRole("img", { name: /AI requests by model/ })).toBeVisible();
 
   // Waitlist shows the request; Accounts opens the account.
@@ -78,7 +78,7 @@ test("the owner sees accounts and usage, and gives an account a plan and a Premi
   await expect(consolePage.getByTestId("admin-user-row").filter({ hasText: me.email })).toContainText("Pro");
 
   const status = await user.evaluate(async () => (await fetch("/api/training/auth/status")).json());
-  expect(status.user.ai).toMatchObject({ baseTier: "pro", limits: { aiAssistQuality: 3 } });
+  expect(status.user.ai).toMatchObject({ baseTier: "pro", limits: { aiAssistCheap: 40 } });
   expect(status.user.ai.rewardUntil).toBeTruthy();
 
   // The user hears about it once, with the owner's message (2026-11-20).
@@ -200,5 +200,8 @@ test("AI quality shows reactions by profiling level, and only the owner can read
   await expect(quality).toBeVisible();
   const row = quality.getByTestId("admin-ai-reaction-row").filter({ hasText: "Calibrated (100%)" }).filter({ hasText: "AI" });
   await expect(row.first()).toBeVisible();
+  // 2026-12-03: Coach learning sits next to AI quality.
+  await owner.getByRole("navigation", { name: "Console sections" }).getByRole("button", { name: /Coach learning/ }).click();
+  await expect(owner.getByTestId("admin-coach-learning")).toContainText("Step size");
   await context.close();
 });

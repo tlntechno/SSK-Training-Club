@@ -16,7 +16,10 @@ const modelLabel = (id: string) => COACH_MODELS.find((model) => model.id === id)
 const pct = (value: number) => `${Math.round(value * 100)}%`;
 const seconds = (ms?: number) => (typeof ms === "number" ? `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)} s` : "–");
 const kr = (usd: number) => `${(usd * USD_TO_SEK).toLocaleString("sv-SE", { maximumFractionDigits: usd * USD_TO_SEK < 1 ? 2 : 1 })} kr`;
-const outcomeLabel = (outcome: string) => outcome === "ok" ? "Used" : outcome.replace(/^rejected:/, "Refused: ").replace(/^review:/, "Review only: ").replace(/^advice:/, "Advice only: ").replace(/_/g, " ");
+const OUTCOME_WORDS: Record<string, string> = { ok: "Used", repaired: "Used after repairs", retried_ok: "Used after re-run", http_error: "Provider error", timeout: "Timed out", request_failed: "Request failed", failed: "Provider failed", invalid_output: "Unreadable answer" };
+const outcomeLabel = (outcome: string) => OUTCOME_WORDS[outcome] ?? outcome
+  .replace(/^retry:/, "Re-run because: ").replace(/^retried_rejected:/, "Refused after re-run: ").replace(/^retried_review:/, "Review only after re-run: ")
+  .replace(/^rejected:/, "Refused: ").replace(/^review:/, "Review only: ").replace(/^advice:/, "Advice only: ").replace(/_/g, " ");
 
 export function AiQualityStats({ userId, compact = false }: { userId?: string; compact?: boolean }) {
   const [days, setDays] = useState<7 | 30>(7);
@@ -32,8 +35,8 @@ export function AiQualityStats({ userId, compact = false }: { userId?: string; c
   }, [days, userId]);
 
   const calls = stats?.calls ?? [];
-  const totalCalls = calls.reduce((total, item) => total + item.calls, 0);
-  const used = calls.reduce((total, item) => total + Math.round(item.okRate * item.calls), 0);
+  const totalCalls = calls.reduce((total, item) => total + item.answers, 0);
+  const used = calls.reduce((total, item) => total + Math.round(item.okRate * item.answers), 0);
   const plans = calls.filter((item) => item.kind === "plan");
   const planCalls = plans.reduce((total, item) => total + item.calls, 0);
   const planCost = plans.reduce((total, item) => total + item.totalCostUsd, 0);
@@ -46,7 +49,7 @@ export function AiQualityStats({ userId, compact = false }: { userId?: string; c
       </div>
       {failed ? <p className="admin-muted">Couldn&apos;t load AI quality right now.</p> : null}
       <div className={`admin-kpis ${compact ? "admin-kpis--3" : ""}`}>
-        <Kpi icon={Activity} label="AI answers used" value={totalCalls ? pct(used / totalCalls) : "–"} detail={`${used} of ${totalCalls} calls passed the safety checks`} />
+        <Kpi icon={Activity} label="AI answers used" value={totalCalls ? pct(used / totalCalls) : "–"} detail={`${used} of ${totalCalls} answers passed the safety checks`} />
         <Kpi icon={Timer} label="Plan time (median)" value={latencies.length ? seconds(latencies[0].medianMs) : "–"} detail={latencies.length ? `p90 ${seconds(latencies[0].p90Ms)} · ${modelLabel(latencies[0].model)}` : "No plans yet"} />
         <Kpi icon={BarChart3} label="Cost per plan" value={planCalls ? kr(planCost / planCalls) : "–"} detail={`Total ${kr(stats?.totalCostUsd ?? 0)} (≈ $${(stats?.totalCostUsd ?? 0).toFixed(3)})`} />
         {compact ? null : <Kpi icon={CheckCircle2} label="Cached input" value={calls.some((item) => item.avgInputTokens) ? pct(calls.reduce((total, item) => total + item.cachedShare * item.avgInputTokens * item.calls, 0) / Math.max(1, calls.reduce((total, item) => total + item.avgInputTokens * item.calls, 0))) : "–"} detail="Share of input read from OpenAI's cache (cheaper, faster)" />}
@@ -56,10 +59,10 @@ export function AiQualityStats({ userId, compact = false }: { userId?: string; c
         <h3>Calls</h3>
         {calls.length ? (
           <table className="admin-table admin-table--compact">
-            <thead><tr><th>What</th><th>Model</th><th className="is-num">Calls</th><th className="is-num">Used</th><th className="is-num">Median</th><th className="is-num">Tokens in / out</th><th className="is-num">Per call</th></tr></thead>
+            <thead><tr><th>What</th><th>Model</th><th className="is-num">Calls</th><th className="is-num">Used</th><th className="is-num">First try</th><th className="is-num">Median</th><th className="is-num">Tokens in / out</th><th className="is-num">Per call</th></tr></thead>
             <tbody>{calls.map((item) => (
               <tr key={`${item.kind}-${item.model}`} data-testid="admin-ai-call-row">
-                <td>{KIND_LABELS[item.kind]}</td><td>{modelLabel(item.model)}</td><td className="is-num">{item.calls}</td><td className="is-num">{pct(item.okRate)}</td>
+                <td>{KIND_LABELS[item.kind]}</td><td>{modelLabel(item.model)}</td><td className="is-num">{item.calls}</td><td className="is-num">{pct(item.okRate)}</td><td className="is-num" title={`${pct(item.retriedRate)} needed a re-run`}>{pct(item.firstTryRate)}</td>
                 <td className="is-num">{seconds(item.medianMs)}</td><td className="is-num">{item.avgInputTokens.toLocaleString("en")} / {item.avgOutputTokens.toLocaleString("en")}</td><td className="is-num">{kr(item.avgCostUsd)}</td>
               </tr>
             ))}</tbody>

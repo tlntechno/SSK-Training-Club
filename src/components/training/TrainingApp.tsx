@@ -4,7 +4,7 @@ import { personalExerciseDefinitionsContent } from "@/features/training/personal
 import { savePersonalExerciseDefinition, savePersonalExerciseSyncRevision } from "@/features/training/storage";
 import { mergeTrainingBackups } from "@/features/training/syncMerge";
 import { defaultGrip, entryGrip, describeGrip, migrateMergedExercises, gripLoadMode, sameGripProgress, gripHistoryFilter } from "@/features/training/exerciseGrips";
-import { prescribeChosenExercises } from "@/features/training/planner";
+import { amrapFinisherOffer, buildAmrapWorkout, buildCompactCandidates, prescribeChosenExercises } from "@/features/training/planner";
 import { coachCanPrescribe } from "@/features/training/customWorkout";
 import { installGlobalErrorReporting, reportAppError } from "./errorReporter";
 import type { PersonalExerciseDefinition } from "@/features/training/types";
@@ -60,8 +60,10 @@ import { summarizeBodyTrend, summarizeLiftTrends, summarizeWeek } from "@/featur
 import { BLOCK_EXPLAINERS, FOCUS_OPTIONS, LOCATION_OPTIONS, SPLIT_OPTIONS, WEIGHT_OPTIONS, applySetupAnswers, limitationLabels, type TrainingSetupAnswers } from "@/features/training/profileSetup";
 import { AmrapWorkoutScreen } from "./AmrapWorkoutScreen";
 import { amrapElapsedMs, buildCustomWorkout, formatAmrapResult, type CustomWorkoutDraft } from "@/features/training/customWorkout";
-import { computeSuggestionBias, describeSuggestionBias, readSuggestionVotes } from "./suggestionCalibration";
+import { clearSuggestionVotes, computeSuggestionBias, readSuggestionVotes } from "./suggestionCalibration";
+import { attachLegacyVotes, buildProgressionLearning, describeLearnedRate, learnedRateFor } from "@/features/training/progressionLearning";
 import { setReactionCalibration, setReactionSignedIn } from "./aiReactions";
+import { ContinueSessionDialog } from "./ContinueSessionDialog";
 import "./palette.css";
 import "./training-premium.css";
 // Liquid-glass layer (branch liquid-glass); imported after the workout screen styles so it wins ties.
@@ -87,7 +89,7 @@ import {
 import { clearStoredWorkoutFlow, clearWorkoutFlow, readWorkoutFlow } from "./workoutFlowStorage";
 import { buildAdaptiveCoachDecision, getTodaysCoachNote, getTodaysReadiness, normalizeTrainingBackup } from "@/features/training/adaptiveCoach";
 import { COACH_MODELS, getCoachProviderName, getStoredCoachModel, isBackgroundCoachMode } from "@/features/training/coachModels";
-import { ACCOUNT_TIERS, CALIBRATION_REWARD_DAYS, CALIBRATION_REWARD_POINTS, type AccountAllowance, type AccountTier, type TierModelMode } from "@/features/training/accountTiers";
+import { ACCOUNT_TIERS, CALIBRATION_REWARD_DAYS, CALIBRATION_REWARD_POINTS, type AccountAllowance, type AccountTier } from "@/features/training/accountTiers";
 import { getCoachCalibration } from "@/features/training/coachCalibration";
 import { buildAssessmentWorkout } from "@/features/training/assessment";
 import { estimateStartingLoad } from "@/features/training/startingLoad";
@@ -315,12 +317,16 @@ async function runAiJob<T extends { ok: boolean; job?: { id: string; status: str
     }
     handle.jobId = result.job.id;
     onProgress({
-      stage: result.job.status === "queued" ? "queued" : "generating",
+      stage: result.job.status === "queued" ? "queued" : result.job.status === "retrying" ? "retrying" : "generating",
       elapsedSec: Math.max(0, Math.round((Date.now() - startedAt) / 1000))
     });
     await waitForAiPoll(handle.controller.signal);
   }
 }
+
+/** The AI plan format: compact lets the AI decide and the rules dose (2026-12-03 benchmark: 3.7 s and $0.0004 a plan
+ * with Luna, every plan usable, vs 44 s and 19% unusable for the full format with Sol). "full" switches it back. */
+const COMPACT_PLAN_FORMAT = process.env.NEXT_PUBLIC_COACH_PLAN_FORMAT !== "full";
 
 const localDateKey = (date = new Date()) => date.toISOString().slice(0, 10);
 
@@ -446,6 +452,16 @@ function readStoredDraftWorkout(now = new Date()): WorkoutSession | null {
   } catch {
     return null;
   }
+}
+
+/** The newest workout finished in the last 2 hours today, if any: a new workout may be part 2 of it (2026-12-02). */
+function recentFinishedWorkout(workouts: WorkoutSession[], now: Date) {
+  const nowMs = now.getTime();
+  return [...workouts]
+    .filter((workout) => workout.completed && workout.completedAt && localDateKey(new Date(workout.completedAt)) === localDateKey(now))
+    // The app clock ticks every so often, so a workout finished seconds ago can look slightly in the future.
+    .filter((workout) => { const at = new Date(workout.completedAt!).getTime(); return at - nowMs <= 10 * 60 * 1000 && nowMs - at <= 2 * 60 * 60 * 1000; })
+    .sort((a, b) => (b.completedAt ?? "").localeCompare(a.completedAt ?? ""))[0];
 }
 
 /** The workout the user picked (Today, the picker, the builder, the test). Other drafts show the picker first. */
@@ -661,24 +677,6 @@ function accountAiLimit(authState: TrainingAuthState) {
   return authState.user.ai?.limit ?? 3;
 }
 
-/** Models a non-admin's plan includes; admins and access-code sign-ins can pick any model. */
-function planModelAllowed(authState: TrainingAuthState, mode: string) {
-  if (authState.status !== "authenticated" || authState.user?.admin !== false || !authState.user.ai?.limits) return true;
-  return (authState.user.ai.limits[mode as TierModelMode] ?? 0) > 0;
-}
-
-/**
- * The model a "Best quality" plan uses (2026-11-20: the AI can be slow, so the check-in offers Fast or Best quality):
- * the one chosen in Settings, or Sol when that is the quick Luna (Astra only when chosen on purpose, it costs more).
- * Undefined when the plan only includes Luna, so there is nothing to choose.
- */
-function qualityCoachMode(config: CoachProviderConfig, authState: TrainingAuthState): CoachProviderConfig["mode"] | undefined {
-  if (config.mode === "rulesOnly") return undefined;
-  const allowed = COACH_MODELS.filter((model) => planModelAllowed(authState, model.mode)).map((model) => model.mode as CoachProviderConfig["mode"]);
-  if (config.mode !== "aiAssistCheap" && allowed.includes(config.mode)) return config.mode;
-  return (["aiAssistSol", "aiAssistQuality"] as const).find((mode) => allowed.includes(mode));
-}
-
 function effectiveAiDailyLimit(config: CoachProviderConfig, authState: TrainingAuthState) {
   return Math.max(1, accountAiLimit(authState) ?? config.dailyRequestLimit ?? 3);
 }
@@ -773,6 +771,22 @@ export function TrainingApp() {
   // The latest data for sync callbacks that finish after later renders.
   const dataRef = useRef<TrainingBackup | null>(null);
   useEffect(() => { dataRef.current = data; }, [data]);
+  // Votes on suggestions used to stay on this device: move them onto the sets they were about so they sync and count
+  // everywhere (2026-12-03), then clear the device copy.
+  const legacyVotesMovedRef = useRef(false);
+  useEffect(() => {
+    if (!data || legacyVotesMovedRef.current) return;
+    legacyVotesMovedRef.current = true;
+    const votes = readSuggestionVotes();
+    if (!votes.length) return;
+    const changed = attachLegacyVotes(data.workouts, votes);
+    if (!changed.length) { clearSuggestionVotes(); return; }
+    const byId = new Map(changed.map((workout) => [workout.id, workout]));
+    void Promise.all(changed.map(saveWorkout)).then(() => {
+      setData((current) => current ? { ...current, workouts: current.workouts.map((workout) => byId.get(workout.id) ?? workout) } : current);
+      clearSuggestionVotes();
+    }).catch(() => { /* keep the device copy; try again next start */ });
+  }, [data]);
   // Errors go to the owner's admin console (2026-11-20).
   useEffect(() => installGlobalErrorReporting(), []);
   const [chosenDraftId, setChosenDraftId] = useState<string | null>(() => readChosenDraftId());
@@ -780,6 +794,7 @@ export function TrainingApp() {
   // Shared devices: a different account must choose what happens to the training log already on this device
   // before anything syncs (it could be someone else's).
   const [accountCheck, setAccountCheck] = useState<"pending" | "ok" | { other: string }>("pending");
+  const [pendingContinue, setPendingContinue] = useState<{ draft: CustomWorkoutDraft; recent: WorkoutSession } | null>(null);
   const [syncState, setSyncState] = useState<TrainingSyncState>({ status: "idle", message: "Local first. Sign in to sync." });
   // A failed sync goes to the owner's admin console too (2026-11-20).
   useEffect(() => { if (syncState.status === "error") reportAppError("sync", syncState.message); }, [syncState.status, syncState.message]);
@@ -1979,9 +1994,11 @@ export function TrainingApp() {
     setActiveRestTimer(null);
     setNextSetSuggestions({});
     clearWorkoutFlow();
-    completionFocusPending.current = true;
-    setActiveTab("dashboard");
-    setNotice("Workout saved locally.");
+    // A planned AMRAP finisher starts right away as part 2 of this session (2026-12-03); it can be skipped there.
+    const finisher = !workout.continuesWorkoutId && workout.format?.kind !== "amrap" ? workout.finisher : undefined;
+    completionFocusPending.current = !finisher;
+    setActiveTab(finisher ? "workout" : "dashboard");
+    setNotice(finisher ? `Saved. Next: ${finisher.title}.` : "Workout saved locally.");
     const nextMuscleScores = scoreMuscleStimulus(nextData.workouts, exercises, now, activeBlockId);
     const nextTrainingContext = buildTrainingContext({
       profile: nextData.profile,
@@ -1996,7 +2013,12 @@ export function TrainingApp() {
     });
     const nextBlockId = recommendTrainingBlock(nextData.profile, nextData.workouts, nextData.profile.bodyCompMode, nextTrainingContext);
     setActiveBlockId(nextBlockId);
-    setDraftWorkout(createPersonalizedDraftFromData(nextData, nextBlockId, undefined, now));
+    if (finisher) {
+      const part2 = { ...buildAmrapWorkout(finisher, { blockId: nextBlockId, now }), continuesWorkoutId: workout.id, sessionSlot: workout.sessionSlot, sameDaySequence: workout.sameDaySequence };
+      setDraftWorkout(part2);
+      markWorkoutChosen(part2.id);
+      window.scrollTo({ top: 0, behavior: "instant" });
+    } else setDraftWorkout(createPersonalizedDraftFromData(nextData, nextBlockId, undefined, now));
     try {
       await saveWorkout(workout);
       await saveGamification(momentum.state);
@@ -2197,10 +2219,11 @@ export function TrainingApp() {
     return setId;
   };
 
-  const updateSet = (entryId: string, setId: string, patch: Partial<SetEntry>) => {
+  const updateSet = (entryId: string, setId: string, patch: Partial<SetEntry>, options?: { keepSuggestion?: boolean }) => {
     // Typing in the open next set keeps its suggestion (Apply fills that set); saving or editing logged sets does not.
+    // A vote on how a suggestion landed is not an edit of the set, so it keeps the suggestion that is showing.
     const target = draftWorkout.exercises.find((entry) => entry.id === entryId)?.sets.find((set) => set.id === setId);
-    if (!target || target.completedAt || patch.completedAt) clearNextSetSuggestion(entryId);
+    if (!options?.keepSuggestion && (!target || target.completedAt || patch.completedAt)) clearNextSetSuggestion(entryId);
     updateDraftEntry(entryId, (entry) => ({
       ...entry,
       sets: entry.sets.map((set) => (set.id === setId ? { ...set, ...patch, ...(patch.completedAt && !set.completedAt ? { prescription: buildSetPrescriptionSnapshot(entry, draftWorkout) } : {}) } : set))
@@ -2224,13 +2247,15 @@ export function TrainingApp() {
     const contextKey = nextSetContextKey(workoutForSuggestion, entry, [todaysReadiness, data.profile]);
     // Suggestions use the same load meaning as logging (assistance setup inverts progression).
     entry = entry.loadMode === resolveEntryLoadMode(entry, exercise) ? entry : { ...entry, loadMode: resolveEntryLoadMode(entry, exercise) };
-    // The user's thumbs feedback on past suggestions (this device) scales progression; safety limits are untouched.
+    // How the user's past suggestions landed (synced sets plus older device-only votes) scales progression for this
+    // exercise; safety limits are untouched.
     const calibrationBias = computeSuggestionBias();
+    const learnedRate = learnedRateFor(buildProgressionLearning(data.workouts, readSuggestionVotes()), exercise.id);
     // A new exercise (or a load estimated from a similar lift) is still being dialled in during its first sets.
     const hasOwnHistory = data.workouts.some((session) => session.completed && session.id !== workoutForSuggestion.id && session.exercises.some((item) => item.exerciseId === exercise.id && item.sets.some((set) => set.completedAt && typeof set.weightKg === "number")));
     const workingSetsDone = entry.sets.filter((set) => set.completedAt && set.type !== "warmup").length;
     const exploring = (entry.loadSource === "similar" || !hasOwnHistory) && workingSetsDone <= 2;
-    const deterministic = buildDeterministicNextSetSuggestion(exercise, { ...entry, sets: entry.sets.filter(setIsLogged) }, todaysReadiness, { bias: calibrationBias, exploring });
+    const deterministic = buildDeterministicNextSetSuggestion(exercise, { ...entry, sets: entry.sets.filter(setIsLogged) }, todaysReadiness, { bias: calibrationBias, rate: learnedRate, exploring });
     // The suggestion belongs to the latest saved set it was built from; the panel renders under that set only.
     const basedOnSetId = [...entry.sets].reverse().find((item) => item.completedAt && item.type !== "warmup")?.id;
     const publish = (state: { busy: boolean; response: NextSetCoachResponse; message: string }) => setNextSetSuggestions((current) => ({ ...current, [entry.id]: { contextKey, setId: basedOnSetId, ...state } }));
@@ -2255,7 +2280,7 @@ export function TrainingApp() {
         incrementDailyCount: () => incrementDailyAiRequestCount(trainingNow),
         post: (body, signal) => fetch("/api/training/next-set", { method: "POST", headers: { "Content-Type": "application/json" }, body, signal }),
         signal: controller.signal,
-        buildRequest: () => ({ ...buildNextSetCoachRequest(data, todaysReadiness, exercise, suggestionEntry, deterministic), userCalibration: { bias: calibrationBias, note: `${describeSuggestionBias(calibrationBias)}${exploring ? " Still finding the right load for this exercise: make bigger corrections (10-25%) so it lands within a set or two." : ""}` } }),
+        buildRequest: () => ({ ...buildNextSetCoachRequest(data, todaysReadiness, exercise, suggestionEntry, deterministic), userCalibration: { bias: calibrationBias, rate: learnedRate, note: `${describeLearnedRate(learnedRate)}${exploring ? " Still finding the right load for this exercise: make bigger corrections (10-25%) so it lands within a set or two." : ""}` } }),
         validate: validateNextSetCoachResponse,
         isCurrent: contextIsCurrent,
         publish
@@ -2664,8 +2689,24 @@ export function TrainingApp() {
   };
 
   /** Workout builder: load the built workout (sets & reps or AMRAP) and open it. Replaces the current draft. */
+  /**
+   * Start a built workout. Shortly after finishing another one today (within 2 hours), ask first whether this is part 2
+   * of that session or a new session (2026-12-02).
+   */
   const startCustomWorkout = (draft: CustomWorkoutDraft) => {
-    const built = buildCustomWorkout(draft, { blockId: activeBlockId, now: trainingNow, newId });
+    const recent = recentFinishedWorkout(data.workouts, trainingNow);
+    if (recent) {
+      setPendingContinue({ draft, recent });
+      return;
+    }
+    startCustomWorkoutNow(draft);
+  };
+
+  const startCustomWorkoutNow = (draft: CustomWorkoutDraft, continues?: WorkoutSession) => {
+    const builtNew = buildCustomWorkout(draft, { blockId: activeBlockId, now: trainingNow, newId });
+    const rootId = continues ? continues.continuesWorkoutId ?? continues.id : undefined;
+    const rootTitle = continues ? (data.workouts.find((item) => item.id === rootId)?.title ?? continues.title ?? "Today's workout").replace(/ · part \d+$/, "") : undefined;
+    const built = continues && rootId ? { ...builtNew, continuesWorkoutId: rootId, title: `${rootTitle} · part ${1 + data.workouts.filter((item) => item.id === rootId || item.continuesWorkoutId === rootId).length}` } : builtNew;
     // Exercises handed to the coach get today's sets, reps, weight and rest from the coach's own rules (2026-11-24).
     // The built workout keeps the builder's order (rows for unknown exercises are dropped), so rows and entries line up.
     const rows = draft.items.filter((item) => exerciseById.has(item.exerciseId));
@@ -2683,7 +2724,7 @@ export function TrainingApp() {
       const estimatedDurationMin = estimateWorkoutDuration({ ...built, exercises: exercisesNext }, exercises);
       return { ...built, exercises: exercisesNext, estimatedDurationMin, durationMin: estimatedDurationMin };
     })() : built;
-    setDraftWorkout({ ...workout, sessionSlot: todaysReadiness.sessionSlot ?? inferSessionSlot(trainingNow) });
+    setDraftWorkout({ ...workout, sessionSlot: continues?.sessionSlot ?? todaysReadiness.sessionSlot ?? inferSessionSlot(trainingNow) });
     markWorkoutChosen(workout.id);
     if (activeRestTimer) void cancelRestNotification(activeRestTimer);
     setActiveRestTimer(null);
@@ -2722,6 +2763,11 @@ export function TrainingApp() {
       setAiCoachNotice("Switch the coach provider in Profile to enable AI assist.");
       return;
     }
+    // An AMRAP on its own is the coach's own plan: last time's stations, load from how it felt. Nothing for the AI to add.
+    if (deterministicDraft.format?.kind === "amrap") {
+      setAiCoachNotice("Your AMRAP is ready: last time's stations, with the load set from how it felt.");
+      return;
+    }
 
     const dailyLimit = effectiveAiDailyLimit(data.coachProviderConfig, authState);
     const todayAiRequests = readDailyAiRequestCount(trainingNow);
@@ -2732,6 +2778,14 @@ export function TrainingApp() {
     }
 
     const requestPayload = buildCoachDraftRequest(requestData, requestReadiness, adaptiveDecision, deterministicDraft, trainingNow);
+    if (COMPACT_PLAN_FORMAT) {
+      // Compact plan format (2026-12-03): the AI picks from these and the rules' own dosing is looked up on the server.
+      requestPayload.planFormat = "compact";
+      const draftInput = personalizedDraftInput(requestData, activeBlockId, undefined, trainingNow).input;
+      requestPayload.compactCandidates = buildCompactCandidates(draftInput, deterministicDraft);
+      const amrapOffer = amrapFinisherOffer(draftInput, deterministicDraft);
+      if (amrapOffer) requestPayload.amrapOffer = amrapOffer;
+    }
     const effortGuidance = requestReadiness.effortIntent ? getEffortIntentOption(requestReadiness.effortIntent).guidance : "";
     const customInstructions = userInstructions?.trim() ? `User adjustments for this plan: "${userInstructions.trim().slice(0, 600)}". Apply them where planningLimits allow; explain any part that safety limits block.` : "";
     if (effortGuidance || customInstructions) requestPayload.userRequest = [requestPayload.userRequest, effortGuidance, customInstructions].filter(Boolean).join(" ");
@@ -2740,10 +2794,9 @@ export function TrainingApp() {
     }
     aiPlanReadinessKeyRef.current = readinessPlanKey(requestReadiness);
     const controller = new AbortController();
-    // Fast uses Luna; Best quality uses the better model (see qualityCoachMode).
-    const qualityMode = qualityCoachMode(data.coachProviderConfig, authState);
-    // No choice made: the model in Settings, as before.
-    const planMode = !qualityMode || !requestReadiness.aiSpeed ? data.coachProviderConfig.mode : requestReadiness.aiSpeed === "quality" ? qualityMode : "aiAssistCheap";
+    // Every plan runs on Luna (2026-12-03): in the compact format the rules dose everything and Luna's picks matched
+    // the bigger models in a blind test at a fraction of the time and cost.
+    const planMode = "aiAssistCheap" as const;
     const timeoutMs = effectiveAiTimeoutMs({ ...data.coachProviderConfig, mode: planMode });
     const payload = { mode: planMode, timeoutMs, request: requestPayload };
     const handle: AiRequestHandle = { controller, endpoint: "/api/training/coach", payload };
@@ -3410,8 +3463,6 @@ export function TrainingApp() {
             coachNote={todaysCoachNote}
             planOpen={dashboardPlanOpen}
             openCheckIn={pendingCheckIn}
-            aiSpeedDefault={data.coachProviderConfig.mode === "aiAssistCheap" ? "fast" : "quality"}
-            aiQualityModel={(() => { const mode = qualityCoachMode(data.coachProviderConfig, authState); return mode ? COACH_MODELS.find((model) => model.mode === mode)?.label : undefined; })()}
             onCheckInClosed={() => setPendingCheckIn(false)}
             onPlanOpen={setDashboardPlanOpen}
             activeWorkoutTitle={getWorkoutLoggedCount(draftWorkout) > 0 || readWorkoutFlow(draftWorkout.id).startedAt || draftWorkout.format?.startedAt ? draftWorkout.title ?? "Today's workout" : undefined}
@@ -3488,6 +3539,7 @@ export function TrainingApp() {
           <AmrapWorkoutScreen
             key={draftWorkout.id}
             workout={draftWorkout}
+            history={data.workouts}
             onUpdateFormat={(format) => setDraftWorkout((current) => (current.format?.kind === "amrap" ? { ...current, format } : current))}
             onLeave={() => { setDashboardPlanOpen(false); setActiveTab("dashboard"); window.scrollTo({ top: 0, behavior: "instant" }); }}
             onSave={(logged) => void persistWorkout(logged.postSession, logged.format?.startedAt, logged)}
@@ -3653,6 +3705,14 @@ export function TrainingApp() {
             setAccountCheck("ok");
           }}
           onSignOut={() => { setAccountCheck("pending"); void signOut(); }}
+        />
+      ) : null}
+      {pendingContinue ? (
+        <ContinueSessionDialog
+          previousTitle={pendingContinue.recent.title ?? "today's workout"}
+          onContinue={() => { const { draft, recent } = pendingContinue; setPendingContinue(null); startCustomWorkoutNow(draft, recent); }}
+          onNewSession={() => { const { draft } = pendingContinue; setPendingContinue(null); startCustomWorkoutNow(draft); }}
+          onCancel={() => setPendingContinue(null)}
         />
       ) : null}
       {builderState ? <WorkoutBuilder
@@ -3849,6 +3909,8 @@ function ProgressScreen({
   const [historyView, setHistoryView] = useState<ProgressHistoryView>("workouts");
   const checkIns = [...data.readiness].sort((a, b) => b.date.localeCompare(a.date));
   const completedWorkouts = [...data.workouts].filter((workout) => workout.completed).sort((a, b) => b.date.localeCompare(a.date));
+  // "Part 2" of a session is logged on its own but counts as the same workout (2026-12-02).
+  const completedSessionCount = completedWorkouts.filter((workout) => !workout.continuesWorkoutId).length;
   const cycle = trainingContext?.cycle;
   const currentCycleLabel = cycleLabel(activeBlockId);
   const week = summarizeWeek({ workouts: data.workouts, cardio: data.cardio, recovery: data.recovery, catalog: exercises, target: data.profile.weeklyTrainingAvailability, now: currentDate });
@@ -3861,7 +3923,7 @@ function ProgressScreen({
         <div>
           <span className="training-label">Progress</span>
           <h2>How it&rsquo;s going</h2>
-          <p>{completedWorkouts.length} {completedWorkouts.length === 1 ? "workout" : "workouts"} logged · your week, lifts, body and cycle.</p>
+          <p>{completedSessionCount} {completedSessionCount === 1 ? "workout" : "workouts"} logged · your week, lifts, body and cycle.</p>
         </div>
       </div>
       <div className="training-progress-menu" aria-label="Progress sections">
@@ -4228,8 +4290,7 @@ function ProfileScreen({
   const [draft, setDraft] = useState(profile);
   const [providerDraft, setProviderDraft] = useState(providerConfig);
   const aiOn = providerDraft.mode !== "rulesOnly";
-  const allowedModels = COACH_MODELS.filter((model) => planModelAllowed(authState, model.mode));
-  const firstAllowedMode = (allowedModels[0]?.mode ?? "aiAssistCheap") as CoachProviderConfig["mode"];
+  const firstAllowedMode: CoachProviderConfig["mode"] = "aiAssistCheap";
   const aiDailyLimit = accountAiLimit(authState) ?? providerDraft.dailyRequestLimit ?? 3;
   const modelLabel = COACH_MODELS.find((model) => model.mode === providerDraft.mode)?.label ?? "AI";
   /** Turning the AI on or off, or picking a model, saves right away. */
@@ -4402,17 +4463,6 @@ function ProfileScreen({
                 <p className="training-ai-hero__plan" data-testid="ai-limit-locked">{ACCOUNT_TIERS[authState.status === "authenticated" ? authState.user?.ai?.tier ?? "free" : "free"].label} plan: {accountAiLimit(authState)} a day. See Your plan for more.</p>
               )}
             </section>
-
-            {aiOn ? (
-              <div className="training-ai-models" role="radiogroup" aria-label="AI model">
-                {allowedModels.map((model) => (
-                  <button key={model.id} type="button" role="radio" aria-checked={providerDraft.mode === model.mode} data-testid={`ai-model-${model.mode}`} onClick={() => chooseCoachMode(model.mode)}>
-                    <span><strong>{model.label}</strong><small>{model.description}</small></span>
-                    <em>{model.mode === "aiAssistCheap" ? "Fast" : model.mode === "aiAssistSol" ? "Balanced" : "Deepest"}</em>
-                  </button>
-                ))}
-              </div>
-            ) : null}
 
             <details className="training-inner-disclosure training-ai-advanced">
               <summary><span>Advanced</span><small>Time limit and fallback</small></summary>
@@ -4898,7 +4948,7 @@ function buildCoachLoadAnchors(data: TrainingBackup, deterministicDraft: Workout
 
 function buildCoachDraftRequest(data: TrainingBackup, readiness: ReadinessCheckIn, localDecision: CoachDraftRequest["localDecision"], deterministicDraft: WorkoutSession, now = new Date(), userRequest?: string): CoachDraftRequest {
   const todayKey = localDateKey(now);
-  const sameDaySessions = data.workouts.filter((workout) => workout.completed && localDateKey(new Date(workout.date)) === todayKey);
+  const sameDaySessions = data.workouts.filter((workout) => workout.completed && !workout.continuesWorkoutId && localDateKey(new Date(workout.date)) === todayKey);
   const block = getBlock(deterministicDraft.blockId);
   const recentWorkouts = data.workouts.slice(0, 14);
   const recentCardio = collectCardioSessions(data.cardio, data.workouts, exercises).slice(0, 14);
@@ -5092,7 +5142,8 @@ function incrementDailyAiRequestCount(now = new Date()) {
 }
 
 function normalizeCoachProviderConfig(config: CoachProviderConfig): CoachProviderConfig {
-  const mode = config.mode === "providerInterface" ? "rulesOnly" : config.mode;
+  // One AI model for now (2026-12-03): a saved Sol or Astra choice becomes Luna.
+  const mode = config.mode === "providerInterface" ? "rulesOnly" : config.mode === "aiAssistSol" || config.mode === "aiAssistQuality" ? "aiAssistCheap" : config.mode;
   const providerName = getCoachProviderName(mode);
   const model = getStoredCoachModel(mode);
   const requestedDailyLimit = config.dailyRequestLimit && config.dailyRequestLimit > 0 ? config.dailyRequestLimit : 3;

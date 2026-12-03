@@ -1,4 +1,5 @@
 import { exerciseById } from "./seed";
+import { ISOLATION_PATTERNS } from "./doseRules";
 import { cardioTargetMinutes, inferCardioType, validCardioTarget } from "./cardio";
 import { normalizeExercisePreferences } from "./exercisePreferences";
 import { getContextualLoadCeiling, getExerciseHistorySamples, selectContextualLoadReference, anchorFromRequest, type NextSetSafetyBand } from "./loadPrescription";
@@ -31,7 +32,7 @@ const SET_FEEDBACK_SCHEMA = {
 
 const feedbackGuidance = [
   "Set feedback describes perceived fatigue, rep quality, capacity, and a preference; it does not replace logged reps, RIR, pain, or illness limits.",
-  "Difficulty scale: 1 Breezy, 2 Comfy, 3 Just right (on target: hold), 4 Tough (hold/reduce), 5 Brutal (reduce and leave more reserve). Difficulty 1 progresses by focus: strength a significant jump (about 10%), hypertrophy moderate (about 5%), explosive/endurance one small step, prehab/recovery none. Difficulty 2 moves about half as much and only when logged RIR agrees. Never exceed loadPolicy ceilings, soreness or pain limits.",
+  "Difficulty scale: 1 Breezy, 2 Comfy, 3 Just right, 4 Tough, 5 Brutal. Judge a rating against what the set aimed for, not on its own: reserve 0 aims for Brutal, 1 (and 2 on strength or hypertrophy) for Tough, 3 for Just right, 4 for Comfy, 5+ for Breezy. On target: hold the load. Max strength and to-failure sets are meant to be hard: Brutal or Tough with every rep made is on target, so hold; reduce only for missed reps, pain, grindy reps or less capacity, or a rating two or more steps harder than aimed. Easier than aimed progresses by focus: strength Breezy about +12.5%, Comfy about +7.5%, one step easier about +2.5%; hypertrophy about +7.5% / +5% / +2.5%; explosive/endurance one small step on Breezy; prehab/recovery none. A low check-in alone is no reason to cut an on-target set. Never exceed loadPolicy ceilings, soreness or pain limits.",
   "Keep reps inside today's target range. Preferred focus is context for a later explicit choice, never permission to switch to harder work in this session.",
   "loadMode assistance means assistanceKg is help from a machine or band: less assistance is harder, so progression lowers assistance and never treats it as added load. A set with perSide true logged kg and reps for one side; never halve or double it."
 ];
@@ -667,9 +668,9 @@ function entryIsSafe(entry: ExerciseEntry, catalogById: Map<string, CoachExercis
   }
   if (typeof entry.recommendedAssistanceKg === "number" && typeof localEntry.recommendedAssistanceKg !== "number") return false;
 
-  // The local reserve is a preference, not a floor: the AI may plan one rep closer, never below 1 in reserve
-  // (2026-11-25). Low days, soreness and the return ramp keep their own floors below.
-  if (typeof entry.targetRir === "number" && typeof localEntry.targetRir === "number" && entry.targetRir < Math.max(1, localEntry.targetRir - 1)) {
+  // The local reserve is a preference, not a floor: the AI may plan one rep closer, never below 1 in reserve unless the
+  // rules already go to failure (hypertrophy, 2026-12-03). Low days, soreness and the return ramp keep their own floors.
+  if (typeof entry.targetRir === "number" && typeof localEntry.targetRir === "number" && entry.targetRir < Math.max(Math.min(1, localEntry.targetRir), localEntry.targetRir - 1)) {
     return false;
   }
 
@@ -795,7 +796,9 @@ function learningLimitBroken(trainingContext: TrainingContext | undefined, exerc
 export function buildCoachPlanningLimits(localDraft?: WorkoutSession, availableExerciseCatalog?: CoachExerciseCatalogItem[], recentMuscleRecovery?: RecentMuscleRecoverySummary, trainingContext?: TrainingContext) {
   const catalogById = buildCatalogById(availableExerciseCatalog);
   const localTotalSets = localDraft?.exercises.reduce((total, entry) => total + entry.plannedSets, 0) ?? 0;
-  const lowDay = localDraft?.sessionType === "recovery" || localDraft?.exercises.every((entry) => entry.intensityZone === "easy" || entry.intensityZone === "recovery") === true;
+  // A low day is a recovery day or an all-easy strength day (pain, a very light request). A planned easy-cardio day is
+  // not: accessories added to it keep their normal dose (2026-12-03, the user decides how hard).
+  const lowDay = localDraft?.sessionType === "recovery" || (localDraft?.sessionType !== "cardio" && localDraft?.exercises.every((entry) => entry.intensityZone === "easy" || entry.intensityZone === "recovery") === true);
   const protectedMuscles = Array.from(new Set([
     ...(localDraft?.exercises.filter((entry) => entry.whyReduced || entry.musclePriority === "protected").flatMap((entry) => catalogById.get(entry.exerciseId)?.primaryMuscles ?? []) ?? []),
     ...(recentMuscleRecovery?.protectedMuscles ?? []),
@@ -831,7 +834,7 @@ export function buildCoachPlanningLimits(localDraft?: WorkoutSession, availableE
       "During returnRamp do not add sets to existing exercises, or prescribe heavy main lifts; respect its targetRirFloor.",
       "trainingLedger is the long history: per exercise and grip the best set of each session for 16 weeks, the e1RM trend per week, the best level and weeks since it; weekly hard sets per muscle; breaks, pain and illness; the user's votes on suggestions; recent notes. Use it to see trends: progress steadily where the trend is rising, change rep range, grip or exercise on a plateau, and build back after breaks.",
       "returnToForm lists exercises the user is building back to after a break: lighter sessions since the break are NOT a new baseline. Aim loads at preBreakSet translated to today's reps and reserve, times todayShare, unless pain, illness or injury says otherwise. Do not keep prescribing comeback-session loads.",
-      "trainingFocus strength means heavy compound work at 3-6 reps. Hypertrophy is 6-15 reps; isolation exercises (leg extension, rear delt fly, raises, curls) use hypertrophy 8-15 or endurance 12-20 at a meaningful load, never strength. A strength label above 6 reps is relabelled locally.",
+      "trainingFocus strength means max strength: heavy compound work at 3-6 reps at 1 rep in reserve (RPE 9); a brutal-feeling set is on target. Hypertrophy goes to failure (0 in reserve), except heavy barbell squat, deadlift and bench, which stop at 1 with only the last set taken to failure. Hypertrophy is 6-15 reps; isolation exercises (leg extension, rear delt fly, raises, curls) use hypertrophy 8-15 or endurance 12-20 at a meaningful load, never strength. A strength label above 6 reps is relabelled locally.",
       "For exercises with grips, set grip to one of the exercise's grips. Progress follows tool + width + hands; the attachment (Bar, Angled bar, MAG, V-handle, Rope, Single handle) can be swapped without losing progress. Pick the width and hands for the muscles you want (wide overhand rows: upper back and rear delts; close or underhand: lats and biceps). Null keeps the coach's local choice.",
       "Active illness requires recovery sessionType, recovery intensity, only illness.allowedExerciseIds, no positive loads, and its duration, RPE, RIR, exercise and set limits. Rest-only requires an empty exercises array.",
       "Keep restSeconds inside restSecondsByFocus for the exercise's trainingFocus: strength rests longest, hypertrophy less, light high-rep endurance work least; values outside are moved inside locally.",
@@ -980,13 +983,31 @@ function normalizeAiSet(set: SetEntry): SetEntry {
   };
 }
 
-const ISOLATION_PATTERNS = new Set(["armIsolation", "shoulderIsolation", "calf", "core", "prehab"]);
 
 /**
  * "Strength" means heavy, low-rep work on a compound lift (≤ 6 reps). Anything else the AI labels strength is really
  * hypertrophy, or endurance for high-rep isolation (2026-11-25: leg extension at 10 reps and rear delt fly at 12–25
  * were shown as Strength, with strength rest periods).
  */
+const DRAFT_LEVEL_ISSUES = new Set(["excessive_volume", "excessive_low_day_volume", "duration_exceeds_time_cap", "invalid_exercise_count"]);
+
+/**
+ * Every safety issue in a draft, per exercise where it belongs (2026-12-03), for the one re-run with feedback: the
+ * whole draft is checked, then each exercise on its own; session-level issues (volume, time, count) are reported once.
+ */
+export function collectWorkoutDraftIssues(draft: WorkoutSession, localDraft: WorkoutSession | undefined, availableExerciseCatalog?: CoachExerciseCatalogItem[], recentMuscleRecovery?: RecentMuscleRecoverySummary, trainingContext?: TrainingContext, loadContext?: LoadValidationContext): Array<{ exerciseId?: string; issue: string }> {
+  const catalogById = buildCatalogById(availableExerciseCatalog);
+  const whole = getWorkoutDraftSafetyIssue(draft, localDraft, catalogById, recentMuscleRecovery, trainingContext, loadContext);
+  if (!whole) return [];
+  const issues: Array<{ exerciseId?: string; issue: string }> = [];
+  for (const entry of draft.exercises) {
+    const single = getWorkoutDraftSafetyIssue({ ...draft, exercises: [entry] }, localDraft, catalogById, recentMuscleRecovery, trainingContext, loadContext);
+    if (single && !DRAFT_LEVEL_ISSUES.has(single)) issues.push({ exerciseId: entry.exerciseId, issue: single });
+  }
+  if (DRAFT_LEVEL_ISSUES.has(whole) || !issues.length) issues.push({ issue: whole });
+  return issues;
+}
+
 export function normalizeTrainingFocus(focus: ExerciseEntry["trainingFocus"] | null | undefined, repRange: [number, number] | undefined, exercise?: Pick<Exercise, "movementPattern" | "mainLift" | "category"> & { equipment?: string[] }) {
   if (focus !== "strength") return focus ?? undefined;
   const top = repRange?.[1] ?? 6;
@@ -1322,7 +1343,11 @@ export function validateCoachAdviceResponse(value: unknown, availableExerciseCat
 export function sanitizeNextSetCoachRequest(request: NextSetCoachRequest) {
   return {
     feedbackGuidance,
-    userCalibration: request.userCalibration ? { bias: Math.max(-3, Math.min(3, Math.round(request.userCalibration.bias))), note: request.userCalibration.note.slice(0, 320) } : undefined,
+    userCalibration: request.userCalibration ? {
+      bias: Math.max(-3, Math.min(3, Math.round(request.userCalibration.bias))),
+      ...(typeof request.userCalibration.rate === "number" && Number.isFinite(request.userCalibration.rate) ? { rate: Math.max(0.5, Math.min(2.5, request.userCalibration.rate)) } : {}),
+      note: request.userCalibration.note.slice(0, 320)
+    } : undefined,
     exercise: request.exercise,
     ...(request.grip ? { grip: request.grip.slice(0, 40) } : {}),
     // The long view (2026-11-26): 16 weeks of best sets with this grip, the trend and the best level.

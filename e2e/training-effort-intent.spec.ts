@@ -17,11 +17,11 @@ test("check-in intensity slider and Adjust plan send the user's intent to the AI
   await slider.focus();
   await page.keyboard.press("End");
   await expect(slider).toHaveValue("5");
-  await expect(page.locator(".training-effort-intent")).toContainText("Heavy");
+  await expect(page.locator(".training-effort-intent")).toContainText("Max");
   await expect(page.locator(".training-effort-intent__caption")).toHaveText("“Bring the heavy iron”");
   await page.screenshot({ path: testInfo.outputPath("checkin-effort-intent.png") });
   await page.getByTestId("save-readiness").click();
-  await expect(page.getByTestId("edit-check-in")).toContainText("heavy intensity");
+  await expect(page.getByTestId("edit-check-in")).toContainText("max intensity");
 
   const requests: { request: { readiness: { effortIntent?: number }; userRequest?: string } }[] = [];
   const response = await readAiFixture("ai-success-response");
@@ -33,7 +33,7 @@ test("check-in intensity slider and Adjust plan send the user's intent to the AI
   await closeAiReview(page);
   await expect(page.getByTestId("adjust-ai-plan")).toBeVisible();
   expect(requests.at(-1)?.request.readiness.effortIntent).toBe(5);
-  expect(requests.at(-1)?.request.userRequest).toContain("heavy strength session");
+  expect(requests.at(-1)?.request.userRequest).toContain("max strength session");
 
   const meta = page.locator("#workout-choice-ai .training-workout-choice__meta");
   expect(await meta.evaluate((element) => getComputedStyle(element).marginBottom)).toBe("18px");

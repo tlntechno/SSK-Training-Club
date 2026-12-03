@@ -304,21 +304,91 @@ export function toggleAmrapPause(format: AmrapFormat, now: number): AmrapFormat 
   return { ...format, pausedAt: new Date(now).toISOString() };
 }
 
-/** Station done: move to the next one; finishing the last station completes a round. */
-export function advanceAmrap(format: AmrapFormat, stations: number, now: number): AmrapFormat {
+/**
+ * Station done: move to the next one; finishing the last station completes a round. With `restMs` the finished round
+ * starts a suggested rest (2026-12-02), shown until the user taps to start the next round.
+ */
+export function advanceAmrap(format: AmrapFormat, stations: number, now: number, restMs = 0): AmrapFormat {
   if (!format.startedAt || stations <= 0 || amrapIsOver(format, now) || format.pausedAt) return format;
-  const cursor = (format.cursor ?? 0) + 1;
-  if (cursor < stations) return { ...format, cursor };
-  return { ...format, cursor: 0, roundTimes: [...(format.roundTimes ?? []), amrapElapsedMs(format, now)] };
+  // Done during a rest starts the next round; it doesn't tick off a station.
+  if (amrapIsResting(format)) return endAmrapRest(format, now);
+  const ended = format;
+  const cursor = (ended.cursor ?? 0) + 1;
+  if (cursor < stations) return { ...ended, cursor };
+  const elapsed = amrapElapsedMs(ended, now);
+  return { ...ended, cursor: 0, roundTimes: [...(ended.roundTimes ?? []), elapsed], ...(restMs > 0 ? { restStartedAtMs: elapsed, restSuggestedMs: restMs } : {}) };
+}
+
+export const amrapIsResting = (format: AmrapFormat) => typeof format.restStartedAtMs === "number";
+
+/** Rest left of the suggestion (ms; 0 when it's time to go). */
+export function amrapRestLeftMs(format: AmrapFormat, now: number) {
+  if (!amrapIsResting(format)) return 0;
+  return Math.max(0, (format.restSuggestedMs ?? 0) - (amrapElapsedMs(format, now) - format.restStartedAtMs!));
+}
+
+/** Start the next round: the rest taken is kept per round, so round times can leave it out. */
+export function endAmrapRest(format: AmrapFormat, now: number): AmrapFormat {
+  if (!amrapIsResting(format)) return format;
+  const rounds = format.roundTimes?.length ?? 0;
+  const rests = Array.from({ length: rounds }, (_, index) => format.rests?.[index] ?? 0);
+  if (rounds > 0) rests[rounds - 1] = Math.max(0, amrapElapsedMs(format, now) - format.restStartedAtMs!);
+  return { ...format, rests, restStartedAtMs: undefined, restSuggestedMs: undefined };
+}
+
+/** Work time of each finished round (ms), without the rest taken before it. */
+export function amrapRoundWorkTimes(format: Pick<AmrapFormat, "roundTimes" | "rests">) {
+  const times = format.roundTimes ?? [];
+  return times.map((at, index) => Math.max(0, at - (index === 0 ? 0 : times[index - 1] + (format.rests?.[index - 1] ?? 0))));
+}
+
+/** A finished AMRAP with the same stations: how long its first round took and how hard it felt. */
+export interface AmrapHistoryRound { firstRoundMs: number; difficulty?: number }
+
+export const amrapStationsKey = (workout: Pick<WorkoutSession, "exercises">) => workout.exercises.map((entry) => entry.exerciseId).sort().join("|");
+
+export function amrapHistoryFor(workout: Pick<WorkoutSession, "exercises" | "id">, workouts: WorkoutSession[]): AmrapHistoryRound[] {
+  const key = amrapStationsKey(workout);
+  return workouts
+    .filter((item) => item.completed && item.id !== workout.id && item.format?.kind === "amrap" && amrapStationsKey(item) === key)
+    .map((item) => ({ firstRoundMs: amrapRoundWorkTimes(item.format as AmrapFormat)[0] ?? 0, difficulty: (item.format as AmrapFormat).result?.difficulty }))
+    .filter((item) => item.firstRoundMs >= 10000);
+}
+
+/**
+ * Suggested rest after a round (2026-12-02). A short base rest, scaled by how hard the first round was for this user:
+ * a first round much faster than their usual one (same stations), or earlier sessions rated Tough/Brutal, earn a bit
+ * more. On top, how much the latest round slowed down against the first: a fading pace means more rest. Kept between
+ * 10 s and 90 s, none in the last minute, and never more than a quarter of the time left.
+ */
+export function suggestAmrapRest(format: AmrapFormat, history: AmrapHistoryRound[], remainingMs: number): { ms: number; reason: string } {
+  const works = amrapRoundWorkTimes(format);
+  const first = works[0] ?? 0;
+  const last = works[works.length - 1] ?? 0;
+  // No rest in the last minute, or after rounds tapped through too fast to be real (under 15 s).
+  if (remainingMs < 60000 || first < 15000 || last < 15000) return { ms: 0, reason: "" };
+  const usual = history.map((item) => item.firstRoundMs).sort((a, b) => a - b)[Math.floor(history.length / 2)];
+  const intensity = usual ? Math.max(0.7, Math.min(1.5, usual / first)) : 1;
+  const rated = history.filter((item) => typeof item.difficulty === "number");
+  const feltHard = rated.length ? rated.reduce((total, item) => total + (item.difficulty ?? 3), 0) / rated.length >= 4 : false;
+  const slowdown = works.length > 1 ? Math.max(0, Math.min(0.6, last / first - 1)) : 0;
+  const raw = 20000 * intensity * (feltHard ? 1.25 : 1) + first * slowdown * 0.75;
+  const ms = Math.round(Math.max(10000, Math.min(90000, raw, remainingMs / 4)) / 5000) * 5000;
+  const reason = slowdown >= 0.1
+    ? `Round ${works.length} took ${Math.round(slowdown * 100)}% longer than round 1.`
+    : usual && intensity >= 1.15 ? "Faster than you usually start this one." : works.length === 1 ? "First round done: a short breather keeps the pace." : "Pace is holding.";
+  return { ms, reason };
 }
 
 /** Undo the last station (stepping back into the previous round when needed). */
-export function undoAmrap(format: AmrapFormat, stations: number): AmrapFormat {
+export function undoAmrap(source: AmrapFormat, stations: number): AmrapFormat {
+  // Undo during a rest takes back the round that started it.
+  const format = amrapIsResting(source) ? { ...source, restStartedAtMs: undefined, restSuggestedMs: undefined } : source;
   const cursor = format.cursor ?? 0;
   if (cursor > 0) return { ...format, cursor: cursor - 1 };
   const rounds = format.roundTimes ?? [];
   if (!rounds.length || stations <= 0) return format;
-  return { ...format, cursor: stations - 1, roundTimes: rounds.slice(0, -1) };
+  return { ...format, cursor: stations - 1, roundTimes: rounds.slice(0, -1), rests: format.rests?.slice(0, Math.max(0, rounds.length - 1)) };
 }
 
 export function finishAmrapEarly(format: AmrapFormat, now: number): AmrapFormat {

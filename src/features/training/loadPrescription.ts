@@ -267,7 +267,8 @@ export function anchoredMaxWeight(anchor: Pick<LoadAnchor, "estimatedOneRepMax" 
 
 function severityMultiplier(severity: "mild" | "sore" | "verySore", primary: boolean) {
   if (primary) {
-    return severity === "mild" ? 0.95 : severity === "sore" ? 0.9 : 0.75;
+    // 2026-12-03: mild soreness barely limits (it's normal when training hard); sore trims; very sore blocks.
+    return severity === "mild" ? 0.97 : severity === "sore" ? 0.95 : 0.75;
   }
   return severity === "mild" ? 1 : severity === "sore" ? 0.95 : 0.9;
 }
@@ -290,10 +291,10 @@ export function getSorenessLoadAdjustment(exercise: Exercise, readiness: Readine
     multiplier = Math.min(multiplier, severityMultiplier(soreness.severity, primary));
     if (primary) {
       if (soreness.severity === "verySore") verySorePrimary = true;
-      if (soreness.severity === "mild") rirFloor = Math.max(rirFloor ?? 0, 3);
-      if (soreness.severity === "sore") rirFloor = Math.max(rirFloor ?? 0, 3);
+      if (soreness.severity === "sore") rirFloor = Math.max(rirFloor ?? 0, 2);
       if (soreness.severity === "verySore") rirFloor = Math.max(rirFloor ?? 0, 4);
-      useLowerRepTarget = soreness.severity !== "mild";
+      // Only very sore work drops to the low end of the rep range; "sore" keeps the reps and trims the load.
+      useLowerRepTarget = useLowerRepTarget || soreness.severity === "verySore";
     }
     const rank = { mild: 1, sore: 2, verySore: 3 } as const;
     if (!strongest || rank[soreness.severity] > rank[strongest]) strongest = soreness.severity;
@@ -310,7 +311,7 @@ export function getSorenessLoadAdjustment(exercise: Exercise, readiness: Readine
 }
 
 const intensityCaps: Record<IntensityZone, number> = {
-  heavy: 0.92,
+  heavy: 0.95,
   moderate: 0.82,
   easy: 0.72,
   recovery: 0.6
@@ -346,7 +347,8 @@ export function getContextualLoadCeiling({
   const calibratedMax = estimatePerformanceMax(reference.sample.set, inferredLoadMode(reference.sample.set, reference.sample.prescription));
   const estimatedOneRepMax = Math.min(reference.estimatedOneRepMax, calibratedMax ?? reference.estimatedOneRepMax);
   const translated = estimatedOneRepMax / calibratedRepFactor(targetReps, rirFloor);
-  const intensityCap = estimatedOneRepMax * intensityCaps[intensityZone];
+  // A set taken to failure (0 in reserve) may use the full calibrated estimate for its reps (2026-12-03).
+  const intensityCap = estimatedOneRepMax * (rirFloor <= 0 ? 1 : intensityCaps[intensityZone]);
   const recentMax = Math.min(translated, intensityCap);
   const anchorMax = anchor ? Math.min(anchoredMaxWeight(anchor, targetReps, rirFloor), anchor.estimatedOneRepMax * anchor.multiplier * intensityCaps[intensityZone]) : 0;
   const maxWeightKg = Math.max(0, Math.max(recentMax, anchorMax) * soreness.multiplier);
@@ -380,9 +382,12 @@ export function nextSetSafetyBand(input: {
   readiness?: ReadinessCheckIn;
   anchor?: Pick<LoadAnchor, "estimatedOneRepMax" | "multiplier">;
   deterministic: { recommendedWeightKg?: number; targetRir?: number };
+  /** The learned step scale (0.5-2.5): above 1 the band's step grows with it; it never lowers the band. */
+  learnedRate?: number;
 }): NextSetSafetyBand {
   const soreness = input.exercise && input.readiness ? getSorenessLoadAdjustment(input.exercise, input.readiness, input.trainingFocus) : { multiplier: 1, blocked: false, useLowerRepTarget: false } as SorenessLoadAdjustment;
-  const rirFloor = Math.max(1, soreness.rirFloor ?? 0, (input.deterministic.targetRir ?? 2) - 1);
+  // A set to failure (rule target 0) may stay at 0; otherwise the AI keeps at least 1 in reserve.
+  const rirFloor = Math.max(Math.min(1, input.deterministic.targetRir ?? 2), soreness.rirFloor ?? 0, (input.deterministic.targetRir ?? 2) - 1);
   const working = input.currentSets.filter((set) => set.completedAt && set.type !== "warmup" && typeof set.weightKg === "number" && set.weightKg > 0);
   const last = working[working.length - 1];
   if (soreness.blocked || last?.pain) return { blocked: true, rirFloor };
@@ -392,7 +397,8 @@ export function nextSetSafetyBand(input: {
     const weight = last.weightKg!;
     const reserve = typeof last.rir === "number" ? last.rir : typeof last.rpe === "number" ? 10 - last.rpe : 2;
     const plenty = reserve >= (input.deterministic.targetRir ?? 2) + 2;
-    const share = plenty ? 0.1 : reserve >= (input.deterministic.targetRir ?? 2) ? 0.05 : 0;
+    const scale = Math.max(1, Math.min(2.5, input.learnedRate ?? 1));
+    const share = Math.min(0.3, (plenty ? 0.1 : reserve >= (input.deterministic.targetRir ?? 2) ? 0.05 : 0) * scale);
     const practicalStep = input.exercise?.mainLift || weight >= 20 ? 2.5 : 1;
     proven = Math.max(weight * (1 + share), plenty ? weight + practicalStep : weight);
     // More reps than the proven set: the e1RM ceiling below decides how much load those reps allow.

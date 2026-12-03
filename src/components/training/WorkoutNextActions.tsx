@@ -186,7 +186,7 @@ export function WorkoutDockPrimary({ workout, entry, nextSupersetLeg, nextVisibl
           ) : allWorkDone ? (
             <button type="button" className="training-primary-button" onClick={onPostSession}>
               <CheckCircle2 size={17} />
-              Post-session check
+              {workout.finisher && !workout.continuesWorkoutId ? "Finish lifts · AMRAP next" : "Post-session check"}
             </button>
           ) : (
             <button type="button" className="training-primary-button training-next-exercise-button" data-testid="next-exercise-prompt" onClick={onMoveNext}>
