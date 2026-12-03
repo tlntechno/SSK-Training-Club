@@ -26,15 +26,28 @@ test("effort wording setting: plain by default, rating-only hides reps left and 
 
   await page.locator('nav[aria-label="Training app sections"]').getByRole("button", { name: "Workout", exact: true }).click();
   await expect(card.locator(".training-set-field--rir")).toHaveCount(0);
+  // 2026-12-03: rating-only names the rating to aim for instead of reps left.
+  await expect(card).toContainText(/aim for (Brutal|Tough|Just right|Comfy|Breezy)/);
   await card.getByLabel("Set 1 load in kg", { exact: true }).fill("40");
   await card.getByLabel("Set 1 reps", { exact: true }).fill("6");
   await card.getByRole("button", { name: "Save set 1", exact: true }).click();
   await expect(card.getByTestId("compact-set-1")).not.toContainText("tank");
-  await page.getByTestId("after-set-feedback").getByRole("button", { name: /difficulty 1: Breezy/ }).click();
+  // The rating pane marks what we aimed for, and answers back after the rating.
+  const rating = page.getByTestId("after-set-feedback");
+  await expect(rating.locator('button[data-aim="true"]')).toHaveCount(1);
+  await expect(rating).toContainText("we aimed for");
+  await rating.getByRole("button", { name: /difficulty 1: Breezy/ }).click();
+  const dial = page.getByTestId("rating-dial");
+  await expect(dial).toHaveAttribute("data-direction", "up");
+  await expect(dial).toContainText("turn the heat up");
+  await page.screenshot({ path: testInfo.outputPath("rating-dial.png") });
+  await dial.getByTestId("rating-dial-not-quite").click();
+  await expect(page.getByTestId("suggestion-survey")).toContainText("What was off?");
   const target = await page.evaluate(() => {
     const draft = JSON.parse(localStorage.getItem("ssk-training-active-workout") ?? "{}");
     const entry = draft.exercises.find((item: { sets: { completedAt?: string }[] }) => item.sets.some((set) => set.completedAt));
     return { rir: entry.sets.find((set: { completedAt?: string }) => set.completedAt).rir, targetRir: entry.targetRir ?? 2 };
   });
-  expect(target.rir).toBe(target.targetRir + 2);
+  // Breezy is at least two steps easier than any working aim, so it records more reps left than the target.
+  expect(target.rir).toBeGreaterThanOrEqual(target.targetRir + 2);
 });

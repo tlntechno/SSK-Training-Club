@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { acceptWorkoutDraft, importBackup, openSetComposer } from "./helpers/training";
 
 // Phone feedback 2026-11-17: decimals with a comma, an easy high-reserve set moves up, and suggestions can be skipped
-// and rated (thumbs up/down, then too light/too heavy), which calibrates later suggestions on this device.
+// and rated (thumbs up/down, then too light/too heavy), which calibrates later suggestions (stored on the set, synced).
 test("comma decimals, easy sets progress, Skip and thumbs feedback on suggestions", async ({ page }) => {
   await page.route(/\/api\/training\/(coach|coach-chat|next-set|library-exercise)(?:\?|$)/, (route) => route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ ok: false }) }));
   await page.setViewportSize({ width: 390, height: 844 });
@@ -37,7 +37,8 @@ test("comma decimals, easy sets progress, Skip and thumbs feedback on suggestion
   for (const button of await survey.locator(":scope > div > button").all()) expect((await button.boundingBox())!.height, "Answers stay on one line").toBeLessThanOrEqual(48);
   await survey.getByRole("button", { name: "Too light", exact: true }).click();
   await expect(survey).toContainText("Thanks");
-  const votes = await page.evaluate(() => JSON.parse(localStorage.getItem("ssk-training-suggestion-feedback") ?? "[]"));
-  expect(votes.at(-1)).toMatchObject({ action: "skipped", verdict: "tooLight" });
+  // The vote is stored on the rated set (synced with the workout), where the coach's learning reads it.
+  const vote = await page.evaluate(() => JSON.parse(localStorage.getItem("ssk-training-active-workout") ?? "{}").exercises.flatMap((entry: { sets: { suggestionVote?: unknown }[] }) => entry.sets).find((set: { suggestionVote?: unknown }) => set.suggestionVote)?.suggestionVote);
+  expect(vote).toMatchObject({ action: "skipped", verdict: "tooLight", source: "thumbs" });
   await expect(survey).toHaveCount(0, { timeout: 4000 });
 });

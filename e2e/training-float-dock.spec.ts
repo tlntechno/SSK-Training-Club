@@ -55,7 +55,7 @@ test("dock floats with the rest pane; Apply fills the opened set and Add set ask
   await page.evaluate(() => window.scrollTo(0, 0));
 
   // A tapped rating waits 5 s with a progress bar; Undo cancels it and returns to the choices.
-  await expect(rating).toContainText("Tunes your next set");
+  await expect(rating).toContainText("we aimed for"); // the aimed rating is marked (2026-12-03)
   await rating.getByRole("button", { name: /difficulty 1: Breezy/ }).click();
   const sending = rating.getByTestId("rating-sending");
   await expect(sending).toContainText("Sending your rating to the coach");

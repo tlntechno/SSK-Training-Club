@@ -46,6 +46,7 @@ const tsc = spawnSync(
     join(rootDir, "src", "features", "training", "readinessFreshness.ts"),
     join(rootDir, "src", "features", "training", "trainingContext.ts"),
     join(rootDir, "src", "features", "training", "planner.ts"),
+    join(rootDir, "src", "features", "training", "ratingOutcome.ts"),
     join(rootDir, "src", "features", "training", "substitutions.ts"),
     join(rootDir, "src", "features", "training", "adaptiveCoach.ts"),
     join(rootDir, "src", "features", "training", "customWorkout.ts"),
@@ -2983,4 +2984,31 @@ console.log("Training domain tests passed: scoring, adaptations, history integri
   const fast = planner.buildDeterministicNextSetSuggestion(benchEx, entry, ready, { bias: 0, rate: 2 });
   assert.ok(fast.recommendedWeightKg > slow.recommendedWeightKg, `A higher learned rate takes a bigger step (${slow.recommendedWeightKg} vs ${fast.recommendedWeightKg})`);
   console.log("Coach learning tests passed: over/undershoot against the aim, rate clamps, per-lift vs overall, legacy votes, applied to steps.");
+}
+
+{
+  // "Aim for …" and the rating pane's answer (2026-12-03).
+  const aim = require(join(buildDir, "aimRating.js"));
+  const outcome = require(join(buildDir, "ratingOutcome.js"));
+  assert.equal(aim.aimRating(0, "hypertrophy"), 5, "To failure aims for Brutal");
+  assert.equal(aim.aimRating(1, "strength"), 4, "Max strength at 1 in reserve aims for Tough");
+  assert.equal(aim.aimRating(2, "strength"), 4, "Two in reserve reads as Tough on strength");
+  assert.equal(aim.aimRating(2, "endurance"), 3, "…and Just right elsewhere");
+  assert.equal(aim.aimRating(3, "hypertrophy"), 3);
+  assert.equal(aim.aimRating(4, "prehab"), 2, "Prehab aims for Comfy");
+  assert.equal(aim.aimRating(5, "recovery"), 1, "Recovery aims for Breezy");
+  assert.equal(aim.reserveFromAim(5, 1, "strength"), 0, "Rating-only: Brutal on a 1-in-reserve set = 0 left");
+  assert.equal(aim.reserveFromAim(1, 1, "strength"), 4, "Breezy = 4 left");
+  assert.equal(aim.reserveFromAim(3, 3, "hypertrophy"), 3, "On target = the target");
+
+  const strength = { targetRir: 1, trainingFocus: "strength", targetRepRange: [4, 6] };
+  const made = { reps: 6, suggestedReps: 6, pain: false, type: "working" };
+  assert.equal(outcome.ratingOutcome(strength, made, 4).direction, "hold");
+  assert.match(outcome.ratingOutcome(strength, made, 4).message, /Spot on: Tough, as planned/);
+  assert.equal(outcome.ratingOutcome(strength, made, 5).direction, "hold", "Brutal on max strength with reps made holds");
+  assert.equal(outcome.ratingOutcome(strength, { ...made, reps: 4 }, 5).direction, "down", "Brutal with reps missed eases off");
+  assert.match(outcome.ratingOutcome(strength, made, 1).message, /turn the heat up/);
+  assert.equal(outcome.ratingOutcome({ ...strength, trainingFocus: "prehab", targetRir: 4 }, made, 1).direction, "hold", "Prehab stays light");
+  assert.equal(outcome.ratingOutcome({ ...strength, trainingFocus: "endurance", targetRir: 3 }, made, 4).direction, "down", "Tough on easy work eases off");
+  console.log("Aim and rating-dial tests passed: aim per focus and reserve, rating-only reserve, dial direction and copy.");
 }

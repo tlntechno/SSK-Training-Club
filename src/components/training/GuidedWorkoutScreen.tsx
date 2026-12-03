@@ -16,6 +16,9 @@ import { ExercisePreviewPanel } from "./ExercisePreviewPanel";
 import { PersonalExerciseEditor } from "./PersonalExerciseEditor";
 import type { PersonalExerciseDefinition } from "@/features/training/types";
 import { RestIsland } from "./RestIsland";
+import { RatingDial } from "./RatingDial";
+import { aimRating, RATING_LABELS, type SetRating } from "@/features/training/aimRating";
+import { ratingOutcome, type RatingOutcome } from "@/features/training/ratingOutcome";
 import { DecimalInput } from "./DecimalInput";
 import { judgeSuggestionOutcome, recordSuggestionVote, type SuggestionVerdict } from "./suggestionCalibration";
 import { reportAiReaction } from "./aiReactions";
@@ -44,14 +47,20 @@ import type { CardioSession, ExercisePreference } from "@/features/training/type
 
 type SetFeedback = NonNullable<SetEntry["feedback"]>;
 
-// 3 is neutral (on target). Hints explain each step in plain words (user design feedback 2026-11-17).
+// Hints explain each step in plain words (user design feedback 2026-11-17). What's on target depends on the set's aim
+// (2026-12-03): Brutal is the aim on a to-failure set, Comfy on prehab; the aimed chip is marked with a ring.
 const difficultyOptions = [
   { value: 1, label: "Breezy", hint: "plenty left in the tank" },
   { value: 2, label: "Comfy", hint: "working, still comfortable" },
-  { value: 3, label: "Just right", hint: "right on target" },
-  { value: 4, label: "Tough", hint: "harder than planned" },
+  { value: 3, label: "Just right", hint: "2-3 reps left" },
+  { value: 4, label: "Tough", hint: "1-2 reps left" },
   { value: 5, label: "Brutal", hint: "nothing left" }
 ] as const;
+
+/** The rating a saved set aimed for, from its own target (or the exercise's). */
+function setAim(entry: ExerciseEntry, set: SetEntry) {
+  return aimRating(set.suggestedRir ?? entry.targetRir, entry.trainingFocus);
+}
 
 function FeedbackChoices<T extends string>({ label, context, value, options, onChange }: {
   label: string;
@@ -74,20 +83,22 @@ function FeedbackChoices<T extends string>({ label, context, value, options, onC
   );
 }
 
-function SetFeedbackFields({ feedback, context, onChange }: {
+function SetFeedbackFields({ feedback, context, aim, focus, onChange }: {
   feedback: SetFeedback | undefined;
   context: string;
+  aim?: SetRating;
+  focus?: string;
   onChange: (feedback: SetFeedback | undefined) => void;
 }) {
   return (
     <div className="training-set-feedback" role="group" aria-label={`${context} feedback`}>
       <div className="training-set-feedback__heading">
-        <span>How hard was it? <small>Optional</small></span>
+        <span>How hard was it? <small>Optional</small>{aim ? <small className="training-aim-legend" data-aim-focus={focus ?? "other"}><i aria-hidden="true" />we aimed for {RATING_LABELS[aim]}</small> : null}</span>
         {feedback ? <button type="button" className="training-set-feedback__clear" title="Clear feedback" aria-label={`${context} clear feedback`} onClick={() => onChange(undefined)}><RotateCcw size={15} /></button> : null}
       </div>
-      <div className="training-set-feedback__segments training-set-feedback__rating" role="group" aria-label={`${context} difficulty`}>
+      <div className="training-set-feedback__segments training-set-feedback__rating" role="group" aria-label={`${context} difficulty`} data-aim-focus={focus ?? "other"}>
         {difficultyOptions.map(({ value, label, hint }) => (
-          <button key={value} type="button" title={`${label}: ${hint}`} aria-label={`${context} difficulty ${value}: ${label}, ${hint}`} aria-pressed={feedback?.difficulty === value} onClick={() => onChange(feedback?.difficulty === value ? undefined : { ...feedback, difficulty: value })}>
+          <button key={value} type="button" data-aim={aim === value ? "true" : undefined} title={`${label}: ${hint}`} aria-label={`${context} difficulty ${value}: ${label}, ${hint}${aim === value ? ", what we aimed for" : ""}`} aria-pressed={feedback?.difficulty === value} onClick={() => onChange(feedback?.difficulty === value ? undefined : { ...feedback, difficulty: value })}>
             <strong>{value}</strong><small>{label}</small>
           </button>
         ))}
@@ -278,7 +289,10 @@ export function GuidedWorkoutScreen({
   const [ratingSend, setRatingSend] = useState<{ setId: string; startedAt: number } | null>(null);
   const ratingSendSeq = useRef(0);
   // Thumbs feedback on a suggestion after Apply or Skip (see vote()).
-  const [survey, setSurvey] = useState<{ entryId: string; exerciseId: string; setId?: string; action: "applied" | "skipped"; step: "ask" | "direction" | "thanks" | "noted"; verdict?: SuggestionVerdict } | null>(null);
+  const [survey, setSurvey] = useState<{ entryId: string; exerciseId: string; setId?: string; action: "applied" | "skipped"; step: "ask" | "direction" | "thanks" | "noted"; verdict?: SuggestionVerdict; fromDial?: boolean } | null>(null);
+  // The rating pane's answer after a set (2026-12-03): what the rating does to the next suggestion.
+  const [dial, setDial] = useState<({ entryId: string; exerciseId: string; setId: string; seq: number } & RatingOutcome) | null>(null);
+  const dialSeq = useRef(0);
   const judgedSetsRef = useRef<Set<string>>(new Set());
   // The next-set suggestion lives in the floating panel, bound to the latest saved set it was built from (a newer
   // save clears it, so a stale suggestion never moves to another set). It replaces that exercise's rating.
@@ -300,6 +314,7 @@ export function GuidedWorkoutScreen({
   const floatRating = feedbackEntry && feedbackSet && floatSuggestion?.entry.id !== feedbackEntry.id && !inlineFeedbackVisible && flow.feedbackSkippedSetId !== feedbackSet.id && exerciseById.get(feedbackEntry.exerciseId)?.category !== "cardio" && ((Boolean(activeRestTimer) && !ratingIsFinal) || !feedbackSet.feedback || ratingSending)
     ? { entry: feedbackEntry, set: feedbackSet, context: `${getEntryLabel(feedbackEntry)} ${feedbackSet.type === "warmup" ? "warmup" : "set"} ${feedbackNumber}` }
     : null;
+  const floatAim = floatRating && floatRating.set.type !== "warmup" ? setAim(floatRating.entry, floatRating.set) : undefined;
   const activePreviewState = activeExercise ? previewStates[activeExercise.id] : undefined;
   const activeIsCardio = activeExercise?.category === "cardio";
   const activeRest = activeExercise && activeEntry ? getEntryRestRecommendation(activeEntry, activeExercise, activeEntry.plannedSetTypes?.[getPlannedWorkSetCount(activeEntry)] ?? "working") : undefined;
@@ -386,6 +401,12 @@ export function GuidedWorkoutScreen({
       const rir = reserveFromRating(feedback.difficulty, set.suggestedRir ?? entry.targetRir ?? 2, entry.trainingFocus);
       onUpdateSet(entry.id, set.id, { feedback, rir, rpe: Math.max(1, Math.min(10, 10 - rir)), ...suggestionVote });
     } else onUpdateSet(entry.id, set.id, { feedback, ...suggestionVote });
+    // The pane answers back for work sets (not when the load changed so much that we ask what was off instead).
+    const exerciseInfo = exerciseById.get(entry.exerciseId);
+    if (feedback && set.completedAt && set.type !== "warmup" && exerciseInfo?.category !== "cardio" && !(outcome && "ask" in outcome)) {
+      dialSeq.current += 1;
+      setDial({ entryId: entry.id, exerciseId: entry.exerciseId, setId: set.id, seq: dialSeq.current, ...ratingOutcome(entry, set, feedback.difficulty, exerciseInfo?.mainLift) });
+    } else if (!feedback) setDial(null);
     if (judge) {
       judgedSetsRef.current.add(set.id);
       // A load changed by 10% or more from the suggestion counts as "adjusted" in the AI-quality stats (2026-11-25).
@@ -393,7 +414,6 @@ export function GuidedWorkoutScreen({
       if (outcome && "ask" in outcome) setSurvey({ entryId: entry.id, exerciseId: entry.exerciseId, setId: set.id, action: "applied", step: "direction" });
       else if (outcome) {
         reportAiReaction("nextSet", suggestionSourceRef.current.get(entry.id) ?? "rules", outcome.verdict);
-        if (outcome.verdict !== "good") setSurvey({ entryId: entry.id, exerciseId: entry.exerciseId, setId: set.id, action: "applied", step: "noted", verdict: outcome.verdict });
       }
     }
     if (feedback && set.completedAt && set.type !== "warmup" && exerciseById.get(entry.exerciseId)?.category !== "cardio" && !isFinalPlannedSet(entry, set)) autoNextSet.schedule({ workoutId: workout.id, entryId: entry.id, setId: set.id });
@@ -434,7 +454,8 @@ export function GuidedWorkoutScreen({
   // so skipping the rating or the rest never drops it back into the page.
   const dockInFloat = flow.phase === "exercise" && Boolean(activeEntry) && !openSetId;
   const surveyVisible = Boolean(survey && survey.entryId === activeEntry?.id && flow.phase === "exercise");
-  const restFloatVisible = (Boolean(floatRating) || Boolean(floatSuggestion) || dockInFloat || surveyVisible) && flow.phase !== "idle";
+  const dialVisible = Boolean(dial && !surveyVisible && dial.entryId === activeEntry?.id && flow.phase === "exercise");
+  const restFloatVisible = (Boolean(floatRating) || Boolean(floatSuggestion) || dockInFloat || surveyVisible || dialVisible) && flow.phase !== "idle";
   useEffect(() => {
     // Reserve exactly the floating timer's height (collapsed or expanded) so Save/Apply are never covered.
     const screen = screenRef.current;
@@ -716,6 +737,11 @@ export function GuidedWorkoutScreen({
     setSurvey({ ...survey, step: "thanks" });
   };
   useEffect(() => {
+    if (!dial) return;
+    const timer = window.setTimeout(() => setDial((current) => (current?.seq === dial.seq ? null : current)), 4200);
+    return () => window.clearTimeout(timer);
+  }, [dial]);
+  useEffect(() => {
     if (survey?.step !== "thanks" && survey?.step !== "noted") return;
     const timer = window.setTimeout(() => setSurvey(null), survey.step === "noted" ? 3200 : 1600);
     return () => window.clearTimeout(timer);
@@ -831,7 +857,7 @@ export function GuidedWorkoutScreen({
 
   const renderInlineFeedback = (entry: ExerciseEntry, set: SetEntry, label: string) => (
     <SavedSetFeedback setId={set.id} context={`${getEntryLabel(entry)} ${label.toLowerCase()}`} onExpanded={onInlineFeedbackExpanded}>
-      <SetFeedbackFields feedback={set.feedback} context={`${getEntryLabel(entry)} ${label.toLowerCase()}`} onChange={(feedback) => rateSavedSet(entry, set, feedback)} />
+      <SetFeedbackFields feedback={set.feedback} context={`${getEntryLabel(entry)} ${label.toLowerCase()}`} aim={set.type === "warmup" ? undefined : setAim(entry, set)} focus={entry.trainingFocus} onChange={(feedback) => rateSavedSet(entry, set, feedback)} />
     </SavedSetFeedback>
   );
 
@@ -908,8 +934,8 @@ export function GuidedWorkoutScreen({
             <strong>{setTypeLabel}</strong>
             {/* An applied coach suggestion replaces the generic target, clearly marked as the coach's. */}
             {set.suggestionFrom && (typeof set.suggestedWeightKg === "number" || typeof set.suggestedReps === "number")
-              ? <small className="training-set-coach"><Sparkles size={12} aria-hidden="true" />Coach: {typeof set.suggestedWeightKg === "number" ? `${set.suggestedWeightKg} kg × ` : ""}{set.suggestedReps ?? set.reps} reps{typeof set.suggestedRir === "number" ? ` · ${formatEffortTarget(set.suggestedRir, undefined, effortLanguage).replace(/^stop with /, "")}` : ""}</small>
-              : <small>{formatExerciseDose(entry, exercise)} · {formatEffortTarget(entry.targetRir ?? 2, undefined, effortLanguage)}</small>}
+              ? <small className="training-set-coach"><Sparkles size={12} aria-hidden="true" />Coach: {typeof set.suggestedWeightKg === "number" ? `${set.suggestedWeightKg} kg × ` : ""}{set.suggestedReps ?? set.reps} reps{typeof set.suggestedRir === "number" ? ` · ${formatEffortTarget(set.suggestedRir, undefined, effortLanguage, entry.trainingFocus).replace(/^stop with /, "")}` : ""}</small>
+              : <small>{formatExerciseDose(entry, exercise)} · {formatEffortTarget(entry.targetRir ?? 2, undefined, effortLanguage, entry.trainingFocus)}</small>}
           </div>
           <details className="training-info-popover">
             <summary aria-label="What the effort target means" title="What the effort target means"><CircleHelp size={18} /></summary>
@@ -1299,7 +1325,7 @@ export function GuidedWorkoutScreen({
                   </strong>
                   <small>
                     {entryExercise(activeEntry, activeExercise).primaryMuscles.map((muscle) => muscleLabels[muscle]).slice(0, 3).join(" / ") || "General conditioning"} · {(activeEntry.intensityZone ?? "moderate").replace(/^./, (letter) => letter.toUpperCase())}
-                    {activeIsCardio ? "" : ` · ${formatEffortTarget(activeEntry.targetRir ?? 2, activeEntry.targetRpe ?? 8, effortLanguage)}`}
+                    {activeIsCardio ? "" : ` · ${formatEffortTarget(activeEntry.targetRir ?? 2, activeEntry.targetRpe ?? 8, effortLanguage, activeEntry.trainingFocus)}`}
                   </small>
                   {activeEntry.loadSource === "similar" && activeEntry.loadSourceExerciseId ? <small className="training-load-estimate">First time here: estimated from your {(exerciseById.get(activeEntry.loadSourceExerciseId)?.name ?? "similar lift").toLowerCase()}. Rate set 1 and the coach fine-tunes fast.</small> : null}
                   {activeEntry.loadSource === "estimate" ? <small className="training-load-estimate" data-testid="load-estimate-note">{STARTING_LOAD_NOTE}</small> : null}
@@ -1419,10 +1445,10 @@ export function GuidedWorkoutScreen({
         <div ref={restFloatRef} className="training-rest-float" data-testid="rest-float">
           {floatRating ? (
             <div className="training-float-rating" data-testid="after-set-feedback" data-set-id={floatRating.set.id} role="group" aria-label={`${floatRating.context} difficulty`}>
-              <span className="training-float-rating__label">How hard was {floatRating.context.replace(`${getEntryLabel(floatRating.entry)} `, "")}?<small>Tunes your next set</small></span>
-              <div className="training-float-rating__choices">
+              <span className="training-float-rating__label">How hard was {floatRating.context.replace(`${getEntryLabel(floatRating.entry)} `, "")}?{floatAim ? <small className="training-aim-legend" data-aim-focus={floatRating.entry.trainingFocus ?? "other"}><i aria-hidden="true" />we aimed for {RATING_LABELS[floatAim]}</small> : <small>Tunes your next set</small>}</span>
+              <div className="training-float-rating__choices" data-aim-focus={floatRating.entry.trainingFocus ?? "other"}>
                 {difficultyOptions.map(({ value, label, hint }) => (
-                  <button key={value} type="button" title={`${label}: ${hint}`} aria-label={`${floatRating.context} difficulty ${value}: ${label}, ${hint}`} aria-pressed={floatRating.set.feedback?.difficulty === value} onClick={() => rateFromFloat(floatRating.entry, floatRating.set, floatRating.set.feedback?.difficulty === value ? undefined : { ...floatRating.set.feedback, difficulty: value })}>
+                  <button key={value} type="button" data-aim={floatAim === value ? "true" : undefined} title={`${label}: ${hint}`} aria-label={`${floatRating.context} difficulty ${value}: ${label}, ${hint}${floatAim === value ? ", what we aimed for" : ""}`} aria-pressed={floatRating.set.feedback?.difficulty === value} onClick={() => rateFromFloat(floatRating.entry, floatRating.set, floatRating.set.feedback?.difficulty === value ? undefined : { ...floatRating.set.feedback, difficulty: value })}>
                     <strong>{value}</strong><small>{label}</small>
                   </button>
                 ))}
@@ -1441,10 +1467,13 @@ export function GuidedWorkoutScreen({
           {floatSuggestion ? (
             <NextSetSuggestionPanel key={floatSuggestion.state.setId} entry={floatSuggestion.entry} state={floatSuggestion.state} onApply={(suggestion) => applyNextSet(floatSuggestion.entry, suggestion)} onSkip={() => skipNextSet(floatSuggestion.entry)} />
           ) : null}
+          {dialVisible && dial ? (
+            <RatingDial key={dial.seq} direction={dial.direction} message={dial.message} onNotQuite={() => { setSurvey({ entryId: dial.entryId, exerciseId: dial.exerciseId, setId: dial.setId, action: "applied", step: "direction", fromDial: true }); setDial(null); }} />
+          ) : null}
           {surveyVisible && survey ? (
             <div className="training-suggestion-survey" data-testid="suggestion-survey" data-step={survey.step} role="group" aria-label="Feedback on the set suggestion">
               {survey.step === "noted" ? <p className="training-suggestion-survey__thanks" role="status"><Check size={16} />{survey.verdict === "tooLight" ? "Noted: that suggestion was too cautious. Next ones push harder." : "Noted: that suggestion was too much. Next ones ease off."}</p> : survey.step === "thanks" ? <p className="training-suggestion-survey__thanks" role="status"><Check size={16} />Thanks, noted for next time</p> : survey.step === "direction" ? <>
-                <span>{survey.action === "skipped" ? "What was off?" : "You changed the load a lot. Was the suggestion off?"}</span>
+                <span>{survey.action === "skipped" || survey.fromDial ? "What was off?" : "You changed the load a lot. Was the suggestion off?"}</span>
                 <div>
                   <button type="button" onClick={() => vote("tooLight")}>Too light</button>
                   <button type="button" onClick={() => vote("tooHeavy")}>Too heavy</button>

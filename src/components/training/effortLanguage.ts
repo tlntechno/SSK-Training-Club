@@ -1,4 +1,6 @@
 import { useSyncExternalStore } from "react";
+import { aimRating, RATING_LABELS } from "@/features/training/aimRating";
+import type { TrainingFocus } from "@/features/training/types";
 
 /**
  * How effort is shown while training (per device):
@@ -48,8 +50,9 @@ export function formatReserve(rir: number, language: EffortLanguage) {
   return language === "technical" ? `${rir} RIR` : `${rir} left in the tank`;
 }
 
-/** Target effort line for an exercise or set. */
-export function formatEffortTarget(rir: number, rpe: number | undefined, language: EffortLanguage) {
+/** Target effort line for an exercise or set. Rating-only mode names the rating to aim for instead of reps left. */
+export function formatEffortTarget(rir: number, rpe: number | undefined, language: EffortLanguage, focus?: TrainingFocus) {
+  if (language === "ratingOnly") return `aim for ${RATING_LABELS[aimRating(rir, focus)]}`;
   return language === "technical" ? `target ${rir} RIR${rpe != null ? ` / RPE ${rpe}` : ""}` : `stop with ~${rir} left in the tank`;
 }
 
