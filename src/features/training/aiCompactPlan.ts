@@ -1,4 +1,4 @@
-import { collectWorkoutDraftIssues } from "./aiCoach";
+import { buildCoachPlanningLimits, collectWorkoutDraftIssues } from "./aiCoach";
 import { estimateWorkoutDuration } from "./planner";
 import { getExercise } from "./seed";
 import type { CoachDraftRequest, CoachExerciseCatalogItem, CompactPlanCandidate, ExerciseEntry, RecentMuscleRecoverySummary, SessionType, TrainingContext, TrainingFocus, WorkoutSession } from "./types";
@@ -20,7 +20,8 @@ export const COMPACT_PLAN_SYSTEM_PROMPT = [
   "You do not write sets, reps, loads, reserve or rest: the coach's rules dose every exercise from the user's full history for the focus you choose, and safety limits are applied locally.",
   "Build a coherent session: lead with a main lift when `strengthExposure` is true and the day allows it, cover `gapMuscles`, keep `protectedMuscles` light (prehab or endurance focus, never strength), and avoid repeating yesterday's main lift. Use `coachPlan` as a sensible baseline, not a whitelist: rotate suitable accessories for variety around the user's goals and the current cycle, while keeping main-lift practice stable.",
   "Match the session to `effortIntent` (1 very light ... 5 heavy) and `userRequest` as far as the limits allow; when a limit blocks part of the request, say so in warnings. On a low day, during illness or re-entry, choose fewer and easier exercises.",
-  "Time: about 3-4 minutes per working set including rest. Stay inside `timeBudgetMin`; prefer fewer exercises done well over many.",
+  "Time: each candidate's `min` is its minutes as the coach doses it (cardio is its whole duration). Choose so the minutes add up to 75-100% of `timeBudgetMin` (never more) and the sets to no more than `maxTotalSets`; prefer fewer exercises done well over many, and only name extras in the title that fit.",
+  "Keep the core of `coachPlan` (its cardio on a cardio day, its anchor lift on a strength day) unless today's data gives a reason not to; build around it rather than replacing it with a short accessory session.",
   "Return 2-8 exercises (0 only for rest-only illness days, then say so in note). Never invent completed sets. Keep the note and each why short and practical, in a personal-trainer tone."
 ].join("\n");
 
@@ -155,6 +156,8 @@ export function buildCompactPlanInput(request: CoachDraftRequest, candidates: Co
         main: exercise?.mainLift === true,
         focus: Object.keys(candidate.doses),
         coachFocus: candidate.rulesFocus,
+        // Minutes for the coach's dose (sets, rest, set-up), so the model can fill the time budget itself.
+        min: candidate.doses[candidate.rulesFocus] && draft ? estimateWorkoutDuration({ ...draft, exercises: [candidate.doses[candidate.rulesFocus] as ExerciseEntry] }) : undefined,
         addSet: candidate.canAddSet
       };
     }),
@@ -169,6 +172,7 @@ export function buildCompactPlanInput(request: CoachDraftRequest, candidates: Co
       painAreas: request.readiness.painAreas,
       note: request.readiness.note?.slice(0, 300),
       timeBudgetMin: draft?.timeBudgetMin ?? request.readiness.timeAvailableMin,
+      maxTotalSets: draft ? buildCoachPlanningLimits(draft).maxTotalSets : undefined,
       completedSessionsToday: request.todayState?.completedSessionsToday ?? 0,
       sameDayExercises: (request.sameDaySessions ?? []).flatMap((session) => session.exercises.map((entry) => entry.exerciseId)).slice(0, 20),
       lowDay: draft?.sessionType === "recovery" || draft?.exercises.every((entry) => entry.intensityZone === "easy" || entry.intensityZone === "recovery") === true,
@@ -244,6 +248,18 @@ export function assembleCompactDraft(selection: unknown, candidates: CompactPlan
       workoutDraft.exercises = workoutDraft.exercises.slice(0, -1);
     }
     repairs.push(`Trimmed sets to fit ${cap} minutes.`);
+  }
+  // Today's volume cap (lower on low days): take sets off the last accessories, never the anchor.
+  const maxSets = buildCoachPlanningLimits(deterministicDraft).maxTotalSets;
+  const totalSets = () => workoutDraft.exercises.reduce((total, item) => total + item.plannedSets, 0);
+  if (totalSets() > maxSets) {
+    while (totalSets() > maxSets) {
+      const trimmable = [...workoutDraft.exercises].slice(1).reverse().find((item) => item.plannedSets > 1);
+      if (trimmable) { trimmable.plannedSets -= 1; continue; }
+      if (workoutDraft.exercises.length <= 1) break;
+      workoutDraft.exercises = workoutDraft.exercises.slice(0, -1);
+    }
+    repairs.push(`Trimmed to ${maxSets} sets, today's volume limit.`);
   }
   fit();
   return {

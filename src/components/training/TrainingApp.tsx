@@ -323,9 +323,9 @@ async function runAiJob<T extends { ok: boolean; job?: { id: string; status: str
   }
 }
 
-/** The AI plan format: "compact" lets the AI decide and the rules dose (2026-12-03); the full format stays the default
- * until the model benchmark decides. */
-const COMPACT_PLAN_FORMAT = process.env.NEXT_PUBLIC_COACH_PLAN_FORMAT === "compact";
+/** The AI plan format: compact lets the AI decide and the rules dose (2026-12-03 benchmark: 3.7 s and $0.0004 a plan
+ * with Luna, every plan usable, vs 44 s and 19% unusable for the full format with Sol). "full" switches it back. */
+const COMPACT_PLAN_FORMAT = process.env.NEXT_PUBLIC_COACH_PLAN_FORMAT !== "full";
 
 const localDateKey = (date = new Date()) => date.toISOString().slice(0, 10);
 
