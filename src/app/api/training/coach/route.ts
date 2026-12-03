@@ -4,7 +4,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { createHash } from "node:crypto";
 import { COACH_MODEL_LUNA, isBackgroundCoachMode } from "@/features/training/coachModels";
 import { buildRulesFallbackResponse, collectWorkoutDraftIssues, friendlyCoachDraftValidationMessage, getCoachDraftValidationIssue, getCoachModelForMode, presentRejectedCoachDraftResponse, sanitizeCoachDraftRequest, TRAINING_COACH_RESPONSE_SCHEMA, validateCoachAdviceResponse, validateCoachDraftResponse } from "@/features/training/aiCoach";
-import { assembleCompactDraft, buildCompactPlanInput, buildCompactPlanSchema, COMPACT_PLAN_SYSTEM_PROMPT, compactPlanResponse, compactRetryFeedback, sanitizeCompactCandidates } from "@/features/training/aiCompactPlan";
+import { assembleCompactDraft, buildCompactPlanInput, buildCompactPlanSchema, COMPACT_PLAN_SYSTEM_PROMPT, compactPlanResponse, compactRetryFeedback, sanitizeCompactCandidates, vetCompactCandidates } from "@/features/training/aiCompactPlan";
 import { authNotConfiguredResponse, getTrainingUser, trainingAuthConfigured, unauthorizedTrainingResponse } from "@/features/training/serverAuth";
 import { aiJobAttempt, aiJobBelongsTo, aiQuotaExceededResponse, consumeAiQuota, recordAiJobOwner } from "@/features/training/aiQuota";
 import { AI_TIMEOUT_DEFAULT_MS, AI_TIMEOUT_MAX_MS, AI_TIMEOUT_MIN_MS, type CoachDraftRequest, type CoachProviderMode, type CompactPlanCandidate } from "@/features/training/types";
@@ -150,6 +150,12 @@ function summarizeParsedDraft(value: unknown) {
   };
 }
 
+/** Plan reasoning effort: low, unless the model benchmark sets COACH_PLAN_EFFORT (none, low or medium). */
+function planReasoningEffort() {
+  const effort = process.env.COACH_PLAN_EFFORT;
+  return effort === "none" || effort === "medium" ? effort : "low";
+}
+
 type CompactOptions = { candidates: CompactPlanCandidate[]; feedback?: string };
 
 /** The same for every request (instructions, rest limits, load policy, feedback guidance) vs. today's request. */
@@ -168,7 +174,7 @@ function buildOpenAiRequestBody(coachRequest: CoachDraftRequest, mode: CoachProv
     // for the prompt cache); a re-run appends its feedback last so the cached prefix still matches.
     return {
       model: getCoachModelForMode(mode),
-      reasoning: { effort: "low" },
+      reasoning: { effort: planReasoningEffort() },
       store: false,
       background,
       ...(cacheKey ? { prompt_cache_key: cacheKey } : {}),
@@ -184,7 +190,7 @@ function buildOpenAiRequestBody(coachRequest: CoachDraftRequest, mode: CoachProv
   return {
     ...(cacheKey ? { prompt_cache_key: cacheKey } : {}),
     model: getCoachModelForMode(mode),
-    reasoning: { effort: "low" },
+    reasoning: { effort: planReasoningEffort() },
     store: false,
     background,
     input: [
@@ -256,7 +262,14 @@ export async function POST(request: NextRequest) {
   const compactCandidates = (coachRequest.planFormat ?? process.env.COACH_PLAN_FORMAT) === "compact"
     ? sanitizeCompactCandidates(coachRequest.compactCandidates, new Set(validationCatalog.map((item) => item.id)))
     : [];
-  const compact: CompactOptions | undefined = compactCandidates.length ? { candidates: compactCandidates } : undefined;
+  // Every choice the model can make is vetted against the safety checks first (softened or removed); with nothing left
+  // the full format is used.
+  const vetted = compactCandidates.length ? vetCompactCandidates(compactCandidates, {
+    deterministicDraft, catalog: validationCatalog, loadContext: coachRequest,
+    recovery: coachRequest.recentSummary?.recentMuscleRecovery ?? coachRequest.localDecision?.recentMuscleRecovery,
+    trainingContext: coachRequest.recentSummary?.trainingContext ?? coachRequest.localDecision?.trainingContext
+  }) : undefined;
+  const compact: CompactOptions | undefined = vetted && vetted.candidates.length >= 2 ? { candidates: vetted.candidates } : undefined;
 
   const apiKey = process.env.OPENAI_API_KEY;
   const localFallback = buildRulesFallbackResponse(coachRequest, "Prebuilt plan is active. No AI plan was generated.");

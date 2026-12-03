@@ -443,7 +443,8 @@ console.log("Coach model tests passed: registry, routing, fallback, polling, can
   });
   const selection = (picks) => JSON.stringify({ title: "Push and pull", sessionType: "upper strength", note: "Solid upper day.", explanation: ["Bench leads."], warnings: [], exercises: picks.map(([exerciseId, focus, setsDelta]) => ({ exerciseId, focus, setsDelta, why: "Fits today." })) });
 
-  async function compactRoute({ mode = "aiAssistCheap", replies, benchStrengthRir = 2, jobId, attempt = 1 }) {
+  // vet: false skips the up-front vetting, to stand in for a problem it can't foresee (a combination of choices).
+  async function compactRoute({ mode = "aiAssistCheap", replies, benchStrengthRir = 2, jobId, attempt = 1, vet = true }) {
     const calls = [];
     const recorded = [];
     const owners = [];
@@ -453,7 +454,7 @@ console.log("Coach model tests passed: registry, routing, fallback, polling, can
       "@/features/training/errorLog": { reportServerError: async () => undefined },
       "@/features/training/aiStats": { readUsage: (payload) => payload?.usage, recordAiCallAfter: async (input) => { recorded.push(input); } },
       "@/features/training/aiCoach": realCoach,
-      "@/features/training/aiCompactPlan": compactModule,
+      "@/features/training/aiCompactPlan": vet ? compactModule : { ...compactModule, vetCompactCandidates: (candidates) => ({ candidates, softened: 0, removed: 0 }) },
       "@/features/training/types": { AI_TIMEOUT_DEFAULT_MS: 60000, AI_TIMEOUT_MIN_MS: 1000, AI_TIMEOUT_MAX_MS: 120000 },
       "@/features/training/serverAuth": { trainingAuthConfigured: () => true, getTrainingUser: async () => ({ id: "owner-account", owner: true, via: "accessCode" }) },
       "@/features/training/aiQuota": { consumeAiQuota: async () => ({ ok: true }), aiQuotaExceededResponse: () => ({ status: 429 }), aiJobBelongsTo: async () => true, recordAiJobOwner: async (id, userId, meta) => { owners.push({ id, meta }); }, aiJobAttempt: async () => attempt }
@@ -499,7 +500,13 @@ console.log("Coach model tests passed: registry, routing, fallback, polling, can
   assert.equal(repaired.recorded.at(-1).outcome, "repaired");
 
   // A hard issue (a dose below the reserve floor) gets exactly one re-run, told what failed; the corrected plan passes.
-  const retried = await compactRoute({ benchStrengthRir: 0, replies: [done(selection([[bench, "strength", 0], [row, "hypertrophy", 0]])), done(selection([[bench, "hypertrophy", 0], [row, "hypertrophy", 0]]))] });
+  // Vetting first: an unsafe dose (below the reserve floor) is softened before the model ever sees it, so it passes.
+  const vettedRun = await compactRoute({ benchStrengthRir: 0, replies: [done(selection([[bench, "strength", 0], [row, "hypertrophy", 0]]))] });
+  assert.equal(vettedRun.calls.length, 1, "No re-run needed when the vetting already made the choice safe");
+  assert.ok(vettedRun.body.response.workoutDraft.exercises[0].targetRir >= 1, "The softened dose is used");
+  assert.equal(vettedRun.recorded.at(-1).outcome, "ok");
+
+  const retried = await compactRoute({ vet: false, benchStrengthRir: 0, replies: [done(selection([[bench, "strength", 0], [row, "hypertrophy", 0]])), done(selection([[bench, "hypertrophy", 0], [row, "hypertrophy", 0]]))] });
   assert.equal(retried.calls.length, 2, "Exactly one re-run");
   const feedback = retried.calls[1].body.input.at(-1);
   assert.equal(feedback.role, "user");
@@ -511,17 +518,17 @@ console.log("Coach model tests passed: registry, routing, fallback, polling, can
   assert.deepEqual(retried.recorded.map((item) => item.outcome.split(":")[0]), ["retry", "retried_ok"]);
 
   // A second failure doesn't re-run again: the review rules decide (hard issues stay review-only or fall back).
-  const twice = await compactRoute({ benchStrengthRir: 0, replies: [done(selection([[bench, "strength", 0]])), done(selection([[bench, "strength", 0]]))] });
+  const twice = await compactRoute({ vet: false, benchStrengthRir: 0, replies: [done(selection([[bench, "strength", 0]])), done(selection([[bench, "strength", 0]]))] });
   assert.equal(twice.calls.length, 2, "Never a second re-run");
   assert.ok(!twice.body.response.workoutDraft || twice.body.response.previewOnly || twice.body.response.source === "rules", "A hard issue is never usable");
   assert.match(twice.recorded.at(-1).outcome, /^retried_(review|rejected):/);
 
   // Background models: the re-run is a new job reported as "retrying", recorded as attempt 2; attempt 2 never re-runs.
-  const polled = await compactRoute({ mode: "aiAssistSol", benchStrengthRir: 0, jobId: "job-1", replies: [done(selection([[bench, "strength", 0]])), { id: "job-2", status: "queued" }] });
+  const polled = await compactRoute({ vet: false, mode: "aiAssistSol", benchStrengthRir: 0, jobId: "job-1", replies: [done(selection([[bench, "strength", 0]])), { id: "job-2", status: "queued" }] });
   assert.equal(polled.status, 202);
   assert.equal(polled.body.job.status, "retrying");
   assert.equal(JSON.stringify(polled.owners), JSON.stringify([{ id: "job-2", meta: { attempt: 2 } }]));
-  const lastTry = await compactRoute({ mode: "aiAssistSol", benchStrengthRir: 0, jobId: "job-2", attempt: 2, replies: [done(selection([[bench, "strength", 0]]))] });
+  const lastTry = await compactRoute({ vet: false, mode: "aiAssistSol", benchStrengthRir: 0, jobId: "job-2", attempt: 2, replies: [done(selection([[bench, "strength", 0]]))] });
   assert.equal(lastTry.calls.length, 1, "Attempt 2 never re-runs");
   assert.match(lastTry.recorded.at(-1).outcome, /^retried_/);
 

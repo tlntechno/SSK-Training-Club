@@ -1,6 +1,7 @@
+import { collectWorkoutDraftIssues } from "./aiCoach";
 import { estimateWorkoutDuration } from "./planner";
 import { getExercise } from "./seed";
-import type { CoachDraftRequest, CompactPlanCandidate, ExerciseEntry, SessionType, TrainingFocus, WorkoutSession } from "./types";
+import type { CoachDraftRequest, CoachExerciseCatalogItem, CompactPlanCandidate, ExerciseEntry, RecentMuscleRecoverySummary, SessionType, TrainingContext, TrainingFocus, WorkoutSession } from "./types";
 
 /**
  * Compact AI plan format (2026-12-03): the AI decides (which exercises, their order, what each is for today, a set
@@ -85,6 +86,53 @@ export function sanitizeCompactCandidates(value: unknown, catalogIds: Set<string
     out.push({ exerciseId: item.exerciseId, rulesFocus, doses, ...(Object.keys(anchorSets).length ? { anchorSets } : {}), canAddSet: item.canAddSet === true });
   }
   return out;
+}
+
+type VetContext = { deterministicDraft: WorkoutSession; catalog?: CoachExerciseCatalogItem[]; recovery?: RecentMuscleRecoverySummary; trainingContext?: TrainingContext; loadContext?: Parameters<typeof collectWorkoutDraftIssues>[5] };
+
+/** A lighter version of a dose: at least 3 in reserve, never heavy, no estimated load (only exact history keeps one). */
+function soften(dose: ExerciseEntry, easy = false): ExerciseEntry {
+  const keepLoad = dose.loadSource === "history" || dose.loadSource === undefined && typeof dose.recommendedWeightKg !== "number";
+  const rir = Math.max(dose.targetRir ?? (easy ? 4 : 3), easy ? 4 : 3);
+  return {
+    ...dose,
+    targetRir: rir,
+    targetRpe: Math.min(dose.targetRpe ?? 10 - rir, 10 - rir),
+    intensityZone: easy ? (dose.intensityZone === "recovery" ? "recovery" : "easy") : dose.intensityZone === "heavy" ? "moderate" : dose.intensityZone,
+    ...(keepLoad ? {} : { recommendedWeightKg: undefined, recommendedPerHandKg: undefined, loadSource: undefined, weightReason: "Pick a weight you could lift for a few more reps; log it and the coach learns your level." })
+  };
+}
+
+/**
+ * Vets every candidate dose against the same safety checks the finished plan must pass (2026-12-03: the checks refused
+ * the coach's own plan in 5 of 8 benchmark scenarios: learning limits, low days, estimated loads, pain). A failing
+ * dose is softened (more in reserve, no heavy zone, no estimated load); if it still fails it is removed, and a
+ * candidate with no dose left is removed. So every single choice the model can make passes on its own.
+ */
+export function vetCompactCandidates(candidates: CompactPlanCandidate[], context: VetContext) {
+  const passes = (dose: ExerciseEntry) => !collectWorkoutDraftIssues({ ...context.deterministicDraft, exercises: [dose] }, context.deterministicDraft, context.catalog, context.recovery, context.trainingContext, context.loadContext).some((issue) => issue.exerciseId);
+  let softened = 0;
+  let removed = 0;
+  const vetted: CompactPlanCandidate[] = [];
+  for (const candidate of candidates) {
+    const doses: CompactPlanCandidate["doses"] = {};
+    for (const [focus, dose] of Object.entries(candidate.doses) as Array<[TrainingFocus, ExerciseEntry]>) {
+      const options = [dose, soften(dose), soften(dose, true)];
+      const passing = options.find(passes);
+      if (passing) { doses[focus] = passing; if (passing !== dose) softened += 1; } else removed += 1;
+    }
+    const focuses = Object.keys(doses) as TrainingFocus[];
+    if (!focuses.length) continue;
+    const rulesFocus = doses[candidate.rulesFocus] ? candidate.rulesFocus : focuses[0];
+    const anchorSets: NonNullable<CompactPlanCandidate["anchorSets"]> = {};
+    for (const [focus, sets] of Object.entries(candidate.anchorSets ?? {}) as Array<[TrainingFocus, number]>) {
+      const dose = doses[focus];
+      if (dose && passes({ ...dose, plannedSets: sets })) anchorSets[focus] = sets;
+    }
+    const base = doses[rulesFocus] as ExerciseEntry;
+    vetted.push({ ...candidate, doses, rulesFocus, ...(Object.keys(anchorSets).length ? { anchorSets } : { anchorSets: undefined }), canAddSet: candidate.canAddSet && passes({ ...base, plannedSets: base.plannedSets + 1 }) });
+  }
+  return { candidates: vetted, softened, removed };
 }
 
 /**

@@ -2115,18 +2115,30 @@ export function buildCompactCandidates(input: BuildPersonalizedWorkoutDraftInput
   };
   const ranked = rankCandidateExercises(input, gapSet, protectedSet).map((candidate) => candidate.exercise).filter(safe).slice(0, limit);
   const own = (deterministicDraft?.exercises ?? []).map((entry) => getExercise(entry.exerciseId)).filter((exercise): exercise is Exercise => Boolean(exercise));
-  const pool = [...own, ...ranked].filter((exercise, index, list) => list.findIndex((item) => item.id === exercise.id) === index);
+  // Pain, recovery and lighter days: gentle recovery and mobility work is offered too (only it passes on pain days).
+  const gentleDay = input.readiness.pain || input.option.id === "recovery" || input.option.id === "easier" || Boolean(input.trainingContext?.pain.globalPain || input.trainingContext?.pain.localizedPain);
+  const gentle = gentleDay
+    ? exercises.filter((exercise) => !exercise.legacyOnly && (exercise.category === "recovery" || exercise.category === "mobility") && locationAllowsExercise(input.profile.trainingLocation, exercise) && input.profile.exercisePreferences?.[exercise.id] !== "avoid").slice(0, 8)
+    : [];
+  const pool = [...own, ...ranked, ...gentle].filter((exercise, index, list) => list.findIndex((item) => item.id === exercise.id) === index);
   return pool.map((exercise) => {
-    const focuses = allowedFocusForToday(input, exercise);
+    const ownEntry = deterministicDraft?.exercises.find((entry) => entry.exerciseId === exercise.id);
+    // Cardio keeps the coach's own entry only (its dose is time, not sets and reps).
+    const focuses = exercise.category !== "cardio" ? allowedFocusForToday(input, exercise) : [];
     const doses: CompactPlanCandidate["doses"] = {};
     const anchorSets: NonNullable<CompactPlanCandidate["anchorSets"]> = {};
     for (const focus of focuses) {
       doses[focus] = prescribeEntryForToday(input, exercise, 1, gapSet, protectedSet, { focus });
       if (exercise.mainLift) anchorSets[focus] = prescribeEntryForToday(input, exercise, 0, gapSet, protectedSet, { focus }).plannedSets;
     }
-    const rulesFocus = focuses[0];
-    return { exerciseId: exercise.id, rulesFocus, doses, ...(exercise.mainLift ? { anchorSets } : {}), canAddSet: !doses[rulesFocus]?.whyReduced };
-  });
+    // The coach's own entry is kept exactly as planned for its focus (cardio, mobility, time fitting and all).
+    if (ownEntry?.trainingFocus) {
+      doses[ownEntry.trainingFocus] = { ...ownEntry, sets: [] };
+      if (deterministicDraft?.exercises[0]?.exerciseId === exercise.id) anchorSets[ownEntry.trainingFocus] = ownEntry.plannedSets;
+    }
+    const rulesFocus = ownEntry?.trainingFocus ?? focuses[0];
+    return { exerciseId: exercise.id, rulesFocus, doses, ...(Object.keys(anchorSets).length ? { anchorSets } : {}), canAddSet: !doses[rulesFocus]?.whyReduced };
+  }).filter((candidate) => Boolean(candidate.rulesFocus && candidate.doses[candidate.rulesFocus]));
 }
 
 function pickPersonalizedExercises(input: BuildPersonalizedWorkoutDraftInput) {
