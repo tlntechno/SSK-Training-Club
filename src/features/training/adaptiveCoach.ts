@@ -10,6 +10,10 @@ import { getExercise } from "./seed";
 import type {
   AdaptivePlanOption,
   BodyMetric,
+  BodyRegion,
+  SessionDetails,
+  SessionKind,
+  WorkoutPlanDay,
   CardioSession,
   CoachDecision,
   CoachNote,
@@ -527,10 +531,26 @@ function buildPlanOptions(input: BuildAdaptiveCoachDecisionInput, recommendedOpt
   // A hard/heavy request turns a planned easy-cardio day into strength work routed around protected muscles.
   // Only reached when readiness, pain, illness, re-entry and same-day gates already allow the planned session.
   const effortIntent = normalizeEffortIntent(input.readiness.effortIntent);
-  const strengthRequested = effortIntent >= 4 && recommendedOptionId === "planned" && (currentDay?.type === "cardio" || currentDay?.type === "recovery");
-  const cardioDay = currentDay?.type === "cardio" || currentDay?.type === "recovery";
+  // What the user picked on the session cards (2026-12-03) shapes the main session; the coach decides when nothing is.
+  const kinds = sessionKindsOf(input.readiness);
+  const liftChosen = kinds.includes("lift");
+  const cardioChosen = kinds.includes("cardio") && !liftChosen;
+  const amrapOnly = kinds.length === 1 && kinds[0] === "amrap";
+  const strengthRequested = !kinds.length && effortIntent >= 4 && recommendedOptionId === "planned" && (currentDay?.type === "cardio" || currentDay?.type === "recovery");
+  const cardioDay = liftChosen ? false : cardioChosen ? true : currentDay?.type === "cardio" || currentDay?.type === "recovery";
+  const chosen = kinds.length ? chosenSessionOption({ kinds, details: input.readiness.sessionDetails, currentDay, amrapOnly, liftChosen, cardioChosen }) : undefined;
   const options: AdaptivePlanOption[] = [
-    strengthRequested ? {
+    chosen ? {
+      id: "planned",
+      ...chosen,
+      intensity: chosen.sessionType === "cardio" ? "easy" : input.readiness.stress >= 4 || contextCaution ? "caution" : "normal",
+      estimatedDurationMin: fitDuration(chosen.estimatedDurationMin, input.readiness.timeAvailableMin),
+      fatigueCost: chosen.sessionType === "cardio" ? 2 : effortIntent === 5 ? 4 : 3,
+      bestTime: input.readiness.sessionSlot ?? "any",
+      avoidToday,
+      actions: [...chosen.actions, ...contextActions].slice(0, 6),
+      recommended: recommendedOptionId === "planned"
+    } : strengthRequested ? {
       id: "planned",
       title: effortIntent === 5 ? "Heavy strength session" : "Strength session",
       summary: "You asked for a harder day, so today’s easy cardio becomes strength work routed around recently loaded muscles.",
@@ -631,6 +651,47 @@ function buildPlanOptions(input: BuildAdaptiveCoachDecisionInput, recommendedOpt
   return options;
 }
 
+/** The session types picked on the check-in cards, de-duplicated; empty when the coach decides. */
+export function sessionKindsOf(readiness: Pick<ReadinessCheckIn, "sessionKinds">): SessionKind[] {
+  const valid: SessionKind[] = ["lift", "cardio", "amrap"];
+  return valid.filter((kind) => readiness.sessionKinds?.includes(kind));
+}
+
+const REGION_SESSION: Record<BodyRegion, SessionType> = { upper: "upper strength", lower: "lower strength", full: "full body" };
+
+/** The main session for the picked types: strength (a region if chosen), cardio, or an AMRAP on its own. */
+function chosenSessionOption(input: { kinds: SessionKind[]; details?: SessionDetails; currentDay?: WorkoutPlanDay; amrapOnly: boolean; liftChosen: boolean; cardioChosen: boolean }): Pick<AdaptivePlanOption, "title" | "summary" | "sessionType" | "estimatedDurationMin" | "actions"> {
+  const withAmrap = input.kinds.includes("amrap");
+  if (input.amrapOnly) {
+    return {
+      title: "AMRAP session",
+      summary: "Your AMRAP: last time's stations, with the load set from how it felt.",
+      sessionType: "full body",
+      estimatedDurationMin: input.details?.amrapMinutes ?? 15,
+      actions: ["Warm up 5 minutes first.", "Steady pace from the first round; rest when you need to.", "Rate it at the end so the next one is set right."]
+    };
+  }
+  if (input.liftChosen) {
+    const dayType = input.currentDay && input.currentDay.type !== "cardio" && input.currentDay.type !== "recovery" ? input.currentDay.type : "full body";
+    const sessionType = input.details?.liftRegion ? REGION_SESSION[input.details.liftRegion] : dayType;
+    const extras = [input.kinds.includes("cardio") ? "cardio" : "", withAmrap ? "AMRAP finisher" : ""].filter(Boolean);
+    return {
+      title: extras.length ? `Strength + ${extras.join(" + ")}` : "Strength session",
+      summary: extras.length ? `Lifting first, then ${extras.join(" and ")}.` : "Strength work on the muscles that are fresh today.",
+      sessionType,
+      estimatedDurationMin: input.currentDay?.estimatedDurationMin ?? 70,
+      actions: ["Lead with a main lift for muscles that are fresh today.", ...(withAmrap ? ["The AMRAP starts right after your last lift."] : []), ...(input.kinds.includes("cardio") ? ["Finish with the cardio at the end."] : [])]
+    };
+  }
+  return {
+    title: withAmrap ? "Cardio + AMRAP finisher" : "Cardio session",
+    summary: withAmrap ? "Cardio first, then a short AMRAP." : "Cardio at the pace you picked.",
+    sessionType: "cardio",
+    estimatedDurationMin: input.currentDay?.type === "cardio" ? input.currentDay.estimatedDurationMin : 45,
+    actions: [input.details?.cardioStyle === "intervals" ? "Intervals: warm up 10 minutes, then work hard, recover easy." : "Keep it conversational the whole way.", ...(withAmrap ? ["The AMRAP starts right after the cardio."] : [])]
+  };
+}
+
 export function buildAdaptiveCoachDecision(input: BuildAdaptiveCoachDecisionInput): CoachDecision {
   const now = input.now ?? new Date();
   const context = input.trainingContext;
@@ -670,6 +731,8 @@ export function buildAdaptiveCoachDecision(input: BuildAdaptiveCoachDecisionInpu
   if (headsUp?.answer === "easier" && (headsUp.kind === "bigEarlierSession" || headsUp.kind === "localPain") && recommendedOptionId === "planned") recommendedOptionId = "easier";
   if (effortIntent <= 2 && recommendedOptionId === "planned") recommendedOptionId = "easier";
   if (effortIntent >= 4 && !wholeBodyPain && !sameDayPain) recommendedOptionId = "planned";
+  // Picking a session type on the cards is the user deciding: that session, unless they also asked for a light one.
+  if (sessionKindsOf(input.readiness).length && effortIntent >= 3 && headsUp?.answer !== "easier" && !wholeBodyPain && !sameDayPain) recommendedOptionId = "planned";
   if (illness.active) recommendedOptionId = "recovery";
   if (sameDayPain && recommendedOptionId !== "recovery") recommendedOptionId = "recovery";
   const options = buildPlanOptions(input, recommendedOptionId, countSameDaySessions(sameDayWorkouts));

@@ -3094,3 +3094,53 @@ console.log("Training domain tests passed: scoring, adaptations, history integri
   assert.equal(draft.items.length, same.items.length);
   console.log("AMRAP choice tests passed: region tagging, same structure, load from rating, region away from recent work, switch, pain and illness.");
 }
+
+{
+  // Session types picked on the check-in (2026-12-03).
+  const amrapIds = ["kettlebell-pullover-triceps-extension", "kettlebell-curl-press-out", "kettlebell-crush-curl-to-press", "kettlebell-upright-row", "kettlebell-halo"];
+  const lastAmrap = { id: "amrap-1", date: "2026-10-12T10:00:00Z", completedAt: "2026-10-12T10:00:00Z", completed: true, title: "15-min upper complex", sessionType: "full body", blockId: "strength", format: { kind: "amrap", durationMin: 15, result: { rounds: 6, extraReps: 0, difficulty: 2 } }, exercises: amrapIds.map((exerciseId, index) => ({ id: `a${index}`, exerciseId, plannedSets: 1, targetRepRange: [6, 6], recommendedWeightKg: 12, sets: [{ id: `as${index}`, type: "working", reps: 36, weightKg: 12, completedAt: "2026-10-12T10:00:00Z" }] })) };
+  const decide = (patch, extra = {}) => buildAdaptiveCoachDecision({ ...adaptiveInput, ...extra, readiness: { ...adaptiveInput.readiness, ...patch } });
+  const draftFor = (patch, extra = {}) => {
+    const decision = decide(patch, extra);
+    const option = decision.options.find((item) => item.id === decision.recommendedOptionId);
+    return { decision, option, draft: buildPersonalizedWorkoutDraft({ ...adaptiveInput, ...extra, workouts: [lastAmrap, ...(extra.workouts ?? adaptiveInput.workouts ?? [])], readiness: { ...adaptiveInput.readiness, ...patch }, option, readinessScore: decision.readiness }) };
+  };
+
+  const liftOnCardioDay = draftFor({ sessionKinds: ["lift"] }, { plan: cardioDayPlan });
+  assert.notEqual(liftOnCardioDay.option.sessionType, "cardio", "Lift picked on a cardio day: strength");
+  assert.ok(liftOnCardioDay.draft.exercises.some((entry) => exerciseById.get(entry.exerciseId)?.category !== "cardio"), "…with lifts in the plan");
+  assert.equal(liftOnCardioDay.draft.finisher, undefined, "No AMRAP unless picked");
+
+  const cardioOnStrengthDay = draftFor({ sessionKinds: ["cardio"] });
+  assert.equal(cardioOnStrengthDay.draft.sessionType, "cardio", "Cardio picked on a strength day: cardio");
+  const intervals = draftFor({ sessionKinds: ["cardio"], sessionDetails: { cardioStyle: "intervals" } });
+  assert.ok(intervals.draft.exercises.every((entry) => entry.cardioTarget), "Intervals picked: a cardio session");
+
+  const upperLift = draftFor({ sessionKinds: ["lift"], sessionDetails: { liftRegion: "upper" } });
+  assert.equal(upperLift.option.sessionType, "upper strength", "A region chip picks the session type");
+
+  const liftAmrap = draftFor({ sessionKinds: ["lift", "amrap"], sessionDetails: { liftRegion: "lower" }, timeAvailableMin: 75 });
+  assert.ok(liftAmrap.draft.finisher, "Lift + AMRAP: an AMRAP finisher on the workout");
+  assert.equal(liftAmrap.draft.finisher.region, "upper", "After lower-body lifting the AMRAP works the upper body");
+  assert.deepEqual(liftAmrap.draft.finisher.items.map((item) => item.exerciseId), amrapIds, "…with last time's stations");
+  assert.match(liftAmrap.option.title, /AMRAP finisher/);
+  const liftOnly = draftFor({ sessionKinds: ["lift"], sessionDetails: { liftRegion: "lower" }, timeAvailableMin: 75 });
+  assert.ok((liftAmrap.draft.estimatedDurationMin ?? 0) <= (liftOnly.draft.estimatedDurationMin ?? 0), "The lifting part leaves room for the AMRAP");
+
+  const amrapOnly = draftFor({ sessionKinds: ["amrap"] });
+  assert.equal(amrapOnly.draft.format?.kind, "amrap", "AMRAP alone: an AMRAP workout");
+  assert.equal(amrapOnly.draft.builtBy, undefined, "…planned by the coach, not the builder");
+  assert.ok(amrapOnly.draft.exercises.some((entry) => entry.recommendedWeightKg === 16), "…with the bell moved up after a Comfy one");
+
+  const liftCardio = draftFor({ sessionKinds: ["lift", "cardio"] });
+  assert.equal(exerciseById.get(liftCardio.draft.exercises.at(-1).exerciseId)?.category, "cardio", "Lift + Cardio: cardio at the end");
+
+  const coach = draftFor({});
+  assert.equal(coach.draft.finisher, undefined, "Coach decides: today's plan, no AMRAP by default");
+  const pained = draftFor({ sessionKinds: ["lift", "amrap"], pain: true });
+  assert.equal(pained.decision.recommendedOptionId, "recovery", "Whole-body pain still wins over a pick");
+  assert.equal(pained.draft.finisher, undefined, "…and no AMRAP on a recovery day");
+  const ill = draftFor({ sessionKinds: ["amrap"], illnessLevel: 2 });
+  assert.notEqual(ill.draft.format?.kind, "amrap", "Illness: no AMRAP");
+  console.log("Session type tests passed: lift on a cardio day, cardio, region, lift + AMRAP finisher away from the lifted muscles, AMRAP alone, cardio at the end, safety wins.");
+}

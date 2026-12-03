@@ -7,6 +7,8 @@ import { countsTowardPerformance, countsTowardPlannedWork } from "./setSemantics
 import { chooseGrip, defaultGrip, entryExercise, exerciseWithGrip, gripHistoryFilter, gripLoadMode, validGripFor } from "./exerciseGrips";
 import { aimRating, hardIsTheTarget } from "./aimRating";
 import { learnedRateFor, progressionLearningFor } from "./progressionLearning";
+import { finisherDraft, pickAmrap } from "./amrapPlan";
+import { buildCustomWorkout } from "./customWorkout";
 import { allowedFocuses, cycleEffort, cycleFocus, intentEffort, intentSetDelta, isHeavyBarbellCompound, lastSetReserve, strengthRepRange } from "./doseRules";
 import { exercises, getBlock, getExercise, getBaseExercise } from "./seed";
 import { limitationPenalty, locationAllowsExercise } from "./profileSetup";
@@ -19,7 +21,9 @@ import type {
   BodyCompMode,
   CardioSession,
   Exercise,
+  AmrapFinisher,
   ExerciseEntry,
+  SessionKind,
   LoadMode,
   MovementPattern,
   MuscleGroup,
@@ -2793,7 +2797,94 @@ export function doseChosenExercises(input: BuildPersonalizedWorkoutDraftInput, c
   });
 }
 
+/** The session types picked on the check-in cards (same as sessionKindsOf in adaptiveCoach.ts). */
+function pickedKinds(readiness: ReadinessCheckIn): SessionKind[] {
+  return (["lift", "cardio", "amrap"] as const).filter((kind) => readiness.sessionKinds?.includes(kind));
+}
+
+/** Muscles an AMRAP should stay away from: recently loaded, pain areas' neighbours via pain, and what this workout's main part works. */
+function amrapAvoidMuscles(input: BuildPersonalizedWorkoutDraftInput, main?: WorkoutSession) {
+  const mainMuscles = main ? main.exercises.flatMap((entry) => getExercise(entry.exerciseId)?.primaryMuscles ?? []) : [];
+  return Array.from(new Set([...(input.recentMuscleRecovery?.protectedMuscles ?? []), ...(input.trainingContext?.pain.protectedMuscles ?? []), ...mainMuscles]));
+}
+
+function planAmrap(input: BuildPersonalizedWorkoutDraftInput, main?: WorkoutSession, minutes?: number) {
+  const details = input.readiness.sessionDetails;
+  return pickAmrap({
+    workouts: input.workouts,
+    mode: details?.amrapMode,
+    region: details?.amrapRegion,
+    minutes: minutes ?? details?.amrapMinutes,
+    protectedMuscles: amrapAvoidMuscles(input, main),
+    painAreas: input.readiness.painAreas,
+    illness: buildIllnessPolicy(input.readiness).active,
+    learnedRate: progressionLearningFor(input.workouts).globalRate
+  });
+}
+
+/** An AMRAP on its own as today's workout: coach-built from the AMRAP choice, run in the AMRAP screen. */
+function amrapWorkout(input: BuildPersonalizedWorkoutDraftInput, finisher: AmrapFinisher): WorkoutSession {
+  const built = buildCustomWorkout(finisherDraft(finisher), { blockId: input.blockId, now: input.now ?? new Date(), newId: draftId });
+  return {
+    ...built,
+    builtBy: undefined,
+    title: finisher.title,
+    notes: finisher.reason,
+    exercises: built.exercises.map((entry) => ({ ...entry, whyIncluded: finisher.source === "last" ? "Same station as last time." : "Station in today's AMRAP.", ...(finisher.reason && typeof entry.recommendedWeightKg === "number" ? { weightReason: finisher.reason } : {}) }))
+  };
+}
+
+/** The cardio movement for today: the type picked on the card, else the user's cardio preferences; intervals only when allowed. */
+function pickCardioExercise(input: BuildPersonalizedWorkoutDraftInput) {
+  const details = input.readiness.sessionDetails;
+  const intervals = details?.cardioStyle === "intervals" && input.trainingContext?.cardio.hardCardioCovered !== true;
+  const candidates = exercises.filter((exercise) => exercise.category === "cardio" && !exercise.legacyOnly && locationAllowsExercise(input.profile.trainingLocation, exercise) && input.profile.exercisePreferences?.[exercise.id] !== "avoid" && contextAllowsExercise(input.trainingContext, exercise));
+  const rank = (exercise: Exercise) => {
+    const type = inferCardioType(exercise);
+    const index = input.profile.cardioPreferences.indexOf(type!);
+    return (details?.cardioType && type === details.cardioType ? -50 : 0) + (index < 0 ? 20 : index) - exercisePreferenceScore(input.profile, exercise.id);
+  };
+  candidates.sort((a, b) => rank(a) - rank(b));
+  const exercise = (intervals ? candidates.find((item) => /interval/.test(item.id)) : undefined) ?? candidates.find((item) => !item.id.includes("interval"));
+  return { exercise, intensity: exercise && /interval/.test(exercise.id) ? "hard" as const : "easy" as const };
+}
+
+/** Cardio at the end of a lifting workout (Lift + Cardio picked; crosstrainer after gym is the profile's habit). */
+function withCardioAtEnd(main: WorkoutSession, input: BuildPersonalizedWorkoutDraftInput, minutes: number): WorkoutSession {
+  const { exercise, intensity } = pickCardioExercise(input);
+  if (!exercise) return main;
+  const entry: ExerciseEntry = { id: draftId(`cardio-${exercise.id}`), exerciseId: exercise.id, plannedSets: 1, sets: [], targetRepRange: [minutes, minutes], cardioTarget: { durationMin: minutes, intensity }, intensityZone: intensity === "hard" ? "heavy" : "easy", targetRpe: intensity === "hard" ? 8 : 4, trainingFocus: "endurance", restSeconds: 0, whyIncluded: "Cardio at the end, as you picked." };
+  const next = { ...main, exercises: [...main.exercises, entry] };
+  const estimatedDurationMin = estimateWorkoutDuration(next);
+  return { ...next, durationMin: estimatedDurationMin, estimatedDurationMin };
+}
+
+/**
+ * Today's workout. The session types picked on the check-in (2026-12-03) shape it: an AMRAP on its own, or a main part
+ * (lifting, cardio) with cardio at the end and an AMRAP finisher that starts as part 2 when the main part is done.
+ * The main part gets the time left after the finisher and the end cardio.
+ */
 export function buildPersonalizedWorkoutDraft(input: BuildPersonalizedWorkoutDraftInput): WorkoutSession {
+  const kinds = pickedKinds(input.readiness);
+  const amrapAllowed = kinds.includes("amrap") && input.option.id !== "recovery" && input.option.id !== "addon" && input.option.sessionType !== "recovery";
+  const firstPick = amrapAllowed ? planAmrap(input) : undefined;
+  if (kinds.length === 1 && kinds[0] === "amrap" && firstPick) return amrapWorkout(input, firstPick);
+  const cardioMinutes = kinds.includes("lift") && kinds.includes("cardio") && input.option.sessionType !== "cardio" && input.option.id !== "recovery" ? 15 : 0;
+  const reserve = (firstPick?.durationMin ?? 0) + cardioMinutes;
+  const mainInput = reserve ? {
+    ...input,
+    readiness: { ...input.readiness, timeAvailableMin: Math.max(20, (input.readiness.timeAvailableMin ?? input.option.estimatedDurationMin) - reserve) },
+    option: { ...input.option, estimatedDurationMin: Math.max(20, input.option.estimatedDurationMin - reserve) }
+  } : input;
+  let main = buildMainWorkoutDraft(mainInput);
+  if (cardioMinutes) main = withCardioAtEnd(main, input, cardioMinutes);
+  if (!firstPick || !main.exercises.length) return main;
+  // Re-pick with the main part known, so the AMRAP works other muscles than the lifting (upper after a leg day).
+  const finisher = planAmrap(input, main, firstPick.durationMin) ?? firstPick;
+  return { ...main, finisher, timeBudgetMin: getTimeBudget(input), notes: [main.notes, `Then: ${finisher.title}.`].filter(Boolean).join(" ") };
+}
+
+function buildMainWorkoutDraft(input: BuildPersonalizedWorkoutDraftInput): WorkoutSession {
   const illness = buildIllnessPolicy(input.readiness);
   if (illness.active) {
     const restOnly = illness.restOnly || input.readiness.pain || Boolean(input.readiness.painAreas?.length) || Boolean(input.trainingContext?.pain.localizedPain || input.trainingContext?.sameDay.painLogged);
@@ -2829,21 +2920,13 @@ export function buildPersonalizedWorkoutDraft(input: BuildPersonalizedWorkoutDra
 
   if (input.option.sessionType === "cardio") {
     const timeBudgetMin = getTimeBudget(input);
-    const candidates = exercises.filter((exercise) => exercise.category === "cardio" && !exercise.legacyOnly && locationAllowsExercise(input.profile.trainingLocation, exercise) && input.profile.exercisePreferences?.[exercise.id] !== "avoid" && contextAllowsExercise(input.trainingContext, exercise));
-    candidates.sort((a, b) => {
-      const rank = (exercise: Exercise) => {
-        const index = input.profile.cardioPreferences.indexOf(inferCardioType(exercise)!);
-        return (index < 0 ? 20 : index) - exercisePreferenceScore(input.profile, exercise.id);
-      };
-      return rank(a) - rank(b);
-    });
-    const exercise = candidates.find((item) => !item.id.includes("interval"));
+    const { exercise, intensity } = pickCardioExercise(input);
     const durationMin = Math.max(1, Math.min(input.option.estimatedDurationMin, timeBudgetMin) - 3);
     const workout: WorkoutSession = {
       id: draftId("workout"), date: (input.now ?? new Date()).toISOString(), title: input.option.title,
       sessionType: "cardio", blockId: input.blockId, completed: false, timeBudgetMin,
-      notes: exercise ? "Conversational pace. Reduce effort or stop if pain or unusual symptoms appear." : "No compatible cardio movement is available. Choose rest or review your exercise preferences.",
-      exercises: exercise ? [{ id: draftId(`cardio-${exercise.id}`), exerciseId: exercise.id, plannedSets: 1, sets: [], targetRepRange: [durationMin, durationMin], cardioTarget: { durationMin, intensity: "easy" }, intensityZone: "easy", targetRpe: 4, trainingFocus: "endurance", restSeconds: 0, whyIncluded: "Easy conditioning selected from your cardio preferences and current recovery limits." }] : []
+      notes: !exercise ? "No compatible cardio movement is available. Choose rest or review your exercise preferences." : intensity === "hard" ? "Intervals: warm up 10 minutes, work hard, recover easy. Stop if pain or unusual symptoms appear." : "Conversational pace. Reduce effort or stop if pain or unusual symptoms appear.",
+      exercises: exercise ? [{ id: draftId(`cardio-${exercise.id}`), exerciseId: exercise.id, plannedSets: 1, sets: [], targetRepRange: [durationMin, durationMin], cardioTarget: { durationMin, intensity }, intensityZone: intensity === "hard" ? "heavy" : "easy", targetRpe: intensity === "hard" ? 8 : 4, trainingFocus: "endurance", restSeconds: 0, whyIncluded: intensity === "hard" ? "Intervals, as you picked." : "Easy conditioning selected from your cardio preferences and current recovery limits." }] : []
     };
     const estimatedDurationMin = estimateWorkoutDuration(workout);
     return { ...workout, durationMin: estimatedDurationMin, estimatedDurationMin };
