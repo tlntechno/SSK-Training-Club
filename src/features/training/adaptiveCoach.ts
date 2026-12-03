@@ -665,7 +665,9 @@ export function buildAdaptiveCoachDecision(input: BuildAdaptiveCoachDecisionInpu
   const illness = buildIllnessPolicy(input.readiness);
   const effortIntent = normalizeEffortIntent(input.readiness.effortIntent);
   const headsUp = buildCoachHeadsUp({ context, sameDayWorkouts, sameDayHardSets, answer: input.readiness.headsUp });
-  if (headsUp?.answer === "easier" && recommendedOptionId === "planned") recommendedOptionId = "easier";
+  // "Take it a bit easier" applies what the signal suggests: the lighter option after a big earlier session or with a
+  // pain area; after time away the re-entry dose, and on dipped lifts ×0.95 on those lifts (both in trainingContext).
+  if (headsUp?.answer === "easier" && (headsUp.kind === "bigEarlierSession" || headsUp.kind === "localPain") && recommendedOptionId === "planned") recommendedOptionId = "easier";
   if (effortIntent <= 2 && recommendedOptionId === "planned") recommendedOptionId = "easier";
   if (effortIntent >= 4 && !wholeBodyPain && !sameDayPain) recommendedOptionId = "planned";
   if (illness.active) recommendedOptionId = "recovery";

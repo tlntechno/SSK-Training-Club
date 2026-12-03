@@ -1236,7 +1236,8 @@ const returnDraft = buildPersonalizedWorkoutDraft({
   trainingContext: returnContext.trainingContext
 });
 assert.ok(returnContext.trainingContext.returnRamp.level === "strong", "10+ days away creates a strong return ramp");
-assert.equal(returnDecision.recommendedOptionId, "easier", "Taking 'a bit easier' after time away gives the easier option");
+assert.equal(returnDecision.recommendedOptionId, "planned", "Taking 'a bit easier' after time away keeps the planned session at the re-entry dose");
+assert.equal(returnContext.trainingContext.returnRamp.active, true, "…with the return ramp applied");
 assert.ok(returnDraft.exercises.every((entry) => entry.intensityZone !== "heavy" && (entry.targetRir ?? 0) >= 3), "Return ramp prevents heavy-zone main work and keeps 3+ RIR");
 assert.ok(!returnDraft.exercises.some((entry) => ["squat", "hinge", "singleLeg"].includes(exerciseById.get(entry.exerciseId)?.movementPattern) && exerciseById.get(entry.exerciseId)?.mainLift), "Strong return ramp avoids heavy lower anchors");
 

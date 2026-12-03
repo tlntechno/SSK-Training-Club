@@ -44,3 +44,13 @@
 .training-app .training-focus-row .training-focus-explainer,
 .training-app.training-glass .training-focus-row .training-focus-explainer { padding: 10px 12px; border: 0; border-radius: 12px; background: var(--sp-surface-3); color: var(--training-text); font-size: 13.5px; font-weight: 400; letter-spacing: 0; text-transform: none; }
 .training-app .training-focus-row .training-focus-explainer strong { font-weight: 700; }
+/* Phones: badge, flame and Preview stay on one row so Save stays in view; full labels remain for screen readers. */
+@media (max-width: 430px) {
+  .training-app .training-effort-flame__word { display: none; }
+  .training-app .training-effort-flame { gap: 6px; padding: 0 8px; }
+  .training-app .training-focus-row .training-preview-chip > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+}
+/* Wider screens: match the Preview chip's height so the row is no taller than before. */
+@media (min-width: 431px) {
+  .training-app .training-focus-row :is(.training-focus-badge, .training-effort-flame) { min-height: 28px; }
+}

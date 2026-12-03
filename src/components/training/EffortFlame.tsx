@@ -37,7 +37,7 @@ export function EffortFlame({ rpe }: { rpe: number }) {
             <i key={step} data-zone={zone} data-fill={fill} />
           ))}
         </span>
-        <span className="training-effort-flame__text">Effort {value}/10{value >= 10 ? <b> · Give it everything</b> : null}</span>
+        <span className="training-effort-flame__text"><span className="training-effort-flame__word">Effort </span>{value}/10{value >= 10 ? <b className="training-effort-flame__word"> · Give it everything</b> : null}</span>
       </button>
       {open ? (
         <span className="training-focus-explainer" id={id} role="note" data-testid="effort-explainer">
