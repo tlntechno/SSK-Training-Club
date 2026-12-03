@@ -60,7 +60,8 @@ import { summarizeBodyTrend, summarizeLiftTrends, summarizeWeek } from "@/featur
 import { BLOCK_EXPLAINERS, FOCUS_OPTIONS, LOCATION_OPTIONS, SPLIT_OPTIONS, WEIGHT_OPTIONS, applySetupAnswers, limitationLabels, type TrainingSetupAnswers } from "@/features/training/profileSetup";
 import { AmrapWorkoutScreen } from "./AmrapWorkoutScreen";
 import { amrapElapsedMs, buildCustomWorkout, formatAmrapResult, type CustomWorkoutDraft } from "@/features/training/customWorkout";
-import { computeSuggestionBias, describeSuggestionBias, readSuggestionVotes } from "./suggestionCalibration";
+import { computeSuggestionBias, readSuggestionVotes } from "./suggestionCalibration";
+import { buildProgressionLearning, describeLearnedRate, learnedRateFor } from "@/features/training/progressionLearning";
 import { setReactionCalibration, setReactionSignedIn } from "./aiReactions";
 import { ContinueSessionDialog } from "./ContinueSessionDialog";
 import "./palette.css";
@@ -2213,10 +2214,11 @@ export function TrainingApp() {
     return setId;
   };
 
-  const updateSet = (entryId: string, setId: string, patch: Partial<SetEntry>) => {
+  const updateSet = (entryId: string, setId: string, patch: Partial<SetEntry>, options?: { keepSuggestion?: boolean }) => {
     // Typing in the open next set keeps its suggestion (Apply fills that set); saving or editing logged sets does not.
+    // A vote on how a suggestion landed is not an edit of the set, so it keeps the suggestion that is showing.
     const target = draftWorkout.exercises.find((entry) => entry.id === entryId)?.sets.find((set) => set.id === setId);
-    if (!target || target.completedAt || patch.completedAt) clearNextSetSuggestion(entryId);
+    if (!options?.keepSuggestion && (!target || target.completedAt || patch.completedAt)) clearNextSetSuggestion(entryId);
     updateDraftEntry(entryId, (entry) => ({
       ...entry,
       sets: entry.sets.map((set) => (set.id === setId ? { ...set, ...patch, ...(patch.completedAt && !set.completedAt ? { prescription: buildSetPrescriptionSnapshot(entry, draftWorkout) } : {}) } : set))
@@ -2240,13 +2242,15 @@ export function TrainingApp() {
     const contextKey = nextSetContextKey(workoutForSuggestion, entry, [todaysReadiness, data.profile]);
     // Suggestions use the same load meaning as logging (assistance setup inverts progression).
     entry = entry.loadMode === resolveEntryLoadMode(entry, exercise) ? entry : { ...entry, loadMode: resolveEntryLoadMode(entry, exercise) };
-    // The user's thumbs feedback on past suggestions (this device) scales progression; safety limits are untouched.
+    // How the user's past suggestions landed (synced sets plus older device-only votes) scales progression for this
+    // exercise; safety limits are untouched.
     const calibrationBias = computeSuggestionBias();
+    const learnedRate = learnedRateFor(buildProgressionLearning(data.workouts, readSuggestionVotes()), exercise.id);
     // A new exercise (or a load estimated from a similar lift) is still being dialled in during its first sets.
     const hasOwnHistory = data.workouts.some((session) => session.completed && session.id !== workoutForSuggestion.id && session.exercises.some((item) => item.exerciseId === exercise.id && item.sets.some((set) => set.completedAt && typeof set.weightKg === "number")));
     const workingSetsDone = entry.sets.filter((set) => set.completedAt && set.type !== "warmup").length;
     const exploring = (entry.loadSource === "similar" || !hasOwnHistory) && workingSetsDone <= 2;
-    const deterministic = buildDeterministicNextSetSuggestion(exercise, { ...entry, sets: entry.sets.filter(setIsLogged) }, todaysReadiness, { bias: calibrationBias, exploring });
+    const deterministic = buildDeterministicNextSetSuggestion(exercise, { ...entry, sets: entry.sets.filter(setIsLogged) }, todaysReadiness, { bias: calibrationBias, rate: learnedRate, exploring });
     // The suggestion belongs to the latest saved set it was built from; the panel renders under that set only.
     const basedOnSetId = [...entry.sets].reverse().find((item) => item.completedAt && item.type !== "warmup")?.id;
     const publish = (state: { busy: boolean; response: NextSetCoachResponse; message: string }) => setNextSetSuggestions((current) => ({ ...current, [entry.id]: { contextKey, setId: basedOnSetId, ...state } }));
@@ -2271,7 +2275,7 @@ export function TrainingApp() {
         incrementDailyCount: () => incrementDailyAiRequestCount(trainingNow),
         post: (body, signal) => fetch("/api/training/next-set", { method: "POST", headers: { "Content-Type": "application/json" }, body, signal }),
         signal: controller.signal,
-        buildRequest: () => ({ ...buildNextSetCoachRequest(data, todaysReadiness, exercise, suggestionEntry, deterministic), userCalibration: { bias: calibrationBias, note: `${describeSuggestionBias(calibrationBias)}${exploring ? " Still finding the right load for this exercise: make bigger corrections (10-25%) so it lands within a set or two." : ""}` } }),
+        buildRequest: () => ({ ...buildNextSetCoachRequest(data, todaysReadiness, exercise, suggestionEntry, deterministic), userCalibration: { bias: calibrationBias, rate: learnedRate, note: `${describeLearnedRate(learnedRate)}${exploring ? " Still finding the right load for this exercise: make bigger corrections (10-25%) so it lands within a set or two." : ""}` } }),
         validate: validateNextSetCoachResponse,
         isCurrent: contextIsCurrent,
         publish

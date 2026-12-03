@@ -1341,7 +1341,11 @@ export function validateCoachAdviceResponse(value: unknown, availableExerciseCat
 export function sanitizeNextSetCoachRequest(request: NextSetCoachRequest) {
   return {
     feedbackGuidance,
-    userCalibration: request.userCalibration ? { bias: Math.max(-3, Math.min(3, Math.round(request.userCalibration.bias))), note: request.userCalibration.note.slice(0, 320) } : undefined,
+    userCalibration: request.userCalibration ? {
+      bias: Math.max(-3, Math.min(3, Math.round(request.userCalibration.bias))),
+      ...(typeof request.userCalibration.rate === "number" && Number.isFinite(request.userCalibration.rate) ? { rate: Math.max(0.5, Math.min(2.5, request.userCalibration.rate)) } : {}),
+      note: request.userCalibration.note.slice(0, 320)
+    } : undefined,
     exercise: request.exercise,
     ...(request.grip ? { grip: request.grip.slice(0, 40) } : {}),
     // The long view (2026-11-26): 16 weeks of best sets with this grip, the trend and the best level.

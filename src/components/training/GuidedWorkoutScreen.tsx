@@ -153,7 +153,7 @@ type GuidedWorkoutScreenProps = {
   /** Switch the grip of an exercise that has grips (2026-11-24). */
   onChangeGrip?: (entryId: string, grip: string) => void;
   onDuplicateSet: (entryId: string) => string | undefined;
-  onUpdateSet: (entryId: string, setId: string, patch: Partial<SetEntry>) => void;
+  onUpdateSet: (entryId: string, setId: string, patch: Partial<SetEntry>, options?: { keepSuggestion?: boolean }) => void;
   onDeleteSet: (entryId: string, setId: string) => void;
   onSetLoadMode: (entryId: string, mode: NonNullable<ExerciseEntry["loadMode"]>) => void;
   onStartRest: (entry: ExerciseEntry, set: SetEntry, setNumber: number) => void;
@@ -278,7 +278,7 @@ export function GuidedWorkoutScreen({
   const [ratingSend, setRatingSend] = useState<{ setId: string; startedAt: number } | null>(null);
   const ratingSendSeq = useRef(0);
   // Thumbs feedback on a suggestion after Apply or Skip (see vote()).
-  const [survey, setSurvey] = useState<{ entryId: string; exerciseId: string; action: "applied" | "skipped"; step: "ask" | "direction" | "thanks" | "noted"; verdict?: SuggestionVerdict } | null>(null);
+  const [survey, setSurvey] = useState<{ entryId: string; exerciseId: string; setId?: string; action: "applied" | "skipped"; step: "ask" | "direction" | "thanks" | "noted"; verdict?: SuggestionVerdict } | null>(null);
   const judgedSetsRef = useRef<Set<string>>(new Set());
   // The next-set suggestion lives in the floating panel, bound to the latest saved set it was built from (a newer
   // save clears it, so a stale suggestion never moves to another set). It replaces that exercise's rating.
@@ -375,23 +375,25 @@ export function GuidedWorkoutScreen({
   /** Saves a rating on a saved set; the next-set suggestion follows automatically once the rating settles. */
   const rateSavedSet = (entry: ExerciseEntry, set: SetEntry, feedback: SetFeedback | undefined) => {
     pendingFeedbackRef.current.set(set.id, feedback);
+    // A set made from a suggestion tells the coach how good that suggestion was: clear misses are noted on their
+    // own, and only an unclear one asks what was off (instead of a survey after every suggestion). The verdict is
+    // stored on the set (synced), where the coach's learning reads it.
+    const judge = Boolean(feedback && set.completedAt && set.suggestionFrom && !judgedSetsRef.current.has(set.id));
+    const outcome = judge && feedback && set.suggestionFrom ? judgeSuggestionOutcome({ suggestedWeightKg: set.suggestedWeightKg, suggestedReps: set.suggestedReps, weightKg: set.weightKg, reps: set.reps, difficulty: feedback.difficulty, direction: set.suggestionFrom.direction }) : undefined;
+    const suggestionVote = outcome && !("ask" in outcome) ? { suggestionVote: { verdict: outcome.verdict, weight: outcome.weight, source: "outcome" as const, action: "applied" as const, at: new Date().toISOString() } } : {};
     // Rating-only mode has no reps-left field: the rating supplies it so progression still has a reserve to read.
     if (effortLanguage === "ratingOnly" && feedback) {
       const rir = reserveFromRating(feedback.difficulty, set.suggestedRir ?? entry.targetRir ?? 2, entry.trainingFocus);
-      onUpdateSet(entry.id, set.id, { feedback, rir, rpe: Math.max(1, Math.min(10, 10 - rir)) });
-    } else onUpdateSet(entry.id, set.id, { feedback });
-    // A set made from a suggestion tells the coach how good that suggestion was: clear misses are noted on their
-    // own, and only an unclear one asks what was off (instead of a survey after every suggestion).
-    if (feedback && set.completedAt && set.suggestionFrom && !judgedSetsRef.current.has(set.id)) {
+      onUpdateSet(entry.id, set.id, { feedback, rir, rpe: Math.max(1, Math.min(10, 10 - rir)), ...suggestionVote });
+    } else onUpdateSet(entry.id, set.id, { feedback, ...suggestionVote });
+    if (judge) {
       judgedSetsRef.current.add(set.id);
-      const outcome = judgeSuggestionOutcome({ suggestedWeightKg: set.suggestedWeightKg, suggestedReps: set.suggestedReps, weightKg: set.weightKg, reps: set.reps, difficulty: feedback.difficulty, direction: set.suggestionFrom.direction });
       // A load changed by 10% or more from the suggestion counts as "adjusted" in the AI-quality stats (2026-11-25).
       if (typeof set.suggestedWeightKg === "number" && set.suggestedWeightKg > 0 && typeof set.weightKg === "number" && Math.abs(set.weightKg - set.suggestedWeightKg) / set.suggestedWeightKg >= 0.1) reportAiReaction("nextSet", suggestionSourceRef.current.get(entry.id) ?? "rules", "adjusted");
-      if (outcome && "ask" in outcome) setSurvey({ entryId: entry.id, exerciseId: entry.exerciseId, action: "applied", step: "direction" });
+      if (outcome && "ask" in outcome) setSurvey({ entryId: entry.id, exerciseId: entry.exerciseId, setId: set.id, action: "applied", step: "direction" });
       else if (outcome) {
-        recordSuggestionVote({ exerciseId: entry.exerciseId, action: "applied", verdict: outcome.verdict, weight: outcome.weight, source: "outcome" });
         reportAiReaction("nextSet", suggestionSourceRef.current.get(entry.id) ?? "rules", outcome.verdict);
-        if (outcome.verdict !== "good") setSurvey({ entryId: entry.id, exerciseId: entry.exerciseId, action: "applied", step: "noted", verdict: outcome.verdict });
+        if (outcome.verdict !== "good") setSurvey({ entryId: entry.id, exerciseId: entry.exerciseId, setId: set.id, action: "applied", step: "noted", verdict: outcome.verdict });
       }
     }
     if (feedback && set.completedAt && set.type !== "warmup" && exerciseById.get(entry.exerciseId)?.category !== "cardio" && !isFinalPlannedSet(entry, set)) autoNextSet.schedule({ workoutId: workout.id, entryId: entry.id, setId: set.id });
@@ -701,13 +703,15 @@ export function GuidedWorkoutScreen({
     onDismissNextSet?.(entry.id);
     if (ratedSetId) updateFlow({ feedbackSkippedSetId: ratedSetId });
     // Skipping means the suggestion missed: ask straight away what was off.
-    setSurvey({ entryId: entry.id, exerciseId: entry.exerciseId, action: "skipped", step: "direction" });
+    setSurvey({ entryId: entry.id, exerciseId: entry.exerciseId, setId: ratedSetId, action: "skipped", step: "direction" });
   };
 
   // Thumbs feedback on a suggestion after Apply or Skip. Votes calibrate future suggestions (this device).
   const vote = (verdict: SuggestionVerdict) => {
     if (!survey) return;
-    recordSuggestionVote({ exerciseId: survey.exerciseId, action: survey.action, verdict, source: "thumbs" });
+    // Stored on the rated set (synced, read by the coach's learning); without a set it stays on this device.
+    if (survey.setId) onUpdateSet(survey.entryId, survey.setId, { suggestionVote: { verdict, source: "thumbs", action: survey.action, at: new Date().toISOString() } }, { keepSuggestion: true });
+    else recordSuggestionVote({ exerciseId: survey.exerciseId, action: survey.action, verdict, source: "thumbs" });
     reportAiReaction("nextSet", suggestionSourceRef.current.get(survey.entryId) ?? "rules", verdict);
     setSurvey({ ...survey, step: "thanks" });
   };

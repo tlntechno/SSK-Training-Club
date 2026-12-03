@@ -2948,3 +2948,39 @@ console.log("Training domain tests passed: scoring, adaptations, history integri
   assert.equal(buildAdaptiveCoachDecision({ ...adaptiveInput, readiness: readiness({ illnessLevel: 2, effortIntent: 5 }) }).recommendedOptionId, "recovery", "Illness still wins over a max request");
   console.log("User-decides tests passed: second sessions, heads-up answers, hard requests honored, pain and illness still win.");
 }
+
+{
+  // Coach learning (2026-12-03): how suggestions landed, judged against the aim, scales future steps.
+  const learn = require(join(buildDir, "progressionLearning.js"));
+  const set = (changes = {}) => ({ id: Math.random().toString(36), type: "working", reps: 5, weightKg: 100, suggestedWeightKg: 100, suggestedReps: 5, suggestedRir: 1, completedAt: "2026-12-01T10:00:00Z", pain: false, ...changes });
+  const ctx = { exerciseId: "bench-press", focus: "strength", targetRir: 1, targetRepRange: [4, 6] };
+  assert.equal(learn.setLearningEvent(set({ weightKg: 90 }), ctx).signal, "over", "Lowering the suggested load 5%+ = the step was too big");
+  assert.equal(learn.setLearningEvent(set({ weightKg: 107.5 }), ctx).signal, "under", "Raising it 5%+ = too small");
+  assert.equal(learn.setLearningEvent(set({ feedback: { difficulty: 5 } }), ctx).signal, "onTarget", "Brutal on max strength with every rep made is on target");
+  assert.equal(learn.setLearningEvent(set({ reps: 3, feedback: { difficulty: 5 } }), ctx).signal, "over", "Harder than aimed with reps missed = overshoot");
+  assert.equal(learn.setLearningEvent(set({ feedback: { difficulty: 2 } }), ctx).signal, "under", "Two steps easier than aimed = undershoot");
+  assert.equal(learn.setLearningEvent(set({ feedback: { difficulty: 3 } }), ctx).signal, "onTarget", "One step easier is within the aim");
+  assert.equal(learn.setLearningEvent(set({ suggestionVote: { verdict: "tooLight", source: "thumbs", at: "x" } }), ctx).signal, "under", "A too-light vote counts");
+  assert.equal(learn.setLearningEvent(set({ pain: true, weightKg: 80 }), ctx), undefined, "Pain sets teach nothing about step size");
+
+  const workout = (sets, exerciseId = "bench-press", date = "2026-12-01T10:00:00Z") => ({ id: Math.random().toString(36), date, completed: true, exercises: [{ id: "e", exerciseId, plannedSets: sets.length, targetRepRange: [4, 6], trainingFocus: "strength", targetRir: 1, sets }] });
+  assert.equal(learn.learningRate([]), 1, "No events: rate 1");
+  const tooLight = learn.buildProgressionLearning([workout([set({ weightKg: 110 }), set({ weightKg: 110 }), set({ feedback: { difficulty: 1 } }), set({ feedback: { difficulty: 1 } })])]);
+  assert.equal(tooLight.byExercise["bench-press"].rate, 2, "Four undershoots: rate 2");
+  const tooHeavy = learn.buildProgressionLearning([workout(Array.from({ length: 4 }, () => set({ weightKg: 90 })))]);
+  assert.equal(tooHeavy.byExercise["bench-press"].rate, 0.5, "Four overshoots: clamped at 0.5");
+  assert.equal(learn.learningRate(Array.from({ length: 12 }, () => ({ signal: "under" }))), 2.5, "Clamped at 2.5");
+  assert.equal(learn.learnedRateFor(learn.buildProgressionLearning([workout([set({ weightKg: 110 })], "squat"), workout(Array.from({ length: 3 }, () => set({ weightKg: 110 })), "row")]), "squat"), 2, "Fewer than 3 events on a lift: the overall rate");
+  const legacy = learn.buildProgressionLearning([], [{ at: "2026-11-01T00:00:00Z", exerciseId: "bench-press", verdict: "tooHeavy" }]);
+  assert.equal(legacy.globalRate, 0.75, "Older device-only votes still count");
+
+  // The rate scales the next session's jump and the next set's step.
+  const planner = require(join(buildDir, "planner.js"));
+  const benchEx = exerciseById.get("bench-press");
+  const entry = { id: "e", exerciseId: "bench-press", targetRepRange: [4, 6], plannedSets: 3, trainingFocus: "strength", intensityZone: "heavy", targetRir: 1, targetRpe: 9, recommendedWeightKg: 100, sets: [{ id: "s1", type: "working", reps: 6, weightKg: 100, rir: 3, rpe: 7, pain: false, completedAt: "x", feedback: { difficulty: 2 } }] };
+  const ready = readiness({});
+  const slow = planner.buildDeterministicNextSetSuggestion(benchEx, entry, ready, { bias: 0, rate: 0.5 });
+  const fast = planner.buildDeterministicNextSetSuggestion(benchEx, entry, ready, { bias: 0, rate: 2 });
+  assert.ok(fast.recommendedWeightKg > slow.recommendedWeightKg, `A higher learned rate takes a bigger step (${slow.recommendedWeightKg} vs ${fast.recommendedWeightKg})`);
+  console.log("Coach learning tests passed: over/undershoot against the aim, rate clamps, per-lift vs overall, legacy votes, applied to steps.");
+}

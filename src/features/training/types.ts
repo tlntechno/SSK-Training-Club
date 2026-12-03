@@ -364,6 +364,8 @@ export interface SetEntry {
   feedback?: SetFeedback;
   /** For a set made from a next-set suggestion: whether it went up, down or held from the previous set. */
   suggestionFrom?: { direction: "up" | "down" | "hold"; fromWeightKg?: number };
+  /** How the suggestion for this set landed (2026-12-03): the user's thumbs vote, or one read from the set itself. Synced. */
+  suggestionVote?: { verdict: "good" | "tooLight" | "tooHeavy"; source: "thumbs" | "outcome"; action?: "applied" | "skipped"; weight?: number; at: string };
   /** Drop set: after the top set (weightKg x reps), the drop done straight after at about half the load. */
   drop?: { weightKg?: number; reps: number; suggestedWeightKg?: number };
   /** Load and reps were logged per side (unilateral setup). Absent on older records, which keep their meaning. */
@@ -1035,7 +1037,8 @@ export interface NextSetCoachRequest {
   readiness: Pick<ReadinessCheckIn, "sleepQuality" | "soreness" | "motivation" | "stress" | "pain" | "energy" | "timeAvailableMin" | "muscleSoreness" | "painAreas" | "illnessLevel" | "illnessSymptomsSevere">;
   deterministic: NextSetCoachResponse;
   /** The user's thumbs feedback on recent suggestions: bias -3..3 (> 0 felt too light) and a plain sentence. */
-  userCalibration?: { bias: number; note: string };
+  /** bias: device-only thumbs (-3..3); rate: the learned step scale for this exercise (0.5-2.5, progressionLearning.ts). */
+  userCalibration?: { bias: number; rate?: number; note: string };
 }
 
 export interface ExerciseHistorySample {

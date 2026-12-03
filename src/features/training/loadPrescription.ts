@@ -382,6 +382,8 @@ export function nextSetSafetyBand(input: {
   readiness?: ReadinessCheckIn;
   anchor?: Pick<LoadAnchor, "estimatedOneRepMax" | "multiplier">;
   deterministic: { recommendedWeightKg?: number; targetRir?: number };
+  /** The learned step scale (0.5-2.5): above 1 the band's step grows with it; it never lowers the band. */
+  learnedRate?: number;
 }): NextSetSafetyBand {
   const soreness = input.exercise && input.readiness ? getSorenessLoadAdjustment(input.exercise, input.readiness, input.trainingFocus) : { multiplier: 1, blocked: false, useLowerRepTarget: false } as SorenessLoadAdjustment;
   // A set to failure (rule target 0) may stay at 0; otherwise the AI keeps at least 1 in reserve.
@@ -395,7 +397,8 @@ export function nextSetSafetyBand(input: {
     const weight = last.weightKg!;
     const reserve = typeof last.rir === "number" ? last.rir : typeof last.rpe === "number" ? 10 - last.rpe : 2;
     const plenty = reserve >= (input.deterministic.targetRir ?? 2) + 2;
-    const share = plenty ? 0.1 : reserve >= (input.deterministic.targetRir ?? 2) ? 0.05 : 0;
+    const scale = Math.max(1, Math.min(2.5, input.learnedRate ?? 1));
+    const share = Math.min(0.3, (plenty ? 0.1 : reserve >= (input.deterministic.targetRir ?? 2) ? 0.05 : 0) * scale);
     const practicalStep = input.exercise?.mainLift || weight >= 20 ? 2.5 : 1;
     proven = Math.max(weight * (1 + share), plenty ? weight + practicalStep : weight);
     // More reps than the proven set: the e1RM ceiling below decides how much load those reps allow.

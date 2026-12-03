@@ -6,6 +6,7 @@ import { getContextualLoadCeiling, getExerciseHistorySamples, getLoadAnchor, get
 import { countsTowardPerformance, countsTowardPlannedWork } from "./setSemantics";
 import { chooseGrip, defaultGrip, entryExercise, exerciseWithGrip, gripHistoryFilter, gripLoadMode, validGripFor } from "./exerciseGrips";
 import { aimRating, hardIsTheTarget } from "./aimRating";
+import { learnedRateFor, progressionLearningFor } from "./progressionLearning";
 import { allowedFocuses, cycleEffort, cycleFocus, intentEffort, intentSetDelta, isHeavyBarbellCompound, lastSetReserve, strengthRepRange } from "./doseRules";
 import { exercises, getBlock, getExercise, getBaseExercise } from "./seed";
 import { limitationPenalty, locationAllowsExercise } from "./profileSetup";
@@ -743,11 +744,18 @@ const PAIN_STOP_REASON = "Pain was flagged on this set. Stop this movement for t
  * `bias`: the user's feedback on past suggestions (-3..3). `exploring`: the right load is not known yet (new
  * exercise, or a load estimated from a similar lift, in its first sets), so corrections are made in bigger steps.
  */
-export interface NextSetCalibration { bias: number; exploring?: boolean }
+export interface NextSetCalibration {
+  bias: number;
+  exploring?: boolean;
+  /** The learned progression rate for this exercise (progressionLearning.ts, 0.5-2.5); replaces the bias when set. */
+  rate?: number;
+}
 
 export function buildDeterministicNextSetSuggestion(exercise: Exercise, entry: ExerciseEntry, readiness?: ReadinessCheckIn, calibration?: NextSetCalibration): NextSetCoachResponse {
   const bias = Math.max(-3, Math.min(3, calibration?.bias ?? 0));
   const exploring = calibration?.exploring === true;
+  // How big steps should be for this user and exercise: the learned rate, or the older device-only thumbs bias.
+  const stepScale = typeof calibration?.rate === "number" ? Math.max(0.5, Math.min(2.5, calibration.rate)) : 1 + bias * 0.2;
   const illness = buildIllnessPolicy(readiness ?? {});
   if (illness.active) {
     const stopTraining = illness.restOnly || readiness?.pain === true || entry.sets.some((set) => set.pain) ||
@@ -996,7 +1004,7 @@ export function buildDeterministicNextSetSuggestion(exercise: Exercise, entry: E
       // Easier than aimed progresses unless the logged set contradicts it; one step easier also needs the reserve to agree.
       const cleanSet = !highEffort && !missed && !pain && feedback.capacity !== "same" && feedback.repQuality !== "mixed";
       const allowProgress = cleanSet && !sorenessLimited && harder < 0 && (feedback.difficulty === 1 ? (lastSet.rir ?? 2) >= 2 : harder <= -2 || reserveAgrees || typeof lastSet.rir !== "number");
-      const step = allowProgress && typeof lastWeight === "number" ? getFeedbackLoadStep(exercise, focus, nextType, feedback.difficulty, lastWeight, Math.max(0, reserve - aimedRir), bias, exploring) : { increaseKg: 0, reason: "" };
+      const step = allowProgress && typeof lastWeight === "number" ? getFeedbackLoadStep(exercise, focus, nextType, feedback.difficulty, lastWeight, Math.max(0, reserve - aimedRir), stepScale, exploring) : { increaseKg: 0, reason: "" };
       if (step.increaseKg > 0) feedbackProgression = step;
       if (typeof lastWeight === "number" && typeof recommendedWeightKg === "number") {
         recommendedWeightKg = step.increaseKg > 0 ? Math.max(recommendedWeightKg, lastWeight + step.increaseKg) : Math.min(recommendedWeightKg, lastWeight);
@@ -1052,7 +1060,7 @@ export function buildDeterministicNextSetSuggestion(exercise: Exercise, entry: E
     // An easy rating confirmed by at least 2 extra reps in reserve earns at least one plate step over the proven load
     // (two when thumbs feedback says suggestions have been too light), even when the model's estimate is cautious.
     const easyConfirmed = proven > 0 && Boolean(feedbackProgression) && reserve >= targetRir + 2;
-    const provenNext = easyConfirmed && typeof lastWeight === "number" ? lastWeight + getPracticalLoadStep(exercise, lastWeight) * (bias > 0 ? 2 : 1) : proven;
+    const provenNext = easyConfirmed && typeof lastWeight === "number" ? lastWeight + getPracticalLoadStep(exercise, lastWeight) * (stepScale > 1.15 ? 2 : 1) : proven;
     recommendedWeightKg = Math.min(recommendedWeightKg, Math.max(Math.floor(activeLoadCeiling / step) * step, provenNext)) || undefined;
     recommendedPerHandKg = perHandMode && recommendedWeightKg !== undefined ? recommendedWeightKg / 2 : undefined;
   }
@@ -1859,7 +1867,7 @@ function getPlannedSetCount(exercise: Exercise, option: AdaptivePlanOption, prot
  * +2.5%; muscle-building: +7.5% / +5% / +2.5%. `reserveAboveAim`: reps left beyond the aim; each one beyond 3 adds 2.5%.
  * Scaled by the user's feedback (bias) and bigger while the load is still being found; capped at 30%.
  */
-function getFeedbackLoadStep(exercise: Exercise, focus: TrainingFocus | undefined, setType: SetEntry["type"], difficulty: number, weightKg: number, reserveAboveAim: number, bias = 0, exploring = false) {
+function getFeedbackLoadStep(exercise: Exercise, focus: TrainingFocus | undefined, setType: SetEntry["type"], difficulty: number, weightKg: number, reserveAboveAim: number, stepScale = 1, exploring = false) {
   const unit = getPracticalLoadStep(exercise, weightKg);
   const easy = difficulty === 1;
   const extraReserve = Math.max(0, reserveAboveAim - 3);
@@ -1876,7 +1884,7 @@ function getFeedbackLoadStep(exercise: Exercise, focus: TrainingFocus | undefine
   // Feedback scales the jump (bias -3..3 -> x0.4..x1.6), and an unknown load ("exploring") roughly doubles it so
   // the right weight is found in a set or two. Minimum steps and safety limits still apply.
   const base = strength ? (easy ? 0.125 : difficulty === 2 ? 0.075 : 0.025) : (easy ? 0.075 : difficulty === 2 ? 0.05 : 0.025);
-  const percent = Math.min(0.3, base * (1 + bias * 0.2) * (exploring ? 2.2 : 1));
+  const percent = Math.min(0.3, base * stepScale * (exploring ? 2.2 : 1));
   const minimumSteps = strength ? (easy ? 2 : 1) : 1;
   const steps = Math.max(minimumSteps, Math.round((weightKg * (percent + extraReserve * 0.025)) / unit));
   const increaseKg = steps * unit;
@@ -1929,7 +1937,7 @@ export function progressionStep(summary: ExercisePerformanceSummary, repRange: [
   return focus === "strength" || focus === "hypertrophy" ? 0.025 : 0;
 }
 
-function recommendNextWeight(exercise: Exercise, repRange: [number, number], option: AdaptivePlanOption, readiness: ReadinessCheckIn, summary: ExercisePerformanceSummary, focus: TrainingFocus, targetRir: number, intensityZone: NonNullable<ExerciseEntry["intensityZone"]>, trainingContext?: TrainingContext) {
+function recommendNextWeight(exercise: Exercise, repRange: [number, number], option: AdaptivePlanOption, readiness: ReadinessCheckIn, summary: ExercisePerformanceSummary, focus: TrainingFocus, targetRir: number, intensityZone: NonNullable<ExerciseEntry["intensityZone"]>, trainingContext?: TrainingContext, learnedRate = 1) {
   if (!summary.lastWeightKg || exercise.category === "cardio" || exercise.category === "recovery" || exercise.equipment.includes("bodyweight")) {
     return {
       recommendedWeightKg: undefined,
@@ -1973,7 +1981,8 @@ function recommendNextWeight(exercise: Exercise, repRange: [number, number], opt
     weightReason = `Back after your break: building up to your earlier ${summary.returning.preBreakKg} kg × ${summary.returning.preBreakReps}${summary.returning.share < 1 ? ` (about ${Math.round(summary.returning.share * 100)}% today)` : ""}.`;
   } else if ((summary.referenceMatch === "exact" || summary.referenceMatch === "focus") && summary.lastReps && progressionStep(summary, repRange, focus) > 0) {
     // Percent jumps from how the last session felt (2026-12-03), at least one plate step.
-    const step = progressionStep(summary, repRange, focus);
+    // Scaled by what the coach has learned about this user's jumps on this lift (0.5-2.5), at most +25%.
+    const step = Math.min(0.25, progressionStep(summary, repRange, focus) * learnedRate);
     next = Math.max(next * (1 + step), next + getLoadIncrement(exercise));
     weightReason = step >= 0.075
       ? `Last time looked easy for you, so a real jump to ${roundLoad(next) ?? next} kg.`
@@ -2665,7 +2674,7 @@ function prescribeEntryForToday(input: BuildPersonalizedWorkoutDraftInput, catal
     const protectedHits = [...exercise.primaryMuscles, ...exercise.secondaryMuscles].filter((muscle) => protectedSet.has(muscle));
     const recentProtectedHits = protectedHits.filter((muscle) => input.recentMuscleRecovery?.protectedMuscles.includes(muscle));
     const priority: NonNullable<ExerciseEntry["musclePriority"]> = protectedHits.length > 0 ? "protected" : primaryGapHits.length > 0 || secondaryGapHits.length > 0 ? "gap" : index === 0 && exercise.mainLift ? "anchor" : "maintenance";
-    const ownLoad = recommendNextWeight(exercise, targetRepRange, input.option, input.readiness, summary, trainingFocus, targetRir, effort.zone, input.trainingContext);
+    const ownLoad = recommendNextWeight(exercise, targetRepRange, input.option, input.readiness, summary, trainingFocus, targetRir, effort.zone, input.trainingContext, learnedRateFor(progressionLearningFor(input.workouts), exercise.id));
     // No history of its own: estimate from the most similar logged lift instead of "choose by feel".
     const similar = ownLoad.recommendedWeightKg === undefined && summary.trend === "new" && !supportsAssistanceLogging(exercise) && trainingFocus !== "prehab"
       ? estimateLoadFromSimilarExercises(exercise, input.workouts, targetRepRange, targetRir)
