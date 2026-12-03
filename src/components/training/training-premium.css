@@ -123,7 +123,7 @@
 .training-premium .training-checkin-dialog__top { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }
 .training-premium .training-checkin-dialog__top > span { flex: 1; color: var(--training-muted); font-size: 13px; }
 .training-premium .training-checkin-dialog__top > small { color: var(--sp-accent); font-variant-numeric: tabular-nums; }
-.training-premium .training-checkin-step-nav { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.training-premium .training-checkin-step-nav { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
 .training-premium .training-checkin-step-nav button { display: grid; gap: 6px; text-align: left; padding: 0 0 8px; font-size: 10px; font-weight: 500; background: transparent; color: var(--training-muted); border-radius: 0; }
 .training-premium .training-checkin-step-nav i { width: 100%; height: 3px; border-radius: 2px; background: #463b35; }
 .training-premium .training-checkin-step-nav [aria-selected="true"] { color: var(--sp-accent-hover); }

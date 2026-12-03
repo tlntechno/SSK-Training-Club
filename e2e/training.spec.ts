@@ -82,6 +82,8 @@ test.describe("Adaptive AI Training Coach", () => {
     await page.getByLabel("Optional check-in note").fill("A calm session today.");
     await page.getByRole("button", { name: "Continue", exact: true }).click();
     await expect(page.getByRole("dialog", { name: "Anything feeling sore?" })).toBeVisible();
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await expect(page.getByRole("dialog", { name: "What do you feel like doing?" })).toBeVisible();
     const request = page.waitForRequest("**/api/training/coach");
     await page.getByRole("button", { name: "Generate my workout", exact: true }).click();
     const payload = (await request).postDataJSON();

@@ -35,6 +35,40 @@ import type {
 } from "@/features/training/types";
 import type { AiProgressState } from "./trainingUiTypes";
 import { getEffortIntentOption } from "@/features/training/effortIntent";
+import { amrapHistory, pickAmrap } from "@/features/training/amrapPlan";
+import type { SessionTypePreview } from "./SessionTypePicker";
+
+const RATING_WORDS = ["", "Breezy", "Comfy", "Just right", "Tough", "Brutal"];
+
+/** What the check-in's session cards show (2026-12-03), from today's rules: no AI call, nothing saved. */
+function buildSessionTypePreview({ data, decision, recommended, prebuiltDraft, readiness }: {
+  data: TrainingBackup;
+  decision: CoachDecision;
+  recommended: CoachDecision["options"][number];
+  prebuiltDraft: WorkoutSession | null;
+  readiness: ReadinessCheckIn;
+}): SessionTypePreview {
+  const lifts = prebuiltDraft && prebuiltDraft.sessionType !== "cardio" && !prebuiltDraft.format
+    ? prebuiltDraft.exercises.map((entry) => exerciseById.get(entry.exerciseId)).filter((exercise) => exercise && exercise.category !== "cardio").slice(0, 3).map((exercise) => exercise!.name)
+    : [];
+  const protectedNames = decision.fatigueMuscles.slice(0, 3).map((muscle) => muscleLabels[muscle].toLowerCase());
+  const last = amrapHistory(data.workouts)[0];
+  const lastFormat = last?.workout.format?.kind === "amrap" ? last.workout.format : undefined;
+  const suggestion = pickAmrap({ workouts: data.workouts, mode: readiness.sessionDetails?.amrapMode, minutes: readiness.sessionDetails?.amrapMinutes, protectedMuscles: decision.fatigueMuscles, painAreas: readiness.painAreas, illness: Boolean(readiness.illnessLevel && readiness.illnessLevel >= 1) });
+  const cardioTypes = (["running", "crosstrainer", "walking", "cycling"] as const).filter((type) => data.profile.cardioPreferences.includes(type));
+  return {
+    coachLean: `Today: ${recommended.title.replace(/^Do planned /, "")} · ~${recommended.estimatedDurationMin} min`,
+    liftSummary: lifts.length ? `${lifts.join(", ")}${protectedNames.length ? `. Easy on ${protectedNames.join(", ")} (trained recently).` : "."}` : protectedNames.length ? `Routed around ${protectedNames.join(", ")} (trained recently).` : undefined,
+    amrap: {
+      last: last && lastFormat ? `${(last.workout.title ?? "AMRAP").replace(/ · part \d+$/, "")} · ${lastFormat.durationMin} min${typeof last.rounds === "number" ? ` · ${last.rounds} rounds` : ""}${last.difficulty ? `, rated ${RATING_WORDS[last.difficulty]}` : ""}` : undefined,
+      lastMinutes: lastFormat?.durationMin,
+      suggestion: suggestion?.title,
+      reason: suggestion?.reason
+    },
+    cardioTypes: cardioTypes.length ? [...cardioTypes] : ["running", "crosstrainer", "walking"],
+    intervalsBlocked: decision.options.find((option) => option.id === "planned")?.avoidToday?.includes("Hard cardio") ? "Hard cardio is already covered this week, so keep it easy today." : undefined
+  };
+}
 
 interface TrainingCoachDashboardProps {
   data: TrainingBackup;
@@ -173,6 +207,7 @@ export function TrainingCoachDashboard({
   const targetMuscles = Array.from(new Set(draftExercises.flatMap(({ entry, exercise }) => entryExercise(entry, exercise).primaryMuscles))).slice(0, 5);
   const protectedMuscles = decision.fatigueMuscles.slice(0, 5);
   const aiEnabled = providerConfig.mode !== "rulesOnly";
+  const sessionPreview = buildSessionTypePreview({ data, decision, recommended, prebuiltDraft, readiness: readinessCheckIn });
   const currentDateKey = localDateKey(currentDate);
   const hasFreshCheckIn = isReadinessCheckInFresh({ readiness: data.readiness, workouts: data.workouts, now: currentDate });
   const sameDayWorkouts = data.workouts.filter((workout) => workout.completed && !workout.continuesWorkoutId && localDateKey(workout.completedAt ?? workout.date) === currentDateKey);
@@ -291,7 +326,7 @@ export function TrainingCoachDashboard({
         } : undefined}
         onCancel={onCancelAi}
       /> : null}
-      {checkInOpen ? <WorkoutCheckIn initial={readinessCheckIn} dayKey={currentDateKey} aiEnabled={aiEnabled} onClose={() => { setCheckInOpen(false); onCheckInClosed?.(); }} onSave={saveCheckIn} /> : null}
+      {checkInOpen ? <WorkoutCheckIn initial={readinessCheckIn} dayKey={currentDateKey} aiEnabled={aiEnabled} sessionPreview={sessionPreview} onClose={() => { setCheckInOpen(false); onCheckInClosed?.(); }} onSave={saveCheckIn} /> : null}
 
       <section className="training-recommendation-panel training-recommendation-panel--workflow" data-plan-state={hasFreshCheckIn ? "ready" : "waiting"} hidden={!showPlan}>
         <div className="training-recommendation-main">

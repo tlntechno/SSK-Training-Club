@@ -246,6 +246,7 @@ test("the check-in has no AI speed choice and plans run on Luna", async ({ page 
   await checkIn.getByRole("button", { name: /^Continue/ }).click();
   await expect(checkIn.getByTestId("ai-speed")).toHaveCount(0);
   await checkIn.getByRole("button", { name: /^Continue/ }).click();
+  await checkIn.getByRole("button", { name: /^Continue/ }).click();
   await checkIn.getByRole("button", { name: /Generate my workout/ }).click();
   await expect.poll(() => modes.length).toBeGreaterThan(0);
   expect(modes[0]).toBe("aiAssistCheap");
