@@ -117,6 +117,11 @@ for (const route of ["coach", "coach-chat", "next-set", "library-exercise"]) {
     assert.equal(result.calls[0].body.reasoning.effort, "low");
     assert.equal(result.calls[0].body.max_output_tokens, { coach: 5000, "coach-chat": 900, "next-set": 450, "library-exercise": 1300 }[route]);
     assert.equal(result.body.modelUsed, expected, `${route}: reports selected model`);
+    if (route === "coach") {
+      // Static rules sit in system messages before the request, for the prompt cache (2026-12-03).
+      assert.deepEqual(result.calls[0].body.input.map((message) => message.role), ["system", "system", "system", "user"]);
+      assert.match(result.calls[0].body.prompt_cache_key, /^plan-[0-9a-f]{16}$/);
+    }
   }
   assert.equal((await invoke(route, "providerInterface")).calls.length, 0);
   assert.equal((await invoke(route, "rulesOnly")).calls.length, 0);

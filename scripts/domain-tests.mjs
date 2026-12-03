@@ -2718,6 +2718,13 @@ console.log("Training domain tests passed: scoring, adaptations, history integri
   assert.ok(Math.abs(summary.totalCostUsd - 0.8) < 1e-9);
   assert.equal(summary.reactions.find((row) => row.source === "ai").counts.applied, 6);
   assert.deepEqual([profilingLevel(20), profilingLevel(70), profilingLevel(100), profilingLevel(undefined)], ["low", "mid", "full", "low"]);
+  // Compact plans (2026-12-03): a re-run plan counts once; repairs and re-runs still count as used.
+  const compactDay = { day: "2026-12-03", userId: "u", calls: { [`plan|${sol.id}`]: { calls: 7, outcomes: { ok: 2, repaired: 1, "retry:unsafe_entry_progression": 2, retried_ok: 1, "retried_rejected:protected_muscle_loaded": 1 }, latencies: [], inputTokens: 0, cachedTokens: 0, outputTokens: 0, costUsd: 0 } }, reactions: {} };
+  const compactSummary = summarizeAiStats([compactDay], 7).calls[0];
+  assert.equal(compactSummary.answers, 5, "Seven calls, two of them first tries that were re-run: five plans");
+  assert.equal(compactSummary.okRate, 0.8, "Used: two clean, one repaired, one after the re-run; one refused after it");
+  assert.equal(compactSummary.firstTryRate, 0.6);
+  assert.equal(compactSummary.retriedRate, 0.4);
   console.log("AI stats tests passed: outcomes, latency, cache share, cost and reactions by profiling level.");
 }
 

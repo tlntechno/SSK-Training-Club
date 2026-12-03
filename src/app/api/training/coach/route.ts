@@ -152,6 +152,16 @@ function summarizeParsedDraft(value: unknown) {
 
 type CompactOptions = { candidates: CompactPlanCandidate[]; feedback?: string };
 
+/** The same for every request (instructions, rest limits, load policy, feedback guidance) vs. today's request. */
+function splitStaticCoachRules(sanitized: ReturnType<typeof sanitizeCoachDraftRequest>) {
+  const { loadPolicy, feedbackGuidance, planningLimits, ...today } = sanitized;
+  const { instructions, restSecondsByFocus, ...limits } = planningLimits ?? ({} as Partial<typeof planningLimits>);
+  return [
+    { role: "system", content: JSON.stringify({ planningInstructions: instructions, restSecondsByFocus, loadPolicy, feedbackGuidance }) },
+    { role: "user", content: JSON.stringify({ ...today, planningLimits: limits }) }
+  ];
+}
+
 function buildOpenAiRequestBody(coachRequest: CoachDraftRequest, mode: CoachProviderMode | undefined, background: boolean, compact?: CompactOptions, cacheKey?: string) {
   if (compact) {
     // Compact format (2026-12-03): the static prompt first, then candidates, the ledger and today (stable to dynamic,
@@ -184,7 +194,9 @@ function buildOpenAiRequestBody(coachRequest: CoachDraftRequest, mode: CoachProv
           "You are an AI-first personal training planner for one known user. Build a complete review-only workoutDraft for today using only exercise IDs from availableExerciseCatalog. You may change exercises, order, muscles emphasized, sets, reps, intensity, rest targets, and moderate supersets when that improves the plan. Rotate suitable accessories and use different sessions to support profile goals, preserving main-lift practice instead of shuffling randomly. Use actual logged set feedback (difficulty, rep quality, remaining capacity, preferred focus) and contextual reps/RIR to personalize; never reuse a high-rep or prehab load unchanged for a different prescription. New exercises without reliable history omit load and use target RIR. Local deterministic rules are safety guardrails: respect pain, fatigue, same-day training, recentMuscleRecovery, muscle-specific soreness, structured illness stage and severe symptoms, check-in notes, protected muscles, recent exercise exposures, time cap, recovery days, and exercise risk. An active illness policy excludes cardio and heavy work; rest-only means no exercises. Never repeat a recently excluded exercise or yesterday's main lift. Never invent completed sets or saved logs; every exercise sets array should be empty. Do not diagnose injuries or recommend max attempts when readiness is low. shouldApplyAutomatically must always be false. If you cannot safely improve the draft, return the safest valid workoutDraft close to the deterministic draft and explain why."
       },
       { role: "system", content: "Use planningLimits for pain, illness, recovery and effort constraints, and loadPolicy with actual exact-exercise history for candidate-specific loads at your proposed reps and intensity. The fallback workout is not an exercise whitelist. No reliable history means null loads and guidance by reserve. Coaching notes describe preferences, not permission to bypass structured safety signals. Return a complete conservative workout, not invented logs. Rest-only means zero exercises. For an in-progress session propose remaining work; saved sets are preserved locally and never replaced. readiness.effortIntent is the user's requested session effort and userRequest may hold the user's own adjustments: honor both as strongly as planningLimits allow, and when a safety limit blocks part of the request, say so in cautions." },
-      { role: "user", content: JSON.stringify(sanitizeCoachDraftRequest(coachRequest)) }
+      // Static rules as a third system message and the request ordered stable to dynamic, so OpenAI can cache the
+      // prefix (2026-12-03: 0 of 43k input tokens were cached while these sat inside the dynamic request).
+      ...splitStaticCoachRules(sanitizeCoachDraftRequest(coachRequest))
     ],
     text: {
       format: {
