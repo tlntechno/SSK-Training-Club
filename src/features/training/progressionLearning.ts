@@ -121,3 +121,55 @@ export function describeLearnedRate(rate: number) {
   if (rate <= 0.8) return `This user's suggestions have often been too big a jump (learned rate ${rate}): take smaller steps.`;
   return `Suggestions have mostly landed right (learned rate ${rate}).`;
 }
+
+/**
+ * Per-account summary for the admin console (2026-12-03): where the rules miss for this user. Flags lifts with
+ * repeated overshoot ("jumps too big") or undershoot ("coach too careful") in their last 8 events, and the account as
+ * a whole when its overall rate has moved far from 1. Ratings are counted per focus over the last 30 days.
+ */
+export interface CoachLearningSummary {
+  globalRate: number;
+  /** The overall rate over the 8 events before the latest 8, to show a trend. */
+  previousRate: number | null;
+  events30d: { under: number; over: number; onTarget: number };
+  ratingSpread30d: Partial<Record<TrainingFocus | "other", [number, number, number, number, number]>>;
+  lifts: Array<{ exerciseId: string; flag: "jumpsTooBig" | "tooCareful"; count: number; rate: number }>;
+  flag: "jumpsTooBig" | "tooCareful" | null;
+}
+
+export function summarizeCoachLearning(workouts: WorkoutSession[], now = new Date()): CoachLearningSummary {
+  const learning = buildProgressionLearning(workouts);
+  const since = new Date(now.getTime() - 30 * 86_400_000).toISOString();
+  const recent = learning.events.filter((event) => event.at >= since);
+  const earlier = learning.events.slice(0, -WINDOW);
+  const ratingSpread30d: CoachLearningSummary["ratingSpread30d"] = {};
+  for (const workout of workouts) {
+    for (const entry of workout.exercises) {
+      for (const set of entry.sets) {
+        const difficulty = set.feedback?.difficulty;
+        if (!set.completedAt || set.completedAt < since || typeof difficulty !== "number" || difficulty < 1 || difficulty > 5 || set.type === "warmup") continue;
+        const focus = set.prescription?.trainingFocus ?? entry.trainingFocus ?? "other";
+        const row = ratingSpread30d[focus] ?? [0, 0, 0, 0, 0];
+        row[difficulty - 1] += 1;
+        ratingSpread30d[focus] = row;
+      }
+    }
+  }
+  const lifts = Object.entries(learning.byExercise)
+    .flatMap(([exerciseId, lift]): CoachLearningSummary["lifts"] => lift.over >= 3 && lift.over > lift.under
+      ? [{ exerciseId, flag: "jumpsTooBig" as const, count: lift.over, rate: lift.rate }]
+      : lift.under >= 3 && lift.under > lift.over ? [{ exerciseId, flag: "tooCareful" as const, count: lift.under, rate: lift.rate }] : [])
+    .sort((a, b) => b.count - a.count);
+  return {
+    globalRate: learning.globalRate,
+    previousRate: earlier.length >= MIN_EXERCISE_EVENTS ? learningRate(earlier) : null,
+    events30d: {
+      under: recent.filter((event) => event.signal === "under").length,
+      over: recent.filter((event) => event.signal === "over").length,
+      onTarget: recent.filter((event) => event.signal === "onTarget").length
+    },
+    ratingSpread30d,
+    lifts,
+    flag: learning.globalRate <= 0.75 ? "jumpsTooBig" : learning.globalRate >= 1.5 ? "tooCareful" : null
+  };
+}

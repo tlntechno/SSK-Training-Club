@@ -3012,3 +3012,22 @@ console.log("Training domain tests passed: scoring, adaptations, history integri
   assert.equal(outcome.ratingOutcome({ ...strength, trainingFocus: "endurance", targetRir: 3 }, made, 4).direction, "down", "Tough on easy work eases off");
   console.log("Aim and rating-dial tests passed: aim per focus and reserve, rating-only reserve, dial direction and copy.");
 }
+
+{
+  // Admin "Coach learning" summary (2026-12-03).
+  const learn = require(join(buildDir, "progressionLearning.js"));
+  const at = "2026-12-01T10:00:00Z";
+  const s = (changes) => ({ id: Math.random().toString(36), type: "working", reps: 5, weightKg: 100, suggestedWeightKg: 100, suggestedReps: 5, suggestedRir: 1, completedAt: at, pain: false, ...changes });
+  const w = (exerciseId, sets) => ({ id: Math.random().toString(36), date: at, completed: true, exercises: [{ id: "e", exerciseId, plannedSets: sets.length, targetRepRange: [4, 6], trainingFocus: "strength", targetRir: 1, sets }] });
+  const summary = learn.summarizeCoachLearning([
+    w("bench-press", [s({ weightKg: 90 }), s({ weightKg: 90 }), s({ weightKg: 90, feedback: { difficulty: 4 } })]),
+    w("seated-machine-row", [s({ weightKg: 110 }), s({ weightKg: 110 }), s({ feedback: { difficulty: 1 } }), s({ feedback: { difficulty: 5 } })])
+  ], new Date("2026-12-03T00:00:00Z"));
+  assert.deepEqual(summary.lifts.map((lift) => [lift.exerciseId, lift.flag, lift.count]), [["bench-press", "jumpsTooBig", 3], ["seated-machine-row", "tooCareful", 3]], "Repeated overshoot and undershoot are flagged per lift");
+  assert.deepEqual(summary.events30d, { under: 3, over: 3, onTarget: 1 });
+  assert.deepEqual(summary.ratingSpread30d.strength, [1, 0, 0, 1, 1], "Ratings are counted per focus");
+  assert.equal(summary.flag, null, "Balanced overall: no account flag");
+  const careful = learn.summarizeCoachLearning([w("squat", Array.from({ length: 4 }, () => s({ weightKg: 110 })))], new Date("2026-12-03T00:00:00Z"));
+  assert.equal(careful.flag, "tooCareful", "An account whose suggestions keep feeling light is flagged");
+  console.log("Coach learning admin tests passed: per-lift flags, 30-day counts, rating spread, account flag.");
+}

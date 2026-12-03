@@ -7,6 +7,7 @@ import { dayKey, lastDays, readAccountSeen, readAiDayLog, type AiDayLog, type Ai
 import { listSparkAccounts } from "./authAdapter";
 import { getCoachCalibration } from "./coachCalibration";
 import { exercises } from "./seed";
+import { summarizeCoachLearning, type CoachLearningSummary } from "./progressionLearning";
 import { OWNER_STORE_KEY, readTrainingSyncRecord } from "./serverSyncStore";
 
 /**
@@ -33,6 +34,8 @@ export interface AdminUserRow extends AccountAllowance {
   ai7d: number;
   /** Measured AI cost in USD over 7 days (from OpenAI's usage, since 2026-11-25). */
   aiCostMeasured7d: number;
+  /** What the coach has learned about this user's step sizes, and where the rules miss (2026-12-03). */
+  coachLearning: CoachLearningSummary | null;
 }
 
 /**
@@ -170,7 +173,8 @@ export async function buildAdminOverview(now = new Date()): Promise<AdminOvervie
       calibrationPercent,
       setupDone: Boolean(backup?.profile.setupCompletedAt) || completed.length > 0,
       ai7d: sevenDayLogs.reduce((sum, log) => sum + (log.byUser[account.id] ?? 0), 0),
-      aiCostMeasured7d: measuredCost(statRecords.filter((item) => item.userId === account.id && days7.has(item.day))).costUsd
+      aiCostMeasured7d: measuredCost(statRecords.filter((item) => item.userId === account.id && days7.has(item.day))).costUsd,
+      coachLearning: (() => { try { return backup ? summarizeCoachLearning(backup.workouts ?? [], now) : null; } catch { return null; } })()
     };
   }));
 

@@ -200,5 +200,8 @@ test("AI quality shows reactions by profiling level, and only the owner can read
   await expect(quality).toBeVisible();
   const row = quality.getByTestId("admin-ai-reaction-row").filter({ hasText: "Calibrated (100%)" }).filter({ hasText: "AI" });
   await expect(row.first()).toBeVisible();
+  // 2026-12-03: Coach learning sits next to AI quality.
+  await owner.getByRole("navigation", { name: "Console sections" }).getByRole("button", { name: /Coach learning/ }).click();
+  await expect(owner.getByTestId("admin-coach-learning")).toContainText("Step size");
   await context.close();
 });
