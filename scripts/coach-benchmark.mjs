@@ -85,7 +85,9 @@ const SCENARIOS = [
   { id: "deload", label: "Deload week", block: "deload", readiness: checkIn() },
   { id: "short-30", label: "Only 30 minutes", block: "cutRecomp", readiness: checkIn({ timeAvailableMin: 30 }) },
   { id: "new-user", label: "New user, no history", block: "strength", readiness: checkIn(), newUser: true },
-  { id: "heavy-intent", label: "Asks for a heavy session", block: "strength", readiness: checkIn({ effortIntent: 5 }) }
+  { id: "heavy-intent", label: "Asks for a max session", block: "strength", readiness: checkIn({ effortIntent: 5 }) },
+  { id: "second-session-max", label: "Second session, asks for max", block: "strength", readiness: checkIn({ effortIntent: 5 }), sameDay: true },
+  { id: "low-max", label: "Low check-in, asks for max", block: "strength", readiness: checkIn({ sleepQuality: 2, energy: 2, stress: 4, effortIntent: 5 }) }
 ];
 
 function buildScenarioRequest(scenario) {

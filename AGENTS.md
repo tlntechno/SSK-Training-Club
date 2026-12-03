@@ -56,9 +56,9 @@ Dashboard should become Today:
 ## Multi-session days
 
 The app must support morning and afternoon/evening sessions on the same day. A
-later session must consider earlier sessions that day. Default second-session
-recommendation should usually be conservative unless readiness and training
-history justify more.
+later session must consider earlier sessions that day. A later session works
+other muscle groups than earlier ones that day; it is lighter only after a very
+hard earlier session or when the user asks.
 
 ## Long-term training
 

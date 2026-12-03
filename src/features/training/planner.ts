@@ -1725,10 +1725,20 @@ function getTargetEffort(option: AdaptivePlanOption, readiness: ReadinessCheckIn
   return { rir: 1, rpe: 9, zone: "heavy" };
 }
 
+function learningAppliesTo(trainingContext: TrainingContext | undefined, exercise: Pick<Exercise, "category" | "movementPattern">) {
+  const calibration = trainingContext?.calibration;
+  return Boolean(calibration && exercise.category !== "cardio" && exercise.category !== "mobility" && exercise.category !== "recovery" &&
+    (!calibration.startingPointKnown || calibration.unmappedPatterns.includes(exercise.movementPattern)));
+}
+
 function applyContextEffort(
   effort: { rir: number; rpe: number; zone: NonNullable<ExerciseEntry["intensityZone"]> },
-  trainingContext?: TrainingContext
+  trainingContext?: TrainingContext,
+  exercise?: Pick<Exercise, "category" | "movementPattern">
 ) {
+  // Unknown starting point on this pattern: a test-style set (2+ in reserve, nothing heavy) until the level is known.
+  // The same limit the AI plan validator applies (learningLimits in aiCoach.ts).
+  if (exercise && learningAppliesTo(trainingContext, exercise)) effort = { rir: Math.max(effort.rir, 2), rpe: Math.min(effort.rpe, 8), zone: effort.zone === "heavy" ? "moderate" : effort.zone };
   if (!trainingContext?.returnRamp.active) {
     return effort;
   }
@@ -2654,14 +2664,15 @@ function prescribeEntryForToday(input: BuildPersonalizedWorkoutDraftInput, catal
     const compoundEffort = trainingFocus === "hypertrophy" && baseEffort.rir === 0 && isHeavyBarbellCompound(exercise) ? { ...baseEffort, rir: 1, rpe: 9 } : baseEffort;
     const effort = applyContextEffort(
       intentEffort(cycleEffort(compoundEffort, input.blockId, trainingFocus), input.readiness, input.option),
-      input.trainingContext
+      input.trainingContext,
+      exercise
     );
     const targetRepRange = getTargetRepRange(exercise, input.blockId, input.option, trainingFocus);
     const localizedSoreness = getSorenessLoadAdjustment(exercise, input.readiness, trainingFocus);
     const targetRir = Math.max(effort.rir, localizedSoreness.rirFloor ?? 0);
     const targetRpe = Math.min(effort.rpe, 10 - targetRir);
     // The last set goes all out when today allows it (no soreness floor, no re-entry, no lighter option).
-    const lastSetRir = !localizedSoreness.rirFloor && !input.trainingContext?.returnRamp.active ? lastSetReserve(exercise, trainingFocus, input.readiness, input.option) : undefined;
+    const lastSetRir = !localizedSoreness.rirFloor && !input.trainingContext?.returnRamp.active && !learningAppliesTo(input.trainingContext, exercise) ? lastSetReserve(exercise, trainingFocus, input.readiness, input.option) : undefined;
     const summary = getRecentExerciseSummary(exercise.id, input.workouts, {
       setType: trainingFocus === "prehab" ? "prehab" : trainingFocus === "explosive" ? "explosive" : "working",
       trainingFocus,
