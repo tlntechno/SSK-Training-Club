@@ -158,6 +158,7 @@ export function AmrapWorkoutScreen({ workout, history = [], onUpdateFormat, onLe
     </header>
 
     {!started ? <div className="training-amrap__intro">
+      {workout.notes && !workout.builtBy ? <p className="training-amrap__why" data-testid="amrap-why">{workout.notes}</p> : null}
       <p className="training-amrap__explain">Work through the circuit in order and fit in as many rounds as you can in <strong>{format.durationMin} minutes</strong>. Rest whenever you need to; the clock keeps running. Tap <strong>Done</strong> after each exercise.</p>
       <ol className="training-amrap__circuit">
         {stations.map((entry, index) => {
@@ -177,7 +178,7 @@ export function AmrapWorkoutScreen({ workout, history = [], onUpdateFormat, onLe
       </div> : null}
       {allKettlebell ? <p className="training-amrap__tip">Warm up first: a few easy swings, halos and goblet squats. Pick a bell you can move with clean form for every round.</p> : null}
       <button type="button" className="training-primary-button training-primary-button--wide training-amrap__start" data-testid="amrap-start" disabled={stations.length === 0 || countdown !== null} onClick={() => setCountdown(3)}><Play size={20} fill="currentColor" />Start the {format.durationMin}-min clock</button>
-      <button type="button" className="training-text-action training-amrap__discard" onClick={() => setConfirmDiscard(true)}><Trash2 size={16} />Discard this workout</button>
+      <button type="button" className="training-text-action training-amrap__discard" data-testid="amrap-discard" onClick={() => setConfirmDiscard(true)}><Trash2 size={16} />{workout.continuesWorkoutId ? "Skip the AMRAP finisher" : "Discard this workout"}</button>
     </div> : null}
 
     {countdown !== null ? <div className="training-amrap__countdown" role="status" aria-live="assertive"><span key={countdown}>{countdown}</span><small>Get ready</small></div> : null}

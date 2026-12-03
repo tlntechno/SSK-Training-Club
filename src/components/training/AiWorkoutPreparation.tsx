@@ -5,7 +5,7 @@ import { ArrowRight, Check, ChevronDown, Clock3, Dumbbell, Hammer, LoaderCircle,
 import { estimateWorkoutDuration } from "@/features/training/planner";
 import type { EffortIntent } from "@/features/training/effortIntent";
 import type { WorkoutSession } from "@/features/training/types";
-import { PlanPreviewRow } from "./AiWorkoutStudio";
+import { FinisherPreview, PlanPreviewRow } from "./AiWorkoutStudio";
 import { AdjustPlanSheet } from "./EffortIntentSlider";
 import type { AiProgressState } from "./trainingUiTypes";
 import "./ai-preparation.css";
@@ -103,6 +103,7 @@ export function AiWorkoutPreparation({ phase, progress, thinking, review, onCanc
       <div className="training-ai-review__meta"><span><Clock3 size={14} />{estimateWorkoutDuration(review.workout)} min</span><span><Dumbbell size={14} />{review.workout.exercises.length} {review.workout.exercises.length === 1 ? "exercise" : "exercises"}</span><span>{review.workout.sessionType}</span></div>
       {review.repairs?.length ? <p className="training-ai-review__repairs" data-testid="ai-review-repairs">Adjusted to fit your limits: {review.repairs.join(" ")}</p> : null}
       <ol className="training-ai-review__rows">{review.workout.exercises.map((entry, index) => <PlanPreviewRow key={`${entry.id}-${index}`} entry={entry} index={index} />)}</ol>
+      {review.workout.finisher ? <FinisherPreview finisher={review.workout.finisher} /> : null}
       {/* "Not happy?" stays folded; it opens when the plan has been read to the end, or with a tap. */}
       <div className="training-ai-review__unhappy" data-open={unhappyOpen}>
         <button type="button" className="training-ai-review__unhappy-toggle" aria-expanded={unhappyOpen} onClick={() => setUnhappyOpen((open) => !open)}>Not happy?<ChevronDown size={16} aria-hidden="true" /></button>

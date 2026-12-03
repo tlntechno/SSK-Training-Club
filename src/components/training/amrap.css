@@ -105,3 +105,5 @@
 .training-app .training-amrap__known { display: grid; gap: 10px; padding: 14px; border-radius: 16px; background: rgb(var(--sp-accent-rgb) / 0.08); }
 .training-app .training-amrap__known p { margin: 0; color: var(--sp-ink-2); font-size: 14px; line-height: 1.45; }
 .training-app .training-amrap__known button { justify-self: start; }
+/* Why this AMRAP and load (coach-planned, 2026-12-03). */
+.training-app .training-amrap__why { margin: 0; padding: 10px 12px; border-radius: 12px; background: rgb(var(--sp-accent-rgb) / 0.08); color: var(--sp-ink-2, var(--sp-ink-3)); font-size: 14px; line-height: 1.45; }

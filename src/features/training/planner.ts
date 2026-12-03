@@ -2824,7 +2824,12 @@ function planAmrap(input: BuildPersonalizedWorkoutDraftInput, main?: WorkoutSess
 
 /** An AMRAP on its own as today's workout: coach-built from the AMRAP choice, run in the AMRAP screen. */
 function amrapWorkout(input: BuildPersonalizedWorkoutDraftInput, finisher: AmrapFinisher): WorkoutSession {
-  const built = buildCustomWorkout(finisherDraft(finisher), { blockId: input.blockId, now: input.now ?? new Date(), newId: draftId });
+  return buildAmrapWorkout(finisher, { blockId: input.blockId, now: input.now });
+}
+
+/** The AMRAP workout for a finisher or an AMRAP day (also started as part 2 after the main part, 2026-12-03). */
+export function buildAmrapWorkout(finisher: AmrapFinisher, { blockId, now }: { blockId: TrainingBlockId; now?: Date }): WorkoutSession {
+  const built = buildCustomWorkout(finisherDraft(finisher), { blockId, now: now ?? new Date(), newId: draftId });
   return {
     ...built,
     builtBy: undefined,

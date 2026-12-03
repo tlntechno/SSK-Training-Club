@@ -4,7 +4,7 @@ import { personalExerciseDefinitionsContent } from "@/features/training/personal
 import { savePersonalExerciseDefinition, savePersonalExerciseSyncRevision } from "@/features/training/storage";
 import { mergeTrainingBackups } from "@/features/training/syncMerge";
 import { defaultGrip, entryGrip, describeGrip, migrateMergedExercises, gripLoadMode, sameGripProgress, gripHistoryFilter } from "@/features/training/exerciseGrips";
-import { buildCompactCandidates, prescribeChosenExercises } from "@/features/training/planner";
+import { buildAmrapWorkout, buildCompactCandidates, prescribeChosenExercises } from "@/features/training/planner";
 import { coachCanPrescribe } from "@/features/training/customWorkout";
 import { installGlobalErrorReporting, reportAppError } from "./errorReporter";
 import type { PersonalExerciseDefinition } from "@/features/training/types";
@@ -1994,9 +1994,11 @@ export function TrainingApp() {
     setActiveRestTimer(null);
     setNextSetSuggestions({});
     clearWorkoutFlow();
-    completionFocusPending.current = true;
-    setActiveTab("dashboard");
-    setNotice("Workout saved locally.");
+    // A planned AMRAP finisher starts right away as part 2 of this session (2026-12-03); it can be skipped there.
+    const finisher = !workout.continuesWorkoutId && workout.format?.kind !== "amrap" ? workout.finisher : undefined;
+    completionFocusPending.current = !finisher;
+    setActiveTab(finisher ? "workout" : "dashboard");
+    setNotice(finisher ? `Saved. Next: ${finisher.title}.` : "Workout saved locally.");
     const nextMuscleScores = scoreMuscleStimulus(nextData.workouts, exercises, now, activeBlockId);
     const nextTrainingContext = buildTrainingContext({
       profile: nextData.profile,
@@ -2011,7 +2013,12 @@ export function TrainingApp() {
     });
     const nextBlockId = recommendTrainingBlock(nextData.profile, nextData.workouts, nextData.profile.bodyCompMode, nextTrainingContext);
     setActiveBlockId(nextBlockId);
-    setDraftWorkout(createPersonalizedDraftFromData(nextData, nextBlockId, undefined, now));
+    if (finisher) {
+      const part2 = { ...buildAmrapWorkout(finisher, { blockId: nextBlockId, now }), continuesWorkoutId: workout.id, sessionSlot: workout.sessionSlot, sameDaySequence: workout.sameDaySequence };
+      setDraftWorkout(part2);
+      markWorkoutChosen(part2.id);
+      window.scrollTo({ top: 0, behavior: "instant" });
+    } else setDraftWorkout(createPersonalizedDraftFromData(nextData, nextBlockId, undefined, now));
     try {
       await saveWorkout(workout);
       await saveGamification(momentum.state);

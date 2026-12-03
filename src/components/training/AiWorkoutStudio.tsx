@@ -34,6 +34,15 @@ function restSeconds(entry: WorkoutSession["exercises"][number]) {
 /** One planned exercise as a row card, like a logged set: name on top, prescription as badges underneath. */
 const exerciseCountLabel = (count: number) => `${count} ${count === 1 ? "exercise" : "exercises"}`;
 
+/** The AMRAP that follows the lifts (2026-12-03): one block after the plan rows, started as part 2 when they're done. */
+export function FinisherPreview({ finisher }: { finisher: NonNullable<WorkoutSession["finisher"]> }) {
+  return <div className="training-finisher-preview" data-testid="finisher-preview">
+    <span className="training-label"><Timer size={13} aria-hidden="true" />Then · {/\b\d+-min\b/.test(finisher.title) ? finisher.title : `${finisher.title} · ${finisher.durationMin} min`}</span>
+    <p>{finisher.items.map((item) => `${item.reps} ${exerciseById.get(item.exerciseId)?.name ?? "move"}${typeof item.weightKg === "number" ? ` (${item.weightKg} kg)` : ""}`).join(" · ")}</p>
+    {finisher.reason ? <small>{finisher.reason}</small> : null}
+  </div>;
+}
+
 export function PlanPreviewRow({ entry, index }: { entry: WorkoutSession["exercises"][number]; index: number }) {
   const effortLanguage = useEffortLanguage();
   const exercise = exerciseById.get(entry.exerciseId);
@@ -151,7 +160,7 @@ export function AiWorkoutStudio({ response, busy, notice, enabled, recommended, 
               </button>
             </div>
             {choice.preview ? <div className="training-session-preview"><strong>Rejected AI draft preview</strong><ol>{choice.preview.exercises.map((entry, entryIndex) => <li key={entryIndex}><span>{entry.name}</span><small>{entry.prescription}</small></li>)}</ol></div> : null}
-            {choice.workout ? <div className="training-session-preview"><strong>{choice.source === "ai" ? response?.rejectedDraftIssue ? "Rejected AI draft preview" : "AI plan preview" : "Prebuilt plan preview"}</strong><ol>{choice.workout.exercises.map((entry, entryIndex) => <PlanPreviewRow key={`${entry.id}-${entryIndex}`} entry={entry} index={entryIndex} />)}</ol></div> : choice.preview ? null : <ul className="training-workout-choice__actions">{choice.option.actions.slice(0, 3).map((action) => <li key={action}><Check size={15} />{action}</li>)}</ul>}
+            {choice.workout ? <div className="training-session-preview"><strong>{choice.source === "ai" ? response?.rejectedDraftIssue ? "Rejected AI draft preview" : "AI plan preview" : "Prebuilt plan preview"}</strong><ol>{choice.workout.exercises.map((entry, entryIndex) => <PlanPreviewRow key={`${entry.id}-${entryIndex}`} entry={entry} index={entryIndex} />)}</ol>{choice.workout.finisher ? <FinisherPreview finisher={choice.workout.finisher} /> : null}</div> : choice.preview ? null : <ul className="training-workout-choice__actions">{choice.option.actions.slice(0, 3).map((action) => <li key={action}><Check size={15} />{action}</li>)}</ul>}
           </>}
         </article>)}
       </div>

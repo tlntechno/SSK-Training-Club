@@ -250,3 +250,8 @@
 .training-app .training-ai-review__end { display: block; height: 1px; }
 .training-app .training-floating-action--dock.training-ai-review__dock { position: static; left: auto; bottom: auto; width: 100%; translate: none; }
 .training-app .training-ai-review__dock .training-ai-review__start { min-height: 56px; margin: 0; font-size: 17px; animation: none; }
+/* The AMRAP finisher after the plan rows (2026-12-03). */
+.training-app .training-finisher-preview { display: grid; gap: 4px; margin-top: 10px; padding: 12px 14px; border-radius: 16px; background: rgb(var(--sp-accent-rgb) / 0.08); }
+.training-app .training-finisher-preview .training-label { display: inline-flex; align-items: center; gap: 6px; color: var(--sp-accent); }
+.training-app .training-finisher-preview p { margin: 0; color: var(--sp-ink); font-size: 13.5px; line-height: 1.45; }
+.training-app .training-finisher-preview small { color: var(--sp-muted); font-size: 12.5px; }
