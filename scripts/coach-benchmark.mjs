@@ -37,7 +37,7 @@ const dryFetch = async (url, options) => {
   let output = "{}";
   if (body.text?.format?.name === "compact_training_plan") {
     const prompt = JSON.parse(body.input[1].content);
-    output = JSON.stringify({ title: "Dry plan", sessionType: prompt.coachPlan?.sessionType ?? "full body", note: "", explanation: [], warnings: [], exercises: ((prompt.coachPlan?.exercises ?? []).filter((item) => prompt.candidates.some((candidate) => candidate.id === item.id)).length ? prompt.coachPlan.exercises.filter((item) => prompt.candidates.some((candidate) => candidate.id === item.id)) : prompt.candidates.slice(0, 3).map((candidate) => ({ id: candidate.id, focus: candidate.coachFocus }))).map((item) => ({ exerciseId: item.id, focus: item.focus, setsDelta: 0, why: "Coach's pick." })) });
+    output = JSON.stringify({ ...(body.text.format.schema.required.includes("amrapFinisher") ? { amrapFinisher: true } : {}), title: "Dry plan", sessionType: prompt.coachPlan?.sessionType ?? "full body", note: "", explanation: [], warnings: [], exercises: ((prompt.coachPlan?.exercises ?? []).filter((item) => prompt.candidates.some((candidate) => candidate.id === item.id)).length ? prompt.coachPlan.exercises.filter((item) => prompt.candidates.some((candidate) => candidate.id === item.id)) : prompt.candidates.slice(0, 3).map((candidate) => ({ id: candidate.id, focus: candidate.coachFocus }))).map((item) => ({ exerciseId: item.id, focus: item.focus, setsDelta: 0, why: "Coach's pick." })) });
   }
   return { ok: true, status: 200, text: async () => "", json: async () => ({ status: "completed", output_text: output, model: "dry" }) };
 };
@@ -87,7 +87,11 @@ const SCENARIOS = [
   { id: "new-user", label: "New user, no history", block: "strength", readiness: checkIn(), newUser: true },
   { id: "heavy-intent", label: "Asks for a max session", block: "strength", readiness: checkIn({ effortIntent: 5 }) },
   { id: "second-session-max", label: "Second session, asks for max", block: "strength", readiness: checkIn({ effortIntent: 5 }), sameDay: true },
-  { id: "low-max", label: "Low check-in, asks for max", block: "strength", readiness: checkIn({ sleepQuality: 2, energy: 2, stress: 4, effortIntent: 5 }) }
+  { id: "low-max", label: "Low check-in, asks for max", block: "strength", readiness: checkIn({ sleepQuality: 2, energy: 2, stress: 4, effortIntent: 5 }) },
+  // Session types picked on the check-in (2026-12-03).
+  { id: "lift-amrap-after-legs", label: "Picks lift + AMRAP, legs trained yesterday", block: "strength", readiness: checkIn({ timeAvailableMin: 75, sessionKinds: ["lift", "amrap"] }), amrapHistory: true, legsYesterday: true },
+  { id: "amrap-only", label: "Picks AMRAP only", block: "strength", readiness: checkIn({ sessionKinds: ["amrap"] }), amrapHistory: true },
+  { id: "coach-decides-legs", label: "Coach decides, hard, 75 min, legs trained yesterday", block: "strength", readiness: checkIn({ timeAvailableMin: 75, effortIntent: 4 }), amrapHistory: true, legsYesterday: true }
 ];
 
 function buildScenarioRequest(scenario) {
@@ -96,6 +100,16 @@ function buildScenarioRequest(scenario) {
   if (scenario.sameDay) {
     const earlier = data.workouts.find((workout) => workout.completed);
     data.workouts = [{ ...earlier, id: "bench-earlier-today", date: new Date(NOW.getTime() - 3 * 3600_000).toISOString(), exercises: earlier.exercises.map((entry) => ({ ...entry, sets: entry.sets.map((set) => ({ ...set, completedAt: new Date(NOW.getTime() - 3 * 3600_000).toISOString() })) })) }, ...data.workouts];
+  }
+  if (scenario.amrapHistory) {
+    const at = new Date(NOW.getTime() - 5 * 86_400_000).toISOString();
+    const ids = ["kettlebell-pullover-triceps-extension", "kettlebell-curl-press-out", "kettlebell-crush-curl-to-press", "kettlebell-upright-row", "kettlebell-halo"];
+    data.workouts = [{ id: "amrap-last", date: at, completedAt: at, completed: true, title: "Upper-body kettlebell complex", sessionType: "full body", blockId: scenario.block, format: { kind: "amrap", durationMin: 15, result: { rounds: 6, extraReps: 0, difficulty: 2 } }, exercises: ids.map((exerciseId, index) => ({ id: `amrap-${index}`, exerciseId, plannedSets: 1, targetRepRange: [6, 6], recommendedWeightKg: 12, sets: [{ id: `amrap-set-${index}`, type: "working", reps: 36, weightKg: 12, completedAt: at }] })) }, ...data.workouts];
+  }
+  if (scenario.legsYesterday) {
+    const at = new Date(NOW.getTime() - 26 * 3600_000).toISOString();
+    const legs = [["back-squat", 120, 5], ["romanian-deadlift", 100, 8], ["leg-press", 180, 10]];
+    data.workouts = [{ id: "legs-yesterday", date: at, completedAt: at, completed: true, title: "Lower strength", sessionType: "lower strength", blockId: scenario.block, exercises: legs.map(([exerciseId, weightKg, reps], index) => ({ id: `legs-${index}`, exerciseId, plannedSets: 4, targetRepRange: [reps, reps], sets: Array.from({ length: 4 }, (_, set) => ({ id: `legs-${index}-${set}`, type: "working", reps, weightKg, rir: 1, completedAt: at })) })) }, ...data.workouts];
   }
   data.readiness = [scenario.readiness, ...data.readiness.filter((item) => item.date.slice(0, 10) !== NOW.toISOString().slice(0, 10))];
   const blockId = scenario.block;
@@ -138,7 +152,8 @@ function buildScenarioRequest(scenario) {
     deterministicDraft,
     userRequest: sameDaySessions.length ? "I want a useful second session today. Avoid repeating exercises and muscles already hit." : "Generate today's plan."
   };
-  return { request, input, deterministicDraft };
+  const amrapOffer = planner.amrapFinisherOffer(input, deterministicDraft);
+  return { request: amrapOffer ? { ...request, amrapOffer } : request, input, deterministicDraft };
 }
 
 // ---------- the route, with real OpenAI and stubbed account plumbing ----------
@@ -256,6 +271,7 @@ for (const scenario of SCENARIOS) {
           error: outcome.body?.error?.code,
           plan: response?.source === "ai" && response.workoutDraft ? {
             title: response.workoutDraft.title, durationMin: response.workoutDraft.durationMin, note: response.proposal?.summary ?? response.note,
+            ...(response.workoutDraft.finisher ? { thenAmrap: `${response.workoutDraft.finisher.title} · ${response.workoutDraft.finisher.durationMin} min · ${response.workoutDraft.finisher.region}` } : {}),
             exercises: response.workoutDraft.exercises.map((entry) => ({ name: seed.getExercise(entry.exerciseId)?.name ?? entry.exerciseId, focus: entry.trainingFocus, sets: entry.plannedSets, reps: entry.targetRepRange, rir: entry.targetRir, kg: entry.recommendedWeightKg ?? null, why: entry.whyIncluded }))
           } : undefined
         };

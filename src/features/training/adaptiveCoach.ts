@@ -538,7 +538,7 @@ function buildPlanOptions(input: BuildAdaptiveCoachDecisionInput, recommendedOpt
   const amrapOnly = kinds.length === 1 && kinds[0] === "amrap";
   const strengthRequested = !kinds.length && effortIntent >= 4 && recommendedOptionId === "planned" && (currentDay?.type === "cardio" || currentDay?.type === "recovery");
   const cardioDay = liftChosen ? false : cardioChosen ? true : currentDay?.type === "cardio" || currentDay?.type === "recovery";
-  const chosen = kinds.length ? chosenSessionOption({ kinds, details: input.readiness.sessionDetails, currentDay, amrapOnly, liftChosen, cardioChosen }) : undefined;
+  const chosen = kinds.length ? chosenSessionOption({ kinds, details: input.readiness.sessionDetails, currentDay, amrapOnly, liftChosen, cardioChosen, protectedMuscles: [...(input.recentMuscleRecovery?.protectedMuscles ?? []), ...(context?.pain.protectedMuscles ?? [])] }) : undefined;
   const options: AdaptivePlanOption[] = [
     chosen ? {
       id: "planned",
@@ -660,7 +660,10 @@ export function sessionKindsOf(readiness: Pick<ReadinessCheckIn, "sessionKinds">
 const REGION_SESSION: Record<BodyRegion, SessionType> = { upper: "upper strength", lower: "lower strength", full: "full body" };
 
 /** The main session for the picked types: strength (a region if chosen), cardio, or an AMRAP on its own. */
-function chosenSessionOption(input: { kinds: SessionKind[]; details?: SessionDetails; currentDay?: WorkoutPlanDay; amrapOnly: boolean; liftChosen: boolean; cardioChosen: boolean }): Pick<AdaptivePlanOption, "title" | "summary" | "sessionType" | "estimatedDurationMin" | "actions"> {
+const LOWER_BODY = new Set(["glutes", "quads", "hamstrings", "calves"]);
+const UPPER_BODY = new Set(["chest", "frontDelts", "sideDelts", "rearDelts", "upperBackTraps", "lats", "biceps", "triceps"]);
+
+function chosenSessionOption(input: { kinds: SessionKind[]; details?: SessionDetails; currentDay?: WorkoutPlanDay; amrapOnly: boolean; liftChosen: boolean; cardioChosen: boolean; protectedMuscles: string[] }): Pick<AdaptivePlanOption, "title" | "summary" | "sessionType" | "estimatedDurationMin" | "actions"> {
   const withAmrap = input.kinds.includes("amrap");
   if (input.amrapOnly) {
     return {
@@ -672,8 +675,12 @@ function chosenSessionOption(input: { kinds: SessionKind[]; details?: SessionDet
     };
   }
   if (input.liftChosen) {
+    // No body part picked: the half that's fresh (legs trained recently → upper strength, and the other way round).
+    const lowerLoaded = input.protectedMuscles.some((muscle) => LOWER_BODY.has(muscle));
+    const upperLoaded = input.protectedMuscles.some((muscle) => UPPER_BODY.has(muscle));
+    const fresh: SessionType | undefined = lowerLoaded && !upperLoaded ? "upper strength" : upperLoaded && !lowerLoaded ? "lower strength" : undefined;
     const dayType = input.currentDay && input.currentDay.type !== "cardio" && input.currentDay.type !== "recovery" ? input.currentDay.type : "full body";
-    const sessionType = input.details?.liftRegion ? REGION_SESSION[input.details.liftRegion] : dayType;
+    const sessionType = input.details?.liftRegion ? REGION_SESSION[input.details.liftRegion] : fresh ?? dayType;
     const extras = [input.kinds.includes("cardio") ? "cardio" : "", withAmrap ? "AMRAP finisher" : ""].filter(Boolean);
     return {
       title: extras.length ? `Strength + ${extras.join(" + ")}` : "Strength session",

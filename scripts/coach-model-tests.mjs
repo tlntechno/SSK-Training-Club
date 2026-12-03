@@ -444,7 +444,7 @@ console.log("Coach model tests passed: registry, routing, fallback, polling, can
   const selection = (picks) => JSON.stringify({ title: "Push and pull", sessionType: "upper strength", note: "Solid upper day.", explanation: ["Bench leads."], warnings: [], exercises: picks.map(([exerciseId, focus, setsDelta]) => ({ exerciseId, focus, setsDelta, why: "Fits today." })) });
 
   // vet: false skips the up-front vetting, to stand in for a problem it can't foresee (a combination of choices).
-  async function compactRoute({ mode = "aiAssistCheap", replies, benchStrengthRir = 2, jobId, attempt = 1, vet = true }) {
+  async function compactRoute({ mode = "aiAssistCheap", replies, benchStrengthRir = 2, jobId, attempt = 1, vet = true, requestPatch = {} }) {
     const calls = [];
     const recorded = [];
     const owners = [];
@@ -470,7 +470,7 @@ console.log("Coach model tests passed: registry, routing, fallback, polling, can
         return { ok: true, status: 200, text: async () => "", json: async () => reply };
       }
     });
-    const result = await route.POST({ headers: { get: (name) => name === "x-training-ai-poll" && jobId ? "1" : null }, json: async () => ({ mode, request: request(benchStrengthRir), ...(jobId ? { jobId } : {}) }) });
+    const result = await route.POST({ headers: { get: (name) => name === "x-training-ai-poll" && jobId ? "1" : null }, json: async () => ({ mode, request: { ...request(benchStrengthRir), ...requestPatch }, ...(jobId ? { jobId } : {}) }) });
     return { ...result, calls, recorded, owners };
   }
   const done = (text) => ({ status: "completed", output_text: text, usage: { inputTokens: 1000, cachedTokens: 600, outputTokens: 120 } });
@@ -531,6 +531,20 @@ console.log("Coach model tests passed: registry, routing, fallback, polling, can
   const lastTry = await compactRoute({ vet: false, mode: "aiAssistSol", benchStrengthRir: 0, jobId: "job-2", attempt: 2, replies: [done(selection([[bench, "strength", 0]]))] });
   assert.equal(lastTry.calls.length, 1, "Attempt 2 never re-runs");
   assert.match(lastTry.recorded.at(-1).outcome, /^retried_/);
+
+  // An AMRAP finisher the coach offers (2026-12-03): the AI decides whether to add it; stations and load stay the rules'.
+  const offer = { title: "Upper-body kettlebell complex", durationMin: 12, region: "upper", source: "last", reason: "Same as last time.", items: [{ exerciseId: "kettlebell-upright-row", reps: 6, weightKg: 16 }, { exerciseId: "kettlebell-halo", reps: 6, weightKg: 16 }, { exerciseId: "not-an-exercise", reps: 6 }] };
+  const withAmrap = (flag) => JSON.stringify({ ...JSON.parse(selection([[bench, "strength", 0], [row, "hypertrophy", 0]])), amrapFinisher: flag });
+  const added = await compactRoute({ requestPatch: { amrapOffer: offer }, replies: [done(withAmrap(true))] });
+  assert.ok(added.calls[0].body.text.format.schema.required.includes("amrapFinisher"), "The schema asks for the AMRAP choice when one is offered");
+  assert.match(added.calls[0].body.input[1].content, /amrapFinisherOption/);
+  const finisher = added.body.response.workoutDraft.finisher;
+  assert.equal(finisher?.title, "Upper-body kettlebell complex", "Chosen: the offered AMRAP follows the lifts");
+  assert.deepEqual(finisher.items.map((item) => item.exerciseId), ["kettlebell-upright-row", "kettlebell-halo"], "Unknown stations are dropped");
+  const skipped = await compactRoute({ requestPatch: { amrapOffer: offer }, replies: [done(withAmrap(false))] });
+  assert.equal(skipped.body.response.workoutDraft.finisher, undefined, "Not chosen: a plain lifting session");
+  const picked = await compactRoute({ requestPatch: { amrapOffer: offer, readiness: { ...request(2).readiness, sessionKinds: ["lift"] } }, replies: [done(selection([[bench, "strength", 0], [row, "hypertrophy", 0]]))] });
+  assert.ok(!picked.calls[0].body.text.format.schema.required.includes("amrapFinisher"), "When the user picked the session types, no AMRAP offer");
 
   // Failures before an answer are recorded (2026-12-03: they never were).
   const failed = await compactRoute({ replies: [{ httpStatus: 500 }] });

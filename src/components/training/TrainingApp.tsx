@@ -4,7 +4,7 @@ import { personalExerciseDefinitionsContent } from "@/features/training/personal
 import { savePersonalExerciseDefinition, savePersonalExerciseSyncRevision } from "@/features/training/storage";
 import { mergeTrainingBackups } from "@/features/training/syncMerge";
 import { defaultGrip, entryGrip, describeGrip, migrateMergedExercises, gripLoadMode, sameGripProgress, gripHistoryFilter } from "@/features/training/exerciseGrips";
-import { buildAmrapWorkout, buildCompactCandidates, prescribeChosenExercises } from "@/features/training/planner";
+import { amrapFinisherOffer, buildAmrapWorkout, buildCompactCandidates, prescribeChosenExercises } from "@/features/training/planner";
 import { coachCanPrescribe } from "@/features/training/customWorkout";
 import { installGlobalErrorReporting, reportAppError } from "./errorReporter";
 import type { PersonalExerciseDefinition } from "@/features/training/types";
@@ -2763,6 +2763,11 @@ export function TrainingApp() {
       setAiCoachNotice("Switch the coach provider in Profile to enable AI assist.");
       return;
     }
+    // An AMRAP on its own is the coach's own plan: last time's stations, load from how it felt. Nothing for the AI to add.
+    if (deterministicDraft.format?.kind === "amrap") {
+      setAiCoachNotice("Your AMRAP is ready: last time's stations, with the load set from how it felt.");
+      return;
+    }
 
     const dailyLimit = effectiveAiDailyLimit(data.coachProviderConfig, authState);
     const todayAiRequests = readDailyAiRequestCount(trainingNow);
@@ -2776,7 +2781,10 @@ export function TrainingApp() {
     if (COMPACT_PLAN_FORMAT) {
       // Compact plan format (2026-12-03): the AI picks from these and the rules' own dosing is looked up on the server.
       requestPayload.planFormat = "compact";
-      requestPayload.compactCandidates = buildCompactCandidates(personalizedDraftInput(requestData, activeBlockId, undefined, trainingNow).input, deterministicDraft);
+      const draftInput = personalizedDraftInput(requestData, activeBlockId, undefined, trainingNow).input;
+      requestPayload.compactCandidates = buildCompactCandidates(draftInput, deterministicDraft);
+      const amrapOffer = amrapFinisherOffer(draftInput, deterministicDraft);
+      if (amrapOffer) requestPayload.amrapOffer = amrapOffer;
     }
     const effortGuidance = requestReadiness.effortIntent ? getEffortIntentOption(requestReadiness.effortIntent).guidance : "";
     const customInstructions = userInstructions?.trim() ? `User adjustments for this plan: "${userInstructions.trim().slice(0, 600)}". Apply them where planningLimits allow; explain any part that safety limits block.` : "";

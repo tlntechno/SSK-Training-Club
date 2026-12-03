@@ -4,10 +4,10 @@ import { NextResponse, type NextRequest } from "next/server";
 import { createHash } from "node:crypto";
 import { COACH_MODEL_LUNA, isBackgroundCoachMode } from "@/features/training/coachModels";
 import { buildRulesFallbackResponse, collectWorkoutDraftIssues, friendlyCoachDraftValidationMessage, getCoachDraftValidationIssue, getCoachModelForMode, presentRejectedCoachDraftResponse, sanitizeCoachDraftRequest, TRAINING_COACH_RESPONSE_SCHEMA, validateCoachAdviceResponse, validateCoachDraftResponse } from "@/features/training/aiCoach";
-import { assembleCompactDraft, buildCompactPlanInput, buildCompactPlanSchema, COMPACT_PLAN_SYSTEM_PROMPT, compactPlanResponse, compactRetryFeedback, sanitizeCompactCandidates, vetCompactCandidates } from "@/features/training/aiCompactPlan";
+import { sanitizeAmrapFinisher, assembleCompactDraft, buildCompactPlanInput, buildCompactPlanSchema, COMPACT_PLAN_SYSTEM_PROMPT, compactPlanResponse, compactRetryFeedback, sanitizeCompactCandidates, vetCompactCandidates } from "@/features/training/aiCompactPlan";
 import { authNotConfiguredResponse, getTrainingUser, trainingAuthConfigured, unauthorizedTrainingResponse } from "@/features/training/serverAuth";
 import { aiJobAttempt, aiJobBelongsTo, aiQuotaExceededResponse, consumeAiQuota, recordAiJobOwner } from "@/features/training/aiQuota";
-import { AI_TIMEOUT_DEFAULT_MS, AI_TIMEOUT_MAX_MS, AI_TIMEOUT_MIN_MS, type CoachDraftRequest, type CoachProviderMode, type CompactPlanCandidate } from "@/features/training/types";
+import { AI_TIMEOUT_DEFAULT_MS, AI_TIMEOUT_MAX_MS, AI_TIMEOUT_MIN_MS, type AmrapFinisher, type CoachDraftRequest, type CoachProviderMode, type CompactPlanCandidate } from "@/features/training/types";
 
 export const runtime = "nodejs";
 
@@ -156,7 +156,7 @@ function planReasoningEffort() {
   return effort === "none" || effort === "medium" ? effort : "low";
 }
 
-type CompactOptions = { candidates: CompactPlanCandidate[]; feedback?: string };
+type CompactOptions = { candidates: CompactPlanCandidate[]; feedback?: string; offer?: AmrapFinisher };
 
 /** The same for every request (instructions, rest limits, load policy, feedback guidance) vs. today's request. */
 function splitStaticCoachRules(sanitized: ReturnType<typeof sanitizeCoachDraftRequest>) {
@@ -180,10 +180,10 @@ function buildOpenAiRequestBody(coachRequest: CoachDraftRequest, mode: CoachProv
       ...(cacheKey ? { prompt_cache_key: cacheKey } : {}),
       input: [
         { role: "system", content: COMPACT_PLAN_SYSTEM_PROMPT },
-        { role: "user", content: JSON.stringify(buildCompactPlanInput(coachRequest, compact.candidates)) },
+        { role: "user", content: JSON.stringify(buildCompactPlanInput(coachRequest, compact.candidates, compact.offer)) },
         ...(compact.feedback ? [{ role: "user", content: compact.feedback }] : [])
       ],
-      text: { format: { type: "json_schema", name: "compact_training_plan", strict: true, schema: buildCompactPlanSchema(compact.candidates) } },
+      text: { format: { type: "json_schema", name: "compact_training_plan", strict: true, schema: buildCompactPlanSchema(compact.candidates, Boolean(compact.offer)) } },
       max_output_tokens: 1500
     };
   }
@@ -257,6 +257,11 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ ok: false, message: "Missing deterministic workout draft." }, { status: 400 });
   }
 
+  // An AMRAP on its own is the coach's plan (last time's stations, load from how it felt): nothing for the AI to choose.
+  if (deterministicDraft.format?.kind === "amrap") {
+    return NextResponse.json({ ok: true, configured: Boolean(process.env.OPENAI_API_KEY), response: buildRulesFallbackResponse(coachRequest, "Your AMRAP is ready: last time's stations, with the load set from how it felt.") });
+  }
+
   // Validation uses the same catalog as the prompt (avoid list applied); it used the unfiltered one (2026-12-03).
   const validationCatalog = sanitizeCoachDraftRequest(coachRequest).availableExerciseCatalog;
   const compactCandidates = (coachRequest.planFormat ?? process.env.COACH_PLAN_FORMAT) === "compact"
@@ -269,7 +274,11 @@ export async function POST(request: NextRequest) {
     recovery: coachRequest.recentSummary?.recentMuscleRecovery ?? coachRequest.localDecision?.recentMuscleRecovery,
     trainingContext: coachRequest.recentSummary?.trainingContext ?? coachRequest.localDecision?.trainingContext
   }) : undefined;
-  const compact: CompactOptions | undefined = vetted && vetted.candidates.length >= 2 ? { candidates: vetted.candidates } : undefined;
+  // An AMRAP finisher the AI may add when the coach decides (2026-12-03); bounded like everything else from the client.
+  const catalogIds = new Set(validationCatalog.map((item) => item.id));
+  const amrapOffer = coachRequest.readiness.sessionKinds?.length ? undefined : sanitizeAmrapFinisher(coachRequest.amrapOffer, catalogIds);
+  const plannedFinisher = sanitizeAmrapFinisher(deterministicDraft.finisher, catalogIds);
+  const compact: CompactOptions | undefined = vetted && vetted.candidates.length >= 2 ? { candidates: vetted.candidates, ...(amrapOffer ? { offer: amrapOffer } : {}) } : undefined;
 
   const apiKey = process.env.OPENAI_API_KEY;
   const localFallback = buildRulesFallbackResponse(coachRequest, "Prebuilt plan is active. No AI plan was generated.");
@@ -414,14 +423,17 @@ export async function POST(request: NextRequest) {
       // and when a hard issue remains, one re-run that tells the model exactly what failed.
       const recordCall = (callPayload: unknown, outcome: string, callLatencyMs: number) => { void recordAiCallAfter({ userId: trainingUser.id, kind: "plan", model: modelUsed, outcome, latencyMs: callLatencyMs, usage: readUsage(callPayload) }); };
       const finishCompact = async (selection: unknown, callPayload: unknown, callAttempt: number, callLatencyMs: number): Promise<NextResponse> => {
-        const assembled = assembleCompactDraft(selection, compact.candidates, deterministicDraft);
+        const assembled = assembleCompactDraft(selection, compact.candidates, plannedFinisher ? { ...deterministicDraft, finisher: plannedFinisher } : { ...deterministicDraft, finisher: undefined }, compact.offer);
         const raw = assembled ? compactPlanResponse(assembled) : undefined;
         const validated = raw ? validateCoachDraftResponse(raw, deterministicDraft, validationCatalog, recentMuscleRecovery, trainingContext, coachRequest) : null;
         const extras = { repairs: assembled?.repairs ?? [], retried: callAttempt > 1 };
         if (validated && assembled) {
           recordCall(callPayload, callAttempt > 1 ? "retried_ok" : assembled.repairs.length ? "repaired" : "ok", callLatencyMs);
           logCoachEvent("info", "success", { requestId, durationMs: Date.now() - startedAt, format: "compact", attempt: callAttempt, repairs: assembled.repairs.length, exerciseCount: validated.workoutDraft?.exercises.length });
-          return NextResponse.json({ ok: true, configured: true, response: { ...validated, ...extras }, requestId, modelUsed });
+          // The AMRAP part is the rules' (bounded above): kept on the validated plan whatever the validators normalised.
+          const finisher = assembled.workoutDraft.finisher;
+          const response = finisher && validated.workoutDraft ? { ...validated, workoutDraft: { ...validated.workoutDraft, finisher } } : validated;
+          return NextResponse.json({ ok: true, configured: true, response: { ...response, ...extras }, requestId, modelUsed });
         }
         const issues = assembled ? collectWorkoutDraftIssues(assembled.workoutDraft, deterministicDraft, validationCatalog, recentMuscleRecovery, trainingContext, coachRequest) : [{ issue: "invalid_output" }];
         const issue = issues[0]?.issue ?? (raw ? getCoachDraftValidationIssue(raw, deterministicDraft, validationCatalog, recentMuscleRecovery, trainingContext, coachRequest) : "invalid_output");

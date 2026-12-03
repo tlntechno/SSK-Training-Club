@@ -2854,11 +2854,23 @@ function pickCardioExercise(input: BuildPersonalizedWorkoutDraftInput) {
   return { exercise, intensity: exercise && /interval/.test(exercise.id) ? "hard" as const : "easy" as const };
 }
 
+export const CARDIO_AT_END_WHY = "Cardio at the end, as you picked.";
+
+/**
+ * An AMRAP the AI may add as a finisher when the coach decides (2026-12-03): offered on a normal lifting day with 45+
+ * minutes, away from the muscles the lifting works. Undefined when it doesn't fit today.
+ */
+export function amrapFinisherOffer(input: BuildPersonalizedWorkoutDraftInput, main: WorkoutSession): AmrapFinisher | undefined {
+  if (pickedKinds(input.readiness).length || main.format || main.finisher || main.sessionType === "cardio" || main.sessionType === "recovery") return undefined;
+  if (input.option.id !== "planned" || (input.readiness.timeAvailableMin ?? 60) < 45) return undefined;
+  return planAmrap(input, main, Math.min(12, input.readiness.sessionDetails?.amrapMinutes ?? 12));
+}
+
 /** Cardio at the end of a lifting workout (Lift + Cardio picked; crosstrainer after gym is the profile's habit). */
 function withCardioAtEnd(main: WorkoutSession, input: BuildPersonalizedWorkoutDraftInput, minutes: number): WorkoutSession {
   const { exercise, intensity } = pickCardioExercise(input);
   if (!exercise) return main;
-  const entry: ExerciseEntry = { id: draftId(`cardio-${exercise.id}`), exerciseId: exercise.id, plannedSets: 1, sets: [], targetRepRange: [minutes, minutes], cardioTarget: { durationMin: minutes, intensity }, intensityZone: intensity === "hard" ? "heavy" : "easy", targetRpe: intensity === "hard" ? 8 : 4, trainingFocus: "endurance", restSeconds: 0, whyIncluded: "Cardio at the end, as you picked." };
+  const entry: ExerciseEntry = { id: draftId(`cardio-${exercise.id}`), exerciseId: exercise.id, plannedSets: 1, sets: [], targetRepRange: [minutes, minutes], cardioTarget: { durationMin: minutes, intensity }, intensityZone: intensity === "hard" ? "heavy" : "easy", targetRpe: intensity === "hard" ? 8 : 4, trainingFocus: "endurance", restSeconds: 0, whyIncluded: CARDIO_AT_END_WHY };
   const next = { ...main, exercises: [...main.exercises, entry] };
   const estimatedDurationMin = estimateWorkoutDuration(next);
   return { ...next, durationMin: estimatedDurationMin, estimatedDurationMin };
@@ -2886,7 +2898,8 @@ export function buildPersonalizedWorkoutDraft(input: BuildPersonalizedWorkoutDra
   if (!firstPick || !main.exercises.length) return main;
   // Re-pick with the main part known, so the AMRAP works other muscles than the lifting (upper after a leg day).
   const finisher = planAmrap(input, main, firstPick.durationMin) ?? firstPick;
-  return { ...main, finisher, timeBudgetMin: getTimeBudget(input), notes: [main.notes, `Then: ${finisher.title}.`].filter(Boolean).join(" ") };
+  // The main part keeps its own (shorter) time budget, so an AI plan built on it leaves room for the AMRAP.
+  return { ...main, finisher, notes: [main.notes, `Then: ${finisher.title}.`].filter(Boolean).join(" ") };
 }
 
 function buildMainWorkoutDraft(input: BuildPersonalizedWorkoutDraftInput): WorkoutSession {

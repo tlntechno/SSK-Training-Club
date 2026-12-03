@@ -3116,6 +3116,8 @@ console.log("Training domain tests passed: scoring, adaptations, history integri
   const intervals = draftFor({ sessionKinds: ["cardio"], sessionDetails: { cardioStyle: "intervals" } });
   assert.ok(intervals.draft.exercises.every((entry) => entry.cardioTarget), "Intervals picked: a cardio session");
 
+  const freshHalf = decide({ sessionKinds: ["lift"] }, { recentMuscleRecovery: { protectedMuscles: ["quads", "glutes"], cautionMuscles: [], scores: [] } });
+  assert.equal(freshHalf.options.find((item) => item.id === "planned").sessionType, "upper strength", "Lift with legs trained recently and no body part picked: upper strength");
   const upperLift = draftFor({ sessionKinds: ["lift"], sessionDetails: { liftRegion: "upper" } });
   assert.equal(upperLift.option.sessionType, "upper strength", "A region chip picks the session type");
 

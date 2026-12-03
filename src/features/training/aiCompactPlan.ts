@@ -1,7 +1,7 @@
 import { buildCoachPlanningLimits, collectWorkoutDraftIssues } from "./aiCoach";
-import { estimateWorkoutDuration } from "./planner";
+import { CARDIO_AT_END_WHY, estimateWorkoutDuration } from "./planner";
 import { getExercise } from "./seed";
-import type { CoachDraftRequest, CoachExerciseCatalogItem, CompactPlanCandidate, ExerciseEntry, RecentMuscleRecoverySummary, SessionType, TrainingContext, TrainingFocus, WorkoutSession } from "./types";
+import type { AmrapFinisher, CoachDraftRequest, CoachExerciseCatalogItem, CompactPlanCandidate, ExerciseEntry, RecentMuscleRecoverySummary, SessionType, TrainingContext, TrainingFocus, WorkoutSession } from "./types";
 
 /**
  * Compact AI plan format (2026-12-03): the AI decides (which exercises, their order, what each is for today, a set
@@ -23,6 +23,7 @@ export const COMPACT_PLAN_SYSTEM_PROMPT = [
   "Strength focus is max strength: sets close to the limit (brutal is the target, not a problem). Hypertrophy goes to failure. A later session the same day is not lighter by default: it works muscle groups not trained earlier that day at normal effort, and is lighter only when the user chose to take it easier.",
   "Time: each candidate's `min` is its minutes as the coach doses it (cardio is its whole duration). Choose so the minutes add up to 75-100% of `timeBudgetMin` (never more) and the sets to no more than `maxTotalSets`; prefer fewer exercises done well over many, and only name extras in the title that fit.",
   "Keep the core of `coachPlan` (its cardio on a cardio day, its anchor lift on a strength day) unless today's data gives a reason not to; build around it rather than replacing it with a short accessory session.",
+  "When `userPicked` is set the user chose today's session types: build that (the AMRAP in `coachPlan.thenAmrap`, if any, is already set and runs after your exercises). When `amrapFinisherOption` is offered you decide `amrapFinisher`: true adds that AMRAP after the lifts (its minutes come off `timeBudgetMin`), good when it works other muscles than today's lifting (an upper-body AMRAP after a leg day, and the other way round) or the user wants variety; false keeps a plain lifting session.",
   "Return 2-8 exercises (0 only for rest-only illness days, then say so in note). Never invent completed sets. Keep the note and each why short and practical, in a personal-trainer tone."
 ].join("\n");
 
@@ -36,13 +37,14 @@ type CompactSelection = {
 };
 
 /** The structured-output schema, built per request so exercise ids can only be today's candidates. */
-export function buildCompactPlanSchema(candidates: CompactPlanCandidate[]) {
+export function buildCompactPlanSchema(candidates: CompactPlanCandidate[], offerFinisher = false) {
   const ids = candidates.map((candidate) => candidate.exerciseId);
   return {
     type: "object",
     additionalProperties: false,
-    required: ["title", "sessionType", "note", "explanation", "warnings", "exercises"],
+    required: ["title", "sessionType", "note", "explanation", "warnings", "exercises", ...(offerFinisher ? ["amrapFinisher"] : [])],
     properties: {
+      ...(offerFinisher ? { amrapFinisher: { type: "boolean" } } : {}),
       title: { type: "string" },
       sessionType: { type: "string", enum: SESSION_TYPES },
       note: { type: "string" },
@@ -142,7 +144,7 @@ export function vetCompactCandidates(candidates: CompactPlanCandidate[], context
  * What the model sees: candidates without their doses (the rules own those), today's limits and context, ordered
  * stable to dynamic for the prompt cache. The long history comes from the training ledger.
  */
-export function buildCompactPlanInput(request: CoachDraftRequest, candidates: CompactPlanCandidate[]) {
+export function buildCompactPlanInput(request: CoachDraftRequest, candidates: CompactPlanCandidate[], offer?: AmrapFinisher) {
   const draft = request.deterministicDraft;
   const context = request.recentSummary?.trainingContext ?? request.localDecision?.trainingContext;
   const recovery = request.recentSummary?.recentMuscleRecovery ?? request.localDecision?.recentMuscleRecovery;
@@ -183,7 +185,9 @@ export function buildCompactPlanInput(request: CoachDraftRequest, candidates: Co
       returnRamp: context?.returnRamp.active === true,
       illnessLevel: draft?.illnessLevel ?? context?.illness?.level ?? 0
     },
-    coachPlan: draft ? { title: draft.title, sessionType: draft.sessionType, exercises: draft.exercises.map((entry) => ({ id: entry.exerciseId, focus: entry.trainingFocus, sets: entry.plannedSets })) } : undefined,
+    coachPlan: draft ? { title: draft.title, sessionType: draft.sessionType, exercises: draft.exercises.map((entry) => ({ id: entry.exerciseId, focus: entry.trainingFocus, sets: entry.plannedSets })), ...(draft.finisher ? { thenAmrap: { title: draft.finisher.title, minutes: draft.finisher.durationMin, region: draft.finisher.region } } : {}) } : undefined,
+    ...(request.readiness.sessionKinds?.length ? { userPicked: request.readiness.sessionKinds } : {}),
+    ...(offer ? { amrapFinisherOption: { title: offer.title, minutes: offer.durationMin, region: offer.region, stations: offer.items.map((item) => getExercise(item.exerciseId)?.name ?? item.exerciseId), why: offer.reason } } : {}),
     userRequest: request.userRequest?.slice(0, 1200)
   };
 }
@@ -196,7 +200,7 @@ const texts = (value: unknown, count: number, max: number) => (Array.isArray(val
  * safety limit: unknown or repeated exercises are dropped, a focus or extra set today's limits don't allow falls back
  * to the coach's, and sets are trimmed to the time budget. Each fix is listed for the user (never silent).
  */
-export function assembleCompactDraft(selection: unknown, candidates: CompactPlanCandidate[], deterministicDraft: WorkoutSession): { workoutDraft: WorkoutSession; repairs: string[]; selection: CompactSelection } | null {
+export function assembleCompactDraft(selection: unknown, candidates: CompactPlanCandidate[], deterministicDraft: WorkoutSession, offer?: AmrapFinisher): { workoutDraft: WorkoutSession; repairs: string[]; selection: CompactSelection } | null {
   if (!isRecord(selection) || !Array.isArray(selection.exercises)) return null;
   const byId = new Map(candidates.map((candidate) => [candidate.exerciseId, candidate]));
   const repairs: string[] = [];
@@ -230,16 +234,23 @@ export function assembleCompactDraft(selection: unknown, candidates: CompactPlan
   }
   if (!entries.length && picks.length) return null;
 
+  // Cardio the user asked for at the end of lifting stays, whatever the AI picked (2026-12-03).
+  for (const end of deterministicDraft.exercises.filter((item) => item.whyIncluded === CARDIO_AT_END_WHY && deterministicDraft.sessionType !== "cardio")) {
+    if (!entries.some((item) => item.exerciseId === end.exerciseId)) entries.push({ ...end, sets: [] });
+  }
   const sessionType = SESSION_TYPES.includes(selection.sessionType as SessionType) ? selection.sessionType as SessionType : deterministicDraft.sessionType;
+  // The AMRAP the coach offered, when the AI chose to add it: the rules' stations and load, never the model's.
+  const addFinisher = Boolean(offer && selection.amrapFinisher === true && !deterministicDraft.finisher);
   const workoutDraft: WorkoutSession = {
     ...deterministicDraft,
     title: text(selection.title, 80) || deterministicDraft.title,
     sessionType,
     completed: false,
-    exercises: entries
+    exercises: entries,
+    ...(addFinisher && offer ? { finisher: offer, notes: [deterministicDraft.notes, `Then: ${offer.title}.`].filter(Boolean).join(" ") } : {})
   };
   const fit = () => { const minutes = estimateWorkoutDuration(workoutDraft); workoutDraft.durationMin = minutes; workoutDraft.estimatedDurationMin = minutes; return minutes; };
-  const cap = deterministicDraft.timeBudgetMin;
+  const cap = typeof deterministicDraft.timeBudgetMin === "number" && addFinisher && offer ? Math.max(20, deterministicDraft.timeBudgetMin - offer.durationMin) : deterministicDraft.timeBudgetMin;
   if (typeof cap === "number" && cap > 0 && fit() > cap + 2) {
     // Take a set off the last accessories first, then drop the last exercise, never the anchor.
     while (fit() > cap + 2) {
@@ -317,4 +328,21 @@ export function compactRetryFeedback(issues: Array<{ exerciseId?: string; issue:
     previousIds ? `Your previous choices (id:focus:setsDelta): ${previousIds}.` : "",
     "Return a corrected plan. Change only what failed: replace or lighten those exercises (another candidate, a lighter allowed focus, or fewer sets), and keep the rest of your plan."
   ].filter(Boolean).join("\n");
+}
+
+/** Bounds a client-sent AMRAP (offer or finisher): known exercises, sane reps, bell and minutes; undefined otherwise. */
+export function sanitizeAmrapFinisher(value: unknown, catalogIds: Set<string>): AmrapFinisher | undefined {
+  if (!isRecord(value) || !Array.isArray(value.items)) return undefined;
+  const items = value.items.filter(isRecord).slice(0, 10).flatMap((item) => {
+    if (typeof item.exerciseId !== "string" || !catalogIds.has(item.exerciseId)) return [];
+    const reps = Math.round(Number(item.reps));
+    if (!Number.isFinite(reps) || reps < 1 || reps > 60) return [];
+    const weightKg = typeof item.weightKg === "number" && Number.isFinite(item.weightKg) && item.weightKg > 0 && item.weightKg <= 64 ? item.weightKg : undefined;
+    return [{ exerciseId: item.exerciseId, reps, ...(weightKg !== undefined ? { weightKg } : {}), ...(typeof item.note === "string" ? { note: item.note.slice(0, 40) } : {}) }];
+  });
+  const durationMin = Math.round(Number(value.durationMin));
+  if (items.length < 2 || !Number.isFinite(durationMin) || durationMin < 5 || durationMin > 40) return undefined;
+  const region = value.region === "upper" || value.region === "lower" ? value.region : "full";
+  const source = value.source === "last" || value.source === "template" ? value.source : "coach";
+  return { title: text(value.title, 60) || `${durationMin}-min AMRAP`, durationMin, region, items, ...(text(value.reason, 200) ? { reason: text(value.reason, 200) } : {}), source };
 }

@@ -957,6 +957,8 @@ export interface CoachDraftRequest {
    */
   planFormat?: "compact" | "full";
   compactCandidates?: CompactPlanCandidate[];
+  /** An AMRAP the AI may add after the lifts when the coach decides (2026-12-03); the rules set its stations and load. */
+  amrapOffer?: AmrapFinisher;
 }
 
 /** One exercise the AI may choose in the compact format, already dosed by the rules for each focus it may use. */
