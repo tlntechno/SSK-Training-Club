@@ -505,6 +505,7 @@ function buildPlanOptions(input: BuildAdaptiveCoachDecisionInput, recommendedOpt
   // Only reached when readiness, pain, illness, re-entry and same-day gates already allow the planned session.
   const effortIntent = normalizeEffortIntent(input.readiness.effortIntent);
   const strengthRequested = effortIntent >= 4 && recommendedOptionId === "planned" && !hasSameDaySession && (currentDay?.type === "cardio" || currentDay?.type === "recovery");
+  const cardioDay = currentDay?.type === "cardio" || currentDay?.type === "recovery";
   const options: AdaptivePlanOption[] = [
     strengthRequested ? {
       id: "planned",
@@ -543,7 +544,21 @@ function buildPlanOptions(input: BuildAdaptiveCoachDecisionInput, recommendedOpt
       ],
       recommended: recommendedOptionId === "planned"
     },
-    {
+    // On a planned cardio or recovery day the easier choice is easier cardio, not strength (2026-12-03: low readiness on
+    // a cardio day got an "easier" full-body strength session while full readiness got the run).
+    cardioDay && !hasSameDaySession ? {
+      id: "easier",
+      title: "Shorter easy cardio",
+      summary: "A shorter, conversational version of today's cardio with mobility; no strength work today.",
+      intensity: "easy",
+      sessionType: currentDay?.type ?? "cardio",
+      estimatedDurationMin: easierDuration,
+      fatigueCost: 1,
+      bestTime: input.readiness.sessionSlot ?? "any",
+      avoidToday: ["Intervals", "Hard cardio", "Heavy lifting"],
+      actions: ["Keep it conversational the whole way.", "Finish with 5-10 min of mobility.", ...contextActions].slice(0, 6),
+      recommended: recommendedOptionId === "easier"
+    } : {
       id: "easier",
       title: hasSameDaySession ? "Low-interference strength" : "Easier strength variant",
       summary: hasSameDaySession ? "Second-session lift: useful work away from what you already hit." : "Lower-fatigue version of today with the same main pattern.",

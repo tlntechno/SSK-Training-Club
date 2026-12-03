@@ -91,14 +91,15 @@ export function sanitizeCompactCandidates(value: unknown, catalogIds: Set<string
 type VetContext = { deterministicDraft: WorkoutSession; catalog?: CoachExerciseCatalogItem[]; recovery?: RecentMuscleRecoverySummary; trainingContext?: TrainingContext; loadContext?: Parameters<typeof collectWorkoutDraftIssues>[5] };
 
 /** A lighter version of a dose: at least 3 in reserve, never heavy, no estimated load (only exact history keeps one). */
-function soften(dose: ExerciseEntry, easy = false): ExerciseEntry {
+function soften(dose: ExerciseEntry, level: 1 | 2 | 3 = 1): ExerciseEntry {
   const keepLoad = dose.loadSource === "history" || dose.loadSource === undefined && typeof dose.recommendedWeightKg !== "number";
-  const rir = Math.max(dose.targetRir ?? (easy ? 4 : 3), easy ? 4 : 3);
+  const floor = level === 1 ? 3 : level === 2 ? 4 : 5;
+  const rir = Math.max(dose.targetRir ?? floor, floor);
   return {
     ...dose,
     targetRir: rir,
     targetRpe: Math.min(dose.targetRpe ?? 10 - rir, 10 - rir),
-    intensityZone: easy ? (dose.intensityZone === "recovery" ? "recovery" : "easy") : dose.intensityZone === "heavy" ? "moderate" : dose.intensityZone,
+    intensityZone: level === 3 ? "recovery" : level === 2 ? (dose.intensityZone === "recovery" ? "recovery" : "easy") : dose.intensityZone === "heavy" ? "moderate" : dose.intensityZone,
     ...(keepLoad ? {} : { recommendedWeightKg: undefined, recommendedPerHandKg: undefined, loadSource: undefined, weightReason: "Pick a weight you could lift for a few more reps; log it and the coach learns your level." })
   };
 }
@@ -117,7 +118,7 @@ export function vetCompactCandidates(candidates: CompactPlanCandidate[], context
   for (const candidate of candidates) {
     const doses: CompactPlanCandidate["doses"] = {};
     for (const [focus, dose] of Object.entries(candidate.doses) as Array<[TrainingFocus, ExerciseEntry]>) {
-      const options = [dose, soften(dose), soften(dose, true)];
+      const options = [dose, soften(dose, 1), soften(dose, 2), soften(dose, 3)];
       const passing = options.find(passes);
       if (passing) { doses[focus] = passing; if (passing !== dose) softened += 1; } else removed += 1;
     }

@@ -226,7 +226,9 @@ function buildPainProfile(readiness: ReadinessCheckIn): TrainingPainProfile {
   }
 
   return {
-    globalPain: readiness.pain,
+    // Whole-body pain only when no area was picked (2026-12-03): pain in chosen areas is local, so the session routes
+    // around them instead of dropping to sauna and showers only.
+    globalPain: readiness.pain && areas.length === 0,
     localizedPain: areas.length > 0,
     areas,
     protectedMuscles: Array.from(protectedMuscles),

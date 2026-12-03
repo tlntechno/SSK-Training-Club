@@ -2849,3 +2849,27 @@ console.log("Training domain tests passed: scoring, adaptations, history integri
   }
   console.log("Compact candidate tests passed: allowed exercises, coach's picks included, dosed per focus, avoid list respected.");
 }
+
+// Rule fixes from the benchmark (2026-12-03): pain in chosen areas is local, not whole-body; on a cardio day the
+// easier choice is easier cardio, not strength; pain days offer walking and light prehab for the painful area.
+{
+  assert.equal(contextBundle({ readinessPatch: { pain: true, painAreas: ["frontDelts", "sideDelts"] } }).trainingContext.pain.globalPain, false, "Pain in chosen areas is local");
+  assert.equal(contextBundle({ readinessPatch: { pain: true, painAreas: ["frontDelts"] } }).trainingContext.pain.localizedPain, true);
+  assert.equal(contextBundle({ readinessPatch: { pain: true } }).trainingContext.pain.globalPain, true, "Pain with no area stays whole-body");
+
+  const lowCardioDay = buildAdaptiveCoachDecision({ ...adaptiveInput, plan: cardioDayPlan, readiness: { ...adaptiveInput.readiness, sleepQuality: 2, soreness: 4, stress: 4, motivation: 2, energy: 2 } });
+  const cardioEasier = lowCardioDay.options.find((option) => option.id === "easier");
+  assert.equal(cardioEasier.sessionType, "cardio", "On a cardio day the easier choice is easier cardio");
+  assert.match(cardioEasier.title, /cardio/i);
+  assert.equal(highDecision.options.find((option) => option.id === "easier").sessionType === "cardio", false, "On a strength day the easier choice stays strength");
+
+  const planner = require(join(buildDir, "planner.js"));
+  const shoulder = contextBundle({ readinessPatch: { pain: true, painAreas: ["frontDelts", "sideDelts"] } });
+  const painDecision = buildAdaptiveCoachDecision({ ...adaptiveInput, readiness: shoulder.readiness, trainingContext: shoulder.trainingContext });
+  const painInput = { ...adaptiveInput, blockId: "strength", option: painDecision.options.find((option) => option.id === painDecision.recommendedOptionId), readiness: shoulder.readiness, trainingContext: shoulder.trainingContext, readinessScore: painDecision.readiness };
+  const painCandidates = planner.buildCompactCandidates(painInput, buildPersonalizedWorkoutDraft(painInput)).map((candidate) => candidate.exerciseId);
+  assert.ok(painCandidates.includes("walk"), "A walk is offered on a shoulder-pain day");
+  assert.ok(painCandidates.some((id) => exerciseById.get(id)?.goals.includes("prehab") && exerciseById.get(id)?.primaryMuscles.includes("rotatorCuffScapula")), "Light shoulder prehab is offered");
+  assert.ok(!painCandidates.some((id) => ["horizontalPush", "verticalPush"].includes(exerciseById.get(id)?.movementPattern) && !exerciseById.get(id)?.goals.includes("prehab")), "No pressing on a shoulder-pain day");
+  console.log("Benchmark rule fix tests passed: local pain, easier cardio on cardio days, walking and light prehab on pain days.");
+}

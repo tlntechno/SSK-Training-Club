@@ -2120,7 +2120,17 @@ export function buildCompactCandidates(input: BuildPersonalizedWorkoutDraftInput
   const gentle = gentleDay
     ? exercises.filter((exercise) => !exercise.legacyOnly && (exercise.category === "recovery" || exercise.category === "mobility") && locationAllowsExercise(input.profile.trainingLocation, exercise) && input.profile.exercisePreferences?.[exercise.id] !== "avoid").slice(0, 8)
     : [];
-  const pool = [...own, ...ranked, ...gentle].filter((exercise, index, list) => list.findIndex((item) => item.id === exercise.id) === index);
+  // Local pain: light, low-risk prehab for the painful area is offered too (the checks keep it at RPE 7, two sets).
+  const painPrehab = input.trainingContext?.pain.localizedPain
+    ? exercises.filter((exercise) => !exercise.legacyOnly && exercise.goals.includes("prehab") && exercise.riskLevel === "low" && exercise.primaryMuscles.some((muscle) => protectedSet.has(muscle)) && locationAllowsExercise(input.profile.trainingLocation, exercise) && input.profile.exercisePreferences?.[exercise.id] !== "avoid").slice(0, 4)
+    : [];
+  gentle.push(...painPrehab);
+  // ...and easy cardio (walk, easy crosstrainer, easy run) that today's pain or recovery limits allow.
+  const easyCardio = gentleDay
+    ? ["walk", "crosstrainer-easy", "easy-run"].map((id) => getExercise(id)).filter((exercise): exercise is Exercise => Boolean(exercise && locationAllowsExercise(input.profile.trainingLocation, exercise) && contextAllowsExercise(input.trainingContext, exercise) && input.profile.exercisePreferences?.[exercise.id] !== "avoid"))
+    : [];
+  const easyCardioMinutes = Math.max(15, Math.min(30, getTimeBudget(input) - 10));
+  const pool = [...own, ...ranked, ...gentle, ...easyCardio].filter((exercise, index, list) => list.findIndex((item) => item.id === exercise.id) === index);
   return pool.map((exercise) => {
     const ownEntry = deterministicDraft?.exercises.find((entry) => entry.exerciseId === exercise.id);
     // Cardio keeps the coach's own entry only (its dose is time, not sets and reps).
@@ -2131,12 +2141,15 @@ export function buildCompactCandidates(input: BuildPersonalizedWorkoutDraftInput
       doses[focus] = prescribeEntryForToday(input, exercise, 1, gapSet, protectedSet, { focus });
       if (exercise.mainLift) anchorSets[focus] = prescribeEntryForToday(input, exercise, 0, gapSet, protectedSet, { focus }).plannedSets;
     }
+    if (exercise.category === "cardio" && !ownEntry && easyCardio.includes(exercise)) {
+      doses.endurance = { id: draftId(`cardio-${exercise.id}`), exerciseId: exercise.id, plannedSets: 1, sets: [], targetRepRange: [easyCardioMinutes, easyCardioMinutes], cardioTarget: { durationMin: easyCardioMinutes, intensity: "easy" }, intensityZone: "easy", targetRpe: 4, trainingFocus: "endurance", restSeconds: 0, whyIncluded: "Easy, conversational cardio that today's limits allow." };
+    }
     // The coach's own entry is kept exactly as planned for its focus (cardio, mobility, time fitting and all).
     if (ownEntry?.trainingFocus) {
       doses[ownEntry.trainingFocus] = { ...ownEntry, sets: [] };
       if (deterministicDraft?.exercises[0]?.exerciseId === exercise.id) anchorSets[ownEntry.trainingFocus] = ownEntry.plannedSets;
     }
-    const rulesFocus = ownEntry?.trainingFocus ?? focuses[0];
+    const rulesFocus = ownEntry?.trainingFocus ?? focuses[0] ?? (Object.keys(doses)[0] as TrainingFocus | undefined);
     return { exerciseId: exercise.id, rulesFocus, doses, ...(Object.keys(anchorSets).length ? { anchorSets } : {}), canAddSet: !doses[rulesFocus]?.whyReduced };
   }).filter((candidate) => Boolean(candidate.rulesFocus && candidate.doses[candidate.rulesFocus]));
 }

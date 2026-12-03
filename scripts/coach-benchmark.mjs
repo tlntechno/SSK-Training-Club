@@ -176,6 +176,31 @@ const CONFIGS = [
 ];
 const FORMATS = ["full", "compact"];
 
+// --explain (free): what the rules decide per scenario (plan day, readiness, option, pain flags, candidates).
+if (args.includes("--explain")) {
+  for (const scenario of SCENARIOS) {
+    const { request, input, deterministicDraft } = buildScenarioRequest(scenario);
+    const decision = request.localDecision;
+    const pain = request.recentSummary.trainingContext.pain;
+    const candidates = planner.buildCompactCandidates(input, deterministicDraft);
+    const vetted = T("aiCompactPlan").vetCompactCandidates(candidates, { deterministicDraft, catalog: request.availableExerciseCatalog, loadContext: request, recovery: request.recentSummary.recentMuscleRecovery, trainingContext: request.recentSummary.trainingContext });
+    console.log(`\n${scenario.id}: readiness ${decision.readiness.value} (${decision.readiness.band}) · plan day ${decision.plannedDay?.type ?? decision.todayPlan?.type ?? "?"} · recommended ${decision.recommendedOptionId}`);
+    console.log(`  options: ${decision.options.map((option) => `${option.id}=${option.title} [${option.sessionType}]`).join(" | ")}`);
+    console.log(`  pain: global ${pain.globalPain} localized ${pain.localizedPain} protected ${pain.protectedMuscles?.join(",")} avoidPatterns ${pain.avoidPatterns?.join(",")}`);
+    console.log(`  coach plan: ${deterministicDraft.title} [${deterministicDraft.sessionType}] ${deterministicDraft.exercises.map((entry) => `${entry.exerciseId}:${entry.trainingFocus}`).join(", ")}`);
+    for (const id of ["walk", "crosstrainer-easy", "face-pull", "band-external-rotation"]) {
+      const candidate = candidates.find((item) => item.exerciseId === id);
+      if (!candidate) { console.log(`  ${id}: not a candidate`); continue; }
+      const dose = candidate.doses[candidate.rulesFocus];
+      const issues = T("aiCoach").collectWorkoutDraftIssues({ ...deterministicDraft, exercises: [dose] }, deterministicDraft, request.availableExerciseCatalog, request.recentSummary.recentMuscleRecovery, request.recentSummary.trainingContext, request);
+      console.log(`  ${id}: ${candidate.rulesFocus} ${issues.map((issue) => issue.issue).join(",") || "passes"}`);
+      if (issues.length) console.log("   ", JSON.stringify({ sets: dose.plannedSets, reps: dose.targetRepRange, rir: dose.targetRir, rpe: dose.targetRpe, zone: dose.intensityZone, kg: dose.recommendedWeightKg, cardio: dose.cardioTarget, local: deterministicDraft.exercises.find((entry) => entry.exerciseId === id) ? "in local" : "new" }));
+    }
+    console.log(`  candidates ${candidates.length} → vetted ${vetted.candidates.length}: ${vetted.candidates.slice(0, 60).map((candidate) => candidate.exerciseId).join(", ")}`);
+  }
+  process.exit(0);
+}
+
 // --diff (free): the coach's own plan vs. the compact candidates' doses for the same exercises and focus. Any
 // difference means a compact plan that copies the coach could still fail validation.
 if (args.includes("--diff")) {
