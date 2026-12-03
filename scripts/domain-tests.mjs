@@ -677,7 +677,8 @@ const easierDraft = buildPersonalizedWorkoutDraft({
   readinessScore: modifyDecision.readiness,
   readiness: readiness({ sleepQuality: 2, soreness: 4, motivation: 2, stress: 4 })
 });
-assert.ok(easierDraft.exercises.every((entry) => entry.intensityZone === "easy" && entry.targetRir === 4 && entry.targetRpe === 6), "Easy work keeps a genuine four-rep reserve at RPE 6");
+// 2026-12-03: easier is a smaller step down (3 in reserve, RPE 7), still real work; never closer to failure than that.
+assert.ok(easierDraft.exercises.every((entry) => (entry.targetRir ?? 0) >= 3 && (entry.targetRpe ?? 10) <= 7 && entry.intensityZone !== "heavy"), "Easier work keeps at least three reps in reserve at RPE 7 or less");
 assert.ok(easierDraft.exercises.every((entry) => entry.plannedSets <= 3), "Easier readiness trims volume");
 assert.ok(easierDraft.exercises.every((entry) => !entry.plannedSetTypes?.includes("dropset")), "Low-readiness easier drafts do not schedule dropsets");
 
@@ -2805,14 +2806,23 @@ console.log("Training domain tests passed: scoring, adaptations, history integri
   assert.equal(focus("workCapacity", plannedOption, [], ex(curlId)), "endurance", "Work-capacity accessories lean to endurance");
   assert.equal(focus("cutRecomp", plannedOption, ["fatLoss"], ex(curlId)), "endurance");
   assert.deepEqual(dose.strengthRepRange("cutRecomp", [3, 6]), [4, 6], "A cut keeps strength at 4-6 reps");
-  assert.deepEqual(dose.cycleEffort({ rir: 1, rpe: 8.5, zone: "heavy" }, "cutRecomp", "strength"), { rir: 2, rpe: 8, zone: "moderate" });
+  // 2026-12-03: only a deload softens strength; a cut keeps max strength close to the limit.
+  const maxStrength = { rir: 1, rpe: 9, zone: "heavy" };
+  assert.deepEqual(dose.cycleEffort(maxStrength, "cutRecomp", "strength"), maxStrength, "A cut keeps max strength at 1 in reserve");
+  assert.deepEqual(dose.cycleEffort(maxStrength, "deload", "strength"), { rir: 3, rpe: 7, zone: "moderate" }, "A deload softens strength");
 
-  const heavy = { rir: 2, rpe: 8, zone: "moderate" };
-  assert.equal(dose.intentEffort(heavy, { effortIntent: 5 }, plannedOption, "strength").rir, 1, "Heavy intent takes a rep of reserve off");
-  assert.equal(dose.intentEffort({ rir: 1, rpe: 8.5, zone: "heavy" }, { effortIntent: 5 }, plannedOption, "strength").rir, 1, "Never below 1 in reserve");
-  assert.equal(dose.intentEffort(heavy, { effortIntent: 5, pain: true }, plannedOption, "strength").rir, 2, "Pain keeps the reserve");
-  assert.equal(dose.intentEffort(heavy, { effortIntent: 5 }, easierOption, "strength").rir, 2, "A lighter readiness option keeps the reserve");
-  assert.equal(dose.intentEffort(heavy, { effortIntent: 1 }, plannedOption, "hypertrophy").rir, 3, "A light intent adds reserve");
+  assert.deepEqual(dose.intentEffort(maxStrength, { effortIntent: 5 }, plannedOption), maxStrength, "Hard intent leaves the per-set reserve; the last set goes to failure");
+  assert.equal(dose.intentEffort({ rir: 2, rpe: 8, zone: "moderate" }, { effortIntent: 1 }, plannedOption).rir, 3, "A light intent adds reserve");
+  assert.equal(dose.intentEffort({ rir: 3, rpe: 7, zone: "moderate" }, { effortIntent: 1 }, easierOption).rir, 4, "Very light + easier = 4 in reserve");
+
+  const curl = ex(curlId);
+  assert.equal(dose.isHeavyBarbellCompound(bench), true, "Barbell bench is a heavy compound");
+  assert.equal(dose.isHeavyBarbellCompound(curl), false);
+  assert.equal(dose.lastSetReserve(bench, "strength", { effortIntent: 5 }, plannedOption), 0, "Max intent: last strength set to failure");
+  assert.equal(dose.lastSetReserve(bench, "strength", { effortIntent: 3 }, plannedOption), undefined, "Normal intent: max strength stays at 1 in reserve");
+  assert.equal(dose.lastSetReserve(bench, "hypertrophy", { effortIntent: 3 }, plannedOption), 0, "Heavy compound hypertrophy: last set to failure");
+  assert.equal(dose.lastSetReserve(bench, "strength", { effortIntent: 5 }, easierOption), undefined, "A lighter option never goes to failure");
+  assert.equal(dose.lastSetReserve(bench, "strength", { effortIntent: 5, pain: true }, plannedOption), undefined, "Whole-body pain never goes to failure");
   assert.equal(dose.intentSetDelta({ effortIntent: 5 }, plannedOption, bench, 60, false), 1);
   assert.equal(dose.intentSetDelta({ effortIntent: 5 }, plannedOption, bench, 30, false), 0, "No extra set when time is short");
   assert.equal(dose.intentSetDelta({ effortIntent: 5 }, plannedOption, bench, 60, true), 0, "No extra set on protected muscles");
@@ -2823,6 +2833,33 @@ console.log("Training domain tests passed: scoring, adaptations, history integri
   assert.ok(planner.allowedFocusForToday(plannedInput, bench).includes("strength"));
   assert.ok(!planner.allowedFocusForToday(easierInput, bench).includes("strength"), "No strength focus on a lighter day");
   assert.ok(!planner.allowedFocusForToday(plannedInput, ex(curlId)).includes("strength"), "No strength focus on isolation work");
+
+  // 2026-12-03 dosing: max strength at 1 in reserve, the last set to failure at Max intent; hypertrophy to failure.
+  const maxInput = { ...plannedInput, readiness: { ...plannedInput.readiness, effortIntent: 5 } };
+  const [benchMax, curlMax] = planner.doseChosenExercises(maxInput, [{ exerciseId: "bench-press", focus: "strength" }, { exerciseId: curlId, focus: "hypertrophy" }]);
+  assert.equal(benchMax.targetRir, 1, "Max strength keeps 1 in reserve per set");
+  assert.equal(benchMax.lastSetTargetRir, 0, "At Max intent the last strength set goes to failure");
+  assert.equal(curlMax.targetRir, 0, "Isolation hypertrophy goes to failure");
+  const lastSet = planner.buildSetTargetSnapshot({ ...benchMax, sets: Array.from({ length: benchMax.plannedSets - 1 }, (_, i) => ({ id: `s${i}`, type: "working" })) }, "working");
+  const firstSet = planner.buildSetTargetSnapshot({ ...benchMax, sets: [] }, "working");
+  assert.equal(lastSet.rir, 0, "The last planned work set targets 0 in reserve");
+  assert.equal(firstSet.rir, 1, "Earlier work sets keep 1 in reserve");
+  const [benchHyp] = planner.doseChosenExercises(plannedInput, [{ exerciseId: "bench-press", focus: "hypertrophy" }]);
+  assert.equal(benchHyp.targetRir, 1, "Heavy barbell hypertrophy keeps 1 in reserve");
+  assert.equal(benchHyp.lastSetTargetRir, 0, "…and takes only the last set to failure");
+  const [benchEasy] = planner.doseChosenExercises(easierInput, [{ exerciseId: "bench-press" }]);
+  assert.ok(benchEasy.targetRir >= 3 && benchEasy.lastSetTargetRir === undefined, "Easier never goes to failure");
+
+  // Next-session jumps follow how the last session felt.
+  const step = (lastDifficulty, lastReps, focus = "strength", extra = {}) => planner.progressionStep({ lastReps, lastDifficulty, hadPain: false, ...extra }, [4, 6], focus);
+  assert.equal(step(1, 6), 0.1, "Breezy strength: +10%");
+  assert.equal(step(2, 6), 0.075, "Comfy strength: +7.5%");
+  assert.equal(step(3, 6), 0.05, "On target with all reps: +5%");
+  assert.equal(step(5, 6), 0.025, "Brutal with every rep at the top: a small nudge, not a cut");
+  assert.equal(step(4, 5), 0, "Not at the top of the range yet: hold");
+  assert.equal(step(1, 3), 0, "Missed reps: hold");
+  assert.equal(step(1, 6, "strength", { hadPain: true }), 0, "Pain: no jump");
+  assert.equal(step(undefined, 6, "strength", { lastRir: 4 }), 0.1, "No rating: reserve stands in for it");
 
   // The compact plan's dosing equals the coach's own when the AI leaves the defaults.
   const own = planner.prescribeChosenExercises(plannedInput, ["bench-press", curlId]);

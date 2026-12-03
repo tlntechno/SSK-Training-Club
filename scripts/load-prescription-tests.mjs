@@ -68,12 +68,16 @@ try {
   assert.equal(ceiling(legacyReference, { targetRepRange: [15, 20], targetRir: 3 }).maxWeightKg, same.maxWeightKg, "Active-set untapered estimates use the same calibrated ceiling");
   assert.ok(ceiling(select({ reps: 6, weightKg: 100, rir: 2 }), { targetRepRange: [12, 15], targetRir: 3 }).maxWeightKg < 100, "Strength history translates downward for higher reps");
   assert.ok(ceiling(reference, { targetRir: 4 }).maxWeightKg < translated.maxWeightKg, "More target reserve lowers working load");
-  for (const [intensityZone, cap] of [["heavy", 0.92], ["moderate", 0.82], ["easy", 0.72], ["recovery", 0.6]]) {
+  for (const [intensityZone, cap] of [["heavy", 0.95], ["moderate", 0.82], ["easy", 0.72], ["recovery", 0.6]]) {
     assert.ok(ceiling(reference, { intensityZone }).maxWeightKg <= reference.estimatedOneRepMax * cap, `${intensityZone} ceiling is retained`);
   }
   const sore = ceiling(reference, { readiness: { ...readiness, muscleSoreness: [{ muscle: "chest", severity: "sore" }] } });
   assert.ok(sore.maxWeightKg < translated.maxWeightKg);
-  assert.ok(sore.rirFloor >= 3);
+  assert.ok(sore.rirFloor >= 2, "Sore keeps two in reserve (2026-12-03)");
+  const mild = ceiling(reference, { readiness: { ...readiness, muscleSoreness: [{ muscle: "chest", severity: "mild" }] } });
+  assert.ok(mild.maxWeightKg < translated.maxWeightKg && mild.maxWeightKg > sore.maxWeightKg, "Mild soreness trims a little, less than sore");
+  assert.equal(mild.rirFloor, 2, "Mild soreness adds no reserve floor");
+  assert.ok(ceiling(reference, { targetRir: 0 }).maxWeightKg >= ceiling(reference, { targetRir: 1 }).maxWeightKg, "A set to failure may use more of the estimate");
   assert.ok(ceiling(reference, { readiness: { ...readiness, muscleSoreness: [{ muscle: "triceps", severity: "verySore" }] } }).maxWeightKg > 0, "Secondary-muscle soreness caps load without treating it as primary-muscle exclusion");
   for (const signals of [{ pain: true }, { painAreas: ["chest"] }, { muscleSoreness: [{ muscle: "chest", severity: "verySore" }] }]) {
     assert.equal(ceiling(reference, { readiness: { ...readiness, ...signals } }).maxWeightKg, undefined, "Pain and very sore strength work remain blocked");

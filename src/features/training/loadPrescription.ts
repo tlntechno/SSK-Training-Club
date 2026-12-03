@@ -267,7 +267,8 @@ export function anchoredMaxWeight(anchor: Pick<LoadAnchor, "estimatedOneRepMax" 
 
 function severityMultiplier(severity: "mild" | "sore" | "verySore", primary: boolean) {
   if (primary) {
-    return severity === "mild" ? 0.95 : severity === "sore" ? 0.9 : 0.75;
+    // 2026-12-03: mild soreness barely limits (it's normal when training hard); sore trims; very sore blocks.
+    return severity === "mild" ? 0.97 : severity === "sore" ? 0.95 : 0.75;
   }
   return severity === "mild" ? 1 : severity === "sore" ? 0.95 : 0.9;
 }
@@ -290,10 +291,10 @@ export function getSorenessLoadAdjustment(exercise: Exercise, readiness: Readine
     multiplier = Math.min(multiplier, severityMultiplier(soreness.severity, primary));
     if (primary) {
       if (soreness.severity === "verySore") verySorePrimary = true;
-      if (soreness.severity === "mild") rirFloor = Math.max(rirFloor ?? 0, 3);
-      if (soreness.severity === "sore") rirFloor = Math.max(rirFloor ?? 0, 3);
+      if (soreness.severity === "sore") rirFloor = Math.max(rirFloor ?? 0, 2);
       if (soreness.severity === "verySore") rirFloor = Math.max(rirFloor ?? 0, 4);
-      useLowerRepTarget = soreness.severity !== "mild";
+      // Only very sore work drops to the low end of the rep range; "sore" keeps the reps and trims the load.
+      useLowerRepTarget = useLowerRepTarget || soreness.severity === "verySore";
     }
     const rank = { mild: 1, sore: 2, verySore: 3 } as const;
     if (!strongest || rank[soreness.severity] > rank[strongest]) strongest = soreness.severity;
@@ -310,7 +311,7 @@ export function getSorenessLoadAdjustment(exercise: Exercise, readiness: Readine
 }
 
 const intensityCaps: Record<IntensityZone, number> = {
-  heavy: 0.92,
+  heavy: 0.95,
   moderate: 0.82,
   easy: 0.72,
   recovery: 0.6
@@ -346,7 +347,8 @@ export function getContextualLoadCeiling({
   const calibratedMax = estimatePerformanceMax(reference.sample.set, inferredLoadMode(reference.sample.set, reference.sample.prescription));
   const estimatedOneRepMax = Math.min(reference.estimatedOneRepMax, calibratedMax ?? reference.estimatedOneRepMax);
   const translated = estimatedOneRepMax / calibratedRepFactor(targetReps, rirFloor);
-  const intensityCap = estimatedOneRepMax * intensityCaps[intensityZone];
+  // A set taken to failure (0 in reserve) may use the full calibrated estimate for its reps (2026-12-03).
+  const intensityCap = estimatedOneRepMax * (rirFloor <= 0 ? 1 : intensityCaps[intensityZone]);
   const recentMax = Math.min(translated, intensityCap);
   const anchorMax = anchor ? Math.min(anchoredMaxWeight(anchor, targetReps, rirFloor), anchor.estimatedOneRepMax * anchor.multiplier * intensityCaps[intensityZone]) : 0;
   const maxWeightKg = Math.max(0, Math.max(recentMax, anchorMax) * soreness.multiplier);

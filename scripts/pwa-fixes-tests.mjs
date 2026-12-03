@@ -264,14 +264,15 @@ try {
     const sore = { id: "r", date: "2026-11-16T10:00:00Z", pain: false, sleepQuality: 4, energy: 4, soreness: 3, motivation: 4, stress: 2, muscleSoreness: press.primaryMuscles.map((muscle) => ({ muscle, severity: "sore" })) };
     const next = buildDeterministicNextSetSuggestion(press, entry, sore);
     assert.equal(next.stopTraining, false, "sore (not pain) still allows a set");
-    assert.ok(next.targetRir >= 3, `soreness floor kept: ${next.targetRir}`);
-    assert.match(next.reason, /Keep at least 3 reps in reserve/, `protective reason kept: ${next.reason}`);
+    // 2026-12-03: "sore" keeps two in reserve and trims the load (was three).
+    assert.ok(next.targetRir >= 2, `soreness floor kept: ${next.targetRir}`);
+    assert.match(next.reason, /Sore muscles cap today's load/, `protective reason kept: ${next.reason}`);
     assert.match(next.reason, /easy|Hold the load/, "and one feedback-aware explanation");
     const pained = buildDeterministicNextSetSuggestion(press, { ...entry, sets: [savedSet("c1", { weightKg: 50, reps: 10, rir: 4, pain: true, feedback: { difficulty: 1 } })] }, { ...sore, muscleSoreness: [] });
     assert.ok((pained.recommendedWeightKg ?? 0) < 50 || pained.stopTraining, "pain guard unchanged");
     const { NextSetSuggestionPanel: Panel } = load("components/training/NextSetSuggestionPanel.js");
     const html = renderToStaticMarkup(React.createElement(Panel, { entry, state: { contextKey: "k", setId: "c1", busy: false, response: { ...next, source: "rules" } }, fallbackProgression: "Progress next time: add the smallest jump or 1-2 reps.", onApply() {} }));
-    assert.match(html, /Keep at least 3 reps in reserve/, "panel renders the suggestion");
+    assert.match(html, /Sore muscles cap today&#x27;s load|Sore muscles cap today.s load/, "panel renders the suggestion");
     assert.doesNotMatch(html, /Progress next time/);
   });
 
@@ -440,7 +441,7 @@ try {
     // Sore (non-stop) still gets the protective floor plus one feedback-aware sentence.
     const sore = buildDeterministicNextSetSuggestion(pressEx, entry, { ...verySore, muscleSoreness: pressEx.primaryMuscles.map((muscle) => ({ muscle, severity: "sore" })) });
     assert.equal(sore.stopTraining, false);
-    assert.match(sore.reason, /Keep at least 3 reps in reserve/);
+    assert.match(sore.reason, /Sore muscles cap today's load/);
     assert.match(sore.reason, /felt easy|Hold the load/);
   });
 

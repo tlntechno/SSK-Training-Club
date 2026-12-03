@@ -45,10 +45,10 @@ export function strengthRepRange(blockId: TrainingBlockId, range: [number, numbe
   return [Math.min(low, range[1]), Math.max(low, range[1])];
 }
 
-/** Strength in a cut or a work-capacity block stays at 2 in reserve (moderate), not 1 (heavy). */
+/** Only a deload softens strength work; a cut or work-capacity block keeps it close to the limit (2026-12-03). */
 export function cycleEffort(effort: Effort, blockId: TrainingBlockId, focus: TrainingFocus | undefined): Effort {
-  if (focus === "strength" && effort.zone === "heavy" && (blockId === "cutRecomp" || blockId === "workCapacity")) {
-    return { rir: 2, rpe: 8, zone: "moderate" };
+  if (blockId === "deload" && (focus === "strength" || focus === "hypertrophy")) {
+    return { rir: Math.max(effort.rir, 3), rpe: Math.min(effort.rpe, 7), zone: "moderate" };
   }
   return effort;
 }
@@ -56,21 +56,38 @@ export function cycleEffort(effort: Effort, blockId: TrainingBlockId, focus: Tra
 const ZONE_DOWN: Record<Effort["zone"], Effort["zone"]> = { heavy: "moderate", moderate: "easy", easy: "easy", recovery: "recovery" };
 
 /**
- * The session's effort intent: very light / light (1-2) adds a rep in reserve and softens the zone; hard / heavy (4-5)
- * takes one off (never below 1) on normal strength and hypertrophy work. Lighter options, pain and recovery days are
- * left alone (the readiness decision already made them lighter), and the planner's safety floors apply after this.
+ * The session's effort intent: very light / light (1-2) adds a rep in reserve and softens the zone. Hard / max (4-5)
+ * leaves the per-set reserve (strength and hypertrophy already sit close to the limit) and sends the last set to
+ * failure instead (lastSetReserve). The planner's safety floors apply after this.
  */
-export function intentEffort(effort: Effort, readiness: Pick<ReadinessCheckIn, "effortIntent" | "pain">, option: AdaptivePlanOption, focus: TrainingFocus | undefined): Effort {
+export function intentEffort(effort: Effort, readiness: Pick<ReadinessCheckIn, "effortIntent" | "pain">, option: AdaptivePlanOption): Effort {
   const intent = normalizeEffortIntent(readiness.effortIntent);
   if (intent === 3 || option.id === "recovery") return effort;
   if (intent <= 2) {
     const rir = Math.min(5, effort.rir + 1);
     return { rir, rpe: Math.min(effort.rpe, 10 - rir), zone: ZONE_DOWN[effort.zone] };
   }
-  if (option.id !== "planned" || readiness.pain || (focus !== "strength" && focus !== "hypertrophy")) return effort;
-  const rir = Math.max(1, effort.rir - 1);
-  const zone: Effort["zone"] = intent === 5 && focus === "strength" ? "heavy" : effort.zone;
-  return { rir, rpe: Math.min(9, 10 - rir), zone };
+  // Hard / max (4-5): strength and hypertrophy already sit close to the limit; the last set goes all out
+  // (lastSetTargetRir). Other work keeps its own reserve.
+  return effort;
+}
+
+/**
+ * Reserve for the last working set (2026-12-03): max strength at hard/max intent and hypertrophy on heavy barbell
+ * compounds (squat, deadlift, bench) go to failure on the last set only; the earlier sets keep 1 in reserve.
+ */
+export function lastSetReserve(exercise: Pick<Exercise, "mainLift" | "movementPattern" | "equipment">, focus: TrainingFocus | undefined, readiness: Pick<ReadinessCheckIn, "effortIntent" | "pain" | "painAreas">, option: AdaptivePlanOption): number | undefined {
+  if (option.id !== "planned" || (readiness.pain && !readiness.painAreas?.length)) return undefined;
+  const intent = normalizeEffortIntent(readiness.effortIntent);
+  if (focus === "strength" && intent >= 4) return 0;
+  if (focus === "hypertrophy" && isHeavyBarbellCompound(exercise)) return 0;
+  return undefined;
+}
+
+/** Heavy free-weight compounds where failure on every set costs too much (fatigue, safety). */
+export function isHeavyBarbellCompound(exercise: Pick<Exercise, "mainLift" | "movementPattern" | "equipment">) {
+  const barbell = exercise.equipment.some((item) => /barbell|trap bar/i.test(item));
+  return barbell && exercise.mainLift && ["squat", "hinge", "horizontalPush"].includes(exercise.movementPattern);
 }
 
 /** Set change from the effort intent: -1 for a light session, +1 on main lifts for a hard one when time allows. */

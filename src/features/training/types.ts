@@ -413,6 +413,8 @@ export interface ExerciseEntry {
   loadSource?: "history" | "similar" | "estimate";
   loadSourceExerciseId?: string;
   targetRir?: number;
+  /** Reserve for the last working set when it differs (0 = to failure): heavy-barbell hypertrophy, max strength. */
+  lastSetTargetRir?: number;
   targetRpe?: number;
   intensityZone?: IntensityZone;
   musclePriority?: "anchor" | "gap" | "maintenance" | "protected" | "recovery";
