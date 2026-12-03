@@ -110,10 +110,12 @@ for (const route of ["coach", "coach-chat", "next-set", "library-exercise"]) {
   for (const option of models.COACH_MODELS) {
     const result = await invoke(route, option.mode);
     assert.equal(result.calls.length, 1, `${route}: exactly one stubbed call`);
-    assert.equal(result.calls[0].body.model, option.id);
+    // Next-set suggestions always use Luna (fast and bounded); the other routes use the chosen model.
+    const expected = route === "next-set" ? models.NEXT_SET_MODEL : option.id;
+    assert.equal(result.calls[0].body.model, expected);
     assert.equal(result.calls[0].body.reasoning.effort, "low");
     assert.equal(result.calls[0].body.max_output_tokens, { coach: 5000, "coach-chat": 900, "next-set": 450, "library-exercise": 1300 }[route]);
-    assert.equal(result.body.modelUsed, option.id, `${route}: reports selected model`);
+    assert.equal(result.body.modelUsed, expected, `${route}: reports selected model`);
   }
   assert.equal((await invoke(route, "providerInterface")).calls.length, 0);
   assert.equal((await invoke(route, "rulesOnly")).calls.length, 0);

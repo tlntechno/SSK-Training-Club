@@ -1,6 +1,7 @@
 import { reportServerError } from "@/features/training/errorLog";
 import { NextResponse, type NextRequest } from "next/server";
-import { getCoachModelForMode, NEXT_SET_RESPONSE_SCHEMA, sanitizeNextSetCoachRequest, validateNextSetCoachResponse } from "@/features/training/aiCoach";
+import { NEXT_SET_RESPONSE_SCHEMA, sanitizeNextSetCoachRequest, validateNextSetCoachResponse } from "@/features/training/aiCoach";
+import { NEXT_SET_MODEL } from "@/features/training/coachModels";
 import { anchorFromRequest, nextSetSafetyBand } from "@/features/training/loadPrescription";
 import { readUsage, recordAiCallAfter } from "@/features/training/aiStats";
 import { exerciseById } from "@/features/training/seed";
@@ -155,7 +156,7 @@ export async function POST(request: NextRequest) {
   try {
     logNextSetEvent("info", "openai_request_start", {
       requestId,
-      model: getCoachModelForMode(body.mode),
+      model: NEXT_SET_MODEL,
       exerciseId: nextSetRequest.exercise.id,
       currentSetCount: nextSetRequest.currentSets.length,
       timeoutMs
@@ -168,7 +169,7 @@ export async function POST(request: NextRequest) {
         "Content-Type": "application/json"
       },
       body: JSON.stringify({
-        model: getCoachModelForMode(body.mode),
+        model: NEXT_SET_MODEL,
         reasoning: { effort: "low" },
         store: false,
         input: [
@@ -237,7 +238,7 @@ export async function POST(request: NextRequest) {
       deterministic: nextSetRequest.deterministic
     });
     const validated = validateNextSetCoachResponse(parsed, nextSetRequest.deterministic, bandFor, issues);
-    void recordAiCallAfter({ userId: trainingUser.id, kind: "nextSet", model: getCoachModelForMode(body.mode), outcome: validated ? "ok" : `rejected:${issues[0] ?? "invalid"}`, latencyMs: Date.now() - startedAt, usage: readUsage(payload) });
+    void recordAiCallAfter({ userId: trainingUser.id, kind: "nextSet", model: NEXT_SET_MODEL, outcome: validated ? "ok" : `rejected:${issues[0] ?? "invalid"}`, latencyMs: Date.now() - startedAt, usage: readUsage(payload) });
 
     logNextSetEvent(validated ? "info" : "warn", validated ? "success" : "validation_failed", {
       requestId,
@@ -245,7 +246,7 @@ export async function POST(request: NextRequest) {
       usedFallback: !validated,
       ...(validated ? {} : { reason: issues[0] ?? "invalid" })
     });
-    return NextResponse.json({ ok: true, configured: true, response: validated ?? fallback, modelUsed: getCoachModelForMode(body.mode) });
+    return NextResponse.json({ ok: true, configured: true, response: validated ?? fallback, modelUsed: NEXT_SET_MODEL });
   } catch (error) {
     logNextSetEvent("error", "request_failed", {
       requestId,
