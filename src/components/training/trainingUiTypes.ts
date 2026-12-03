@@ -31,7 +31,7 @@ export type CoachChatMessage = {
 };
 
 export type AiProgressState = {
-  stage: "queued" | "generating" | "validating";
+  stage: "queued" | "generating" | "retrying" | "validating";
   elapsedSec: number;
 };
 

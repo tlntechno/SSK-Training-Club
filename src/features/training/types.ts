@@ -892,6 +892,24 @@ export interface CoachDraftRequest {
   localDecision: CoachDecision;
   deterministicDraft?: WorkoutSession;
   userRequest?: string;
+  /**
+   * Compact plan format (2026-12-03): the AI picks from these candidates and the rules' own dosing per allowed focus
+   * is looked up on the server, so the AI never writes sets, reps, loads or rest.
+   */
+  planFormat?: "compact" | "full";
+  compactCandidates?: CompactPlanCandidate[];
+}
+
+/** One exercise the AI may choose in the compact format, already dosed by the rules for each focus it may use. */
+export interface CompactPlanCandidate {
+  exerciseId: string;
+  /** The rules' own focus for it today (always among the doses). */
+  rulesFocus: TrainingFocus;
+  doses: Partial<Record<TrainingFocus, ExerciseEntry>>;
+  /** Set count when it leads the session as the anchor main lift, per focus. */
+  anchorSets?: Partial<Record<TrainingFocus, number>>;
+  /** False when the rules reduced it (recovery, pain, re-entry): the AI may not add a set. */
+  canAddSet: boolean;
 }
 
 export interface CoachProposal {
@@ -923,6 +941,10 @@ export interface CoachDraftResponse {
   rejectedDraftIssue?: string;
   requiresUserOverride?: boolean;
   previewOnly?: boolean;
+  /** What the safety rules adjusted in an AI plan before it was shown (never silent). */
+  repairs?: string[];
+  /** True when the plan came from the one re-run with feedback about what was wrong. */
+  retried?: boolean;
   rejectedWorkoutPreview?: {
     title: string;
     sessionType: string;

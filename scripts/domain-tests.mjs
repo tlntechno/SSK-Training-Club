@@ -2816,3 +2816,29 @@ console.log("Training domain tests passed: scoring, adaptations, history integri
   assert.ok(blocked.plannedSets <= easierOwn.plannedSets + (easierOwn.whyReduced ? 0 : 1), "Set nudges stay within one and never above a reduced entry");
   console.log("Dose rule tests passed: role, cycle, goals, effort intent, allowed focus, compact dosing equals the coach's own.");
 }
+
+// Compact plan candidates (2026-12-03): today's allowed exercises, best first, with the coach's own picks, each dosed
+// per allowed focus; avoided exercises never appear and reduced exercises can't get an extra set.
+{
+  const planner = require(join(buildDir, "planner.js"));
+  const input = { ...adaptiveInput, blockId: "strength", option: plannedOption, readinessScore: highDecision.readiness };
+  const own = buildPersonalizedWorkoutDraft(input);
+  const candidates = planner.buildCompactCandidates(input, own, 30);
+  assert.ok(candidates.length >= own.exercises.length && candidates.length <= 30 + own.exercises.length);
+  assert.ok(own.exercises.every((entry) => candidates.some((candidate) => candidate.exerciseId === entry.exerciseId)), "The coach's own picks are always candidates");
+  for (const candidate of candidates) {
+    assert.ok(candidate.doses[candidate.rulesFocus], "The rules' focus is always dosed");
+    for (const [focus, dose] of Object.entries(candidate.doses)) {
+      assert.equal(dose.exerciseId, candidate.exerciseId);
+      assert.equal(dose.trainingFocus, focus, "Each dose is for its focus");
+      assert.equal(dose.sets.length, 0, "Doses never carry logged sets");
+    }
+    assert.equal(candidate.canAddSet, !candidate.doses[candidate.rulesFocus].whyReduced);
+  }
+  const avoidId = candidates.find((candidate) => !own.exercises.some((entry) => entry.exerciseId === candidate.exerciseId))?.exerciseId;
+  if (avoidId) {
+    const avoiding = { ...input, profile: { ...input.profile, exercisePreferences: { ...(input.profile.exercisePreferences ?? {}), [avoidId]: "avoid" } } };
+    assert.ok(!planner.buildCompactCandidates(avoiding, own, 30).some((candidate) => candidate.exerciseId === avoidId), "Avoided exercises are never candidates");
+  }
+  console.log("Compact candidate tests passed: allowed exercises, coach's picks included, dosed per focus, avoid list respected.");
+}

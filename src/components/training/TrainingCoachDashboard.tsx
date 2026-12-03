@@ -279,6 +279,7 @@ export function TrainingCoachDashboard({
         review={aiPlanReady && aiCoachResponse?.workoutDraft ? {
           workout: aiCoachResponse.workoutDraft,
           summary: aiCoachResponse.proposal?.summary,
+          repairs: aiCoachResponse.repairs,
           effortIntent: readinessCheckIn.effortIntent,
           onStart: () => { setPrepPhase("idle"); onAcceptOption(recommended, readinessCheckIn); },
           onPickPrebuilt: () => { setPrepPhase("idle"); setStudioChoice((current) => ({ tick: current.tick + 1, index: 1 })); },

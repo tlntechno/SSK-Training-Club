@@ -987,6 +987,25 @@ function normalizeAiSet(set: SetEntry): SetEntry {
  * hypertrophy, or endurance for high-rep isolation (2026-11-25: leg extension at 10 reps and rear delt fly at 12–25
  * were shown as Strength, with strength rest periods).
  */
+const DRAFT_LEVEL_ISSUES = new Set(["excessive_volume", "excessive_low_day_volume", "duration_exceeds_time_cap", "invalid_exercise_count"]);
+
+/**
+ * Every safety issue in a draft, per exercise where it belongs (2026-12-03), for the one re-run with feedback: the
+ * whole draft is checked, then each exercise on its own; session-level issues (volume, time, count) are reported once.
+ */
+export function collectWorkoutDraftIssues(draft: WorkoutSession, localDraft: WorkoutSession | undefined, availableExerciseCatalog?: CoachExerciseCatalogItem[], recentMuscleRecovery?: RecentMuscleRecoverySummary, trainingContext?: TrainingContext, loadContext?: LoadValidationContext): Array<{ exerciseId?: string; issue: string }> {
+  const catalogById = buildCatalogById(availableExerciseCatalog);
+  const whole = getWorkoutDraftSafetyIssue(draft, localDraft, catalogById, recentMuscleRecovery, trainingContext, loadContext);
+  if (!whole) return [];
+  const issues: Array<{ exerciseId?: string; issue: string }> = [];
+  for (const entry of draft.exercises) {
+    const single = getWorkoutDraftSafetyIssue({ ...draft, exercises: [entry] }, localDraft, catalogById, recentMuscleRecovery, trainingContext, loadContext);
+    if (single && !DRAFT_LEVEL_ISSUES.has(single)) issues.push({ exerciseId: entry.exerciseId, issue: single });
+  }
+  if (DRAFT_LEVEL_ISSUES.has(whole) || !issues.length) issues.push({ issue: whole });
+  return issues;
+}
+
 export function normalizeTrainingFocus(focus: ExerciseEntry["trainingFocus"] | null | undefined, repRange: [number, number] | undefined, exercise?: Pick<Exercise, "movementPattern" | "mainLift" | "category"> & { equipment?: string[] }) {
   if (focus !== "strength") return focus ?? undefined;
   const top = repRange?.[1] ?? 6;

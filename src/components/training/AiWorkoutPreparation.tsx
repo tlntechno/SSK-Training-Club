@@ -20,6 +20,8 @@ import { FloatingAction } from "./FloatingAction";
 export interface AiReviewActions {
   workout: WorkoutSession;
   summary?: string;
+  /** What the safety rules adjusted before showing the plan (shown, never silent). */
+  repairs?: string[];
   effortIntent: EffortIntent | undefined;
   onStart: () => void;
   onPickPrebuilt: () => void;
@@ -78,6 +80,8 @@ export function AiWorkoutPreparation({ phase, progress, thinking, review, onCanc
     ? { word: "Queued", text: "Sending your check-in and training history" }
     : stage === "generating"
       ? { word: "Working", text: "Your coach is working on the session" }
+      : stage === "retrying"
+        ? { word: "Fixing", text: "Fixing one detail so it fits your limits" }
       : { word: "Checking", text: "Checking it against your limits" };
   return <dialog ref={dialog} className="training-ai-preparation" data-stage={stage} data-phase={phase} aria-label="Building your AI workout" onCancel={(event) => { event.preventDefault(); if (!done) onCancel(); else if (reviewing) review.onClose(); }}>
     <div className="training-ai-prep__aurora" aria-hidden="true"><i /><i /><i /></div>
@@ -97,6 +101,7 @@ export function AiWorkoutPreparation({ phase, progress, thinking, review, onCanc
     <p>{reviewing ? review.summary ?? "Built around today's check-in and your recent training." : done ? "Your session is ready." : "A session for how you feel today."}</p>
     {reviewing ? <div className="training-ai-review" data-testid="ai-review">
       <div className="training-ai-review__meta"><span><Clock3 size={14} />{estimateWorkoutDuration(review.workout)} min</span><span><Dumbbell size={14} />{review.workout.exercises.length} {review.workout.exercises.length === 1 ? "exercise" : "exercises"}</span><span>{review.workout.sessionType}</span></div>
+      {review.repairs?.length ? <p className="training-ai-review__repairs" data-testid="ai-review-repairs">Adjusted to fit your limits: {review.repairs.join(" ")}</p> : null}
       <ol className="training-ai-review__rows">{review.workout.exercises.map((entry, index) => <PlanPreviewRow key={`${entry.id}-${index}`} entry={entry} index={index} />)}</ol>
       {/* "Not happy?" stays folded; it opens when the plan has been read to the end, or with a tap. */}
       <div className="training-ai-review__unhappy" data-open={unhappyOpen}>

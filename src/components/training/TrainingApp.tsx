@@ -4,7 +4,7 @@ import { personalExerciseDefinitionsContent } from "@/features/training/personal
 import { savePersonalExerciseDefinition, savePersonalExerciseSyncRevision } from "@/features/training/storage";
 import { mergeTrainingBackups } from "@/features/training/syncMerge";
 import { defaultGrip, entryGrip, describeGrip, migrateMergedExercises, gripLoadMode, sameGripProgress, gripHistoryFilter } from "@/features/training/exerciseGrips";
-import { prescribeChosenExercises } from "@/features/training/planner";
+import { buildCompactCandidates, prescribeChosenExercises } from "@/features/training/planner";
 import { coachCanPrescribe } from "@/features/training/customWorkout";
 import { installGlobalErrorReporting, reportAppError } from "./errorReporter";
 import type { PersonalExerciseDefinition } from "@/features/training/types";
@@ -316,12 +316,16 @@ async function runAiJob<T extends { ok: boolean; job?: { id: string; status: str
     }
     handle.jobId = result.job.id;
     onProgress({
-      stage: result.job.status === "queued" ? "queued" : "generating",
+      stage: result.job.status === "queued" ? "queued" : result.job.status === "retrying" ? "retrying" : "generating",
       elapsedSec: Math.max(0, Math.round((Date.now() - startedAt) / 1000))
     });
     await waitForAiPoll(handle.controller.signal);
   }
 }
+
+/** The AI plan format: "compact" lets the AI decide and the rules dose (2026-12-03); the full format stays the default
+ * until the model benchmark decides. */
+const COMPACT_PLAN_FORMAT = process.env.NEXT_PUBLIC_COACH_PLAN_FORMAT === "compact";
 
 const localDateKey = (date = new Date()) => date.toISOString().slice(0, 10);
 
@@ -2760,6 +2764,11 @@ export function TrainingApp() {
     }
 
     const requestPayload = buildCoachDraftRequest(requestData, requestReadiness, adaptiveDecision, deterministicDraft, trainingNow);
+    if (COMPACT_PLAN_FORMAT) {
+      // Compact plan format (2026-12-03): the AI picks from these and the rules' own dosing is looked up on the server.
+      requestPayload.planFormat = "compact";
+      requestPayload.compactCandidates = buildCompactCandidates(personalizedDraftInput(requestData, activeBlockId, undefined, trainingNow).input, deterministicDraft);
+    }
     const effortGuidance = requestReadiness.effortIntent ? getEffortIntentOption(requestReadiness.effortIntent).guidance : "";
     const customInstructions = userInstructions?.trim() ? `User adjustments for this plan: "${userInstructions.trim().slice(0, 600)}". Apply them where planningLimits allow; explain any part that safety limits block.` : "";
     if (effortGuidance || customInstructions) requestPayload.userRequest = [requestPayload.userRequest, effortGuidance, customInstructions].filter(Boolean).join(" ");

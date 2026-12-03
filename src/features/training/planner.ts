@@ -34,6 +34,7 @@ import type {
   TrainingContext,
   TrainingFocus,
   TrainingGoal,
+  CompactPlanCandidate,
   UserProfile,
   WorkoutPlan,
   WorkoutPlanDay,
@@ -2085,6 +2086,49 @@ function rankExercise(exercise: Exercise, input: BuildPersonalizedWorkoutDraftIn
   return score + exercisePreferenceScore(input.profile, exercise.id);
 }
 
+/** Exercises allowed today (place, preferences, option, context), best first. Shared by the coach's own pick and the
+ * AI's compact candidate list. */
+function rankCandidateExercises(input: BuildPersonalizedWorkoutDraftInput, gapSet: Set<MuscleGroup>, protectedSet: Set<MuscleGroup>) {
+  return exercises
+    .filter((exercise) => !exercise.legacyOnly && (!exercise.circuitOnly || input.profile.trainingLocation === "kettlebells") && locationAllowsExercise(input.profile.trainingLocation, exercise) && exercise.category !== "cardio" && exercise.category !== "recovery" && exercise.category !== "mobility" && input.profile.exercisePreferences?.[exercise.id] !== "avoid")
+    .filter((exercise) => optionAllowsExercise(input.option, exercise, input.option.id === "easier" || input.readiness.pain))
+    .filter((exercise) => contextAllowsExercise(input.trainingContext, exercise))
+    .map((exercise) => ({ exercise, score: rankExercise(exercise, input, gapSet, protectedSet) - limitationPenalty(input.profile.limitationAreas, exercise) }))
+    .filter((candidate) => candidate.score > -20)
+    .sort((a, b) => b.score - a.score || Number(b.exercise.mainLift) - Number(a.exercise.mainLift) || a.exercise.name.localeCompare(b.exercise.name));
+}
+
+/**
+ * The AI's choices in the compact plan format (2026-12-03): the best-ranked exercises allowed today plus the coach's
+ * own picks, each dosed by the rules for every focus the AI may give it. Protected muscles never get a main or
+ * high-risk lift, matching the coach's own pick.
+ */
+export function buildCompactCandidates(input: BuildPersonalizedWorkoutDraftInput, deterministicDraft?: WorkoutSession, limit = 40): CompactPlanCandidate[] {
+  const gapMuscles = getGapMuscles(input.muscleScores, input.recentMuscleRecovery, input.trainingContext);
+  const protectedMuscles = getProtectedMuscles(input.muscleScores, input.recentMuscleRecovery, input.trainingContext);
+  const gapSet = new Set(gapMuscles);
+  const protectedSet = new Set(protectedMuscles);
+  const safe = (exercise: Exercise) => {
+    const protectedPrimaryHits = exercise.primaryMuscles.filter((muscle) => protectedSet.has(muscle)).length;
+    if (protectedPrimaryHits > 0 && (exercise.mainLift || exercise.riskLevel === "high")) return false;
+    return protectedPrimaryHits < 2 || exercise.goals.includes("prehab") || exercise.goals.includes("recovery");
+  };
+  const ranked = rankCandidateExercises(input, gapSet, protectedSet).map((candidate) => candidate.exercise).filter(safe).slice(0, limit);
+  const own = (deterministicDraft?.exercises ?? []).map((entry) => getExercise(entry.exerciseId)).filter((exercise): exercise is Exercise => Boolean(exercise));
+  const pool = [...own, ...ranked].filter((exercise, index, list) => list.findIndex((item) => item.id === exercise.id) === index);
+  return pool.map((exercise) => {
+    const focuses = allowedFocusForToday(input, exercise);
+    const doses: CompactPlanCandidate["doses"] = {};
+    const anchorSets: NonNullable<CompactPlanCandidate["anchorSets"]> = {};
+    for (const focus of focuses) {
+      doses[focus] = prescribeEntryForToday(input, exercise, 1, gapSet, protectedSet, { focus });
+      if (exercise.mainLift) anchorSets[focus] = prescribeEntryForToday(input, exercise, 0, gapSet, protectedSet, { focus }).plannedSets;
+    }
+    const rulesFocus = focuses[0];
+    return { exerciseId: exercise.id, rulesFocus, doses, ...(exercise.mainLift ? { anchorSets } : {}), canAddSet: !doses[rulesFocus]?.whyReduced };
+  });
+}
+
 function pickPersonalizedExercises(input: BuildPersonalizedWorkoutDraftInput) {
   const gapMuscles = getGapMuscles(input.muscleScores, input.recentMuscleRecovery, input.trainingContext);
   const protectedMuscles = getProtectedMuscles(input.muscleScores, input.recentMuscleRecovery, input.trainingContext);
@@ -2095,13 +2139,7 @@ function pickPersonalizedExercises(input: BuildPersonalizedWorkoutDraftInput) {
   const maxExercises = getDraftExerciseLimit(input.option, timeBudgetMin);
   const selected: Exercise[] = [];
   const usedPatterns = new Map<string, number>();
-  const candidates = exercises
-    .filter((exercise) => !exercise.legacyOnly && (!exercise.circuitOnly || input.profile.trainingLocation === "kettlebells") && locationAllowsExercise(input.profile.trainingLocation, exercise) && exercise.category !== "cardio" && exercise.category !== "recovery" && exercise.category !== "mobility" && input.profile.exercisePreferences?.[exercise.id] !== "avoid")
-    .filter((exercise) => optionAllowsExercise(input.option, exercise, input.option.id === "easier" || input.readiness.pain))
-    .filter((exercise) => contextAllowsExercise(input.trainingContext, exercise))
-    .map((exercise) => ({ exercise, score: rankExercise(exercise, input, gapSet, protectedSet) - limitationPenalty(input.profile.limitationAreas, exercise) }))
-    .filter((candidate) => candidate.score > -20)
-    .sort((a, b) => b.score - a.score || Number(b.exercise.mainLift) - Number(a.exercise.mainLift) || a.exercise.name.localeCompare(b.exercise.name));
+  const candidates = rankCandidateExercises(input, gapSet, protectedSet);
   const requiredPatterns: ("push" | "pull" | "lower")[] =
     input.option.id === "addon"
       ? []
