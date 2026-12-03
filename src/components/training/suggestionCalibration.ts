@@ -38,6 +38,11 @@ export function recordSuggestionVote(vote: Omit<SuggestionVote, "at">) {
   }
 }
 
+/** Called once the votes have been moved onto their sets (synced data), so they are not counted twice. */
+export function clearSuggestionVotes() {
+  try { localStorage.removeItem(STORAGE_KEY); } catch { /* storage unavailable */ }
+}
+
 /** -3..3 from the last 12 votes: each "too light" +1, each "too heavy" -1, "good" pulls gently toward 0. */
 export function computeSuggestionBias(votes: SuggestionVote[] = readSuggestionVotes()) {
   const recent = votes.slice(-WINDOW);

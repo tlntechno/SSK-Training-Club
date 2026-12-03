@@ -78,7 +78,7 @@ test("the owner sees accounts and usage, and gives an account a plan and a Premi
   await expect(consolePage.getByTestId("admin-user-row").filter({ hasText: me.email })).toContainText("Pro");
 
   const status = await user.evaluate(async () => (await fetch("/api/training/auth/status")).json());
-  expect(status.user.ai).toMatchObject({ baseTier: "pro", limits: { aiAssistQuality: 3 } });
+  expect(status.user.ai).toMatchObject({ baseTier: "pro", limits: { aiAssistCheap: 40 } });
   expect(status.user.ai.rewardUntil).toBeTruthy();
 
   // The user hears about it once, with the owner's message (2026-11-20).

@@ -27,7 +27,7 @@ export function CoachLearningSection({ overview, onOpenUser }: { overview: Admin
     <div className="admin-stack" data-testid="admin-coach-learning">
       <section className="admin-card">
         <h3>Coach learning</h3>
-        <p className="admin-muted">How suggested weights landed, judged against what each set aimed for. Step size ×1 means the rules were right; above means users found suggestions too light, below means jumps were too big. Each account&apos;s step size scales its future progression.</p>
+        <p className="admin-muted">How suggested weights landed, judged against what each set aimed for. Step size ×1 means the rules were right; above means users found suggestions too light, below means jumps were too big. It is the account-wide part: each lift adds its own on top, so a lift someone keeps raising gets the biggest steps.</p>
         {flagged.length ? <p className="admin-message" role="status">{flagged.length} {flagged.length === 1 ? "account needs" : "accounts need"} a look: the rules miss for them.</p> : null}
         {rows.length ? (
           <table className="admin-table">

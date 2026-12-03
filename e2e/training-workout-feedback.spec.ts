@@ -229,8 +229,8 @@ test("the check-in's minutes field takes a fresh number without a leading zero",
   await expect(minutes).toHaveValue("45");
 });
 
-// 2026-11-20: the AI can be slow, so the check-in lets you pick a fast plan or the best one.
-test("the check-in offers a fast or a best-quality AI plan and uses the matching model", async ({ page }) => {
+// 2026-12-03: one model for now. No speed choice in the check-in, and a saved Sol choice runs on Luna.
+test("the check-in has no AI speed choice and plans run on Luna", async ({ page }) => {
   const modes: string[] = [];
   const response = await readAiFixture("ai-success-response");
   await page.unroute(/\/api\/training\/(coach|coach-chat|next-set|library-exercise)(?:\?|$)/);
@@ -241,24 +241,14 @@ test("the check-in offers a fast or a best-quality AI plan and uses the matching
   const backup = await readTrainingFixture("demo-strength-ready-user");
   backup.coachProviderConfig = { ...(backup.coachProviderConfig as Record<string, unknown>), mode: "aiAssistSol", enabled: true, dailyRequestLimit: 10, timeoutMs: 120_000 };
   await importBackup(page, backup);
-
-  const generate = async (speed: "fast" | "quality") => {
-    await openReadiness(page);
-    const checkIn = page.locator(".training-checkin-dialog");
-    await checkIn.getByRole("button", { name: /^Continue/ }).click();
-    const choice = checkIn.getByTestId("ai-speed");
-    await expect(choice).toContainText("GPT-6.1 Sol · can take a minute or two");
-    await choice.getByTestId(`ai-speed-${speed}`).click();
-    await expect(choice.getByTestId(`ai-speed-${speed}`)).toHaveAttribute("aria-checked", "true");
-    await checkIn.getByRole("button", { name: /^Continue/ }).click();
-    await checkIn.getByRole("button", { name: /Generate my workout/ }).click();
-    await expect.poll(() => modes.length).toBeGreaterThan(speed === "fast" ? 0 : 1);
-  };
-  await generate("fast");
+  await openReadiness(page);
+  const checkIn = page.locator(".training-checkin-dialog");
+  await checkIn.getByRole("button", { name: /^Continue/ }).click();
+  await expect(checkIn.getByTestId("ai-speed")).toHaveCount(0);
+  await checkIn.getByRole("button", { name: /^Continue/ }).click();
+  await checkIn.getByRole("button", { name: /Generate my workout/ }).click();
+  await expect.poll(() => modes.length).toBeGreaterThan(0);
   expect(modes[0]).toBe("aiAssistCheap");
-  await page.getByTestId("ai-review-close").click().catch(() => undefined);
-  await generate("quality");
-  expect(modes[1]).toBe("aiAssistSol");
 });
 
 // 2026-11-20: people who have trained for a long time can skip the starting point test; they hear what it costs first.

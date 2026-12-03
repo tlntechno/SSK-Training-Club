@@ -55,9 +55,7 @@ interface TrainingCoachDashboardProps {
   /** Open the check-in right away (asked for from the Workout picker). */
   openCheckIn?: boolean;
   /** The model "Best quality" uses; undefined when the plan only has the quick one. */
-  aiQualityModel?: string;
   /** Which choice is shown as picked before the user picks: the one matching the model in Settings. */
-  aiSpeedDefault?: "fast" | "quality";
   onCheckInClosed?: () => void;
   onPlanOpen: (open: boolean) => void;
   activeWorkoutTitle?: string;
@@ -103,8 +101,6 @@ export function TrainingCoachDashboard({
   coachNote,
   planOpen,
   openCheckIn = false,
-  aiQualityModel,
-  aiSpeedDefault = "quality",
   onCheckInClosed,
   onPlanOpen,
   activeWorkoutTitle,
@@ -295,7 +291,7 @@ export function TrainingCoachDashboard({
         } : undefined}
         onCancel={onCancelAi}
       /> : null}
-      {checkInOpen ? <WorkoutCheckIn initial={readinessCheckIn} dayKey={currentDateKey} aiEnabled={aiEnabled} aiQualityModel={aiQualityModel} aiSpeedDefault={aiSpeedDefault} onClose={() => { setCheckInOpen(false); onCheckInClosed?.(); }} onSave={saveCheckIn} /> : null}
+      {checkInOpen ? <WorkoutCheckIn initial={readinessCheckIn} dayKey={currentDateKey} aiEnabled={aiEnabled} onClose={() => { setCheckInOpen(false); onCheckInClosed?.(); }} onSave={saveCheckIn} /> : null}
 
       <section className="training-recommendation-panel training-recommendation-panel--workflow" data-plan-state={hasFreshCheckIn ? "ready" : "waiting"} hidden={!showPlan}>
         <div className="training-recommendation-main">

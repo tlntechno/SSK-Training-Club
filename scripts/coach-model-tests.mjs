@@ -161,7 +161,7 @@ for (const previewOnly of [false, true]) {
   assert.equal(result.body.modelUsed, models.COACH_MODEL_SOL);
   assert.equal(result.body.error.code, "validation_rejected");
 }
-// AI access per account by plan (user decisions 2026-11-18/19): Free 3 Luna, Premium 20 Luna + 10 Sol, Pro adds 3 Astra.
+// AI access per account by plan (user decisions 2026-11-18/19, one model since 2026-12-03): Free 3, Premium 20, Pro 40, all Luna.
 {
   const values = new Map();
   const memoryStore = {
@@ -188,13 +188,13 @@ for (const previewOnly of [false, true]) {
   // The old approval still means Premium.
   await quota.setAccountApproved("friend", true, day);
   assert.equal((await quota.accountTier("friend", day)).tier, "premium", "an account approved before plans existed is Premium");
-  assert.deepEqual(plain(await quota.consumeAiQuota(friend, "aiAssistSol", day)), { ok: true, mode: "aiAssistSol", downgraded: false, remaining: 9 }, "Premium runs Sol");
-  assert.equal((await quota.consumeAiQuota(friend, "aiAssistQuality", day)).mode, "aiAssistSol", "Premium steps Astra down to Sol");
-  for (let index = 0; index < 8; index += 1) await quota.consumeAiQuota(friend, "aiAssistSol", day);
-  assert.equal((await quota.consumeAiQuota(friend, "aiAssistSol", day)).mode, "aiAssistCheap", "used-up Sol steps down to Luna");
+  // One model for now (2026-12-03): Premium is 20 Luna requests a day, an old Sol request runs on Luna.
+  assert.deepEqual(plain(await quota.consumeAiQuota(friend, "aiAssistSol", day)), { ok: true, mode: "aiAssistCheap", downgraded: true, remaining: 16 }, "Premium runs everything on Luna");
+  for (let index = 0; index < 16; index += 1) assert.equal((await quota.consumeAiQuota(friend, "aiAssistCheap", day)).ok, true);
+  assert.equal((await quota.consumeAiQuota(friend, "aiAssistCheap", day)).ok, false, "the 21st request on Premium is refused");
   const premiumAllowance = await quota.aiAllowance("friend", day);
-  assert.deepEqual(plain(premiumAllowance.used), { aiAssistCheap: 4, aiAssistSol: 10, aiAssistQuality: 0 }, "usage is counted per model (3 Free Luna earlier today, then 1 after Sol ran out)");
-  assert.equal(premiumAllowance.limit, 30, "the total is the sum over models");
+  assert.deepEqual(plain(premiumAllowance.used), { aiAssistCheap: 20, aiAssistSol: 0, aiAssistQuality: 0 }, "usage is counted per model (3 Free earlier today, then 17 on Premium)");
+  assert.equal(premiumAllowance.limit, 20, "the total is the sum over models");
 
   // Misuse guard (2026-11-20): a few requests a minute and a daily ceiling for everyone, admins and the owner included.
   {
@@ -216,9 +216,9 @@ for (const previewOnly of [false, true]) {
     assert.equal(await guarded.aiJobBelongsTo("unknown-job", { id: "stranger", owner: false }), false);
   }
 
-  // Pro adds Astra; Free clears plan and approval.
+  // Pro is more Luna requests (40); Free clears plan and approval.
   await quota.setAccountTier("friend", "pro", { grantedBy: "owner@example.com" }, day);
-  assert.equal((await quota.consumeAiQuota(friend, "aiAssistQuality", day)).mode, "aiAssistQuality", "Pro runs Astra");
+  assert.deepEqual(plain(await quota.consumeAiQuota(friend, "aiAssistQuality", day)), { ok: true, mode: "aiAssistCheap", downgraded: true, remaining: 19 }, "Pro runs on Luna with 40 a day");
   await quota.setAccountTier("friend", "free", {}, day);
   assert.equal((await quota.accountTier("friend", day)).tier, "free", "setting Free clears the old approval too");
   await quota.setAccountTier("friend", "premium", { until: "2026-11-20T00:00:00.000Z" }, day);
@@ -231,7 +231,7 @@ for (const previewOnly of [false, true]) {
   assert.equal((await quota.grantCalibrationReward("rookie", day)).granted, false, "the calibration reward is granted once");
   assert.equal((await quota.accountTier("rookie", new Date("2026-11-24T10:00:00Z"))).tier, "premium", "the reward week raises Free to Premium");
   assert.equal((await quota.accountTier("rookie", new Date("2026-11-26T10:00:00Z"))).tier, "free", "the reward week ends after 7 days");
-  assert.equal((await quota.consumeAiQuota(rookie, "aiAssistSol", new Date("2026-11-20T10:00:00Z"))).mode, "aiAssistSol", "the reward week includes Sol");
+  assert.deepEqual(plain(await quota.consumeAiQuota(rookie, "aiAssistSol", new Date("2026-11-20T10:00:00Z"))), { ok: true, mode: "aiAssistCheap", downgraded: true, remaining: 19 }, "the reward week gives Premium's 20 a day");
 
   assert.deepEqual(plain(await quota.consumeAiQuota({ id: "owner", owner: true, admin: true, via: "accessCode" }, "aiAssistQuality", day)), { ok: true, mode: "aiAssistQuality" }, "the owner is not limited and keeps the chosen model");
   await quota.setAccountAdmin("helper", true, day);
@@ -270,7 +270,7 @@ for (const previewOnly of [false, true]) {
 
   // Admin console usage records (user request 2026-11-19): AI requests per model and route, visits once an hour.
   const log = await stats.readAiDayLog("2026-11-18");
-  assert.ok(log.total > 0 && log.byModel.aiAssistSol >= 10 && log.byUser.friend > 0, "AI requests are logged per day, model and account");
+  assert.ok(log.total > 0 && log.byModel.aiAssistCheap >= 10 && log.byUser.friend > 0, "AI requests are logged per day, model and account");
   assert.ok(log.byUser.helper >= 25 && log.byUser.owner >= 1, "admins and the owner are logged too (no limit, still counted)");
   await quota.consumeAiQuota({ id: "logger", owner: false, admin: true, via: "account" }, "aiAssistSol", new Date("2026-11-17T10:00:00Z"), "coach-chat");
   assert.deepEqual(plain((await stats.readAiDayLog("2026-11-17")).byRoute), { "coach-chat": 1 }, "the route is logged");

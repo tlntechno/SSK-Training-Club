@@ -60,8 +60,8 @@ import { summarizeBodyTrend, summarizeLiftTrends, summarizeWeek } from "@/featur
 import { BLOCK_EXPLAINERS, FOCUS_OPTIONS, LOCATION_OPTIONS, SPLIT_OPTIONS, WEIGHT_OPTIONS, applySetupAnswers, limitationLabels, type TrainingSetupAnswers } from "@/features/training/profileSetup";
 import { AmrapWorkoutScreen } from "./AmrapWorkoutScreen";
 import { amrapElapsedMs, buildCustomWorkout, formatAmrapResult, type CustomWorkoutDraft } from "@/features/training/customWorkout";
-import { computeSuggestionBias, readSuggestionVotes } from "./suggestionCalibration";
-import { buildProgressionLearning, describeLearnedRate, learnedRateFor } from "@/features/training/progressionLearning";
+import { clearSuggestionVotes, computeSuggestionBias, readSuggestionVotes } from "./suggestionCalibration";
+import { attachLegacyVotes, buildProgressionLearning, describeLearnedRate, learnedRateFor } from "@/features/training/progressionLearning";
 import { setReactionCalibration, setReactionSignedIn } from "./aiReactions";
 import { ContinueSessionDialog } from "./ContinueSessionDialog";
 import "./palette.css";
@@ -89,7 +89,7 @@ import {
 import { clearStoredWorkoutFlow, clearWorkoutFlow, readWorkoutFlow } from "./workoutFlowStorage";
 import { buildAdaptiveCoachDecision, getTodaysCoachNote, getTodaysReadiness, normalizeTrainingBackup } from "@/features/training/adaptiveCoach";
 import { COACH_MODELS, getCoachProviderName, getStoredCoachModel, isBackgroundCoachMode } from "@/features/training/coachModels";
-import { ACCOUNT_TIERS, CALIBRATION_REWARD_DAYS, CALIBRATION_REWARD_POINTS, type AccountAllowance, type AccountTier, type TierModelMode } from "@/features/training/accountTiers";
+import { ACCOUNT_TIERS, CALIBRATION_REWARD_DAYS, CALIBRATION_REWARD_POINTS, type AccountAllowance, type AccountTier } from "@/features/training/accountTiers";
 import { getCoachCalibration } from "@/features/training/coachCalibration";
 import { buildAssessmentWorkout } from "@/features/training/assessment";
 import { estimateStartingLoad } from "@/features/training/startingLoad";
@@ -677,24 +677,6 @@ function accountAiLimit(authState: TrainingAuthState) {
   return authState.user.ai?.limit ?? 3;
 }
 
-/** Models a non-admin's plan includes; admins and access-code sign-ins can pick any model. */
-function planModelAllowed(authState: TrainingAuthState, mode: string) {
-  if (authState.status !== "authenticated" || authState.user?.admin !== false || !authState.user.ai?.limits) return true;
-  return (authState.user.ai.limits[mode as TierModelMode] ?? 0) > 0;
-}
-
-/**
- * The model a "Best quality" plan uses (2026-11-20: the AI can be slow, so the check-in offers Fast or Best quality):
- * the one chosen in Settings, or Sol when that is the quick Luna (Astra only when chosen on purpose, it costs more).
- * Undefined when the plan only includes Luna, so there is nothing to choose.
- */
-function qualityCoachMode(config: CoachProviderConfig, authState: TrainingAuthState): CoachProviderConfig["mode"] | undefined {
-  if (config.mode === "rulesOnly") return undefined;
-  const allowed = COACH_MODELS.filter((model) => planModelAllowed(authState, model.mode)).map((model) => model.mode as CoachProviderConfig["mode"]);
-  if (config.mode !== "aiAssistCheap" && allowed.includes(config.mode)) return config.mode;
-  return (["aiAssistSol", "aiAssistQuality"] as const).find((mode) => allowed.includes(mode));
-}
-
 function effectiveAiDailyLimit(config: CoachProviderConfig, authState: TrainingAuthState) {
   return Math.max(1, accountAiLimit(authState) ?? config.dailyRequestLimit ?? 3);
 }
@@ -789,6 +771,22 @@ export function TrainingApp() {
   // The latest data for sync callbacks that finish after later renders.
   const dataRef = useRef<TrainingBackup | null>(null);
   useEffect(() => { dataRef.current = data; }, [data]);
+  // Votes on suggestions used to stay on this device: move them onto the sets they were about so they sync and count
+  // everywhere (2026-12-03), then clear the device copy.
+  const legacyVotesMovedRef = useRef(false);
+  useEffect(() => {
+    if (!data || legacyVotesMovedRef.current) return;
+    legacyVotesMovedRef.current = true;
+    const votes = readSuggestionVotes();
+    if (!votes.length) return;
+    const changed = attachLegacyVotes(data.workouts, votes);
+    if (!changed.length) { clearSuggestionVotes(); return; }
+    const byId = new Map(changed.map((workout) => [workout.id, workout]));
+    void Promise.all(changed.map(saveWorkout)).then(() => {
+      setData((current) => current ? { ...current, workouts: current.workouts.map((workout) => byId.get(workout.id) ?? workout) } : current);
+      clearSuggestionVotes();
+    }).catch(() => { /* keep the device copy; try again next start */ });
+  }, [data]);
   // Errors go to the owner's admin console (2026-11-20).
   useEffect(() => installGlobalErrorReporting(), []);
   const [chosenDraftId, setChosenDraftId] = useState<string | null>(() => readChosenDraftId());
@@ -2781,10 +2779,9 @@ export function TrainingApp() {
     }
     aiPlanReadinessKeyRef.current = readinessPlanKey(requestReadiness);
     const controller = new AbortController();
-    // Fast uses Luna; Best quality uses the better model (see qualityCoachMode).
-    const qualityMode = qualityCoachMode(data.coachProviderConfig, authState);
-    // No choice made: the model in Settings, as before.
-    const planMode = !qualityMode || !requestReadiness.aiSpeed ? data.coachProviderConfig.mode : requestReadiness.aiSpeed === "quality" ? qualityMode : "aiAssistCheap";
+    // Every plan runs on Luna (2026-12-03): in the compact format the rules dose everything and Luna's picks matched
+    // the bigger models in a blind test at a fraction of the time and cost.
+    const planMode = "aiAssistCheap" as const;
     const timeoutMs = effectiveAiTimeoutMs({ ...data.coachProviderConfig, mode: planMode });
     const payload = { mode: planMode, timeoutMs, request: requestPayload };
     const handle: AiRequestHandle = { controller, endpoint: "/api/training/coach", payload };
@@ -3451,8 +3448,6 @@ export function TrainingApp() {
             coachNote={todaysCoachNote}
             planOpen={dashboardPlanOpen}
             openCheckIn={pendingCheckIn}
-            aiSpeedDefault={data.coachProviderConfig.mode === "aiAssistCheap" ? "fast" : "quality"}
-            aiQualityModel={(() => { const mode = qualityCoachMode(data.coachProviderConfig, authState); return mode ? COACH_MODELS.find((model) => model.mode === mode)?.label : undefined; })()}
             onCheckInClosed={() => setPendingCheckIn(false)}
             onPlanOpen={setDashboardPlanOpen}
             activeWorkoutTitle={getWorkoutLoggedCount(draftWorkout) > 0 || readWorkoutFlow(draftWorkout.id).startedAt || draftWorkout.format?.startedAt ? draftWorkout.title ?? "Today's workout" : undefined}
@@ -4280,8 +4275,7 @@ function ProfileScreen({
   const [draft, setDraft] = useState(profile);
   const [providerDraft, setProviderDraft] = useState(providerConfig);
   const aiOn = providerDraft.mode !== "rulesOnly";
-  const allowedModels = COACH_MODELS.filter((model) => planModelAllowed(authState, model.mode));
-  const firstAllowedMode = (allowedModels[0]?.mode ?? "aiAssistCheap") as CoachProviderConfig["mode"];
+  const firstAllowedMode: CoachProviderConfig["mode"] = "aiAssistCheap";
   const aiDailyLimit = accountAiLimit(authState) ?? providerDraft.dailyRequestLimit ?? 3;
   const modelLabel = COACH_MODELS.find((model) => model.mode === providerDraft.mode)?.label ?? "AI";
   /** Turning the AI on or off, or picking a model, saves right away. */
@@ -4454,17 +4448,6 @@ function ProfileScreen({
                 <p className="training-ai-hero__plan" data-testid="ai-limit-locked">{ACCOUNT_TIERS[authState.status === "authenticated" ? authState.user?.ai?.tier ?? "free" : "free"].label} plan: {accountAiLimit(authState)} a day. See Your plan for more.</p>
               )}
             </section>
-
-            {aiOn ? (
-              <div className="training-ai-models" role="radiogroup" aria-label="AI model">
-                {allowedModels.map((model) => (
-                  <button key={model.id} type="button" role="radio" aria-checked={providerDraft.mode === model.mode} data-testid={`ai-model-${model.mode}`} onClick={() => chooseCoachMode(model.mode)}>
-                    <span><strong>{model.label}</strong><small>{model.description}</small></span>
-                    <em>{model.mode === "aiAssistCheap" ? "Fast" : model.mode === "aiAssistSol" ? "Balanced" : "Deepest"}</em>
-                  </button>
-                ))}
-              </div>
-            ) : null}
 
             <details className="training-inner-disclosure training-ai-advanced">
               <summary><span>Advanced</span><small>Time limit and fallback</small></summary>
@@ -5144,7 +5127,8 @@ function incrementDailyAiRequestCount(now = new Date()) {
 }
 
 function normalizeCoachProviderConfig(config: CoachProviderConfig): CoachProviderConfig {
-  const mode = config.mode === "providerInterface" ? "rulesOnly" : config.mode;
+  // One AI model for now (2026-12-03): a saved Sol or Astra choice becomes Luna.
+  const mode = config.mode === "providerInterface" ? "rulesOnly" : config.mode === "aiAssistSol" || config.mode === "aiAssistQuality" ? "aiAssistCheap" : config.mode;
   const providerName = getCoachProviderName(mode);
   const model = getStoredCoachModel(mode);
   const requestedDailyLimit = config.dailyRequestLimit && config.dailyRequestLimit > 0 ? config.dailyRequestLimit : 3;

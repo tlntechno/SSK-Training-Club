@@ -2966,15 +2966,29 @@ console.log("Training domain tests passed: scoring, adaptations, history integri
   assert.equal(learn.setLearningEvent(set({ pain: true, weightKg: 80 }), ctx), undefined, "Pain sets teach nothing about step size");
 
   const workout = (sets, exerciseId = "bench-press", date = "2026-12-01T10:00:00Z") => ({ id: Math.random().toString(36), date, completed: true, exercises: [{ id: "e", exerciseId, plannedSets: sets.length, targetRepRange: [4, 6], trainingFocus: "strength", targetRir: 1, sets }] });
-  assert.equal(learn.learningRate([]), 1, "No events: rate 1");
-  const tooLight = learn.buildProgressionLearning([workout([set({ weightKg: 110 }), set({ weightKg: 110 }), set({ feedback: { difficulty: 1 } }), set({ feedback: { difficulty: 1 } })])]);
-  assert.equal(tooLight.byExercise["bench-press"].rate, 2, "Four undershoots: rate 2");
-  const tooHeavy = learn.buildProgressionLearning([workout(Array.from({ length: 4 }, () => set({ weightKg: 90 })))]);
-  assert.equal(tooHeavy.byExercise["bench-press"].rate, 0.5, "Four overshoots: clamped at 0.5");
-  assert.equal(learn.learningRate(Array.from({ length: 12 }, () => ({ signal: "under" }))), 2.5, "Clamped at 2.5");
-  assert.equal(learn.learnedRateFor(learn.buildProgressionLearning([workout([set({ weightKg: 110 })], "squat"), workout(Array.from({ length: 3 }, () => set({ weightKg: 110 })), "row")]), "squat"), 2, "Fewer than 3 events on a lift: the overall rate");
+  // Weight by size: a 20% raise counts three times a 5% one.
+  assert.equal(learn.setLearningEvent(set({ weightKg: 105 }), ctx).weight, 1);
+  assert.equal(learn.setLearningEvent(set({ weightKg: 115 }), ctx).weight, 2);
+  assert.equal(learn.setLearningEvent(set({ weightKg: 120 }), ctx).weight, 3);
+  assert.equal(learn.buildProgressionLearning([]).globalRate, 1, "No events: rate 1");
+  // Global × local (owner's call): someone who keeps raising bench a lot gets bolder suggestions everywhere, most on bench.
+  const raiser = learn.buildProgressionLearning([workout(Array.from({ length: 4 }, () => set({ weightKg: 120 })))]);
+  assert.equal(raiser.globalRate, 1.48, "Each event moves the global part a little (4 × weight 3 × 0.04)");
+  assert.equal(raiser.byExercise["bench-press"].local, 2, "…and the lift's own part a lot (capped at ×2)");
+  assert.equal(learn.learnedRateFor(raiser, "bench-press"), 2.5, "Bench: global × local, capped at 2.5");
+  assert.equal(learn.learnedRateFor(raiser, "squat"), 1.48, "Other lifts get the global part only");
+  const lowerer = learn.buildProgressionLearning([workout(Array.from({ length: 4 }, () => set({ weightKg: 90 })))]);
+  assert.ok(learn.learnedRateFor(lowerer, "bench-press") < 0.6 && lowerer.globalRate < 1 && lowerer.globalRate >= 0.7, "Lowering shrinks steps, most on that lift");
+  assert.equal(learn.learnedRateFor(learn.buildProgressionLearning([workout([set({ weightKg: 105 })], "squat")]), "squat"), 1.2, "One small raise: ×1.04 global × ×1.15 local");
   const legacy = learn.buildProgressionLearning([], [{ at: "2026-11-01T00:00:00Z", exerciseId: "bench-press", verdict: "tooHeavy" }]);
-  assert.equal(legacy.globalRate, 0.75, "Older device-only votes still count");
+  assert.equal(legacy.globalRate, 0.96, "Older device-only votes still count");
+
+  // Device-only votes move onto the set they were about, so they sync.
+  const voted = workout([set({ id: "a", completedAt: "2026-12-01T10:00:00Z" }), set({ id: "b", completedAt: "2026-12-01T10:05:00Z" })]);
+  const moved = learn.attachLegacyVotes([voted], [{ at: "2026-12-01T10:06:00Z", exerciseId: "bench-press", verdict: "tooLight" }, { at: "2026-12-01T10:07:00Z", exerciseId: "squat", verdict: "tooHeavy" }]);
+  assert.equal(moved.length, 1);
+  assert.deepEqual(moved[0].exercises[0].sets.map((item) => item.suggestionVote?.verdict), [undefined, "tooLight"], "The vote lands on the latest set before it");
+  assert.equal(learn.attachLegacyVotes([voted], [{ at: "2027-03-01T00:00:00Z", exerciseId: "bench-press", verdict: "tooLight" }]).length, 0, "Votes too old to match are dropped");
 
   // The rate scales the next session's jump and the next set's step.
   const planner = require(join(buildDir, "planner.js"));
@@ -3028,7 +3042,7 @@ console.log("Training domain tests passed: scoring, adaptations, history integri
   assert.deepEqual(summary.events30d, { under: 3, over: 3, onTarget: 1 });
   assert.deepEqual(summary.ratingSpread30d.strength, [1, 0, 0, 1, 1], "Ratings are counted per focus");
   assert.equal(summary.flag, null, "Balanced overall: no account flag");
-  const careful = learn.summarizeCoachLearning([w("squat", Array.from({ length: 4 }, () => s({ weightKg: 110 })))], new Date("2026-12-03T00:00:00Z"));
+  const careful = learn.summarizeCoachLearning([w("squat", Array.from({ length: 8 }, () => s({ weightKg: 115 })))], new Date("2026-12-03T00:00:00Z"));
   assert.equal(careful.flag, "tooCareful", "An account whose suggestions keep feeling light is flagged");
   console.log("Coach learning admin tests passed: per-lift flags, 30-day counts, rating spread, account flag.");
 }

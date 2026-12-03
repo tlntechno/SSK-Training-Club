@@ -380,7 +380,8 @@ test.describe("Adaptive AI Training Coach", () => {
     await expect(page.getByLabel("Name optional")).toHaveValue("E2E Fresh User");
   });
 
-  test("one switch turns the AI coach on, and the chosen model (Sol) is kept", async ({ page }, testInfo) => {
+  // 2026-12-03: one model for now; a saved Sol choice runs on Luna and there is no model list.
+  test("one switch turns the AI coach on, and plans run on Luna", async ({ page }, testInfo) => {
     let requestedMode: string | undefined;
     const completed = await readAiFixture("ai-success-response");
     await page.route("**/api/training/coach", async (route) => {
@@ -394,22 +395,20 @@ test.describe("Adaptive AI Training Coach", () => {
     // One switch turns the AI coach on; picking a model saves right away. Costs live in the admin console.
     const turnOn = page.getByTestId("ai-turn-on");
     if (await turnOn.isVisible().catch(() => false)) await turnOn.click();
-    const model = page.getByRole("radiogroup", { name: "AI model" });
-    await expect(model.getByRole("radio")).toHaveText([/GPT-6 Luna/, /GPT-6\.1 Sol/, /GPT-6 Astra/]);
-    await model.getByRole("radio", { name: /GPT-6\.1 Sol/ }).click();
-    await expect(model.getByRole("radio", { name: /GPT-6\.1 Sol/ })).toHaveAttribute("aria-checked", "true");
+    await expect(page.getByRole("radiogroup", { name: "AI model" })).toHaveCount(0);
+    await expect(page.getByTestId("ai-turn-off")).toBeVisible();
     await expect(page.getByTestId("ai-cost-estimates")).toHaveCount(0);
     await page.getByTestId("ai-coach-hero").screenshot({ path: testInfo.outputPath("ai-coach-settings.png") });
     await page.reload();
     await gotoTab(page, "Profile");
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await openDetails(page.locator(".training-provider-panel"));
-    await expect(page.getByRole("radiogroup", { name: "AI model" }).getByRole("radio", { name: /GPT-6\.1 Sol/ })).toHaveAttribute("aria-checked", "true");
+    await expect(page.getByTestId("ai-turn-off")).toBeVisible();
     await gotoTab(page, "Dashboard");
     await openTodayPlan(page);
     await page.getByTestId("generate-ai-plan").click();
     await expect(page.getByRole("tab", { name: "AI workout", exact: true })).toBeVisible();
-    expect(requestedMode).toBe("aiAssistSol");
+    expect(requestedMode).toBe("aiAssistCheap");
   });
 
   test("Momentum habits award once, celebrate, persist, and open the reward vault", async ({ page }) => {
