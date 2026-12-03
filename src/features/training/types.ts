@@ -504,6 +504,8 @@ export interface WorkoutSession {
   format?: AmrapFormat;
   /** "user": put together in the workout builder rather than planned by the coach. */
   builtBy?: "user";
+  /** An AMRAP to run right after this workout's main part (2026-12-03), started as part 2 of the same session. */
+  finisher?: AmrapFinisher;
   /** "assessment": the starting point test that measures strength per movement pattern and fitness. */
   purpose?: "assessment";
   illnessLevel?: IllnessLevel;
@@ -610,6 +612,33 @@ export interface BodyMetric {
   recoveryRating?: 1 | 2 | 3 | 4 | 5;
 }
 
+export type SessionKind = "lift" | "cardio" | "amrap";
+/** Which half of the body a session or AMRAP mostly works. */
+export type BodyRegion = "upper" | "lower" | "full";
+
+export interface SessionDetails {
+  /** Lift weights: which part of the body; missing = the coach picks. */
+  liftRegion?: BodyRegion;
+  /** AMRAP: keep last time's stations, or a new structure. */
+  amrapMode?: "same" | "switch";
+  amrapRegion?: BodyRegion;
+  amrapMinutes?: number;
+  cardioType?: "running" | "crosstrainer" | "walking" | "cycling";
+  cardioStyle?: "easy" | "intervals";
+}
+
+/** An AMRAP that follows the main part of a planned workout, started as part 2 when that part is finished. */
+export interface AmrapFinisher {
+  title: string;
+  durationMin: number;
+  region: BodyRegion;
+  items: { exerciseId: string; reps: number; weightKg?: number; note?: string }[];
+  /** Why this AMRAP and this load, shown on the plan ("Last time 6 rounds felt Comfy, so 16 kg"). */
+  reason?: string;
+  /** "last": last time's stations; "template": a built-in AMRAP; "coach": a circuit the coach put together. */
+  source: "last" | "template" | "coach";
+}
+
 export interface ReadinessCheckIn {
   id: string;
   date: string;
@@ -630,8 +659,12 @@ export interface ReadinessCheckIn {
    * applies what it suggested, "asPlanned" or no answer keeps the normal plan (2026-12-03: no silent downgrades).
    */
   headsUp?: "easier" | "asPlanned";
-  /** How an AI plan for this check-in is generated: a quick model, or the best one the plan includes. */
+  /** Older check-ins: a quick or the best model (no longer offered since 2026-12-03, kept so old records still load). */
   aiSpeed?: "fast" | "quality";
+  /** What the user wants to do today (2026-12-03), several allowed; empty or missing = the coach decides. */
+  sessionKinds?: SessionKind[];
+  /** Details picked on the session cards. */
+  sessionDetails?: SessionDetails;
   note?: string;
   muscleSoreness?: MuscleSorenessEntry[];
   painAreas?: MuscleGroup[];

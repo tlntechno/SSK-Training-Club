@@ -47,6 +47,7 @@ const tsc = spawnSync(
     join(rootDir, "src", "features", "training", "trainingContext.ts"),
     join(rootDir, "src", "features", "training", "planner.ts"),
     join(rootDir, "src", "features", "training", "ratingOutcome.ts"),
+    join(rootDir, "src", "features", "training", "amrapPlan.ts"),
     join(rootDir, "src", "features", "training", "substitutions.ts"),
     join(rootDir, "src", "features", "training", "adaptiveCoach.ts"),
     join(rootDir, "src", "features", "training", "customWorkout.ts"),
@@ -3045,4 +3046,51 @@ console.log("Training domain tests passed: scoring, adaptations, history integri
   const careful = learn.summarizeCoachLearning([w("squat", Array.from({ length: 8 }, () => s({ weightKg: 115 })))], new Date("2026-12-03T00:00:00Z"));
   assert.equal(careful.flag, "tooCareful", "An account whose suggestions keep feeling light is flagged");
   console.log("Coach learning admin tests passed: per-lift flags, 30-day counts, rating spread, account flag.");
+}
+
+{
+  // AMRAP choice (2026-12-03): same stations as last time, load from its rating, region away from recent work.
+  const amrap = require(join(buildDir, "amrapPlan.js"));
+  const upperIds = ["kettlebell-pullover-triceps-extension", "kettlebell-curl-press-out", "kettlebell-crush-curl-to-press", "kettlebell-upright-row", "kettlebell-halo"];
+  assert.equal(amrap.amrapRegion(upperIds), "upper");
+  assert.equal(amrap.amrapRegion(["kettlebell-swing", "goblet-squat", "kettlebell-horn-push-up"]), "lower");
+  assert.equal(amrap.amrapRegion(["kettlebell-bent-over-row", "kettlebell-clean", "kettlebell-crush-press", "kettlebell-swing", "kettlebell-around-the-world", "kettlebell-reverse-lunge", "kettlebell-horn-push-up"]), "full");
+
+  const amrapWorkout = (ids, { difficulty = 3, rounds = 6, weight = 12, minutes = 15, title = "15-min upper complex", date = "2026-12-01T10:00:00Z" } = {}) => ({
+    id: Math.random().toString(36), date, completedAt: date, completed: true, title, sessionType: "full body", blockId: "strength",
+    format: { kind: "amrap", durationMin: minutes, result: { rounds, extraReps: 0, difficulty } },
+    exercises: ids.map((exerciseId, index) => ({ id: `e${index}`, exerciseId, plannedSets: 1, targetRepRange: [6, 6], recommendedWeightKg: weight, sets: [{ id: `s${index}`, type: "working", reps: 6 * rounds, weightKg: weight, completedAt: date }] }))
+  });
+  const lastUpper = amrapWorkout(upperIds, { difficulty: 2 });
+  const same = amrap.pickAmrap({ workouts: [lastUpper], region: "upper" });
+  assert.equal(same.source, "last", "Same as last time reuses the stations");
+  assert.deepEqual(same.items.map((item) => item.exerciseId), upperIds, "…in the same order");
+  assert.equal(same.durationMin, 15, "…and minutes");
+  assert.ok(same.items.filter((item) => item.weightKg !== undefined).every((item) => item.weightKg === 16), "Comfy last time: next bell size (12 → 16)");
+  assert.match(same.reason, /16 kg instead of 12 kg/);
+  const brutal = amrap.pickAmrap({ workouts: [amrapWorkout(upperIds, { difficulty: 5 })], region: "upper" });
+  assert.ok(brutal.items.every((item) => item.weightKg === 12), "Brutal last time: same load");
+  assert.match(brutal.reason, /match it/);
+  assert.ok(amrap.pickAmrap({ workouts: [amrapWorkout(upperIds, { difficulty: 2 })], region: "upper", learnedRate: 0.6 }).items.every((item) => item.weightKg === 12 && item.reps === 7), "A careful learned rate adds a rep instead of a bell");
+
+  // Region away from recently loaded muscles.
+  const legsLoaded = amrap.pickAmrap({ workouts: [], protectedMuscles: ["quads", "glutes"] });
+  assert.equal(legsLoaded.region, "upper", "Recent legs: an upper-body AMRAP");
+  assert.match(legsLoaded.reason, /Legs were trained recently/);
+  assert.equal(amrap.pickAmrap({ workouts: [], protectedMuscles: ["chest", "triceps"] }).region, "lower", "Recent upper body: lower-body AMRAP");
+
+  // Switch it up: something other than last time; no history: a built-in AMRAP for the region.
+  const switched = amrap.pickAmrap({ workouts: [lastUpper], region: "upper", mode: "switch" });
+  assert.notDeepEqual(switched.items.map((item) => item.exerciseId).sort(), [...upperIds].sort(), "Switch it up gives a different structure");
+  assert.equal(amrap.pickAmrap({ workouts: [], region: "upper" }).source, "template", "First AMRAP: a built-in one for the region");
+  assert.equal(amrap.pickAmrap({ workouts: [], region: "upper", minutes: 10 }).durationMin, 10, "Minutes follow the user's choice");
+
+  // Safety: pain areas drop stations, illness means no AMRAP.
+  const painFree = amrap.pickAmrap({ workouts: [lastUpper], region: "upper", painAreas: ["triceps"] });
+  assert.ok(painFree.items.every((item) => !["kettlebell-pullover-triceps-extension"].includes(item.exerciseId)), "A pain area drops the stations that load it");
+  assert.equal(amrap.pickAmrap({ workouts: [lastUpper], illness: true }), undefined, "Illness: no AMRAP");
+  const draft = amrap.finisherDraft(same);
+  assert.equal(draft.kind, "amrap");
+  assert.equal(draft.items.length, same.items.length);
+  console.log("AMRAP choice tests passed: region tagging, same structure, load from rating, region away from recent work, switch, pain and illness.");
 }
