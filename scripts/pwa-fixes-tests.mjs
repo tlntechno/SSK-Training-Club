@@ -115,7 +115,7 @@ try {
       const html = renderToStaticMarkup(React.createElement(WorkoutCheckIn, { initial, dayKey: "2026-11-16", aiEnabled: false, onClose() {}, onSave() {} }));
       assert.match(html, /Draft note kept/);
       assert.match(html, /value="45"/);
-      assert.match(html, /<small>2 \/ 3<\/small>/);
+      assert.match(html, /<small>2 \/ 4<\/small>/);
     } finally { delete globalThis.window; }
   });
 

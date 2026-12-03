@@ -19,6 +19,7 @@ const severityLabels = { mild: "Mild", sore: "Sore", verySore: "Very sore", pain
 const severityChoices: (MuscleSorenessSeverity | "pain")[] = ["mild", "sore", "verySore", "pain"];
 const steps = ["Body signals", "Session setup", "Sore areas", "Today's session"];
 const LAST_STEP = steps.length - 1;
+const DEFAULT_SESSION_PREVIEW: SessionTypePreview = { coachLean: "The coach plans from how you feel", amrap: {}, cardioTypes: ["running", "crosstrainer", "walking"] };
 
 export function WorkoutCheckIn({ initial, dayKey, aiEnabled, sessionPreview, onClose, onSave }: {
   initial: ReadinessCheckIn;
@@ -26,7 +27,7 @@ export function WorkoutCheckIn({ initial, dayKey, aiEnabled, sessionPreview, onC
   dayKey: string;
   aiEnabled: boolean;
   /** What the session cards show before anything is generated (2026-12-03). */
-  sessionPreview: SessionTypePreview;
+  sessionPreview?: SessionTypePreview;
   onClose: () => void;
   onSave: (value: ReadinessCheckIn, generate: boolean) => void;
 }) {
@@ -134,7 +135,7 @@ export function WorkoutCheckIn({ initial, dayKey, aiEnabled, sessionPreview, onC
         })}
       </section>
       <section id="checkin-step-3" role="tabpanel" aria-labelledby="checkin-tab-3" hidden={step !== 3} className="training-checkin-fields">
-        <SessionTypePicker kinds={value.sessionKinds ?? []} details={value.sessionDetails ?? {}} preview={sessionPreview} onChange={(sessionKinds, sessionDetails) => setValue((current) => ({ ...current, sessionKinds, sessionDetails }))} />
+        <SessionTypePicker kinds={value.sessionKinds ?? []} details={value.sessionDetails ?? {}} preview={sessionPreview ?? DEFAULT_SESSION_PREVIEW} onChange={(sessionKinds, sessionDetails) => setValue((current) => ({ ...current, sessionKinds, sessionDetails }))} />
       </section>
       {/* Floating on every step: the next step (with an arrow) and a quiet "save and close". */}
       <FloatingAction className="training-checkin-dock" label="Check-in actions">

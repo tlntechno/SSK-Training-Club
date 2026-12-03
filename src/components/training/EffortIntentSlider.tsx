@@ -10,7 +10,7 @@ export function EffortIntentSlider({ value, onChange }: { value: EffortIntent | 
   return <label className="training-readiness-slider training-effort-intent" data-level={current.level}>
     <span>Session intensity<strong>{current.label}</strong></span>
     <input type="range" min="1" max="5" step="1" data-testid="effort-intent" aria-label="Session intensity" aria-valuetext={`${current.label}: ${current.caption}`} value={current.level} onChange={(event) => onChange(normalizeEffortIntent(Number(event.target.value)))} />
-    <small><em>Very light</em><em>Heavy</em></small>
+    <small><em>Very light</em><em>Max</em></small>
     <p className="training-effort-intent__caption" aria-live="polite">“{current.caption}”</p>
   </label>;
 }
