@@ -53,7 +53,5 @@ export function formatEffortTarget(rir: number, rpe: number | undefined, languag
   return language === "technical" ? `target ${rir} RIR${rpe != null ? ` / RPE ${rpe}` : ""}` : `stop with ~${rir} left in the tank`;
 }
 
-/** Rating-only mode: turn the after-set rating into reps left for the coach (3 = on target). */
-export function reserveFromRating(difficulty: number, targetRir: number) {
-  return Math.max(0, Math.min(6, targetRir + (3 - difficulty)));
-}
+/** Rating-only mode: turn the after-set rating into reps left for the coach, relative to what the set aimed for. */
+export { reserveFromAim as reserveFromRating } from "@/features/training/aimRating";

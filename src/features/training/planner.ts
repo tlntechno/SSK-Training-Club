@@ -5,6 +5,7 @@ import { buildTrainingDurationPolicy } from "./durationPolicy";
 import { getContextualLoadCeiling, getExerciseHistorySamples, getLoadAnchor, getSorenessLoadAdjustment, selectContextualLoadReference, type ContextualLoadReference, type DesiredLoadContext } from "./loadPrescription";
 import { countsTowardPerformance, countsTowardPlannedWork } from "./setSemantics";
 import { chooseGrip, defaultGrip, entryExercise, exerciseWithGrip, gripHistoryFilter, gripLoadMode, validGripFor } from "./exerciseGrips";
+import { aimRating, hardIsTheTarget } from "./aimRating";
 import { allowedFocuses, cycleEffort, cycleFocus, intentEffort, intentSetDelta, isHeavyBarbellCompound, lastSetReserve, strengthRepRange } from "./doseRules";
 import { exercises, getBlock, getExercise, getBaseExercise } from "./seed";
 import { limitationPenalty, locationAllowsExercise } from "./profileSetup";
@@ -803,6 +804,11 @@ export function buildDeterministicNextSetSuggestion(exercise: Exercise, entry: E
   const nextType: SetEntry["type"] = focus === "prehab" || lastSet.type === "prehab" ? "prehab" : lastSet.type === "warmup" ? "working" : lastSet.type;
   const highEffort = (lastSet.rpe ?? 0) >= 9.5 || (lastSet.rir ?? 3) <= 0;
   const missed = lastSet.reps < targetLow;
+  // What the last set aimed for (2026-12-03): a set to failure or 1 in reserve on strength / muscle-building work
+  // is meant to be hard, so a hard set with every rep made holds the load instead of trimming it.
+  const aimedRir = lastSet.suggestedRir ?? defaultRir;
+  const aimed = aimRating(aimedRir, focus);
+  const hardOnPurpose = hardIsTheTarget(focus, exercise.mainLift) && aimedRir <= 1;
   const pain = lastSet.pain;
   let stopTraining = pain;
   let activeLoadCeiling: number | undefined;
@@ -857,11 +863,15 @@ export function buildDeterministicNextSetSuggestion(exercise: Exercise, entry: E
     reason = PAIN_STOP_REASON;
     caution = "Swap to a pain-free movement or rest it. Get it checked if the pain persists.";
     confidence = "high";
+  } else if (!assistanceMode && highEffort && !missed && hardOnPurpose) {
+    targetReps = Math.max(targetLow, Math.min(targetHigh, lastSet.reps));
+    reason = "Every rep made at full effort: that's exactly where this set should be. Same load next set.";
+    confidence = "high";
   } else if (!assistanceMode && (missed || highEffort)) {
     recommendedWeightKg = lastWeight ? roundLoad(lastWeight * 0.975) : undefined;
     targetReps = targetLow;
-    targetRir = Math.max(defaultRir, 2);
-    targetRpe = Math.min(defaultRpe, 8);
+    targetRir = hardOnPurpose ? defaultRir : Math.max(defaultRir, 2);
+    targetRpe = Math.min(defaultRpe, 10 - targetRir);
     reason = missed ? "Last set missed the lower rep target. Hold or trim slightly." : "Last set was high effort. Keep the next one controlled.";
     confidence = "high";
   } else if (!assistanceMode && (cleanTop || highReserveUsefulSet) && lastWeight) {
@@ -949,24 +959,44 @@ export function buildDeterministicNextSetSuggestion(exercise: Exercise, entry: E
   // A stop (pain, or pain/very high soreness on the working muscles) is final for this set: feedback may not
   // replace the stop reason or add progression/load text to it.
   if (feedback && !stopTraining) {
+    // Ratings are judged against the set's aim (2026-12-03): harder than aimed eases off, easier than aimed goes up.
+    // Brutal on a max-strength or to-failure set with every rep made is on target. A low check-in no longer forces a
+    // cut by itself; it only adds to a rating that was already harder than aimed.
+    const harder = feedback.difficulty - aimed;
     const lowReadiness = Boolean(readiness && ((readiness.energy ?? 3) <= 2 || readiness.sleepQuality <= 2 || readiness.stress >= 4 || readiness.soreness >= 4 || readiness.pain));
-    const reduce = feedback.difficulty >= 4 || feedback.capacity === "less" || feedback.repQuality === "grindy" || lowReadiness;
-    const reserveAgrees = typeof lastSet.rir === "number" && lastSet.rir >= 3 && !highEffort && !missed && !pain;
+    const struggled = missed || feedback.capacity === "less" || feedback.repQuality === "grindy";
+    const reduce = feedback.capacity === "less" || feedback.repQuality === "grindy" || (harder > 0 && (struggled || harder >= 2 || !hardIsTheTarget(focus, exercise.mainLift) || lowReadiness));
+    const reserveAgrees = typeof lastSet.rir === "number" && lastSet.rir >= Math.min(3, aimedRir + 2) && !highEffort && !missed && !pain;
     if (reduce) {
-      const severe = feedback.difficulty === 5;
+      const severe = feedback.difficulty === 5 && (missed || harder >= 2);
       // While the load is still being found, cut deeper so the next set lands closer.
       if (typeof lastWeight === "number" && typeof recommendedWeightKg === "number") recommendedWeightKg = roundLoad(Math.min(recommendedWeightKg, lastWeight * (severe ? (exploring ? 0.82 : 0.9) : (exploring ? 0.9 : 0.95))));
       if (assistanceMode && typeof lastAssistance === "number") recommendedAssistanceKg = Math.max(recommendedAssistanceKg ?? lastAssistance, lastAssistance + (severe ? 5 : 2.5));
       targetReps = targetLow;
-      targetRir = Math.max(targetRir, severe ? 4 : 3);
-      targetRpe = Math.min(targetRpe, severe ? 6 : 7);
-      reason = severe ? "That set felt very hard. Reduce the load and leave at least 4 reps in reserve." : "Your feedback calls for less fatigue. Hold or reduce load and use the lower end of today's rep range.";
+      targetRir = Math.max(targetRir, Math.min(4, aimedRir + (severe ? 2 : 1)));
+      targetRpe = Math.min(targetRpe, 10 - targetRir);
+      reason = severe ? `That set was a lot harder than planned. Reduce the load and leave ${targetRir} reps in reserve.` : "Harder than planned. Ease the load a notch and use the lower end of today's rep range.";
       caution = "Keep today's focus. Stop or swap if pain or poor technique persists.";
-    } else if (feedback.difficulty <= 2 || feedback.capacity === "same" || feedback.repQuality === "mixed") {
-      // "Easy" (1) progresses unless the logged set contradicts it; "Moderate" (2) also needs logged reserve to agree.
+    } else if (harder >= 0 && feedback.capacity !== "same" && feedback.repQuality !== "mixed") {
+      // On target (or one step harder on a set meant to be hard, every rep made): same load, same reps.
+      targetReps = Math.max(targetLow, Math.min(targetHigh, lastSet.reps));
+      if (typeof lastWeight === "number" && typeof recommendedWeightKg === "number") {
+        // Keep the load; if today's ceiling says that many reps won't fit at the planned reserve, aim for a rep or two
+        // fewer at the same load (still inside the range) rather than shaving the weight.
+        const fits = (reps: number) => (ceilingAtReps?.(reps) ?? Infinity) >= lastWeight - 0.01;
+        let reps = targetReps;
+        while (reps > targetLow && !fits(reps)) reps -= 1;
+        if (fits(reps) && !sorenessLimited) { recommendedWeightKg = lastWeight; targetReps = reps; activeLoadCeiling = ceilingAtReps?.(reps) ?? activeLoadCeiling; }
+        else recommendedWeightKg = Math.min(recommendedWeightKg, lastWeight);
+      }
+      if (assistanceMode && typeof lastAssistance === "number") recommendedAssistanceKg = Math.max(recommendedAssistanceKg ?? lastAssistance, lastAssistance);
+      const held = harder > 0 ? "Every rep made at full effort: that's where this set should be. Same load next set." : "Spot on. Same load next set.";
+      reason = protectiveReason ? `${protectiveReason} ${held}` : held;
+    } else if (harder < 0 || feedback.capacity === "same" || feedback.repQuality === "mixed") {
+      // Easier than aimed progresses unless the logged set contradicts it; one step easier also needs the reserve to agree.
       const cleanSet = !highEffort && !missed && !pain && feedback.capacity !== "same" && feedback.repQuality !== "mixed";
-      const allowProgress = cleanSet && !sorenessLimited && (feedback.difficulty === 1 ? (lastSet.rir ?? 2) >= 2 : feedback.difficulty === 2 && reserveAgrees);
-      const step = allowProgress && typeof lastWeight === "number" ? getFeedbackLoadStep(exercise, focus, nextType, feedback.difficulty, lastWeight, reserve, bias, exploring) : { increaseKg: 0, reason: "" };
+      const allowProgress = cleanSet && !sorenessLimited && harder < 0 && (feedback.difficulty === 1 ? (lastSet.rir ?? 2) >= 2 : harder <= -2 || reserveAgrees || typeof lastSet.rir !== "number");
+      const step = allowProgress && typeof lastWeight === "number" ? getFeedbackLoadStep(exercise, focus, nextType, feedback.difficulty, lastWeight, Math.max(0, reserve - aimedRir), bias, exploring) : { increaseKg: 0, reason: "" };
       if (step.increaseKg > 0) feedbackProgression = step;
       if (typeof lastWeight === "number" && typeof recommendedWeightKg === "number") {
         recommendedWeightKg = step.increaseKg > 0 ? Math.max(recommendedWeightKg, lastWeight + step.increaseKg) : Math.min(recommendedWeightKg, lastWeight);
@@ -975,9 +1005,13 @@ export function buildDeterministicNextSetSuggestion(exercise: Exercise, entry: E
       if (step.increaseKg > 0) {
         // Same reps at the heavier load; today's ceiling is re-read for that rep target, not the top of the range.
         targetReps = Math.max(targetLow, Math.min(targetHigh, lastSet.reps));
+        // Strength: when the full jump doesn't fit at the same reps, take the weight and fewer reps (inside the range).
+        if (hardIsTheTarget(focus, exercise.mainLift) && focus !== "hypertrophy" && typeof lastWeight === "number" && ceilingAtReps) {
+          while (targetReps > targetLow && (ceilingAtReps(targetReps) ?? Infinity) < lastWeight + step.increaseKg - 0.01) targetReps -= 1;
+        }
         activeLoadCeiling = ceilingAtReps?.(targetReps) ?? activeLoadCeiling;
       }
-      const feedbackReason = allowProgress ? step.reason : sorenessLimited && feedback.difficulty <= 2 ? "The set felt easy, but today's limits hold the load." : "Hold the load. An easy feeling alone is not enough to progress without matching logged reserve and clean reps.";
+      const feedbackReason = allowProgress && step.increaseKg > 0 ? step.reason : sorenessLimited && harder < 0 ? "The set felt easy, but today's limits hold the load." : allowProgress ? step.reason || "Hold the load and keep the reps clean." : "Hold the load. An easy feeling alone is not enough to progress without matching logged reserve and clean reps.";
       // Feedback never hides today's protective limit (soreness floor or lower load ceiling); a progression
       // restates the ceiling itself below when it limits the jump.
       reason = protectiveReason && !(step.increaseKg > 0) ? `${protectiveReason} ${feedbackReason}` : feedbackReason;
@@ -987,6 +1021,13 @@ export function buildDeterministicNextSetSuggestion(exercise: Exercise, entry: E
     }
   }
   targetReps = Math.max(targetLow, Math.min(targetHigh, targetReps));
+  // The next set is the last planned work set and goes further (to failure) when the plan says so and nothing eased it.
+  const workDone = entry.sets.filter((set) => set.completedAt && set.type !== "warmup").length;
+  if (!stopTraining && typeof entry.lastSetTargetRir === "number" && workDone === entry.plannedSets - 1 && targetRir <= defaultRir && !sorenessLimited && !missed) {
+    targetRir = entry.lastSetTargetRir;
+    targetRpe = 10 - targetRir;
+    reason = `${reason} Last set: go all out, stop only when the form breaks.`;
+  }
 
   if (perHandMode) {
     recommendedPerHandKg = typeof recommendedWeightKg === "number" ? roundLoadToStep(recommendedWeightKg / 2, recommendedWeightKg >= 40 ? 1 : 0.5) : recommendedPerHandKg;
@@ -1813,10 +1854,15 @@ function getPlannedSetCount(exercise: Exercise, option: AdaptivePlanOption, prot
  * explosive/endurance a single step at most, and prehab/recovery never (they stay light on purpose).
  * Today's readiness/soreness load ceiling is applied afterwards by the caller.
  */
-function getFeedbackLoadStep(exercise: Exercise, focus: TrainingFocus | undefined, setType: SetEntry["type"], difficulty: number, weightKg: number, reserve: number, bias = 0, exploring = false) {
+/**
+ * Load step after a set that felt easier than aimed (2026-12-03). Strength: Breezy +12.5%, Comfy +7.5%, Just right
+ * +2.5%; muscle-building: +7.5% / +5% / +2.5%. `reserveAboveAim`: reps left beyond the aim; each one beyond 3 adds 2.5%.
+ * Scaled by the user's feedback (bias) and bigger while the load is still being found; capped at 30%.
+ */
+function getFeedbackLoadStep(exercise: Exercise, focus: TrainingFocus | undefined, setType: SetEntry["type"], difficulty: number, weightKg: number, reserveAboveAim: number, bias = 0, exploring = false) {
   const unit = getPracticalLoadStep(exercise, weightKg);
   const easy = difficulty === 1;
-  const extraReserve = Math.max(0, reserve - 3);
+  const extraReserve = Math.max(0, reserveAboveAim - 3);
   if (setType === "prehab" || focus === "prehab" || focus === "recovery") {
     return { increaseKg: 0, reason: "Prehab work stays light on purpose. Keep the load and make every rep smooth." };
   }
@@ -1829,13 +1875,14 @@ function getFeedbackLoadStep(exercise: Exercise, focus: TrainingFocus | undefine
   const strength = focus === "strength" || (!focus && exercise.mainLift);
   // Feedback scales the jump (bias -3..3 -> x0.4..x1.6), and an unknown load ("exploring") roughly doubles it so
   // the right weight is found in a set or two. Minimum steps and safety limits still apply.
-  const percent = Math.min(0.25, (strength ? (easy ? 0.1 : 0.05) : (easy ? 0.05 : 0.025)) * (1 + bias * 0.2) * (exploring ? 2.2 : 1));
+  const base = strength ? (easy ? 0.125 : difficulty === 2 ? 0.075 : 0.025) : (easy ? 0.075 : difficulty === 2 ? 0.05 : 0.025);
+  const percent = Math.min(0.3, base * (1 + bias * 0.2) * (exploring ? 2.2 : 1));
   const minimumSteps = strength ? (easy ? 2 : 1) : 1;
   const steps = Math.max(minimumSteps, Math.round((weightKg * (percent + extraReserve * 0.025)) / unit));
   const increaseKg = steps * unit;
   const describe = (kg: number) => strength
-    ? easy ? `That set was easy for strength work. Go up ${kg} kg and keep the reps clean.` : `Solid reserve on a strength set. Add ${kg} kg.`
-    : easy ? `Easy for a muscle-building set. Add ${kg} kg and stay in the rep range.` : `Add ${kg} kg and keep the same rep target.`;
+    ? easy ? `Way too easy for max strength. Go up ${kg} kg.` : difficulty === 2 ? `Easier than planned for strength work. Add ${kg} kg.` : `A touch easier than planned. Add ${kg} kg.`
+    : easy ? `Way too easy for a muscle-building set. Add ${kg} kg.` : `Easier than planned. Add ${kg} kg and keep the same rep target.`;
   return { increaseKg, reason: describe(increaseKg), describe };
 }
 

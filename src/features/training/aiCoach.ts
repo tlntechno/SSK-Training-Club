@@ -32,7 +32,7 @@ const SET_FEEDBACK_SCHEMA = {
 
 const feedbackGuidance = [
   "Set feedback describes perceived fatigue, rep quality, capacity, and a preference; it does not replace logged reps, RIR, pain, or illness limits.",
-  "Difficulty scale: 1 Breezy, 2 Comfy, 3 Just right (on target: hold), 4 Tough (hold/reduce), 5 Brutal (reduce and leave more reserve). Difficulty 1 progresses by focus: strength a significant jump (about 10%), hypertrophy moderate (about 5%), explosive/endurance one small step, prehab/recovery none. Difficulty 2 moves about half as much and only when logged RIR agrees. Never exceed loadPolicy ceilings, soreness or pain limits.",
+  "Difficulty scale: 1 Breezy, 2 Comfy, 3 Just right, 4 Tough, 5 Brutal. Judge a rating against what the set aimed for, not on its own: reserve 0 aims for Brutal, 1 (and 2 on strength or hypertrophy) for Tough, 3 for Just right, 4 for Comfy, 5+ for Breezy. On target: hold the load. Max strength and to-failure sets are meant to be hard: Brutal or Tough with every rep made is on target, so hold; reduce only for missed reps, pain, grindy reps or less capacity, or a rating two or more steps harder than aimed. Easier than aimed progresses by focus: strength Breezy about +12.5%, Comfy about +7.5%, one step easier about +2.5%; hypertrophy about +7.5% / +5% / +2.5%; explosive/endurance one small step on Breezy; prehab/recovery none. A low check-in alone is no reason to cut an on-target set. Never exceed loadPolicy ceilings, soreness or pain limits.",
   "Keep reps inside today's target range. Preferred focus is context for a later explicit choice, never permission to switch to harder work in this session.",
   "loadMode assistance means assistanceKg is help from a machine or band: less assistance is harder, so progression lowers assistance and never treats it as added load. A set with perSide true logged kg and reps for one side; never halve or double it."
 ];
@@ -668,9 +668,9 @@ function entryIsSafe(entry: ExerciseEntry, catalogById: Map<string, CoachExercis
   }
   if (typeof entry.recommendedAssistanceKg === "number" && typeof localEntry.recommendedAssistanceKg !== "number") return false;
 
-  // The local reserve is a preference, not a floor: the AI may plan one rep closer, never below 1 in reserve
-  // (2026-11-25). Low days, soreness and the return ramp keep their own floors below.
-  if (typeof entry.targetRir === "number" && typeof localEntry.targetRir === "number" && entry.targetRir < Math.max(1, localEntry.targetRir - 1)) {
+  // The local reserve is a preference, not a floor: the AI may plan one rep closer, never below 1 in reserve unless the
+  // rules already go to failure (hypertrophy, 2026-12-03). Low days, soreness and the return ramp keep their own floors.
+  if (typeof entry.targetRir === "number" && typeof localEntry.targetRir === "number" && entry.targetRir < Math.max(Math.min(1, localEntry.targetRir), localEntry.targetRir - 1)) {
     return false;
   }
 

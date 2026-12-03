@@ -41,8 +41,9 @@ try {
   for (const changes of [{ rir: undefined, rpe: undefined }, { rir: 0, rpe: 10 }, { pain: true }]) {
     assert.ok((suggest({ difficulty: 1 }, changes).recommendedWeightKg ?? 0) <= 100, "Easy feedback cannot override missing reserve, fatigue or pain");
   }
-  for (const feedback of [{ difficulty: 4 }, { difficulty: 3, capacity: "less" }, { difficulty: 2, repQuality: "grindy" }]) {
-    const next = suggest(feedback);
+  // 2026-12-03: ratings are judged against the aim; less capacity or grindy reps still ease off.
+  for (const [feedback, changes] of [[{ difficulty: 5 }, { reps: 3 }], [{ difficulty: 3, capacity: "less" }, {}], [{ difficulty: 2, repQuality: "grindy" }, {}]]) {
+    const next = suggest(feedback, changes);
     assert.ok(next.recommendedWeightKg <= 100);
     assert.ok(next.targetRir >= 3);
     assert.ok(next.targetReps >= 4 && next.targetReps <= 6);
@@ -58,19 +59,36 @@ try {
   assert.ok(rowEager.recommendedWeightKg > rowNext.recommendedWeightKg, `too-light feedback allows a bigger jump, got ${rowEager.recommendedWeightKg}`);
   const rowJustRight = buildDeterministicNextSetSuggestion(row, { ...rowEntry, sets: [{ ...rowEntry.sets[0], rir: 4, rpe: 6, feedback: { difficulty: 3 } }] }, readiness);
   assert.ok(rowJustRight.recommendedWeightKg >= 39, `an on-target set is never cut below the load just lifted, got ${rowJustRight.recommendedWeightKg}`);
-  const hard = suggest({ difficulty: 5, preferredFocus: "explosive" });
+  const hard = suggest({ difficulty: 5, preferredFocus: "explosive" }, { reps: 3, rir: 0, rpe: 10 });
   assert.ok(hard.recommendedWeightKg <= 90);
   assert.ok(hard.targetRir >= 4);
   assert.ok(hard.targetRpe <= 6);
   assert.equal(hard.setType, "working");
   assert.match(hard.caution, /planned focus/);
-  assert.equal(suggest({ difficulty: 1 }, {}, { ...readiness, energy: 1 }).recommendedWeightKg <= 100, true);
+  assert.ok(suggest({ difficulty: 1 }, {}, { ...readiness, energy: 1 }).recommendedWeightKg > 100, "A low check-in no longer blocks a jump the set itself earned");
   assert.ok(suggest({ difficulty: 2, capacity: "same" }).recommendedWeightKg <= 100);
   const perHand = suggest({ difficulty: 5 }, { perHandKg: 50 }, readiness, { ...entry, loadMode: "perHand", recommendedPerHandKg: 50 });
   assert.equal(perHand.recommendedPerHandKg * 2, perHand.recommendedWeightKg);
-  const assisted = suggest({ difficulty: 5 }, { assistanceKg: 30 }, readiness, { ...entry, loadMode: "assistance", recommendedAssistanceKg: 30 });
+  const assisted = suggest({ difficulty: 5 }, { assistanceKg: 30, reps: 3 }, readiness, { ...entry, loadMode: "assistance", recommendedAssistanceKg: 30 });
   assert.ok(assisted.recommendedAssistanceKg >= 35, "Hard feedback increases assistance, never decreases it");
   assert.equal(assisted.recommendedWeightKg, undefined);
+
+  // Max strength: a hard set with every rep made holds; on target holds; Breezy jumps about 12.5%.
+  const maxEntry = { ...entry, targetRir: 1, targetRpe: 9 };
+  const brutalMade = suggest({ difficulty: 5 }, { rir: 0, rpe: 10 }, readiness, maxEntry);
+  assert.equal(brutalMade.recommendedWeightKg, 100, `Brutal with every rep made holds the load, got ${brutalMade.recommendedWeightKg}`);
+  assert.match(brutalMade.reason, /where this set should be/);
+  assert.equal(suggest({ difficulty: 4 }, { rir: 1, rpe: 9 }, readiness, maxEntry).recommendedWeightKg, 100, "Tough on max strength is on target: same load");
+  assert.equal(suggest({ difficulty: 4 }, { rir: 1, rpe: 9 }, { ...readiness, energy: 1, sleepQuality: 1 }, maxEntry).recommendedWeightKg, 100, "A low check-in does not cut an on-target set");
+  const breezyMax = suggest({ difficulty: 1 }, { rir: 4, rpe: 6 }, readiness, maxEntry);
+  assert.ok(breezyMax.recommendedWeightKg >= 112.5, `Breezy on max strength jumps about 12.5%, got ${breezyMax.recommendedWeightKg}`);
+  const hypFail = { ...entry, targetRepRange: [8, 12], trainingFocus: "hypertrophy", intensityZone: "moderate", targetRir: 0, targetRpe: 10 };
+  assert.equal(suggest({ difficulty: 5 }, { reps: 10, rir: 0, rpe: 10 }, readiness, hypFail).recommendedWeightKg, 100, "Brutal on a to-failure set is on target");
+  // The last planned set goes to failure when the plan says so.
+  const lastSetEntry = { ...maxEntry, lastSetTargetRir: 0, sets: [{ ...set, rir: 1, rpe: 9, completedAt: "x", feedback: { difficulty: 4 } }, { ...set, id: "s2", rir: 1, rpe: 9, completedAt: "x", feedback: { difficulty: 4 } }] };
+  const lastNext = buildDeterministicNextSetSuggestion(exercise, lastSetEntry, readiness);
+  assert.equal(lastNext.targetRir, 0, "The last planned set targets failure");
+  assert.match(lastNext.reason, /Last set: go all out/);
 
   const stopped = suggest({ difficulty: 1 }, {}, { ...readiness, illnessLevel: 2 });
   assert.equal(stopped.stopTraining, true);

@@ -384,7 +384,8 @@ export function nextSetSafetyBand(input: {
   deterministic: { recommendedWeightKg?: number; targetRir?: number };
 }): NextSetSafetyBand {
   const soreness = input.exercise && input.readiness ? getSorenessLoadAdjustment(input.exercise, input.readiness, input.trainingFocus) : { multiplier: 1, blocked: false, useLowerRepTarget: false } as SorenessLoadAdjustment;
-  const rirFloor = Math.max(1, soreness.rirFloor ?? 0, (input.deterministic.targetRir ?? 2) - 1);
+  // A set to failure (rule target 0) may stay at 0; otherwise the AI keeps at least 1 in reserve.
+  const rirFloor = Math.max(Math.min(1, input.deterministic.targetRir ?? 2), soreness.rirFloor ?? 0, (input.deterministic.targetRir ?? 2) - 1);
   const working = input.currentSets.filter((set) => set.completedAt && set.type !== "warmup" && typeof set.weightKg === "number" && set.weightKg > 0);
   const last = working[working.length - 1];
   if (soreness.blocked || last?.pain) return { blocked: true, rirFloor };

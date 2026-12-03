@@ -377,7 +377,7 @@ export function GuidedWorkoutScreen({
     pendingFeedbackRef.current.set(set.id, feedback);
     // Rating-only mode has no reps-left field: the rating supplies it so progression still has a reserve to read.
     if (effortLanguage === "ratingOnly" && feedback) {
-      const rir = reserveFromRating(feedback.difficulty, entry.targetRir ?? 2);
+      const rir = reserveFromRating(feedback.difficulty, set.suggestedRir ?? entry.targetRir ?? 2, entry.trainingFocus);
       onUpdateSet(entry.id, set.id, { feedback, rir, rpe: Math.max(1, Math.min(10, 10 - rir)) });
     } else onUpdateSet(entry.id, set.id, { feedback });
     // A set made from a suggestion tells the coach how good that suggestion was: clear misses are noted on their
