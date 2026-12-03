@@ -138,10 +138,10 @@ test("a new account: setup, opt-in habits, starting point test, coach learning c
   await expect(plan).toContainText("Thanks! You'll hear when Premium is ready.");
   const after = await page.evaluate(async () => (await fetch("/api/training/auth/status")).json());
   expect(after.user.interest).toMatchObject({ tier: "premium" });
-  // The model list only offers what the plan includes.
+  // One switch turns the AI coach on; there is one model for now (2026-12-03).
   await page.locator(".training-provider-panel > summary").click();
   await page.getByTestId("ai-turn-on").click();
-  await expect(page.getByRole("radiogroup", { name: "AI model" }).getByRole("radio")).toHaveText([/GPT-6 Luna/]);
+  await expect(page.getByRole("radiogroup", { name: "AI model" })).toHaveCount(0);
   await expect(page.getByTestId("ai-turn-off")).toBeVisible();
   // Stubbed AI routes answer 503 on purpose; anything else in the console is a bug.
   expect(consoleErrors.filter((text) => !/503|Failed to load resource/.test(text))).toEqual([]);

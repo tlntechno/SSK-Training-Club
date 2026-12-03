@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { getFreeExerciseDbExerciseId, hasTrustedExternalExerciseNameMatch, normalizeExercisePreviewText, tokenOverlapScore, tokenSet } from "@/features/training/exercisePreview";
+import { getFreeExerciseDbExerciseId, hasTrustedExternalExerciseNameMatch, LOCAL_PREVIEW_ONLY, normalizeExercisePreviewText, tokenOverlapScore, tokenSet } from "@/features/training/exercisePreview";
 import { exerciseById } from "@/features/training/seed";
 import { muscleLabels } from "@/features/training/types";
 import type { Exercise, ExercisePreview, ExercisePreviewResponse, MuscleGroup } from "@/features/training/types";
@@ -379,6 +379,8 @@ export async function GET(request: NextRequest) {
   if (!exercise) {
     return NextResponse.json({ ok: false, message: "Unknown exercise." } satisfies ExercisePreviewResponse, { status: 404 });
   }
+
+  if (LOCAL_PREVIEW_ONLY.has(exercise.id)) return NextResponse.json(localPreview(exercise.id) satisfies ExercisePreviewResponse);
 
   const [freeDbPreview, wgerPreview] = await Promise.all([findFreeExerciseDbPreview(exercise), findWgerPreview(exercise)]);
   const preview = freeDbPreview ?? wgerPreview;

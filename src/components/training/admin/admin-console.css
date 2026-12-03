@@ -197,3 +197,4 @@ a.admin-button { display: inline-flex; align-items: center; gap: 6px; text-decor
 .admin-console .admin-panel__heading { margin: 14px 0 6px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--sp-muted, #aaa095); }
 .admin-console .admin-card .admin-table--compact { width: 100%; }
 @media (max-width: 720px) { .admin-console [data-testid="admin-ai-quality"] .admin-card { overflow-x: auto; } }
+.admin-table td small.admin-flag { display: inline-block; margin-top: 4px; padding: 2px 8px; border-radius: 999px; background: rgb(var(--sp-danger-rgb) / 0.16); color: var(--sp-danger); font-weight: 600; }

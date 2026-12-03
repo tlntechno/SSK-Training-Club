@@ -82,6 +82,8 @@ test.describe("Adaptive AI Training Coach", () => {
     await page.getByLabel("Optional check-in note").fill("A calm session today.");
     await page.getByRole("button", { name: "Continue", exact: true }).click();
     await expect(page.getByRole("dialog", { name: "Anything feeling sore?" })).toBeVisible();
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await expect(page.getByRole("dialog", { name: "What do you feel like doing?" })).toBeVisible();
     const request = page.waitForRequest("**/api/training/coach");
     await page.getByRole("button", { name: "Generate my workout", exact: true }).click();
     const payload = (await request).postDataJSON();
@@ -380,7 +382,8 @@ test.describe("Adaptive AI Training Coach", () => {
     await expect(page.getByLabel("Name optional")).toHaveValue("E2E Fresh User");
   });
 
-  test("one switch turns the AI coach on, and the chosen model (Sol) is kept", async ({ page }, testInfo) => {
+  // 2026-12-03: one model for now; a saved Sol choice runs on Luna and there is no model list.
+  test("one switch turns the AI coach on, and plans run on Luna", async ({ page }, testInfo) => {
     let requestedMode: string | undefined;
     const completed = await readAiFixture("ai-success-response");
     await page.route("**/api/training/coach", async (route) => {
@@ -394,22 +397,20 @@ test.describe("Adaptive AI Training Coach", () => {
     // One switch turns the AI coach on; picking a model saves right away. Costs live in the admin console.
     const turnOn = page.getByTestId("ai-turn-on");
     if (await turnOn.isVisible().catch(() => false)) await turnOn.click();
-    const model = page.getByRole("radiogroup", { name: "AI model" });
-    await expect(model.getByRole("radio")).toHaveText([/GPT-6 Luna/, /GPT-6\.1 Sol/, /GPT-6 Astra/]);
-    await model.getByRole("radio", { name: /GPT-6\.1 Sol/ }).click();
-    await expect(model.getByRole("radio", { name: /GPT-6\.1 Sol/ })).toHaveAttribute("aria-checked", "true");
+    await expect(page.getByRole("radiogroup", { name: "AI model" })).toHaveCount(0);
+    await expect(page.getByTestId("ai-turn-off")).toBeVisible();
     await expect(page.getByTestId("ai-cost-estimates")).toHaveCount(0);
     await page.getByTestId("ai-coach-hero").screenshot({ path: testInfo.outputPath("ai-coach-settings.png") });
     await page.reload();
     await gotoTab(page, "Profile");
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await openDetails(page.locator(".training-provider-panel"));
-    await expect(page.getByRole("radiogroup", { name: "AI model" }).getByRole("radio", { name: /GPT-6\.1 Sol/ })).toHaveAttribute("aria-checked", "true");
+    await expect(page.getByTestId("ai-turn-off")).toBeVisible();
     await gotoTab(page, "Dashboard");
     await openTodayPlan(page);
     await page.getByTestId("generate-ai-plan").click();
     await expect(page.getByRole("tab", { name: "AI workout", exact: true })).toBeVisible();
-    expect(requestedMode).toBe("aiAssistSol");
+    expect(requestedMode).toBe("aiAssistCheap");
   });
 
   test("Momentum habits award once, celebrate, persist, and open the reward vault", async ({ page }) => {
@@ -546,8 +547,8 @@ test.describe("Adaptive AI Training Coach", () => {
       note: "Right shoulder feels pinchy."
     });
 
-    await expect(page.getByTestId("adaptive-option-easier")).toBeVisible();
-    await expect(page.locator(".training-plan-context")).toContainText("local pain routing");
+    // 2026-12-03: a pain area routes around the area (safety) without downgrading the rest; the coach offers a heads-up.
+    await expect(page.getByTestId("coach-heads-up")).toBeVisible();
     await openPlanDetails(page);
     const preview = prebuiltWorkoutPreview(page);
     await expect(preview).toBeVisible();
@@ -559,7 +560,10 @@ test.describe("Adaptive AI Training Coach", () => {
   test("return-ramp fixture shows re-entry copy and avoids heavy lower anchors", async ({ page }) => {
     await importBackup(page, "return-ramp-user");
 
-    await expect(page.getByTestId("adaptive-option-easier")).toBeVisible();
+    // 2026-12-03: time away is a friendly heads-up; the re-entry dose applies once the user takes it easier.
+    await expect(page.getByTestId("coach-heads-up")).toContainText(/No shade|while/i);
+    await page.getByTestId("heads-up-easier").click();
+    await expect(page.getByTestId("coach-heads-up")).toHaveAttribute("data-answer", "easier");
     await expect(page.locator(".training-plan-context")).toContainText(/re-entry 11 days/i);
     await openPlanDetails(page);
     const preview = prebuiltWorkoutPreview(page);
@@ -572,12 +576,16 @@ test.describe("Adaptive AI Training Coach", () => {
   test("falling performance fixture caps the recommendation instead of chasing a PR", async ({ page }) => {
     await importBackup(page, "falling-performance-user");
 
-    await expect(page.getByTestId("adaptive-option-easier")).toBeVisible();
+    // 2026-12-03: dipping lifts are a heads-up; going lighter on them is the user's call.
+    await expect(page.getByTestId("coach-heads-up")).toBeVisible();
+    await page.getByTestId("heads-up-easier").click();
+    await expect(page.getByTestId("coach-heads-up")).toHaveAttribute("data-answer", "easier");
     await openPlanDetails(page);
-    await expect(page.getByText(/Falling performance trend detected/i).first()).toBeVisible();
+    await expect(page.getByText(/lifts that dipped/i).first()).toBeVisible();
     await openPlanDetails(page);
     await acceptWorkoutDraft(page);
-    await expect(page.getByTestId("workout-screen")).toContainText(/Falling performance trend|no PR chasing/i);
+    // Today's plan is cardio, so the dipped bench press doesn't change the session: it is not downgraded.
+    await expect(page.getByTestId("workout-screen")).toContainText("Do planned");
   });
 
   test("hard cardio cap keeps intervals out of today's recommendation", async ({ page }) => {
@@ -813,7 +821,8 @@ test.describe("Adaptive AI Training Coach", () => {
     await test.step("complete readiness check-in and see recommendation", async () => {
       await gotoTab(page, "Dashboard");
     await openTodayPlan(page);
-      await completeReadinessCheckIn(page, { sleep: 5, soreness: 1, focus: 5, stress: 1, pain: false, note: "Good sleep, ready to push." });
+      // Max intent: a strength session even when today's plan says cardio (the user decides, 2026-12-03).
+      await completeReadinessCheckIn(page, { sleep: 5, soreness: 1, focus: 5, stress: 1, pain: false, note: "Good sleep, ready to push.", intent: 5 });
       await expect(page.getByText("Ready to train")).toBeVisible();
       await expect(page.locator('.training-workout-choice[data-choice-id="ai"]')).toBeVisible();
       await openPlanDetails(page);
@@ -823,8 +832,8 @@ test.describe("Adaptive AI Training Coach", () => {
     let initialDraftText = "";
     await test.step("choose an alternate strength workout", async () => {
       await generateWorkoutDraft(page);
-      await page.getByRole("tab", { name: "Easier strength variant", exact: true }).click();
-      const sessionPreview = page.locator('.training-workout-choice[data-choice-id="easier"] .training-session-preview');
+      await page.getByRole("tab", { name: "Prebuilt workout", exact: true }).click();
+      const sessionPreview = page.locator('.training-workout-choice[data-source="rules"] .training-session-preview').first();
       await expect(sessionPreview).toBeVisible();
       expect(await sessionPreview.locator("span").count()).toBeGreaterThanOrEqual(3);
       await expect(sessionPreview).toContainText("Kneeling high-pulley row");
@@ -1187,7 +1196,8 @@ test.describe("Adaptive AI Training Coach", () => {
     await openPlanDetails(page);
     await openDetails(page.locator(".training-start-options"));
     await page.getByRole("tab", { name: "Prebuilt workout", exact: true }).click();
-    await expect(page.locator('.training-workout-choice[data-source="rules"]').first().getByRole("heading")).toHaveText(/Recovery \/ mobility|Low-interference strength/i);
+    // 2026-12-03: a second session is the planned one by default (other muscles first); the lighter ones stay on offer.
+    await expect(page.locator('.training-workout-choice[data-source="rules"]').first().getByRole("heading")).toHaveText(/Do planned|Strength session/i);
     await expect(page.getByRole("button", { name: /Conditioning \/ carry finisher/i })).toBeVisible();
     await expect(page.getByTestId("completed-today")).toContainText("session done today");
     await expect(page.getByText("session done today", { exact: false })).toHaveCount(1);
@@ -1582,7 +1592,8 @@ test.describe("Adaptive AI Training Coach", () => {
     expect(sets[0].feedback).toEqual({ difficulty: 5 });
     const deterministic = captured?.deterministic as Record<string, unknown>;
     expect(deterministic.recommendedWeightKg).toBeLessThanOrEqual(40);
-    expect(deterministic.targetRir).toBeGreaterThanOrEqual(4);
+    // 2026-12-03: Brutal on a max-strength set with every rep made is on target: hold the load, keep the reserve.
+    expect(deterministic.targetRir).toBeGreaterThanOrEqual(1);
     const suggestion = page.getByTestId("rest-float").locator(".training-next-set-panel");
     await expect(suggestion).toHaveAttribute("data-source", "ai");
     await expect(feedback).toHaveCount(0);

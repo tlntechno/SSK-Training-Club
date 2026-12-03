@@ -93,7 +93,14 @@ export interface AiCallSummary {
   kind: AiCallKind;
   model: string;
   calls: number;
+  /** Answers the user got: calls minus first tries that were re-run (a re-run plan counts once). */
+  answers: number;
+  /** Share of answers used: passed first time, after visible repairs, or after the one re-run. */
   okRate: number;
+  /** Share of answers that passed on the first try (with or without repairs). */
+  firstTryRate: number;
+  /** Share of answers that needed the re-run with feedback. */
+  retriedRate: number;
   outcomes: Array<{ outcome: string; count: number }>;
   medianMs?: number;
   p90Ms?: number;
@@ -137,11 +144,18 @@ export function summarizeAiStats(records: DayRecord[], days: number): AiStatsSum
   }
   const callSummaries = [...calls.entries()].map(([bucketKey, bucket]) => {
     const [kind, model] = bucketKey.split("|");
+    const count = (prefix: string) => Object.entries(bucket.outcomes).reduce((total, [outcome, value]) => total + (outcome === prefix || outcome.startsWith(`${prefix}:`) ? value : 0), 0);
+    const retries = count("retry");
+    const answers = Math.max(0, bucket.calls - retries);
+    const firstTry = count("ok") + count("repaired");
     return {
       kind: kind as AiCallKind,
       model,
       calls: bucket.calls,
-      okRate: bucket.calls ? (bucket.outcomes.ok ?? 0) / bucket.calls : 0,
+      answers,
+      okRate: answers ? (firstTry + count("retried_ok")) / answers : 0,
+      firstTryRate: answers ? firstTry / answers : 0,
+      retriedRate: answers ? retries / answers : 0,
       outcomes: Object.entries(bucket.outcomes).map(([outcome, count]) => ({ outcome, count })).sort((a, b) => b.count - a.count),
       medianMs: percentile(bucket.latencies, 0.5),
       p90Ms: percentile(bucket.latencies, 0.9),

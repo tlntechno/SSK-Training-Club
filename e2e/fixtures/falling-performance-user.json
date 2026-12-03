@@ -7,12 +7,23 @@
     "heightCm": 198,
     "weightKg": 112,
     "estimatedBodyFatRange": "20-30%",
-    "primaryGoals": ["strength", "health", "fatLoss"],
+    "primaryGoals": [
+      "strength",
+      "health",
+      "fatLoss"
+    ],
     "bodyCompMode": "cut",
     "weeklyTrainingAvailability": 4,
     "preferredTrainingSplit": "3-day full body",
-    "cardioPreferences": ["crosstrainer", "running", "walking"],
-    "recoveryPreferences": ["sauna", "cold shower"],
+    "cardioPreferences": [
+      "crosstrainer",
+      "running",
+      "walking"
+    ],
+    "recoveryPreferences": [
+      "sauna",
+      "cold shower"
+    ],
     "injuryNotes": "",
     "updatedAt": "__TODAY__"
   },
@@ -30,10 +41,69 @@
           "id": "falling-bench-entry-latest",
           "exerciseId": "bench-press",
           "plannedSets": 4,
-          "targetRepRange": [5, 6],
+          "targetRepRange": [
+            5,
+            6
+          ],
           "sets": [
-            { "id": "falling-bench-1", "type": "working", "weightKg": 90, "reps": 4, "rir": 0, "rpe": 10, "pain": false },
-            { "id": "falling-bench-2", "type": "working", "weightKg": 90, "reps": 3, "rir": 0, "rpe": 10, "pain": false }
+            {
+              "id": "falling-bench-1",
+              "type": "working",
+              "weightKg": 90,
+              "reps": 4,
+              "rir": 0,
+              "rpe": 10,
+              "pain": false
+            },
+            {
+              "id": "falling-bench-2",
+              "type": "working",
+              "weightKg": 90,
+              "reps": 3,
+              "rir": 0,
+              "rpe": 10,
+              "pain": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "falling-bench-latest-mid",
+      "date": "__DAYS_AGO_3__",
+      "sessionType": "upper strength",
+      "blockId": "cutRecomp",
+      "completed": true,
+      "durationMin": 64,
+      "notes": "Bench moved poorly and missed the target.",
+      "exercises": [
+        {
+          "id": "falling-bench-entry-latest-mid",
+          "exerciseId": "bench-press",
+          "plannedSets": 4,
+          "targetRepRange": [
+            5,
+            6
+          ],
+          "sets": [
+            {
+              "id": "falling-bench-1-mid",
+              "type": "working",
+              "weightKg": 95,
+              "reps": 4,
+              "rir": 0,
+              "rpe": 10,
+              "pain": false
+            },
+            {
+              "id": "falling-bench-2-mid",
+              "type": "working",
+              "weightKg": 95,
+              "reps": 3,
+              "rir": 0,
+              "rpe": 10,
+              "pain": false
+            }
           ]
         }
       ]
@@ -51,24 +121,67 @@
           "id": "falling-bench-entry-prior",
           "exerciseId": "bench-press",
           "plannedSets": 4,
-          "targetRepRange": [4, 6],
+          "targetRepRange": [
+            4,
+            6
+          ],
           "sets": [
-            { "id": "falling-prior-1", "type": "working", "weightKg": 100, "reps": 6, "rir": 2, "rpe": 8, "pain": false },
-            { "id": "falling-prior-2", "type": "working", "weightKg": 100, "reps": 5, "rir": 2, "rpe": 8, "pain": false }
+            {
+              "id": "falling-prior-1",
+              "type": "working",
+              "weightKg": 100,
+              "reps": 6,
+              "rir": 2,
+              "rpe": 8,
+              "pain": false
+            },
+            {
+              "id": "falling-prior-2",
+              "type": "working",
+              "weightKg": 100,
+              "reps": 5,
+              "rir": 2,
+              "rpe": 8,
+              "pain": false
+            }
           ]
         }
       ]
     }
   ],
   "cardio": [
-    { "id": "falling-easy-cardio", "date": "__DAYS_AGO_3__", "type": "crosstrainer", "durationMin": 25, "rpe": 4, "intensity": "easy", "intervals": false, "notes": "Easy flush." }
+    {
+      "id": "falling-easy-cardio",
+      "date": "__DAYS_AGO_3__",
+      "type": "crosstrainer",
+      "durationMin": 25,
+      "rpe": 4,
+      "intensity": "easy",
+      "intervals": false,
+      "notes": "Easy flush."
+    }
   ],
   "recovery": [],
   "metrics": [
-    { "id": "falling-metric-1", "date": "__TODAY__", "weightKg": 112, "waistCm": 101, "sleepHours": 7, "recoveryRating": 4 }
+    {
+      "id": "falling-metric-1",
+      "date": "__TODAY__",
+      "weightKg": 112,
+      "waistCm": 101,
+      "sleepHours": 7,
+      "recoveryRating": 4
+    }
   ],
   "readiness": [
-    { "id": "readiness-today", "date": "__TODAY__", "sleepQuality": 5, "soreness": 1, "motivation": 5, "stress": 1, "pain": false }
+    {
+      "id": "readiness-today",
+      "date": "__TODAY__",
+      "sleepQuality": 5,
+      "soreness": 1,
+      "motivation": 5,
+      "stress": 1,
+      "pain": false
+    }
   ],
   "coachNotes": [],
   "coachProviderConfig": {

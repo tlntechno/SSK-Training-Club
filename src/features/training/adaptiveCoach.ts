@@ -5,9 +5,15 @@ import { migrateMergedExercises } from "./exerciseGrips";
 import { AI_TIMEOUT_DEFAULT_MS, AI_TIMEOUT_MAX_MS, AI_TIMEOUT_MIN_MS, buildIllnessPolicy, normalizeIllnessLevel } from "./types";
 import { normalizeExercisePreferences } from "./exercisePreferences";
 import { normalizeEffortIntent } from "./effortIntent";
+import { isHardSet } from "./scoring";
+import { getExercise } from "./seed";
 import type {
   AdaptivePlanOption,
   BodyMetric,
+  BodyRegion,
+  SessionDetails,
+  SessionKind,
+  WorkoutPlanDay,
   CardioSession,
   CoachDecision,
   CoachNote,
@@ -23,6 +29,7 @@ import type {
   TrainingBackup,
   TrainingBlockId,
   TrainingContext,
+  CoachHeadsUp,
   UserProfile,
   WorkoutPlan,
   WorkoutSession
@@ -87,16 +94,52 @@ function getSameDayCompletedWorkouts(workouts: WorkoutSession[], now = new Date(
   return workouts.filter((session) => session.completed && dateKey(session.date) === key);
 }
 
+/** Separate sessions today: a "part 2" added to an earlier session is the same session (2026-12-02). */
+function countSameDaySessions(workouts: WorkoutSession[]) {
+  return workouts.filter((session) => !session.continuesWorkoutId).length;
+}
+
+/**
+ * Hard sets logged today (2026-12-02): only sets near failure count (isHardSet: 3 or fewer reps in reserve). An AMRAP
+ * logs a set per station and round, so 5 rounds of 5 stations used to count as 25 "hard" sets even when it felt
+ * moderate, which turned every later session that day into recovery.
+ */
 function countLoggedHardSets(workouts: WorkoutSession[]) {
-  return workouts.reduce(
-    (total, session) =>
-      total +
-      session.exercises.reduce(
-        (entryTotal, entry) => entryTotal + entry.sets.filter((set) => set.type !== "warmup" && set.type !== "prehab" && !set.pain && set.reps > 0).length,
-        0
-      ),
-    0
-  );
+  return workouts.reduce((total, session) => total + session.exercises.reduce((entryTotal, entry) => entryTotal + entry.sets.filter((set) => !set.pain && isHardSet(set)).length, 0), 0);
+}
+
+/** Today was genuinely heavy: lots of hard sets, or a session rated brutal (session RPE 10). */
+const SAME_DAY_HEAVY_HARD_SETS = 15;
+function sameDayWasHeavy(workouts: WorkoutSession[], hardSets: number) {
+  return hardSets >= SAME_DAY_HEAVY_HARD_SETS || workouts.some((session) => (session.postSession?.sessionRpe ?? 0) >= 10);
+}
+
+const muscleWords: Partial<Record<string, string>> = { frontDelts: "shoulders", sideDelts: "shoulders", rearDelts: "shoulders", rotatorCuffScapula: "shoulders", chest: "chest", lowerBack: "lower back", quads: "knees", hamstrings: "hamstrings", glutes: "hips", calves: "calves", biceps: "elbows", triceps: "elbows", forearms: "wrists" };
+
+/**
+ * The coach's one heads-up for today (2026-12-03): what it noticed that might call for a lighter day, in a friendly,
+ * no-blame tone, and the user decides. The most relevant signal leads: time away, a big earlier session today, lifts
+ * that dipped, a local pain area (which is routed around either way; the question is only about the rest).
+ */
+export function buildCoachHeadsUp(input: { context?: TrainingContext; sameDayWorkouts: WorkoutSession[]; sameDayHardSets: number; answer?: "easier" | "asPlanned" }): CoachHeadsUp | undefined {
+  const { context, answer } = input;
+  const ramp = context?.returnRamp;
+  if (ramp && (ramp.active || ramp.suggested) && typeof ramp.daysSinceLastCompletedWorkout === "number") {
+    return { kind: "timeAway", title: "Welcome back", message: `It's been ${ramp.daysSinceLastCompletedWorkout} days since your last session. No shade, but we'd take it a little easier today and build back up from there.`, ...(answer ? { answer } : {}) };
+  }
+  if (input.sameDayWorkouts.length && sameDayWasHeavy(input.sameDayWorkouts, input.sameDayHardSets)) {
+    return { kind: "bigEarlierSession", title: "Big session already today", message: `You've already put in ${input.sameDayHardSets} hard sets today. Something a bit lighter on the muscles you haven't hit might suit.`, ...(answer ? { answer } : {}) };
+  }
+  const falling = (context?.performance.fallingDetected ?? context?.performance.falling ?? []).filter(isGlobalPerformanceConcern);
+  if (falling.length) {
+    const names = falling.slice(0, 2).map((trend) => getExercise(trend.exerciseId)?.name ?? "A lift");
+    return { kind: "fallingLifts", title: "A couple of lifts dipped", message: `${names.join(" and ")} ${names.length === 1 ? "has" : "have"} dipped the last few sessions. Happens to everyone. Maybe go a bit lighter on ${names.length === 1 ? "it" : "them"} today?`, ...(answer ? { answer } : {}) };
+  }
+  if (context?.pain.localizedPain) {
+    const areas = Array.from(new Set((context.pain.areas ?? []).map((muscle) => muscleWords[muscle] ?? muscle))).slice(0, 2);
+    return { kind: "localPain", title: "Pain noted", message: `You flagged your ${areas.join(" and ") || "pain area"}. We'll steer clear of it either way. Want the rest of the session a bit lighter too?`, ...(answer ? { answer } : {}) };
+  }
+  return undefined;
 }
 
 export function createDefaultReadinessCheckIn(now = new Date()): ReadinessCheckIn {
@@ -213,18 +256,18 @@ function buildReadinessScore(input: BuildAdaptiveCoachDecisionInput, now: Date):
   const recentCardio = cardio.filter((session) => isWithinRollingWeek(session.date, now));
   const recentRecovery = recovery.filter((session) => isWithinRollingWeek(session.date, now));
   const sameDayWorkouts = getSameDayCompletedWorkouts(input.workouts, now);
-  const sameDayHardSets = countLoggedHardSets(sameDayWorkouts);
   const sameDayPain = sameDayWorkouts.some((session) => session.exercises.some((entry) => entry.sets.some((set) => set.pain)));
   const latestMetric = [...metrics].sort((a, b) => b.date.localeCompare(a.date))[0];
   const fatigueMuscles = muscleScores.filter((score) => score.status === "highFatigue" || score.status === "overdoing");
   const recentProtectedCount = input.recentMuscleRecovery?.protectedMuscles.length ?? 0;
   const hardCardioCount = recentCardio.filter((session) => session.intensity === "hard" || session.intervals || session.rpe >= 8).length;
-  const hardCardioMinutes = recentCardio
-    .filter((session) => session.intensity === "hard" || session.intervals || session.rpe >= 8)
-    .reduce((total, session) => total + session.durationMin, 0);
   const recoveryWarnings = recentRecovery.filter((session) => session.dizzinessOrHeadache).length;
   const factors: ReadinessFactor[] = [];
-  let score = 70;
+  // Readiness is the check-in (2026-12-03): a neutral check-in (all 3s) is a normal day at 80. Signals the coach infers
+  // (recent muscle load, hard cardio, time away, falling lifts, an earlier session today, a local pain area) are listed
+  // for context but don't lower the score; they act where they belong (muscle protection, a lift's load) or through
+  // the heads-up the user answers.
+  let score = 80;
 
   const sleepImpact = (readiness.sleepQuality - 3) * 7;
   score += sleepImpact;
@@ -277,12 +320,11 @@ function buildReadinessScore(input: BuildAdaptiveCoachDecisionInput, now: Date):
     });
   }
 
-  if (!readiness.pain && input.trainingContext?.pain.localizedPain) {
-    score -= 10;
+  if (input.trainingContext?.pain.localizedPain) {
     addFactor(factors, {
       id: "localized-pain",
       label: "Pain area",
-      impact: -10,
+      impact: 0,
       tone: "warning",
       detail: input.trainingContext.pain.summary ?? "Local pain area selected, so route around it."
     });
@@ -301,8 +343,7 @@ function buildReadinessScore(input: BuildAdaptiveCoachDecisionInput, now: Date):
   }
 
   if (fatigueMuscles.length > 0) {
-    const impact = -Math.min(12, fatigueMuscles.length * 3);
-    score += impact;
+    const impact = 0;
     addFactor(factors, {
       id: "muscle-fatigue",
       label: "Muscle fatigue",
@@ -313,8 +354,7 @@ function buildReadinessScore(input: BuildAdaptiveCoachDecisionInput, now: Date):
   }
 
   if (recentProtectedCount > 0) {
-    const impact = -Math.min(12, recentProtectedCount * 3);
-    score += impact;
+    const impact = 0;
     addFactor(factors, {
       id: "recent-muscle-recovery",
       label: "Recent muscle load",
@@ -325,8 +365,7 @@ function buildReadinessScore(input: BuildAdaptiveCoachDecisionInput, now: Date):
   }
 
   if (hardCardioCount > 0) {
-    const impact = hardCardioMinutes >= 30 ? -8 : -5;
-    score += impact;
+    const impact = 0;
     addFactor(factors, {
       id: "hard-cardio",
       label: "Cardio load",
@@ -336,9 +375,8 @@ function buildReadinessScore(input: BuildAdaptiveCoachDecisionInput, now: Date):
     });
   }
 
-  if (input.trainingContext?.returnRamp.active) {
-    const impact = input.trainingContext.returnRamp.level === "strong" ? -12 : -8;
-    score += impact;
+  if (input.trainingContext?.returnRamp.active || input.trainingContext?.returnRamp.suggested) {
+    const impact = 0;
     addFactor(factors, {
       id: "return-ramp",
       label: "Return ramp",
@@ -348,10 +386,9 @@ function buildReadinessScore(input: BuildAdaptiveCoachDecisionInput, now: Date):
     });
   }
 
-  const globalPerformanceConcerns = input.trainingContext?.performance.falling.filter(isGlobalPerformanceConcern) ?? [];
+  const globalPerformanceConcerns = (input.trainingContext?.performance.fallingDetected ?? input.trainingContext?.performance.falling ?? []).filter(isGlobalPerformanceConcern);
   if (globalPerformanceConcerns.length) {
-    const impact = -Math.min(10, globalPerformanceConcerns.length * 5);
-    score += impact;
+    const impact = 0;
     addFactor(factors, {
       id: "performance-trend",
       label: "Performance trend",
@@ -362,14 +399,14 @@ function buildReadinessScore(input: BuildAdaptiveCoachDecisionInput, now: Date):
   }
 
   if (sameDayWorkouts.length > 0) {
-    const impact = sameDayHardSets >= 6 ? -14 : -9;
-    score += impact;
+    const sessions = countSameDaySessions(sameDayWorkouts);
+    const impact = 0;
     addFactor(factors, {
       id: "same-day-training",
       label: "Trained today",
       impact,
-      tone: sameDayHardSets >= 6 ? "caution" : "neutral",
-      detail: `${sameDayWorkouts.length} completed session${sameDayWorkouts.length === 1 ? "" : "s"} already logged today. Session two should stay lower fatigue.`
+      tone: "neutral",
+      detail: `${sessions} completed session${sessions === 1 ? "" : "s"} already logged today. This one leans on the muscles you haven't trained yet.`
     });
   }
 
@@ -431,8 +468,8 @@ function buildReadinessScore(input: BuildAdaptiveCoachDecisionInput, now: Date):
   };
 }
 
-function getRecommendedOptionId(score: number, pain: boolean): AdaptivePlanOption["id"] {
-  if (pain || score < 40) {
+function getRecommendedOptionId(score: number, wholeBodyPain: boolean): AdaptivePlanOption["id"] {
+  if (wholeBodyPain || score < 40) {
     return "recovery";
   }
 
@@ -447,7 +484,7 @@ function fitDuration(templateMin: number, timeAvailableMin?: number) {
   return buildTrainingDurationPolicy(timeAvailableMin, templateMin).preferredMin;
 }
 
-function buildPlanOptions(input: BuildAdaptiveCoachDecisionInput, recommendedOptionId: AdaptivePlanOption["id"], sameDayCompletedCount = 0, readinessValue = 100) {
+function buildPlanOptions(input: BuildAdaptiveCoachDecisionInput, recommendedOptionId: AdaptivePlanOption["id"], sameDayCompletedCount = 0) {
   const illness = buildIllnessPolicy(input.readiness);
   if (illness.active) {
     return [{
@@ -467,8 +504,8 @@ function buildPlanOptions(input: BuildAdaptiveCoachDecisionInput, recommendedOpt
   const plannedTitle = currentDay ? titleCase(currentDay.type) : "Planned session";
   const hasSameDaySession = sameDayCompletedCount > 0;
   const context = input.trainingContext;
-  const globalPerformanceConcerns = context?.performance.falling.filter(isGlobalPerformanceConcern) ?? [];
-  const contextCaution = Boolean(context?.returnRamp.active || context?.pain.localizedPain || globalPerformanceConcerns.length);
+  // "Caution" comes from what the user told us (2026-12-03), or from the heads-up they accepted (time away applied).
+  const contextCaution = Boolean(context?.returnRamp.active || input.readiness.sleepQuality <= 2 || (input.readiness.energy ?? 3) <= 2 || input.readiness.soreness >= 4);
   const hardCardioCap = context?.cardio.hardCardioCovered === true;
   const avoidToday = Array.from(new Set([
     ...(hasSameDaySession ? ["Hard intervals", "Extra failure sets"] : ["Random fatigue"]),
@@ -494,13 +531,30 @@ function buildPlanOptions(input: BuildAdaptiveCoachDecisionInput, recommendedOpt
   // A hard/heavy request turns a planned easy-cardio day into strength work routed around protected muscles.
   // Only reached when readiness, pain, illness, re-entry and same-day gates already allow the planned session.
   const effortIntent = normalizeEffortIntent(input.readiness.effortIntent);
-  const strengthRequested = effortIntent >= 4 && recommendedOptionId === "planned" && !hasSameDaySession && (currentDay?.type === "cardio" || currentDay?.type === "recovery");
+  // What the user picked on the session cards (2026-12-03) shapes the main session; the coach decides when nothing is.
+  const kinds = sessionKindsOf(input.readiness);
+  const liftChosen = kinds.includes("lift");
+  const cardioChosen = kinds.includes("cardio") && !liftChosen;
+  const amrapOnly = kinds.length === 1 && kinds[0] === "amrap";
+  const strengthRequested = !kinds.length && effortIntent >= 4 && recommendedOptionId === "planned" && (currentDay?.type === "cardio" || currentDay?.type === "recovery");
+  const cardioDay = liftChosen ? false : cardioChosen ? true : currentDay?.type === "cardio" || currentDay?.type === "recovery";
+  const chosen = kinds.length ? chosenSessionOption({ kinds, details: input.readiness.sessionDetails, currentDay, amrapOnly, liftChosen, cardioChosen, protectedMuscles: [...(input.recentMuscleRecovery?.protectedMuscles ?? []), ...(context?.pain.protectedMuscles ?? [])] }) : undefined;
   const options: AdaptivePlanOption[] = [
-    strengthRequested ? {
+    chosen ? {
+      id: "planned",
+      ...chosen,
+      intensity: chosen.sessionType === "cardio" ? "easy" : input.readiness.stress >= 4 || contextCaution ? "caution" : "normal",
+      estimatedDurationMin: fitDuration(chosen.estimatedDurationMin, input.readiness.timeAvailableMin),
+      fatigueCost: chosen.sessionType === "cardio" ? 2 : effortIntent === 5 ? 4 : 3,
+      bestTime: input.readiness.sessionSlot ?? "any",
+      avoidToday,
+      actions: [...chosen.actions, ...contextActions].slice(0, 6),
+      recommended: recommendedOptionId === "planned"
+    } : strengthRequested ? {
       id: "planned",
       title: effortIntent === 5 ? "Heavy strength session" : "Strength session",
       summary: "You asked for a harder day, so today’s easy cardio becomes strength work routed around recently loaded muscles.",
-      intensity: input.readiness.stress >= 4 || contextCaution || readinessValue < 80 ? "caution" : "normal",
+      intensity: input.readiness.stress >= 4 || contextCaution ? "caution" : "normal",
       sessionType: "full body",
       estimatedDurationMin: fitDuration(70, input.readiness.timeAvailableMin),
       fatigueCost: effortIntent === 5 ? 4 : 3,
@@ -509,7 +563,7 @@ function buildPlanOptions(input: BuildAdaptiveCoachDecisionInput, recommendedOpt
       actions: [
         "Lead with a main lift for muscles that are fresh today.",
         "Keep recently loaded muscles light or skip them.",
-        input.readiness.stress >= 4 || contextCaution || readinessValue < 80 ? "Keep 2-3 reps in reserve and avoid ego sets." : "Work sets at 1-2 reps in reserve; no failure sets.",
+        input.readiness.stress >= 4 || contextCaution ? "Keep a rep or two in reserve today." : effortIntent === 5 ? "Max effort: the last set of each lift goes all out." : "Work sets close to your limit.",
         "Easy crosstrainer after lifting if you want it.",
         ...contextActions
       ],
@@ -518,7 +572,7 @@ function buildPlanOptions(input: BuildAdaptiveCoachDecisionInput, recommendedOpt
       id: "planned",
       title: `Do planned ${plannedTitle}`,
       summary: currentDay?.mainGoal ?? "Run the planned strength session.",
-      intensity: input.readiness.pain || input.readiness.stress >= 4 || contextCaution || readinessValue < 80 ? "caution" : "normal",
+      intensity: input.readiness.pain || input.readiness.stress >= 4 || contextCaution ? "caution" : "normal",
       sessionType: currentDay?.type ?? "upper strength",
       estimatedDurationMin: plannedDuration,
       fatigueCost: currentDay?.fatigueRating ?? 4,
@@ -527,13 +581,27 @@ function buildPlanOptions(input: BuildAdaptiveCoachDecisionInput, recommendedOpt
       actions: [
         timeFitAction,
         hasSameDaySession ? "Session two: trim volume and stop before fatigue piles up." : "No earlier workout logged today.",
-        input.readiness.stress >= 4 || contextCaution || readinessValue < 80 ? "Keep 2-3+ RIR and avoid ego sets." : "Use normal intensity on main lifts.",
+        input.readiness.stress >= 4 || contextCaution ? "Keep a rep or two in reserve today." : "Go close to your limit on the main lifts.",
         currentDay?.cardioAddon ?? "Keep cardio easy if you add it.",
         ...contextActions
       ],
       recommended: recommendedOptionId === "planned"
     },
-    {
+    // On a planned cardio or recovery day the easier choice is easier cardio, not strength (2026-12-03: low readiness on
+    // a cardio day got an "easier" full-body strength session while full readiness got the run).
+    cardioDay && !hasSameDaySession ? {
+      id: "easier",
+      title: "Shorter easy cardio",
+      summary: "A shorter, conversational version of today's cardio with mobility; no strength work today.",
+      intensity: "easy",
+      sessionType: currentDay?.type ?? "cardio",
+      estimatedDurationMin: easierDuration,
+      fatigueCost: 1,
+      bestTime: input.readiness.sessionSlot ?? "any",
+      avoidToday: ["Intervals", "Hard cardio", "Heavy lifting"],
+      actions: ["Keep it conversational the whole way.", "Finish with 5-10 min of mobility.", ...contextActions].slice(0, 6),
+      recommended: recommendedOptionId === "easier"
+    } : {
       id: "easier",
       title: hasSameDaySession ? "Low-interference strength" : "Easier strength variant",
       summary: hasSameDaySession ? "Second-session lift: useful work away from what you already hit." : "Lower-fatigue version of today with the same main pattern.",
@@ -583,10 +651,57 @@ function buildPlanOptions(input: BuildAdaptiveCoachDecisionInput, recommendedOpt
   return options;
 }
 
+/** The session types picked on the check-in cards, de-duplicated; empty when the coach decides. */
+export function sessionKindsOf(readiness: Pick<ReadinessCheckIn, "sessionKinds">): SessionKind[] {
+  const valid: SessionKind[] = ["lift", "cardio", "amrap"];
+  return valid.filter((kind) => readiness.sessionKinds?.includes(kind));
+}
+
+const REGION_SESSION: Record<BodyRegion, SessionType> = { upper: "upper strength", lower: "lower strength", full: "full body" };
+
+/** The main session for the picked types: strength (a region if chosen), cardio, or an AMRAP on its own. */
+const LOWER_BODY = new Set(["glutes", "quads", "hamstrings", "calves"]);
+const UPPER_BODY = new Set(["chest", "frontDelts", "sideDelts", "rearDelts", "upperBackTraps", "lats", "biceps", "triceps"]);
+
+function chosenSessionOption(input: { kinds: SessionKind[]; details?: SessionDetails; currentDay?: WorkoutPlanDay; amrapOnly: boolean; liftChosen: boolean; cardioChosen: boolean; protectedMuscles: string[] }): Pick<AdaptivePlanOption, "title" | "summary" | "sessionType" | "estimatedDurationMin" | "actions"> {
+  const withAmrap = input.kinds.includes("amrap");
+  if (input.amrapOnly) {
+    return {
+      title: "AMRAP session",
+      summary: "Your AMRAP: last time's stations, with the load set from how it felt.",
+      sessionType: "full body",
+      estimatedDurationMin: input.details?.amrapMinutes ?? 15,
+      actions: ["Warm up 5 minutes first.", "Steady pace from the first round; rest when you need to.", "Rate it at the end so the next one is set right."]
+    };
+  }
+  if (input.liftChosen) {
+    // No body part picked: the half that's fresh (legs trained recently → upper strength, and the other way round).
+    const lowerLoaded = input.protectedMuscles.some((muscle) => LOWER_BODY.has(muscle));
+    const upperLoaded = input.protectedMuscles.some((muscle) => UPPER_BODY.has(muscle));
+    const fresh: SessionType | undefined = lowerLoaded && !upperLoaded ? "upper strength" : upperLoaded && !lowerLoaded ? "lower strength" : undefined;
+    const dayType = input.currentDay && input.currentDay.type !== "cardio" && input.currentDay.type !== "recovery" ? input.currentDay.type : "full body";
+    const sessionType = input.details?.liftRegion ? REGION_SESSION[input.details.liftRegion] : fresh ?? dayType;
+    const extras = [input.kinds.includes("cardio") ? "cardio" : "", withAmrap ? "AMRAP finisher" : ""].filter(Boolean);
+    return {
+      title: extras.length ? `Strength + ${extras.join(" + ")}` : "Strength session",
+      summary: extras.length ? `Lifting first, then ${extras.join(" and ")}.` : "Strength work on the muscles that are fresh today.",
+      sessionType,
+      estimatedDurationMin: input.currentDay?.estimatedDurationMin ?? 70,
+      actions: ["Lead with a main lift for muscles that are fresh today.", ...(withAmrap ? ["The AMRAP starts right after your last lift."] : []), ...(input.kinds.includes("cardio") ? ["Finish with the cardio at the end."] : [])]
+    };
+  }
+  return {
+    title: withAmrap ? "Cardio + AMRAP finisher" : "Cardio session",
+    summary: withAmrap ? "Cardio first, then a short AMRAP." : "Cardio at the pace you picked.",
+    sessionType: "cardio",
+    estimatedDurationMin: input.currentDay?.type === "cardio" ? input.currentDay.estimatedDurationMin : 45,
+    actions: [input.details?.cardioStyle === "intervals" ? "Intervals: warm up 10 minutes, then work hard, recover easy." : "Keep it conversational the whole way.", ...(withAmrap ? ["The AMRAP starts right after the cardio."] : [])]
+  };
+}
+
 export function buildAdaptiveCoachDecision(input: BuildAdaptiveCoachDecisionInput): CoachDecision {
   const now = input.now ?? new Date();
   const context = input.trainingContext;
-  const globalPerformanceConcerns = context?.performance.falling.filter(isGlobalPerformanceConcern) ?? [];
   const readiness = buildReadinessScore(input, now);
   const currentDay = input.plan.days[0];
   const nextDay = input.plan.days[1];
@@ -610,23 +725,24 @@ export function buildAdaptiveCoachDecision(input: BuildAdaptiveCoachDecisionInpu
     .sort((a, b) => a.hardSets - b.hardSets)
     .slice(0, 5)
     .map((score) => score.muscle);
-  let recommendedOptionId = getRecommendedOptionId(readiness.value, input.readiness.pain);
+  // The user decides (2026-12-03). Safety still wins: whole-body pain, illness and pain logged earlier today.
+  // Everything else the coach notices (time away, falling lifts, a big earlier session, a local pain area) becomes one
+  // heads-up; only "take it a bit easier" makes the day lighter, and a hard or heavy request always gets the session.
+  const wholeBodyPain = input.readiness.pain && !(input.readiness.painAreas?.length);
+  let recommendedOptionId = getRecommendedOptionId(readiness.value, wholeBodyPain);
   const illness = buildIllnessPolicy(input.readiness);
-  if (illness.active) recommendedOptionId = "recovery";
-  if ((sameDayPain || sameDayHardSets >= 4) && recommendedOptionId !== "recovery") {
-    recommendedOptionId = "recovery";
-  } else if (context?.returnRamp.active && recommendedOptionId === "planned") {
-    recommendedOptionId = "easier";
-  } else if (context?.pain.localizedPain && recommendedOptionId === "planned") {
-    recommendedOptionId = "easier";
-  } else if (globalPerformanceConcerns.length && (context?.cycle.activeBlockId !== "cutRecomp" || globalPerformanceConcerns.length >= 2) && recommendedOptionId === "planned") {
-    recommendedOptionId = "easier";
-  } else if (sameDayWorkouts.length > 0 && recommendedOptionId === "planned") {
-    recommendedOptionId = "easier";
-  }
   const effortIntent = normalizeEffortIntent(input.readiness.effortIntent);
+  const headsUp = buildCoachHeadsUp({ context, sameDayWorkouts, sameDayHardSets, answer: input.readiness.headsUp });
+  // "Take it a bit easier" applies what the signal suggests: the lighter option after a big earlier session or with a
+  // pain area; after time away the re-entry dose, and on dipped lifts ×0.95 on those lifts (both in trainingContext).
+  if (headsUp?.answer === "easier" && (headsUp.kind === "bigEarlierSession" || headsUp.kind === "localPain") && recommendedOptionId === "planned") recommendedOptionId = "easier";
   if (effortIntent <= 2 && recommendedOptionId === "planned") recommendedOptionId = "easier";
-  const options = buildPlanOptions(input, recommendedOptionId, sameDayWorkouts.length, readiness.value);
+  if (effortIntent >= 4 && !wholeBodyPain && !sameDayPain) recommendedOptionId = "planned";
+  // Picking a session type on the cards is the user deciding: that session, unless they also asked for a light one.
+  if (sessionKindsOf(input.readiness).length && effortIntent >= 3 && headsUp?.answer !== "easier" && !wholeBodyPain && !sameDayPain) recommendedOptionId = "planned";
+  if (illness.active) recommendedOptionId = "recovery";
+  if (sameDayPain && recommendedOptionId !== "recovery") recommendedOptionId = "recovery";
+  const options = buildPlanOptions(input, recommendedOptionId, countSameDaySessions(sameDayWorkouts));
   const selected = options.find((option) => option.id === recommendedOptionId) ?? options[0];
   const recoveryWarnings = input.recovery.filter((session) => isWithinRollingWeek(session.date, now) && session.dizzinessOrHeadache).length;
   const warnings: string[] = [];
@@ -649,12 +765,12 @@ export function buildAdaptiveCoachDecision(input: BuildAdaptiveCoachDecisionInpu
 
   if (effortIntent !== 3) {
     explanation.push(effortIntent >= 4
-      ? recommendedOptionId === "planned" ? `You asked for a ${effortIntent === 5 ? "heavy" : "hard"} session, so strength work leads where recovery allows.` : `You asked for a ${effortIntent === 5 ? "heavy" : "hard"} session, but today's safety signals keep the plan lighter.`
+      ? recommendedOptionId === "planned" ? `You asked for a ${effortIntent === 5 ? "max" : "hard"} session, so that's what you get${readiness.value < 60 ? ". Your check-in is on the low side, so listen to your body as you go" : ""}.` : `You asked for a ${effortIntent === 5 ? "max" : "hard"} session, but pain or illness keeps today lighter.`
       : `You asked for a ${effortIntent === 1 ? "very light" : "light"} session, so the plan uses the lower-fatigue variant.`);
   }
 
   if (sameDayWorkouts.length > 0) {
-    explanation.push(`You already logged ${sameDayWorkouts.length} session${sameDayWorkouts.length === 1 ? "" : "s"} and ${sameDayHardSets} hard set${sameDayHardSets === 1 ? "" : "s"} today, so the next plan trims fatigue.`);
+    explanation.push(`You already logged ${sameDayWorkouts.length} session${sameDayWorkouts.length === 1 ? "" : "s"} today, so this one leans on the muscles you haven't trained yet.`);
   }
 
   if (input.readiness.pain) {
@@ -668,13 +784,13 @@ export function buildAdaptiveCoachDecision(input: BuildAdaptiveCoachDecisionInpu
   }
 
   if (context?.returnRamp.active) {
-    warnings.push("Return ramp active: avoid PR attempts, failure sets, and heavy lower-body anchors today.");
+    warnings.push("Easing back in after time away: no PR attempts today.");
     explanation.push(context.returnRamp.reason ?? "Time away from training lowers today's load and volume ceiling.");
   }
 
   if (context?.performance.falling.length) {
-    warnings.push("Falling performance trend detected. Do not chase a PR; hold or trim load.");
-    explanation.push("Recent main-lift trend is down or repeatedly high effort, so the coach blocks aggressive progression.");
+    warnings.push("Going a bit lighter on the lifts that dipped recently.");
+    explanation.push("You chose to go a bit lighter on lifts that dipped the last few sessions.");
   }
 
   if (sameDayPain) {
@@ -683,7 +799,7 @@ export function buildAdaptiveCoachDecision(input: BuildAdaptiveCoachDecisionInpu
   }
 
   if (readiness.value >= 60 && readiness.value < 80) {
-    explanation.push("Readiness is workable, but cap dropsets and keep cardio easy.");
+    explanation.push("Readiness is a bit below normal from your check-in.");
   }
 
   if (readiness.value >= 40 && readiness.value < 60) {
@@ -737,6 +853,7 @@ export function buildAdaptiveCoachDecision(input: BuildAdaptiveCoachDecisionInpu
   return {
     id: `coach-${input.activeBlockId}-${dateKey(now)}`,
     generatedAt: now.toISOString(),
+    ...(headsUp && !illness.active && !wholeBodyPain ? { headsUp } : {}),
     readiness,
     primaryTitle: selected.title,
     primarySummary: selected.summary,

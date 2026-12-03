@@ -1,19 +1,20 @@
 "use client";
 
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
-import { Activity, AlertTriangle, ArrowLeft, BarChart3, CheckCircle2, Copy, Crown, Download, Gift, ListChecks, RefreshCw, Search, Server, Shield, Sparkles, Upload, Users, X } from "lucide-react";
+import { Activity, AlertTriangle, ArrowLeft, BarChart3, CheckCircle2, Copy, Crown, Download, Gauge, Gift, ListChecks, RefreshCw, Search, Server, Shield, Sparkles, Upload, Users, X } from "lucide-react";
 import { ACCOUNT_TIERS, TIER_MODEL_LABELS, TIER_ORDER, type AccountTier, type TierModelMode } from "@/features/training/accountTiers";
 import type { AdminOverview, AdminUserRow, AiCostFigure } from "@/features/training/adminConsole";
 import { USD_TO_SEK } from "@/features/training/aiCosts";
 import { AdminBarChart, type ChartSeries } from "./AdminChart";
 import { AiCostSettings } from "../AiCostSettings";
 import { AiQualityStats } from "./AiQualitySection";
+import { CoachLearningSection } from "./CoachLearningSection";
 import { COACH_MODELS } from "@/features/training/coachModels";
 import type { CoachProviderMode } from "@/features/training/types";
 import "../palette.css";
 import "./admin-console.css";
 
-type Section = "overview" | "users" | "ai" | "quality" | "waitlist" | "errors" | "system";
+type Section = "overview" | "users" | "ai" | "quality" | "learning" | "waitlist" | "errors" | "system";
 /** An entry of the error log (src/features/training/errorLog.ts) with account emails added by the API. */
 type ErrorRow = { fingerprint: string; kind: string; source: "app" | "server"; message: string; detail?: string; route?: string; count: number; firstAt: string; lastAt: string; accounts: string[]; userAgent?: string; appVersion?: string; resolvedAt?: string; reopened?: boolean };
 const ERROR_KIND_LABELS: Record<string, string> = { crash: "Crash", promise: "Unhandled", ai: "AI", sync: "Sync", api: "Request", server: "Server" };
@@ -105,6 +106,7 @@ export function AdminConsole() {
     { id: "users", label: "Accounts", icon: Users, badge: overview?.totals.accounts },
     { id: "ai", label: "AI usage", icon: Sparkles },
     { id: "quality", label: "AI quality", icon: Activity },
+    { id: "learning", label: "Coach learning", icon: Gauge, badge: overview?.users.filter((user) => user.coachLearning?.flag || user.coachLearning?.lifts.length).length || undefined },
     { id: "waitlist", label: "Waitlist", icon: ListChecks, badge: overview?.totals.waitlist || undefined },
     { id: "errors", label: "Errors", icon: AlertTriangle, badge: errors.filter((item) => !item.resolvedAt).length || undefined },
     { id: "system", label: "System", icon: Server, badge: overview?.system.filter((item) => !item.ok).length || undefined }
@@ -148,6 +150,7 @@ export function AdminConsole() {
             {section === "users" ? <UsersSection overview={overview} now={now} selectedId={selectedId} onSelect={setSelectedId} /> : null}
             {section === "ai" ? <AiSection overview={overview} /> : null}
             {section === "quality" ? <AiQualityStats /> : null}
+            {section === "learning" ? <CoachLearningSection overview={overview} onOpenUser={(id) => { setSelectedId(id); setSection("users"); }} /> : null}
             {section === "waitlist" ? <WaitlistSection overview={overview} now={now} onOpenUser={(id) => { setSelectedId(id); setSection("users"); }} /> : null}
             {section === "errors" ? <ErrorsSection errors={errors} now={now} onChange={(next) => { setErrors(next); setNow(Date.now()); }} /> : null}
             {section === "system" ? <SystemSection overview={overview} /> : null}

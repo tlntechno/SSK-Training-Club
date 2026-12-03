@@ -1,8 +1,8 @@
 import { expect, test } from "@playwright/test";
-import { acceptWorkoutDraft, importBackup, openSetComposer } from "./helpers/training";
+import { acceptWorkoutDraft, importBackup, openSetComposer, readTrainingFixture } from "./helpers/training";
 
 // Phone feedback 2026-11-17: decimals with a comma, an easy high-reserve set moves up, and suggestions can be skipped
-// and rated (thumbs up/down, then too light/too heavy), which calibrates later suggestions on this device.
+// and rated (thumbs up/down, then too light/too heavy), which calibrates later suggestions (stored on the set, synced).
 test("comma decimals, easy sets progress, Skip and thumbs feedback on suggestions", async ({ page }) => {
   await page.route(/\/api\/training\/(coach|coach-chat|next-set|library-exercise)(?:\?|$)/, (route) => route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ ok: false }) }));
   await page.setViewportSize({ width: 390, height: 844 });
@@ -37,7 +37,31 @@ test("comma decimals, easy sets progress, Skip and thumbs feedback on suggestion
   for (const button of await survey.locator(":scope > div > button").all()) expect((await button.boundingBox())!.height, "Answers stay on one line").toBeLessThanOrEqual(48);
   await survey.getByRole("button", { name: "Too light", exact: true }).click();
   await expect(survey).toContainText("Thanks");
-  const votes = await page.evaluate(() => JSON.parse(localStorage.getItem("ssk-training-suggestion-feedback") ?? "[]"));
-  expect(votes.at(-1)).toMatchObject({ action: "skipped", verdict: "tooLight" });
+  // The vote is stored on the rated set (synced with the workout), where the coach's learning reads it.
+  const vote = await page.evaluate(() => JSON.parse(localStorage.getItem("ssk-training-active-workout") ?? "{}").exercises.flatMap((entry: { sets: { suggestionVote?: unknown }[] }) => entry.sets).find((set: { suggestionVote?: unknown }) => set.suggestionVote)?.suggestionVote);
+  expect(vote).toMatchObject({ action: "skipped", verdict: "tooLight", source: "thumbs" });
   await expect(survey).toHaveCount(0, { timeout: 4000 });
+});
+
+// 2026-12-03: votes that used to stay on one device move onto the set they were about, so they sync.
+test("device-only suggestion votes move onto their sets and the device copy is cleared", async ({ page }) => {
+  await page.route(/\/api\/training\/(coach|coach-chat|next-set|library-exercise)(?:\?|$)/, (route) => route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ ok: false }) }));
+  // Sets logged in the app carry completedAt; give the fixture's last workout some.
+  const backup = await readTrainingFixture("demo-strength-ready-user") as { workouts: Array<{ completed?: boolean; date: string; exercises: Array<{ sets: Array<{ completedAt?: string }> }> }> };
+  const last = backup.workouts.find((workout) => workout.completed) ?? backup.workouts[0];
+  for (const entry of last.exercises) for (const set of entry.sets) set.completedAt = last.date;
+  await importBackup(page, backup as never);
+  const readSets = () => page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => { const request = indexedDB.open("ssk-training-companion"); request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error); });
+    const workouts = await new Promise<Array<{ exercises: Array<{ exerciseId: string; sets: Array<{ id: string; completedAt?: string; type: string; suggestionVote?: { verdict: string } }> }> }>>((resolve) => { const request = db.transaction("workouts").objectStore("workouts").getAll(); request.onsuccess = () => resolve(request.result); });
+    db.close();
+    return workouts.flatMap((workout) => workout.exercises.flatMap((entry) => entry.sets.filter((set) => set.completedAt && set.type !== "warmup").map((set) => ({ exerciseId: entry.exerciseId, ...set }))));
+  });
+  const target = (await readSets()).sort((a, b) => (b.completedAt ?? "").localeCompare(a.completedAt ?? ""))[0];
+  expect(target).toBeTruthy();
+  const at = new Date(Date.parse(target.completedAt!) + 60_000).toISOString();
+  await page.evaluate(({ exerciseId, at }) => localStorage.setItem("ssk-training-suggestion-feedback", JSON.stringify([{ at, exerciseId, action: "applied", verdict: "tooLight", source: "thumbs" }])), { exerciseId: target.exerciseId, at });
+  await page.reload();
+  await expect.poll(async () => (await readSets()).find((set) => set.id === target.id)?.suggestionVote?.verdict).toBe("tooLight");
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("ssk-training-suggestion-feedback"))).toBeNull();
 });

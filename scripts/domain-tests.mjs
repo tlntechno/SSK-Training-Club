@@ -46,6 +46,8 @@ const tsc = spawnSync(
     join(rootDir, "src", "features", "training", "readinessFreshness.ts"),
     join(rootDir, "src", "features", "training", "trainingContext.ts"),
     join(rootDir, "src", "features", "training", "planner.ts"),
+    join(rootDir, "src", "features", "training", "ratingOutcome.ts"),
+    join(rootDir, "src", "features", "training", "amrapPlan.ts"),
     join(rootDir, "src", "features", "training", "substitutions.ts"),
     join(rootDir, "src", "features", "training", "adaptiveCoach.ts"),
     join(rootDir, "src", "features", "training", "customWorkout.ts"),
@@ -620,9 +622,10 @@ const cautionDecision = buildAdaptiveCoachDecision({
   ...adaptiveInput,
   readiness: readiness({ sleepQuality: 3, soreness: 3, motivation: 3, stress: 3 })
 });
-assert.equal(cautionDecision.recommendedOptionId, "planned", "60-79 readiness still keeps planned work");
-assert.equal(cautionDecision.options.find((option) => option.id === "planned").intensity, "caution", "The prescription agrees with the caution readiness label");
-assert.match(cautionDecision.explanation.join(" "), /cap dropsets/i, "Caution readiness explains fatigue caps");
+// 2026-12-03: a neutral check-in (all 3s) is a normal day, not "caution": the user's input steers.
+assert.equal(cautionDecision.recommendedOptionId, "planned", "A neutral check-in keeps planned work");
+assert.equal(cautionDecision.readiness.value, 80, "A neutral check-in scores 80");
+assert.equal(cautionDecision.options.find((option) => option.id === "planned").intensity, "normal", "A neutral check-in runs at normal intensity");
 
 const modifyDecision = buildAdaptiveCoachDecision({
   ...adaptiveInput,
@@ -676,7 +679,8 @@ const easierDraft = buildPersonalizedWorkoutDraft({
   readinessScore: modifyDecision.readiness,
   readiness: readiness({ sleepQuality: 2, soreness: 4, motivation: 2, stress: 4 })
 });
-assert.ok(easierDraft.exercises.every((entry) => entry.intensityZone === "easy" && entry.targetRir === 4 && entry.targetRpe === 6), "Easy work keeps a genuine four-rep reserve at RPE 6");
+// 2026-12-03: easier is a smaller step down (3 in reserve, RPE 7), still real work; never closer to failure than that.
+assert.ok(easierDraft.exercises.every((entry) => (entry.targetRir ?? 0) >= 3 && (entry.targetRpe ?? 10) <= 7 && entry.intensityZone !== "heavy"), "Easier work keeps at least three reps in reserve at RPE 7 or less");
 assert.ok(easierDraft.exercises.every((entry) => entry.plannedSets <= 3), "Easier readiness trims volume");
 assert.ok(easierDraft.exercises.every((entry) => !entry.plannedSetTypes?.includes("dropset")), "Low-readiness easier drafts do not schedule dropsets");
 
@@ -891,8 +895,11 @@ const targetShortfallWorkouts = [
   }
 ];
 const targetShortfallBundle = contextBundle({ workouts: targetShortfallWorkouts });
-const targetShortfallTrend = targetShortfallBundle.trainingContext.performance.falling.find((trend) => trend.exerciseId === "bench-press");
-assert.equal(targetShortfallTrend?.sustainedTargetShortfall, true, "Two consecutive 5% target misses become a global performance caution");
+const targetShortfallTrend = targetShortfallBundle.trainingContext.performance.fallingDetected.find((trend) => trend.exerciseId === "bench-press");
+assert.equal(targetShortfallTrend?.sustainedTargetShortfall, true, "Two consecutive 5% target misses are detected as a falling lift");
+// 2026-12-03: detected, offered in the heads-up, but not applied until the user takes "a bit easier".
+assert.equal(targetShortfallBundle.trainingContext.performance.falling.length, 0, "A falling lift isn't applied without the user's choice");
+assert.ok(contextBundle({ workouts: targetShortfallWorkouts, readinessPatch: { headsUp: "easier" } }).trainingContext.performance.falling.some((trend) => trend.exerciseId === "bench-press"), "Taking 'a bit easier' applies it");
 const cutShortfallDecision = buildAdaptiveCoachDecision({ ...adaptiveInput, workouts: targetShortfallWorkouts, ...targetShortfallBundle });
 assert.equal(cutShortfallDecision.recommendedOptionId, "planned", "One affected lift does not automatically downgrade an otherwise high-readiness cut session");
 const assistanceContext = contextBundle({
@@ -1150,7 +1157,11 @@ const shoulderPainDecision = buildAdaptiveCoachDecision({
   muscleScores: shoulderPainContext.muscleScores,
   trainingContext: shoulderPainContext.trainingContext
 });
-assert.equal(shoulderPainDecision.recommendedOptionId, "easier", "Localized shoulder pain chooses an easier non-overlapping option, not global recovery");
+// 2026-12-03: local pain routes around the area and asks about the rest (heads-up); it no longer downgrades on its own.
+assert.equal(shoulderPainDecision.recommendedOptionId, "planned", "Localized shoulder pain keeps the session and routes around it");
+assert.equal(shoulderPainDecision.headsUp?.kind, "localPain", "Localized pain offers a heads-up");
+const shoulderEasierDecision = buildAdaptiveCoachDecision({ ...adaptiveInput, readiness: { ...shoulderPainContext.readiness, headsUp: "easier" }, muscleScores: shoulderPainContext.muscleScores, trainingContext: shoulderPainContext.trainingContext });
+assert.equal(shoulderEasierDecision.recommendedOptionId, "easier", "Taking 'a bit easier' makes the rest lighter");
 assert.ok(shoulderPainDecision.warnings.some((warning) => /Local pain/i.test(warning)), "Localized shoulder pain creates a visible warning");
 const shoulderPainDraft = buildPersonalizedWorkoutDraft({
   ...adaptiveInput,
@@ -1197,7 +1208,15 @@ const oldBenchWorkout = {
   date: new Date(now.getTime() - 11 * 24 * 60 * 60 * 1000).toISOString(),
   completed: true
 };
-const returnContext = contextBundle({ workouts: [oldBenchWorkout], readinessPatch: { sleepQuality: 5, soreness: 1, motivation: 5, stress: 1, pain: false } });
+// 2026-12-03: time away is offered as a heads-up; the ramp applies once the user takes "a bit easier".
+const returnAskContext = contextBundle({ workouts: [oldBenchWorkout], readinessPatch: { sleepQuality: 5, soreness: 1, motivation: 5, stress: 1, pain: false } });
+const returnAskDecision = buildAdaptiveCoachDecision({ ...adaptiveInput, workouts: [oldBenchWorkout], readiness: returnAskContext.readiness, muscleScores: returnAskContext.muscleScores, trainingContext: returnAskContext.trainingContext });
+assert.equal(returnAskDecision.recommendedOptionId, "planned", "Time away alone doesn't downgrade the session");
+assert.equal(returnAskDecision.headsUp?.kind, "timeAway", "Time away offers a heads-up");
+assert.match(returnAskDecision.headsUp?.message ?? "", /No shade/);
+assert.equal(returnAskContext.trainingContext.returnRamp.active, false, "The ramp isn't applied without the user's choice");
+assert.equal(returnAskContext.trainingContext.returnRamp.suggested, true);
+const returnContext = contextBundle({ workouts: [oldBenchWorkout], readinessPatch: { sleepQuality: 5, soreness: 1, motivation: 5, stress: 1, pain: false, headsUp: "easier" } });
 const returnPlan = buildWeeklyPlan(profile, "cutRecomp", now, returnContext.trainingContext);
 const returnDecision = buildAdaptiveCoachDecision({
   ...adaptiveInput,
@@ -1218,7 +1237,8 @@ const returnDraft = buildPersonalizedWorkoutDraft({
   trainingContext: returnContext.trainingContext
 });
 assert.ok(returnContext.trainingContext.returnRamp.level === "strong", "10+ days away creates a strong return ramp");
-assert.equal(returnDecision.recommendedOptionId, "easier", "Return ramp prefers the easier option even with high readiness");
+assert.equal(returnDecision.recommendedOptionId, "planned", "Taking 'a bit easier' after time away keeps the planned session at the re-entry dose");
+assert.equal(returnContext.trainingContext.returnRamp.active, true, "…with the return ramp applied");
 assert.ok(returnDraft.exercises.every((entry) => entry.intensityZone !== "heavy" && (entry.targetRir ?? 0) >= 3), "Return ramp prevents heavy-zone main work and keeps 3+ RIR");
 assert.ok(!returnDraft.exercises.some((entry) => ["squat", "hinge", "singleLeg"].includes(exerciseById.get(entry.exerciseId)?.movementPattern) && exerciseById.get(entry.exerciseId)?.mainLift), "Strong return ramp avoids heavy lower anchors");
 
@@ -1243,10 +1263,13 @@ const fallingBench = {
     }
   ]
 };
-const fallingContext = contextBundle({ workouts: [fallingBench, previousBench], readinessPatch: { sleepQuality: 5, soreness: 1, motivation: 5, stress: 1, pain: false } });
+// 2026-12-03: one bad session isn't a falling lift; 2 of the last 3 are, and the lighter load applies by choice.
+assert.ok(!contextBundle({ workouts: [fallingBench, previousBench] }).trainingContext.performance.fallingDetected.some((trend) => trend.exerciseId === "bench-press"), "One bad session isn't a falling lift");
+const earlierBadBench = { ...fallingBench, id: "falling-bench-earlier", date: new Date(now.getTime() - 4 * 24 * 60 * 60 * 1000).toISOString() };
+const fallingContext = contextBundle({ workouts: [fallingBench, earlierBadBench, previousBench], readinessPatch: { sleepQuality: 5, soreness: 1, motivation: 5, stress: 1, pain: false, headsUp: "easier" } });
 const fallingDecision = buildAdaptiveCoachDecision({
   ...adaptiveInput,
-  workouts: [fallingBench, previousBench],
+  workouts: [fallingBench, earlierBadBench, previousBench],
   readiness: fallingContext.readiness,
   muscleScores: fallingContext.muscleScores,
   trainingContext: fallingContext.trainingContext
@@ -1254,14 +1277,14 @@ const fallingDecision = buildAdaptiveCoachDecision({
 const fallingDraft = buildPersonalizedWorkoutDraft({
   ...adaptiveInput,
   option: { ...plannedOption, sessionType: "upper strength" },
-  workouts: [fallingBench, previousBench],
+  workouts: [fallingBench, earlierBadBench, previousBench],
   readiness: fallingContext.readiness,
   readinessScore: fallingDecision.readiness,
   muscleScores: fallingContext.muscleScores,
   trainingContext: fallingContext.trainingContext
 });
 const fallingBenchEntry = fallingDraft.exercises.find((entry) => entry.exerciseId === "bench-press");
-assert.ok(fallingContext.trainingContext.performance.falling.some((trend) => trend.exerciseId === "bench-press"), "Falling bench performance is detected");
+assert.ok(fallingContext.trainingContext.performance.falling.some((trend) => trend.exerciseId === "bench-press"), "Two of three bad bench sessions are a falling lift, applied after 'a bit easier'");
 assert.ok(!fallingBenchEntry || (fallingBenchEntry.recommendedWeightKg ?? 0) <= 87.5, "Falling performance caps bench load near 95% of the latest load");
 assert.ok(!fallingBenchEntry || /Do not chase a PR/i.test(fallingBenchEntry.progressionRule ?? ""), "Falling performance blocks aggressive progression copy");
 
@@ -2718,5 +2741,408 @@ console.log("Training domain tests passed: scoring, adaptations, history integri
   assert.ok(Math.abs(summary.totalCostUsd - 0.8) < 1e-9);
   assert.equal(summary.reactions.find((row) => row.source === "ai").counts.applied, 6);
   assert.deepEqual([profilingLevel(20), profilingLevel(70), profilingLevel(100), profilingLevel(undefined)], ["low", "mid", "full", "low"]);
+  // Compact plans (2026-12-03): a re-run plan counts once; repairs and re-runs still count as used.
+  const compactDay = { day: "2026-12-03", userId: "u", calls: { [`plan|${sol.id}`]: { calls: 7, outcomes: { ok: 2, repaired: 1, "retry:unsafe_entry_progression": 2, retried_ok: 1, "retried_rejected:protected_muscle_loaded": 1 }, latencies: [], inputTokens: 0, cachedTokens: 0, outputTokens: 0, costUsd: 0 } }, reactions: {} };
+  const compactSummary = summarizeAiStats([compactDay], 7).calls[0];
+  assert.equal(compactSummary.answers, 5, "Seven calls, two of them first tries that were re-run: five plans");
+  assert.equal(compactSummary.okRate, 0.8, "Used: two clean, one repaired, one after the re-run; one refused after it");
+  assert.equal(compactSummary.firstTryRate, 0.6);
+  assert.equal(compactSummary.retriedRate, 0.4);
   console.log("AI stats tests passed: outcomes, latency, cache share, cost and reactions by profiling level.");
+}
+
+{
+  // AMRAP rounds (2026-12-02): a clear break after each round with a suggested rest; Done skips it.
+  const amrap = require(join(buildDir, "customWorkout.js"));
+  const base = { kind: "amrap", durationMin: 15, startedAt: new Date(0).toISOString(), pausedMs: 0, cursor: 0, roundTimes: [] };
+  const at = (ms) => ms; // the clock: ms since start
+  let format = base;
+  for (let station = 0; station < 4; station += 1) format = amrap.advanceAmrap(format, 5, at(20000 + station * 20000));
+  const firstRound = amrap.advanceAmrap(format, 5, at(100000));
+  const firstRest = amrap.suggestAmrapRest(firstRound, [], amrap.amrapRemainingMs(firstRound, at(100000)));
+  assert.equal(firstRest.ms, 20000, "After a 100 s first round with no history: a 20 s breather");
+  format = amrap.advanceAmrap(format, 5, at(100000), firstRest.ms);
+  assert.equal(amrap.amrapIsResting(format), true, "Finishing the last station starts the rest");
+  assert.equal(format.cursor, 0);
+  assert.equal(amrap.amrapRestLeftMs(format, at(110000)), 10000, "The rest counts down on the workout clock");
+  format = amrap.advanceAmrap(format, 5, at(115000));
+  assert.equal(amrap.amrapIsResting(format), false, "Done during the rest starts the next round");
+  assert.equal(format.cursor, 0, "Skipping the rest doesn't tick off a station");
+  assert.deepEqual(format.rests, [15000], "The rest taken is kept per round");
+  for (let station = 0; station < 4; station += 1) format = amrap.advanceAmrap(format, 5, at(140000 + station * 25000));
+  const second = amrap.advanceAmrap(format, 5, at(245000));
+  assert.deepEqual(amrap.amrapRoundWorkTimes(second), [100000, 130000], "Round times leave out the rest");
+  const slower = amrap.suggestAmrapRest(second, [], amrap.amrapRemainingMs(second, at(245000)));
+  assert.ok(slower.ms > firstRest.ms, "A round 30% slower than the first earns more rest");
+  assert.match(slower.reason, /30% longer than round 1/);
+  const usualSlower = amrap.suggestAmrapRest(firstRound, [{ firstRoundMs: 150000 }], amrap.amrapRemainingMs(firstRound, at(100000)));
+  assert.ok(usualSlower.ms > firstRest.ms, "A first round much faster than usual counts as harder");
+  const easyHistory = amrap.suggestAmrapRest(firstRound, [{ firstRoundMs: 70000, difficulty: 2 }], amrap.amrapRemainingMs(firstRound, at(100000)));
+  assert.ok(easyHistory.ms < firstRest.ms, "Slower than usual and rated easy before: a shorter rest");
+  assert.equal(amrap.suggestAmrapRest(firstRound, [], 50000).ms, 0, "No rest in the last minute");
+  let quick = base;
+  for (let station = 0; station < 5; station += 1) quick = amrap.advanceAmrap(quick, 5, at(1000 + station * 500));
+  assert.equal(amrap.suggestAmrapRest(quick, [], 800000).ms, 0, "No rest after rounds tapped through in seconds");
+  const undone = amrap.undoAmrap(amrap.advanceAmrap(format, 5, at(245000), 20000), 5);
+  assert.equal(amrap.amrapIsResting(undone), false, "Undo during the rest takes the round back");
+  assert.equal(undone.cursor, 4);
+  assert.equal(undone.roundTimes.length, 1);
+  console.log("AMRAP round tests passed: round done, suggested rest from pace and history, skip, undo.");
+}
+
+// Dose rules (2026-12-03): the rules dose by role, cycle, goals and effort intent; the AI's compact choices are dosed
+// by the same chain and can never pass today's limits.
+{
+  const dose = require(join(buildDir, "doseRules.js"));
+  const planner = require(join(buildDir, "planner.js"));
+  const ex = (id) => exerciseById.get(id);
+  const bench = ex("bench-press");
+  const curlId = [...exerciseById.values()].find((e) => !e.mainLift && e.movementPattern === "armIsolation")?.id;
+  assert.equal(dose.exerciseRole(bench), "main");
+  assert.equal(dose.exerciseRole(ex(curlId)), "isolation");
+
+  const focus = (blockId, option, goals, exercise) => dose.cycleFocus(exercise, blockId, option, ({ strength: 65, hypertrophy: 25, explosive: 40, workCapacity: 30, cutRecomp: 60, deload: 25 })[blockId], goals);
+  assert.equal(focus("workCapacity", plannedOption, [], bench), "strength", "Work capacity keeps a strength exposure on main lifts");
+  assert.equal(focus("hypertrophy", plannedOption, ["strength"], bench), "strength", "A strength goal keeps main lifts at strength focus");
+  assert.equal(focus("hypertrophy", plannedOption, [], bench), "hypertrophy");
+  assert.equal(focus("deload", plannedOption, ["strength"], bench), "hypertrophy", "Never strength in a deload");
+  assert.equal(focus("workCapacity", plannedOption, [], ex(curlId)), "endurance", "Work-capacity accessories lean to endurance");
+  assert.equal(focus("cutRecomp", plannedOption, ["fatLoss"], ex(curlId)), "endurance");
+  assert.deepEqual(dose.strengthRepRange("cutRecomp", [3, 6]), [4, 6], "A cut keeps strength at 4-6 reps");
+  // 2026-12-03: only a deload softens strength; a cut keeps max strength close to the limit.
+  const maxStrength = { rir: 1, rpe: 9, zone: "heavy" };
+  assert.deepEqual(dose.cycleEffort(maxStrength, "cutRecomp", "strength"), maxStrength, "A cut keeps max strength at 1 in reserve");
+  assert.deepEqual(dose.cycleEffort(maxStrength, "deload", "strength"), { rir: 3, rpe: 7, zone: "moderate" }, "A deload softens strength");
+
+  assert.deepEqual(dose.intentEffort(maxStrength, { effortIntent: 5 }, plannedOption), maxStrength, "Hard intent leaves the per-set reserve; the last set goes to failure");
+  assert.equal(dose.intentEffort({ rir: 2, rpe: 8, zone: "moderate" }, { effortIntent: 1 }, plannedOption).rir, 3, "A light intent adds reserve");
+  assert.equal(dose.intentEffort({ rir: 3, rpe: 7, zone: "moderate" }, { effortIntent: 1 }, easierOption).rir, 4, "Very light + easier = 4 in reserve");
+
+  const curl = ex(curlId);
+  assert.equal(dose.isHeavyBarbellCompound(bench), true, "Barbell bench is a heavy compound");
+  assert.equal(dose.isHeavyBarbellCompound(curl), false);
+  assert.equal(dose.lastSetReserve(bench, "strength", { effortIntent: 5 }, plannedOption), 0, "Max intent: last strength set to failure");
+  assert.equal(dose.lastSetReserve(bench, "strength", { effortIntent: 3 }, plannedOption), undefined, "Normal intent: max strength stays at 1 in reserve");
+  assert.equal(dose.lastSetReserve(bench, "hypertrophy", { effortIntent: 3 }, plannedOption), 0, "Heavy compound hypertrophy: last set to failure");
+  assert.equal(dose.lastSetReserve(bench, "strength", { effortIntent: 5 }, easierOption), undefined, "A lighter option never goes to failure");
+  assert.equal(dose.lastSetReserve(bench, "strength", { effortIntent: 5, pain: true }, plannedOption), undefined, "Whole-body pain never goes to failure");
+  assert.equal(dose.intentSetDelta({ effortIntent: 5 }, plannedOption, bench, 60, false), 1);
+  assert.equal(dose.intentSetDelta({ effortIntent: 5 }, plannedOption, bench, 30, false), 0, "No extra set when time is short");
+  assert.equal(dose.intentSetDelta({ effortIntent: 5 }, plannedOption, bench, 60, true), 0, "No extra set on protected muscles");
+  assert.equal(dose.intentSetDelta({ effortIntent: 2 }, plannedOption, bench, 60, false), -1);
+
+  const plannedInput = { ...adaptiveInput, blockId: "strength", option: plannedOption, readinessScore: highDecision.readiness };
+  const easierInput = { ...adaptiveInput, blockId: "strength", option: easierOption, readinessScore: highDecision.readiness };
+  assert.ok(planner.allowedFocusForToday(plannedInput, bench).includes("strength"));
+  assert.ok(!planner.allowedFocusForToday(easierInput, bench).includes("strength"), "No strength focus on a lighter day");
+  assert.ok(!planner.allowedFocusForToday(plannedInput, ex(curlId)).includes("strength"), "No strength focus on isolation work");
+
+  // 2026-12-03 dosing: max strength at 1 in reserve, the last set to failure at Max intent; hypertrophy to failure.
+  const maxInput = { ...plannedInput, readiness: { ...plannedInput.readiness, effortIntent: 5 } };
+  const [benchMax, curlMax] = planner.doseChosenExercises(maxInput, [{ exerciseId: "bench-press", focus: "strength" }, { exerciseId: curlId, focus: "hypertrophy" }]);
+  assert.equal(benchMax.targetRir, 1, "Max strength keeps 1 in reserve per set");
+  assert.equal(benchMax.lastSetTargetRir, 0, "At Max intent the last strength set goes to failure");
+  assert.equal(curlMax.targetRir, 0, "Isolation hypertrophy goes to failure");
+  const lastSet = planner.buildSetTargetSnapshot({ ...benchMax, sets: Array.from({ length: benchMax.plannedSets - 1 }, (_, i) => ({ id: `s${i}`, type: "working" })) }, "working");
+  const firstSet = planner.buildSetTargetSnapshot({ ...benchMax, sets: [] }, "working");
+  assert.equal(lastSet.rir, 0, "The last planned work set targets 0 in reserve");
+  assert.equal(firstSet.rir, 1, "Earlier work sets keep 1 in reserve");
+  const [benchHyp] = planner.doseChosenExercises(plannedInput, [{ exerciseId: "bench-press", focus: "hypertrophy" }]);
+  assert.equal(benchHyp.targetRir, 1, "Heavy barbell hypertrophy keeps 1 in reserve");
+  assert.equal(benchHyp.lastSetTargetRir, 0, "…and takes only the last set to failure");
+  const [benchEasy] = planner.doseChosenExercises(easierInput, [{ exerciseId: "bench-press" }]);
+  assert.ok(benchEasy.targetRir >= 3 && benchEasy.lastSetTargetRir === undefined, "Easier never goes to failure");
+
+  // Next-session jumps follow how the last session felt.
+  const step = (lastDifficulty, lastReps, focus = "strength", extra = {}) => planner.progressionStep({ lastReps, lastDifficulty, hadPain: false, ...extra }, [4, 6], focus);
+  assert.equal(step(1, 6), 0.1, "Breezy strength: +10%");
+  assert.equal(step(2, 6), 0.075, "Comfy strength: +7.5%");
+  assert.equal(step(3, 6), 0.05, "On target with all reps: +5%");
+  assert.equal(step(5, 6), 0.025, "Brutal with every rep at the top: a small nudge, not a cut");
+  assert.equal(step(4, 5), 0, "Not at the top of the range yet: hold");
+  assert.equal(step(1, 3), 0, "Missed reps: hold");
+  assert.equal(step(1, 6, "strength", { hadPain: true }), 0, "Pain: no jump");
+  assert.equal(step(undefined, 6, "strength", { lastRir: 4 }), 0.1, "No rating: reserve stands in for it");
+
+  // The compact plan's dosing equals the coach's own when the AI leaves the defaults.
+  const own = planner.prescribeChosenExercises(plannedInput, ["bench-press", curlId]);
+  const chosen = planner.doseChosenExercises(plannedInput, [{ exerciseId: "bench-press" }, { exerciseId: curlId }]);
+  for (const [a, b] of own.map((entry, i) => [entry, chosen[i]])) {
+    for (const key of ["plannedSets", "targetRepRange", "targetRir", "recommendedWeightKg", "trainingFocus", "intensityZone"]) {
+      assert.deepEqual(b[key], a[key], `Compact dosing matches the coach's own: ${key}`);
+    }
+  }
+  const nudged = planner.doseChosenExercises(plannedInput, [{ exerciseId: "bench-press", setsDelta: 1, focus: "hypertrophy" }])[0];
+  assert.equal(nudged.trainingFocus, "hypertrophy", "An allowed AI focus is used");
+  assert.ok(nudged.targetRepRange[1] > own[0].targetRepRange[1], "Hypertrophy focus gets more reps");
+  assert.equal(nudged.plannedSets, own[0].plannedSets + 1, "An AI +1 set is applied on a normal entry");
+  const blocked = planner.doseChosenExercises(easierInput, [{ exerciseId: "bench-press", focus: "strength", setsDelta: 5 }])[0];
+  assert.notEqual(blocked.trainingFocus, "strength", "A focus today's limits forbid falls back to the rules' own");
+  const easierOwn = planner.prescribeChosenExercises(easierInput, ["bench-press"])[0];
+  assert.ok(blocked.plannedSets <= easierOwn.plannedSets + (easierOwn.whyReduced ? 0 : 1), "Set nudges stay within one and never above a reduced entry");
+  console.log("Dose rule tests passed: role, cycle, goals, effort intent, allowed focus, compact dosing equals the coach's own.");
+}
+
+// Compact plan candidates (2026-12-03): today's allowed exercises, best first, with the coach's own picks, each dosed
+// per allowed focus; avoided exercises never appear and reduced exercises can't get an extra set.
+{
+  const planner = require(join(buildDir, "planner.js"));
+  const input = { ...adaptiveInput, blockId: "strength", option: plannedOption, readinessScore: highDecision.readiness };
+  const own = buildPersonalizedWorkoutDraft(input);
+  const candidates = planner.buildCompactCandidates(input, own, 30);
+  assert.ok(candidates.length >= own.exercises.length && candidates.length <= 30 + own.exercises.length);
+  assert.ok(own.exercises.every((entry) => candidates.some((candidate) => candidate.exerciseId === entry.exerciseId)), "The coach's own picks are always candidates");
+  for (const candidate of candidates) {
+    assert.ok(candidate.doses[candidate.rulesFocus], "The rules' focus is always dosed");
+    for (const [focus, dose] of Object.entries(candidate.doses)) {
+      assert.equal(dose.exerciseId, candidate.exerciseId);
+      assert.equal(dose.trainingFocus, focus, "Each dose is for its focus");
+      assert.equal(dose.sets.length, 0, "Doses never carry logged sets");
+    }
+    assert.equal(candidate.canAddSet, !candidate.doses[candidate.rulesFocus].whyReduced);
+  }
+  const avoidId = candidates.find((candidate) => !own.exercises.some((entry) => entry.exerciseId === candidate.exerciseId))?.exerciseId;
+  if (avoidId) {
+    const avoiding = { ...input, profile: { ...input.profile, exercisePreferences: { ...(input.profile.exercisePreferences ?? {}), [avoidId]: "avoid" } } };
+    assert.ok(!planner.buildCompactCandidates(avoiding, own, 30).some((candidate) => candidate.exerciseId === avoidId), "Avoided exercises are never candidates");
+  }
+  console.log("Compact candidate tests passed: allowed exercises, coach's picks included, dosed per focus, avoid list respected.");
+}
+
+// Rule fixes from the benchmark (2026-12-03): pain in chosen areas is local, not whole-body; on a cardio day the
+// easier choice is easier cardio, not strength; pain days offer walking and light prehab for the painful area.
+{
+  assert.equal(contextBundle({ readinessPatch: { pain: true, painAreas: ["frontDelts", "sideDelts"] } }).trainingContext.pain.globalPain, false, "Pain in chosen areas is local");
+  assert.equal(contextBundle({ readinessPatch: { pain: true, painAreas: ["frontDelts"] } }).trainingContext.pain.localizedPain, true);
+  assert.equal(contextBundle({ readinessPatch: { pain: true } }).trainingContext.pain.globalPain, true, "Pain with no area stays whole-body");
+
+  const lowCardioDay = buildAdaptiveCoachDecision({ ...adaptiveInput, plan: cardioDayPlan, readiness: { ...adaptiveInput.readiness, sleepQuality: 2, soreness: 4, stress: 4, motivation: 2, energy: 2 } });
+  const cardioEasier = lowCardioDay.options.find((option) => option.id === "easier");
+  assert.equal(cardioEasier.sessionType, "cardio", "On a cardio day the easier choice is easier cardio");
+  assert.match(cardioEasier.title, /cardio/i);
+  assert.equal(highDecision.options.find((option) => option.id === "easier").sessionType === "cardio", false, "On a strength day the easier choice stays strength");
+
+  const planner = require(join(buildDir, "planner.js"));
+  const shoulder = contextBundle({ readinessPatch: { pain: true, painAreas: ["frontDelts", "sideDelts"] } });
+  const painDecision = buildAdaptiveCoachDecision({ ...adaptiveInput, readiness: shoulder.readiness, trainingContext: shoulder.trainingContext });
+  const painInput = { ...adaptiveInput, blockId: "strength", option: painDecision.options.find((option) => option.id === painDecision.recommendedOptionId), readiness: shoulder.readiness, trainingContext: shoulder.trainingContext, readinessScore: painDecision.readiness };
+  const painCandidates = planner.buildCompactCandidates(painInput, buildPersonalizedWorkoutDraft(painInput)).map((candidate) => candidate.exerciseId);
+  assert.ok(painCandidates.includes("walk"), "A walk is offered on a shoulder-pain day");
+  assert.ok(painCandidates.some((id) => exerciseById.get(id)?.goals.includes("prehab") && exerciseById.get(id)?.primaryMuscles.includes("rotatorCuffScapula")), "Light shoulder prehab is offered");
+  assert.ok(!painCandidates.some((id) => ["horizontalPush", "verticalPush"].includes(exerciseById.get(id)?.movementPattern) && !exerciseById.get(id)?.goals.includes("prehab")), "No pressing on a shoulder-pain day");
+  console.log("Benchmark rule fix tests passed: local pain, easier cardio on cardio days, walking and light prehab on pain days.");
+}
+
+// The user decides (2026-12-03): no silent downgrades; one heads-up; hard requests are honored; safety still wins.
+{
+  const earlier = (hardSets) => ({ id: `earlier-${hardSets}`, date: new Date(now.getTime() - 3 * 3600_000).toISOString(), completed: true, sessionType: "upper strength", blockId: "cutRecomp",
+    exercises: [{ id: "earlier-bench", exerciseId: "bench-press", plannedSets: hardSets, targetRepRange: [5, 8], sets: Array.from({ length: hardSets }, (_, i) => ({ id: `es-${hardSets}-${i}`, type: "working", weightKg: 80, reps: 6, rir: 1, rpe: 9, pain: false, completedAt: new Date(now.getTime() - 3 * 3600_000).toISOString() })) }] });
+  const light = buildAdaptiveCoachDecision({ ...adaptiveInput, workouts: [earlier(4)] });
+  assert.equal(light.recommendedOptionId, "planned", "A normal earlier session doesn't make the second one lighter");
+  assert.equal(light.headsUp, undefined, "No heads-up after a normal earlier session");
+  const mega = buildAdaptiveCoachDecision({ ...adaptiveInput, workouts: [earlier(16)] });
+  assert.equal(mega.recommendedOptionId, "planned", "Even after a big session, nothing changes until the user answers");
+  assert.equal(mega.headsUp?.kind, "bigEarlierSession");
+  assert.equal(buildAdaptiveCoachDecision({ ...adaptiveInput, workouts: [earlier(16)], readiness: { ...adaptiveInput.readiness, headsUp: "easier" } }).recommendedOptionId, "easier", "'A bit easier' after a big session gives the easier option");
+  const maxOnLowCheckIn = buildAdaptiveCoachDecision({ ...adaptiveInput, readiness: readiness({ sleepQuality: 1, soreness: 4, motivation: 2, stress: 4, energy: 1, effortIntent: 5 }) });
+  assert.equal(maxOnLowCheckIn.recommendedOptionId, "planned", "A max request gets the session even on a low check-in");
+  assert.match(maxOnLowCheckIn.explanation.join(" "), /listen to your body/i, "A low check-in adds a note, not a lighter plan");
+  assert.equal(buildAdaptiveCoachDecision({ ...adaptiveInput, readiness: readiness({ pain: true, effortIntent: 5 }) }).recommendedOptionId, "recovery", "Whole-body pain still wins over a max request");
+  assert.equal(buildAdaptiveCoachDecision({ ...adaptiveInput, readiness: readiness({ illnessLevel: 2, effortIntent: 5 }) }).recommendedOptionId, "recovery", "Illness still wins over a max request");
+  console.log("User-decides tests passed: second sessions, heads-up answers, hard requests honored, pain and illness still win.");
+}
+
+{
+  // Coach learning (2026-12-03): how suggestions landed, judged against the aim, scales future steps.
+  const learn = require(join(buildDir, "progressionLearning.js"));
+  const set = (changes = {}) => ({ id: Math.random().toString(36), type: "working", reps: 5, weightKg: 100, suggestedWeightKg: 100, suggestedReps: 5, suggestedRir: 1, completedAt: "2026-12-01T10:00:00Z", pain: false, ...changes });
+  const ctx = { exerciseId: "bench-press", focus: "strength", targetRir: 1, targetRepRange: [4, 6] };
+  assert.equal(learn.setLearningEvent(set({ weightKg: 90 }), ctx).signal, "over", "Lowering the suggested load 5%+ = the step was too big");
+  assert.equal(learn.setLearningEvent(set({ weightKg: 107.5 }), ctx).signal, "under", "Raising it 5%+ = too small");
+  assert.equal(learn.setLearningEvent(set({ feedback: { difficulty: 5 } }), ctx).signal, "onTarget", "Brutal on max strength with every rep made is on target");
+  assert.equal(learn.setLearningEvent(set({ reps: 3, feedback: { difficulty: 5 } }), ctx).signal, "over", "Harder than aimed with reps missed = overshoot");
+  assert.equal(learn.setLearningEvent(set({ feedback: { difficulty: 2 } }), ctx).signal, "under", "Two steps easier than aimed = undershoot");
+  assert.equal(learn.setLearningEvent(set({ feedback: { difficulty: 3 } }), ctx).signal, "onTarget", "One step easier is within the aim");
+  assert.equal(learn.setLearningEvent(set({ suggestionVote: { verdict: "tooLight", source: "thumbs", at: "x" } }), ctx).signal, "under", "A too-light vote counts");
+  assert.equal(learn.setLearningEvent(set({ pain: true, weightKg: 80 }), ctx), undefined, "Pain sets teach nothing about step size");
+
+  const workout = (sets, exerciseId = "bench-press", date = "2026-12-01T10:00:00Z") => ({ id: Math.random().toString(36), date, completed: true, exercises: [{ id: "e", exerciseId, plannedSets: sets.length, targetRepRange: [4, 6], trainingFocus: "strength", targetRir: 1, sets }] });
+  // Weight by size: a 20% raise counts three times a 5% one.
+  assert.equal(learn.setLearningEvent(set({ weightKg: 105 }), ctx).weight, 1);
+  assert.equal(learn.setLearningEvent(set({ weightKg: 115 }), ctx).weight, 2);
+  assert.equal(learn.setLearningEvent(set({ weightKg: 120 }), ctx).weight, 3);
+  assert.equal(learn.buildProgressionLearning([]).globalRate, 1, "No events: rate 1");
+  // Global × local (owner's call): someone who keeps raising bench a lot gets bolder suggestions everywhere, most on bench.
+  const raiser = learn.buildProgressionLearning([workout(Array.from({ length: 4 }, () => set({ weightKg: 120 })))]);
+  assert.equal(raiser.globalRate, 1.48, "Each event moves the global part a little (4 × weight 3 × 0.04)");
+  assert.equal(raiser.byExercise["bench-press"].local, 2, "…and the lift's own part a lot (capped at ×2)");
+  assert.equal(learn.learnedRateFor(raiser, "bench-press"), 2.5, "Bench: global × local, capped at 2.5");
+  assert.equal(learn.learnedRateFor(raiser, "squat"), 1.48, "Other lifts get the global part only");
+  const lowerer = learn.buildProgressionLearning([workout(Array.from({ length: 4 }, () => set({ weightKg: 90 })))]);
+  assert.ok(learn.learnedRateFor(lowerer, "bench-press") < 0.6 && lowerer.globalRate < 1 && lowerer.globalRate >= 0.7, "Lowering shrinks steps, most on that lift");
+  assert.equal(learn.learnedRateFor(learn.buildProgressionLearning([workout([set({ weightKg: 105 })], "squat")]), "squat"), 1.2, "One small raise: ×1.04 global × ×1.15 local");
+  const legacy = learn.buildProgressionLearning([], [{ at: "2026-11-01T00:00:00Z", exerciseId: "bench-press", verdict: "tooHeavy" }]);
+  assert.equal(legacy.globalRate, 0.96, "Older device-only votes still count");
+
+  // Device-only votes move onto the set they were about, so they sync.
+  const voted = workout([set({ id: "a", completedAt: "2026-12-01T10:00:00Z" }), set({ id: "b", completedAt: "2026-12-01T10:05:00Z" })]);
+  const moved = learn.attachLegacyVotes([voted], [{ at: "2026-12-01T10:06:00Z", exerciseId: "bench-press", verdict: "tooLight" }, { at: "2026-12-01T10:07:00Z", exerciseId: "squat", verdict: "tooHeavy" }]);
+  assert.equal(moved.length, 1);
+  assert.deepEqual(moved[0].exercises[0].sets.map((item) => item.suggestionVote?.verdict), [undefined, "tooLight"], "The vote lands on the latest set before it");
+  assert.equal(learn.attachLegacyVotes([voted], [{ at: "2027-03-01T00:00:00Z", exerciseId: "bench-press", verdict: "tooLight" }]).length, 0, "Votes too old to match are dropped");
+
+  // The rate scales the next session's jump and the next set's step.
+  const planner = require(join(buildDir, "planner.js"));
+  const benchEx = exerciseById.get("bench-press");
+  const entry = { id: "e", exerciseId: "bench-press", targetRepRange: [4, 6], plannedSets: 3, trainingFocus: "strength", intensityZone: "heavy", targetRir: 1, targetRpe: 9, recommendedWeightKg: 100, sets: [{ id: "s1", type: "working", reps: 6, weightKg: 100, rir: 3, rpe: 7, pain: false, completedAt: "x", feedback: { difficulty: 2 } }] };
+  const ready = readiness({});
+  const slow = planner.buildDeterministicNextSetSuggestion(benchEx, entry, ready, { bias: 0, rate: 0.5 });
+  const fast = planner.buildDeterministicNextSetSuggestion(benchEx, entry, ready, { bias: 0, rate: 2 });
+  assert.ok(fast.recommendedWeightKg > slow.recommendedWeightKg, `A higher learned rate takes a bigger step (${slow.recommendedWeightKg} vs ${fast.recommendedWeightKg})`);
+  console.log("Coach learning tests passed: over/undershoot against the aim, rate clamps, per-lift vs overall, legacy votes, applied to steps.");
+}
+
+{
+  // "Aim for …" and the rating pane's answer (2026-12-03).
+  const aim = require(join(buildDir, "aimRating.js"));
+  const outcome = require(join(buildDir, "ratingOutcome.js"));
+  assert.equal(aim.aimRating(0, "hypertrophy"), 5, "To failure aims for Brutal");
+  assert.equal(aim.aimRating(1, "strength"), 4, "Max strength at 1 in reserve aims for Tough");
+  assert.equal(aim.aimRating(2, "strength"), 4, "Two in reserve reads as Tough on strength");
+  assert.equal(aim.aimRating(2, "endurance"), 3, "…and Just right elsewhere");
+  assert.equal(aim.aimRating(3, "hypertrophy"), 3);
+  assert.equal(aim.aimRating(4, "prehab"), 2, "Prehab aims for Comfy");
+  assert.equal(aim.aimRating(5, "recovery"), 1, "Recovery aims for Breezy");
+  assert.equal(aim.reserveFromAim(5, 1, "strength"), 0, "Rating-only: Brutal on a 1-in-reserve set = 0 left");
+  assert.equal(aim.reserveFromAim(1, 1, "strength"), 4, "Breezy = 4 left");
+  assert.equal(aim.reserveFromAim(3, 3, "hypertrophy"), 3, "On target = the target");
+
+  const strength = { targetRir: 1, trainingFocus: "strength", targetRepRange: [4, 6] };
+  const made = { reps: 6, suggestedReps: 6, pain: false, type: "working" };
+  assert.equal(outcome.ratingOutcome(strength, made, 4).direction, "hold");
+  assert.match(outcome.ratingOutcome(strength, made, 4).message, /Spot on: Tough, as planned/);
+  assert.equal(outcome.ratingOutcome(strength, made, 5).direction, "hold", "Brutal on max strength with reps made holds");
+  assert.equal(outcome.ratingOutcome(strength, { ...made, reps: 4 }, 5).direction, "down", "Brutal with reps missed eases off");
+  assert.match(outcome.ratingOutcome(strength, made, 1).message, /turn the heat up/);
+  assert.equal(outcome.ratingOutcome({ ...strength, trainingFocus: "prehab", targetRir: 4 }, made, 1).direction, "hold", "Prehab stays light");
+  assert.equal(outcome.ratingOutcome({ ...strength, trainingFocus: "endurance", targetRir: 3 }, made, 4).direction, "down", "Tough on easy work eases off");
+  console.log("Aim and rating-dial tests passed: aim per focus and reserve, rating-only reserve, dial direction and copy.");
+}
+
+{
+  // Admin "Coach learning" summary (2026-12-03).
+  const learn = require(join(buildDir, "progressionLearning.js"));
+  const at = "2026-12-01T10:00:00Z";
+  const s = (changes) => ({ id: Math.random().toString(36), type: "working", reps: 5, weightKg: 100, suggestedWeightKg: 100, suggestedReps: 5, suggestedRir: 1, completedAt: at, pain: false, ...changes });
+  const w = (exerciseId, sets) => ({ id: Math.random().toString(36), date: at, completed: true, exercises: [{ id: "e", exerciseId, plannedSets: sets.length, targetRepRange: [4, 6], trainingFocus: "strength", targetRir: 1, sets }] });
+  const summary = learn.summarizeCoachLearning([
+    w("bench-press", [s({ weightKg: 90 }), s({ weightKg: 90 }), s({ weightKg: 90, feedback: { difficulty: 4 } })]),
+    w("seated-machine-row", [s({ weightKg: 110 }), s({ weightKg: 110 }), s({ feedback: { difficulty: 1 } }), s({ feedback: { difficulty: 5 } })])
+  ], new Date("2026-12-03T00:00:00Z"));
+  assert.deepEqual(summary.lifts.map((lift) => [lift.exerciseId, lift.flag, lift.count]), [["bench-press", "jumpsTooBig", 3], ["seated-machine-row", "tooCareful", 3]], "Repeated overshoot and undershoot are flagged per lift");
+  assert.deepEqual(summary.events30d, { under: 3, over: 3, onTarget: 1 });
+  assert.deepEqual(summary.ratingSpread30d.strength, [1, 0, 0, 1, 1], "Ratings are counted per focus");
+  assert.equal(summary.flag, null, "Balanced overall: no account flag");
+  const careful = learn.summarizeCoachLearning([w("squat", Array.from({ length: 8 }, () => s({ weightKg: 115 })))], new Date("2026-12-03T00:00:00Z"));
+  assert.equal(careful.flag, "tooCareful", "An account whose suggestions keep feeling light is flagged");
+  console.log("Coach learning admin tests passed: per-lift flags, 30-day counts, rating spread, account flag.");
+}
+
+{
+  // AMRAP choice (2026-12-03): same stations as last time, load from its rating, region away from recent work.
+  const amrap = require(join(buildDir, "amrapPlan.js"));
+  const upperIds = ["kettlebell-pullover-triceps-extension", "kettlebell-curl-press-out", "kettlebell-crush-curl-to-press", "kettlebell-upright-row", "kettlebell-halo"];
+  assert.equal(amrap.amrapRegion(upperIds), "upper");
+  assert.equal(amrap.amrapRegion(["kettlebell-swing", "goblet-squat", "kettlebell-horn-push-up"]), "lower");
+  assert.equal(amrap.amrapRegion(["kettlebell-bent-over-row", "kettlebell-clean", "kettlebell-crush-press", "kettlebell-swing", "kettlebell-around-the-world", "kettlebell-reverse-lunge", "kettlebell-horn-push-up"]), "full");
+
+  const amrapWorkout = (ids, { difficulty = 3, rounds = 6, weight = 12, minutes = 15, title = "15-min upper complex", date = "2026-12-01T10:00:00Z" } = {}) => ({
+    id: Math.random().toString(36), date, completedAt: date, completed: true, title, sessionType: "full body", blockId: "strength",
+    format: { kind: "amrap", durationMin: minutes, result: { rounds, extraReps: 0, difficulty } },
+    exercises: ids.map((exerciseId, index) => ({ id: `e${index}`, exerciseId, plannedSets: 1, targetRepRange: [6, 6], recommendedWeightKg: weight, sets: [{ id: `s${index}`, type: "working", reps: 6 * rounds, weightKg: weight, completedAt: date }] }))
+  });
+  const lastUpper = amrapWorkout(upperIds, { difficulty: 2 });
+  const same = amrap.pickAmrap({ workouts: [lastUpper], region: "upper" });
+  assert.equal(same.source, "last", "Same as last time reuses the stations");
+  assert.deepEqual(same.items.map((item) => item.exerciseId), upperIds, "…in the same order");
+  assert.equal(same.durationMin, 15, "…and minutes");
+  assert.ok(same.items.filter((item) => item.weightKg !== undefined).every((item) => item.weightKg === 16), "Comfy last time: next bell size (12 → 16)");
+  assert.match(same.reason, /16 kg instead of 12 kg/);
+  const brutal = amrap.pickAmrap({ workouts: [amrapWorkout(upperIds, { difficulty: 5 })], region: "upper" });
+  assert.ok(brutal.items.every((item) => item.weightKg === 12), "Brutal last time: same load");
+  assert.match(brutal.reason, /match it/);
+  assert.ok(amrap.pickAmrap({ workouts: [amrapWorkout(upperIds, { difficulty: 2 })], region: "upper", learnedRate: 0.6 }).items.every((item) => item.weightKg === 12 && item.reps === 7), "A careful learned rate adds a rep instead of a bell");
+
+  // Region away from recently loaded muscles.
+  const legsLoaded = amrap.pickAmrap({ workouts: [], protectedMuscles: ["quads", "glutes"] });
+  assert.equal(legsLoaded.region, "upper", "Recent legs: an upper-body AMRAP");
+  assert.match(legsLoaded.reason, /Legs were trained recently/);
+  assert.equal(amrap.pickAmrap({ workouts: [], protectedMuscles: ["chest", "triceps"] }).region, "lower", "Recent upper body: lower-body AMRAP");
+
+  // Switch it up: something other than last time; no history: a built-in AMRAP for the region.
+  const switched = amrap.pickAmrap({ workouts: [lastUpper], region: "upper", mode: "switch" });
+  assert.notDeepEqual(switched.items.map((item) => item.exerciseId).sort(), [...upperIds].sort(), "Switch it up gives a different structure");
+  assert.equal(amrap.pickAmrap({ workouts: [], region: "upper" }).source, "template", "First AMRAP: a built-in one for the region");
+  assert.equal(amrap.pickAmrap({ workouts: [], region: "upper", minutes: 10 }).durationMin, 10, "Minutes follow the user's choice");
+
+  // Safety: pain areas drop stations, illness means no AMRAP.
+  const painFree = amrap.pickAmrap({ workouts: [lastUpper], region: "upper", painAreas: ["triceps"] });
+  assert.ok(painFree.items.every((item) => !["kettlebell-pullover-triceps-extension"].includes(item.exerciseId)), "A pain area drops the stations that load it");
+  assert.equal(amrap.pickAmrap({ workouts: [lastUpper], illness: true }), undefined, "Illness: no AMRAP");
+  const draft = amrap.finisherDraft(same);
+  assert.equal(draft.kind, "amrap");
+  assert.equal(draft.items.length, same.items.length);
+  console.log("AMRAP choice tests passed: region tagging, same structure, load from rating, region away from recent work, switch, pain and illness.");
+}
+
+{
+  // Session types picked on the check-in (2026-12-03).
+  const amrapIds = ["kettlebell-pullover-triceps-extension", "kettlebell-curl-press-out", "kettlebell-crush-curl-to-press", "kettlebell-upright-row", "kettlebell-halo"];
+  const lastAmrap = { id: "amrap-1", date: "2026-10-12T10:00:00Z", completedAt: "2026-10-12T10:00:00Z", completed: true, title: "15-min upper complex", sessionType: "full body", blockId: "strength", format: { kind: "amrap", durationMin: 15, result: { rounds: 6, extraReps: 0, difficulty: 2 } }, exercises: amrapIds.map((exerciseId, index) => ({ id: `a${index}`, exerciseId, plannedSets: 1, targetRepRange: [6, 6], recommendedWeightKg: 12, sets: [{ id: `as${index}`, type: "working", reps: 36, weightKg: 12, completedAt: "2026-10-12T10:00:00Z" }] })) };
+  const decide = (patch, extra = {}) => buildAdaptiveCoachDecision({ ...adaptiveInput, ...extra, readiness: { ...adaptiveInput.readiness, ...patch } });
+  const draftFor = (patch, extra = {}) => {
+    const decision = decide(patch, extra);
+    const option = decision.options.find((item) => item.id === decision.recommendedOptionId);
+    return { decision, option, draft: buildPersonalizedWorkoutDraft({ ...adaptiveInput, ...extra, workouts: [lastAmrap, ...(extra.workouts ?? adaptiveInput.workouts ?? [])], readiness: { ...adaptiveInput.readiness, ...patch }, option, readinessScore: decision.readiness }) };
+  };
+
+  const liftOnCardioDay = draftFor({ sessionKinds: ["lift"] }, { plan: cardioDayPlan });
+  assert.notEqual(liftOnCardioDay.option.sessionType, "cardio", "Lift picked on a cardio day: strength");
+  assert.ok(liftOnCardioDay.draft.exercises.some((entry) => exerciseById.get(entry.exerciseId)?.category !== "cardio"), "…with lifts in the plan");
+  assert.equal(liftOnCardioDay.draft.finisher, undefined, "No AMRAP unless picked");
+
+  const cardioOnStrengthDay = draftFor({ sessionKinds: ["cardio"] });
+  assert.equal(cardioOnStrengthDay.draft.sessionType, "cardio", "Cardio picked on a strength day: cardio");
+  const intervals = draftFor({ sessionKinds: ["cardio"], sessionDetails: { cardioStyle: "intervals" } });
+  assert.ok(intervals.draft.exercises.every((entry) => entry.cardioTarget), "Intervals picked: a cardio session");
+
+  const freshHalf = decide({ sessionKinds: ["lift"] }, { recentMuscleRecovery: { protectedMuscles: ["quads", "glutes"], cautionMuscles: [], scores: [] } });
+  assert.equal(freshHalf.options.find((item) => item.id === "planned").sessionType, "upper strength", "Lift with legs trained recently and no body part picked: upper strength");
+  const upperLift = draftFor({ sessionKinds: ["lift"], sessionDetails: { liftRegion: "upper" } });
+  assert.equal(upperLift.option.sessionType, "upper strength", "A region chip picks the session type");
+
+  const liftAmrap = draftFor({ sessionKinds: ["lift", "amrap"], sessionDetails: { liftRegion: "lower" }, timeAvailableMin: 75 });
+  assert.ok(liftAmrap.draft.finisher, "Lift + AMRAP: an AMRAP finisher on the workout");
+  assert.equal(liftAmrap.draft.finisher.region, "upper", "After lower-body lifting the AMRAP works the upper body");
+  assert.deepEqual(liftAmrap.draft.finisher.items.map((item) => item.exerciseId), amrapIds, "…with last time's stations");
+  assert.match(liftAmrap.option.title, /AMRAP finisher/);
+  const liftOnly = draftFor({ sessionKinds: ["lift"], sessionDetails: { liftRegion: "lower" }, timeAvailableMin: 75 });
+  assert.ok((liftAmrap.draft.estimatedDurationMin ?? 0) <= (liftOnly.draft.estimatedDurationMin ?? 0), "The lifting part leaves room for the AMRAP");
+
+  const amrapOnly = draftFor({ sessionKinds: ["amrap"] });
+  assert.equal(amrapOnly.draft.format?.kind, "amrap", "AMRAP alone: an AMRAP workout");
+  assert.equal(amrapOnly.draft.builtBy, undefined, "…planned by the coach, not the builder");
+  assert.ok(amrapOnly.draft.exercises.some((entry) => entry.recommendedWeightKg === 16), "…with the bell moved up after a Comfy one");
+
+  const liftCardio = draftFor({ sessionKinds: ["lift", "cardio"] });
+  assert.equal(exerciseById.get(liftCardio.draft.exercises.at(-1).exerciseId)?.category, "cardio", "Lift + Cardio: cardio at the end");
+
+  const coach = draftFor({});
+  assert.equal(coach.draft.finisher, undefined, "Coach decides: today's plan, no AMRAP by default");
+  const pained = draftFor({ sessionKinds: ["lift", "amrap"], pain: true });
+  assert.equal(pained.decision.recommendedOptionId, "recovery", "Whole-body pain still wins over a pick");
+  assert.equal(pained.draft.finisher, undefined, "…and no AMRAP on a recovery day");
+  const ill = draftFor({ sessionKinds: ["amrap"], illnessLevel: 2 });
+  assert.notEqual(ill.draft.format?.kind, "amrap", "Illness: no AMRAP");
+  console.log("Session type tests passed: lift on a cardio day, cardio, region, lift + AMRAP finisher away from the lifted muscles, AMRAP alone, cardio at the end, safety wins.");
 }

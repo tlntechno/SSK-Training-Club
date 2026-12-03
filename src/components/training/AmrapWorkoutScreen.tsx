@@ -1,8 +1,10 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, Check, Pause, Play, RotateCcw, Square, Trash2, Undo2 } from "lucide-react";
-import { advanceAmrap, amrapElapsedMs, amrapIsOver, amrapPace, amrapPartialReps, amrapRemainingMs, buildAmrapLog, finishAmrapEarly, isKettlebellExercise, startAmrap, toggleAmrapPause, undoAmrap } from "@/features/training/customWorkout";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ArrowLeft, Check, Eye, EyeOff, Pause, Play, RotateCcw, Square, Trash2, Undo2 } from "lucide-react";
+import { advanceAmrap, amrapElapsedMs, amrapHistoryFor, amrapIsOver, amrapIsResting, amrapPace, amrapPartialReps, amrapRemainingMs, amrapRestLeftMs, amrapRoundWorkTimes, buildAmrapLog, endAmrapRest, finishAmrapEarly, isKettlebellExercise, startAmrap, suggestAmrapRest, toggleAmrapPause, undoAmrap } from "@/features/training/customWorkout";
+import { ExercisePreviewPanel } from "./ExercisePreviewPanel";
+import { markExercisesKnown, readKnownExercises, useExercisePreviews } from "./useExercisePreviews";
 import { exerciseById } from "@/features/training/seed";
 import type { AmrapFormat, WorkoutSession } from "@/features/training/types";
 import { playDoneChime } from "./chime";
@@ -28,8 +30,10 @@ function clock(ms: number) {
  * finishing the last station completes a round. The clock is stored as timestamps on the workout, so leaving the
  * screen or reloading never loses it. At the end, rounds and extra reps are confirmed and saved as logged sets.
  */
-export function AmrapWorkoutScreen({ workout, onUpdateFormat, onLeave, onSave, onDiscard }: {
+export function AmrapWorkoutScreen({ workout, history = [], onUpdateFormat, onLeave, onSave, onDiscard }: {
   workout: WorkoutSession;
+  /** The user's logged workouts: earlier rounds of this AMRAP set the rest, and logged exercises count as known. */
+  history?: WorkoutSession[];
   onUpdateFormat: (format: AmrapFormat) => void;
   onLeave: () => void;
   onSave: (logged: WorkoutSession) => void;
@@ -43,6 +47,17 @@ export function AmrapWorkoutScreen({ workout, onUpdateFormat, onLeave, onSave, o
   const [finish, setFinish] = useState<{ rounds: number; extraReps: number; difficulty?: 1 | 2 | 3 | 4 | 5; note: string } | null>(null);
   const screenRef = useRef<HTMLElement>(null);
   const chimed = useRef(false);
+  const restBuzzed = useRef<number | null>(null);
+  const previews = useExercisePreviews();
+  const amrapHistory = useMemo(() => amrapHistoryFor(workout, history), [workout, history]);
+  // Exercises the user has logged before, or said they know, don't ask for a preview (2026-12-02).
+  const [markedKnown, setMarkedKnown] = useState<string[]>([]);
+  const known = useMemo(() => new Set([
+    ...history.filter((item) => item.completed).flatMap((item) => item.exercises.filter((entry) => entry.sets.some((set) => set.completedAt)).map((entry) => entry.exerciseId)),
+    ...readKnownExercises(),
+    ...markedKnown
+  ]), [history, markedKnown]);
+  const unfamiliar = stations.filter((entry) => !known.has(entry.exerciseId));
 
   const started = Boolean(format.startedAt);
   const over = started && now > 0 && amrapIsOver(format, now);
@@ -57,6 +72,9 @@ export function AmrapWorkoutScreen({ workout, onUpdateFormat, onLeave, onSave, o
   const next = stations[(cursor + 1) % Math.max(1, stations.length)];
   const allKettlebell = stations.length > 0 && stations.every((entry) => isKettlebellExercise(entry.exerciseId));
   const urgent = started && !over && remaining <= 10000;
+  const resting = started && !over && amrapIsResting(format);
+  const restLeft = resting && now ? amrapRestLeftMs(format, now) : 0;
+  const lastRoundMs = amrapRoundWorkTimes(format).at(-1);
 
   // Clock tick (also while paused, so the screen stays honest).
   useEffect(() => {
@@ -98,8 +116,27 @@ export function AmrapWorkoutScreen({ workout, onUpdateFormat, onLeave, onSave, o
     return () => { delete app.dataset.workoutActive; };
   }, [started]);
 
+  // The suggested rest is up: one buzz, then the button says go (it was always there to skip the rest).
+  useEffect(() => {
+    if (!resting || restLeft > 0 || restBuzzed.current === rounds) return;
+    restBuzzed.current = rounds;
+    navigator.vibrate?.([30, 60, 30]);
+  }, [resting, restLeft, rounds]);
+
   const done = () => {
-    const advanced = advanceAmrap(format, stations.length, currentTime());
+    const at = currentTime();
+    // During a rest, Done starts the next round (skip the rest).
+    if (amrapIsResting(format)) {
+      navigator.vibrate?.(12);
+      onUpdateFormat(endAmrapRest(format, at));
+      return;
+    }
+    const finishesRound = (format.cursor ?? 0) + 1 >= stations.length;
+    const restMs = finishesRound ? (() => {
+      const after = advanceAmrap(format, stations.length, at);
+      return suggestAmrapRest(after, amrapHistory, amrapRemainingMs(after, at)).ms;
+    })() : 0;
+    const advanced = advanceAmrap(format, stations.length, at, restMs);
     if ((advanced.roundTimes?.length ?? 0) > rounds) navigator.vibrate?.([20, 40, 20]);
     else navigator.vibrate?.(12);
     onUpdateFormat(advanced);
@@ -121,17 +158,27 @@ export function AmrapWorkoutScreen({ workout, onUpdateFormat, onLeave, onSave, o
     </header>
 
     {!started ? <div className="training-amrap__intro">
+      {workout.notes && !workout.builtBy ? <p className="training-amrap__why" data-testid="amrap-why">{workout.notes}</p> : null}
       <p className="training-amrap__explain">Work through the circuit in order and fit in as many rounds as you can in <strong>{format.durationMin} minutes</strong>. Rest whenever you need to; the clock keeps running. Tap <strong>Done</strong> after each exercise.</p>
       <ol className="training-amrap__circuit">
-        {stations.map((entry, index) => <li key={entry.id}>
-          <em>{entry.targetRepRange[0]}</em>
-          <span><strong>{exerciseById.get(entry.exerciseId)?.name ?? "Exercise"}</strong><small>{[entry.notes, entry.recommendedWeightKg ? `${entry.recommendedWeightKg} kg` : "weight by feel"].filter(Boolean).join(" · ")}</small></span>
-          <i aria-hidden="true">{String(index + 1).padStart(2, "0")}</i>
-        </li>)}
+        {stations.map((entry, index) => {
+          const exercise = exerciseById.get(entry.exerciseId);
+          const preview = previews.states[entry.exerciseId];
+          return <li key={entry.id} data-new={!known.has(entry.exerciseId) || undefined}>
+            <em>{entry.targetRepRange[0]}</em>
+            <span><strong>{exercise?.name ?? "Exercise"}</strong><small>{[entry.notes, entry.recommendedWeightKg ? `${entry.recommendedWeightKg} kg` : "weight by feel"].filter(Boolean).join(" · ")}</small></span>
+            {exercise ? <PreviewChip open={Boolean(preview)} isNew={!known.has(entry.exerciseId)} name={exercise.name} onToggle={() => void previews.toggle(exercise)} /> : <i aria-hidden="true">{String(index + 1).padStart(2, "0")}</i>}
+            {preview && exercise ? <div className="training-amrap__preview"><ExercisePreviewPanel state={preview} fallbackExercise={exercise} /></div> : null}
+          </li>;
+        })}
       </ol>
+      {unfamiliar.length ? <div className="training-amrap__known" data-testid="amrap-new-moves">
+        <p><strong>{unfamiliar.length === stations.length ? "New moves?" : `${unfamiliar.length} new ${unfamiliar.length === 1 ? "move" : "moves"}?`}</strong> Tap <em>How to</em> to see how each one is done. The previews stay one tap away during the workout, with the clock still showing.</p>
+        <button type="button" className="training-ghost-button" data-testid="amrap-known" onClick={() => { const ids = stations.map((entry) => entry.exerciseId); markExercisesKnown(ids); setMarkedKnown(ids); }}><Check size={16} />I&apos;ve done these before</button>
+      </div> : null}
       {allKettlebell ? <p className="training-amrap__tip">Warm up first: a few easy swings, halos and goblet squats. Pick a bell you can move with clean form for every round.</p> : null}
       <button type="button" className="training-primary-button training-primary-button--wide training-amrap__start" data-testid="amrap-start" disabled={stations.length === 0 || countdown !== null} onClick={() => setCountdown(3)}><Play size={20} fill="currentColor" />Start the {format.durationMin}-min clock</button>
-      <button type="button" className="training-text-action training-amrap__discard" onClick={() => setConfirmDiscard(true)}><Trash2 size={16} />Discard this workout</button>
+      <button type="button" className="training-text-action training-amrap__discard" data-testid="amrap-discard" onClick={() => setConfirmDiscard(true)}><Trash2 size={16} />{workout.continuesWorkoutId ? "Skip the AMRAP finisher" : "Discard this workout"}</button>
     </div> : null}
 
     {countdown !== null ? <div className="training-amrap__countdown" role="status" aria-live="assertive"><span key={countdown}>{countdown}</span><small>Get ready</small></div> : null}
@@ -144,17 +191,23 @@ export function AmrapWorkoutScreen({ workout, onUpdateFormat, onLeave, onSave, o
         </svg>
         <div><strong data-testid="amrap-clock">{clock(remaining)}</strong><small>{format.pausedAt ? "Paused" : "left"}</small></div>
       </div>
-      <div className="training-amrap__round"><span key={rounds} data-testid="amrap-round">Round {rounds + 1}</span><small>{pace ? `${clock(pace.averageMs)} per round · on pace for ${pace.projectedRounds}` : rounds === 0 ? "First round" : ""}</small></div>
+      <div className="training-amrap__round"><span key={rounds} data-testid="amrap-round">{resting ? `Round ${rounds} done` : `Round ${rounds + 1}`}</span><small>{pace ? `${clock(pace.averageMs)} per round · on pace for ${pace.projectedRounds}` : rounds === 0 ? "First round" : ""}</small></div>
 
-      {current ? <div className="training-amrap__now" key={`${rounds}-${cursor}`}>
+      {resting ? <div className="training-amrap__rest" data-testid="amrap-rest" data-over={restLeft <= 0 || undefined} key={`rest-${rounds}`}>
+        <span className="training-label"><Check size={14} aria-hidden="true" />Round {rounds} done{lastRoundMs ? ` in ${clock(lastRoundMs)}` : ""}</span>
+        <p>{restLeft > 0 ? <>Rest <strong data-testid="amrap-rest-left">{clock(restLeft)}</strong></> : <strong>Go when you&apos;re ready</strong>}</p>
+        <small>{suggestAmrapRest(format, amrapHistory, remaining).reason || "A short breather before the next round."} The clock keeps running.</small>
+      </div> : current ? <div className="training-amrap__now" key={`${rounds}-${cursor}`}>
         <span className="training-label">Now · {cursor + 1} of {stations.length}</span>
         <p><strong>{current.targetRepRange[0]}</strong>{exerciseById.get(current.exerciseId)?.name ?? "Exercise"}</p>
         <small>{[current.notes, current.recommendedWeightKg ? `${current.recommendedWeightKg} kg` : undefined].filter(Boolean).join(" · ")}</small>
+        {exerciseById.get(current.exerciseId) ? <PreviewChip open={Boolean(previews.states[current.exerciseId])} isNew={!known.has(current.exerciseId)} name={exerciseById.get(current.exerciseId)!.name} onToggle={() => void previews.toggle(exerciseById.get(current.exerciseId)!)} /> : null}
       </div> : null}
-      <button type="button" className="training-amrap__done" data-testid="amrap-done" disabled={Boolean(format.pausedAt)} onClick={done}>
-        <Check size={26} strokeWidth={2.6} /><span>Done</span>
+      <button type="button" className="training-amrap__done" data-testid="amrap-done" data-resting={resting || undefined} disabled={Boolean(format.pausedAt)} onClick={done}>
+        {resting ? <><Play size={24} fill="currentColor" /><span>{restLeft > 0 ? `Skip rest · round ${rounds + 1}` : `Start round ${rounds + 1}`}</span></> : <><Check size={26} strokeWidth={2.6} /><span>Done</span></>}
       </button>
-      {next && stations.length > 1 ? <p className="training-amrap__next">Next: {next.targetRepRange[0]} {exerciseById.get(next.exerciseId)?.name}{cursor === stations.length - 1 ? " · new round" : ""}</p> : null}
+      {resting ? <p className="training-amrap__next">First up: {stations[0]?.targetRepRange[0]} {exerciseById.get(stations[0]?.exerciseId ?? "")?.name}</p> : next && stations.length > 1 ? <p className="training-amrap__next">Next: {next.targetRepRange[0]} {exerciseById.get(next.exerciseId)?.name}{cursor === stations.length - 1 ? " · round ends" : ""}</p> : null}
+      {!resting && current && previews.states[current.exerciseId] && exerciseById.get(current.exerciseId) ? <div className="training-amrap__preview training-amrap__preview--live" data-testid="amrap-preview"><ExercisePreviewPanel state={previews.states[current.exerciseId]} fallbackExercise={exerciseById.get(current.exerciseId)!} /></div> : null}
 
       <div className="training-amrap__controls">
         <button type="button" data-testid="amrap-undo" disabled={cursor === 0 && rounds === 0} onClick={() => onUpdateFormat(undoAmrap(format, stations.length))}><Undo2 size={18} />Undo</button>
@@ -163,7 +216,7 @@ export function AmrapWorkoutScreen({ workout, onUpdateFormat, onLeave, onSave, o
       </div>
 
       <ol className="training-amrap__strip" aria-label="This round">
-        {stations.map((entry, index) => <li key={entry.id} data-state={index < cursor ? "done" : index === cursor ? "now" : "next"}><i aria-hidden="true">{index < cursor ? <Check size={12} /> : index + 1}</i>{exerciseById.get(entry.exerciseId)?.name}</li>)}
+        {stations.map((entry, index) => <li key={entry.id} data-state={resting || index < cursor ? "done" : index === cursor ? "now" : "next"}><i aria-hidden="true">{resting || index < cursor ? <Check size={12} /> : index + 1}</i>{exerciseById.get(entry.exerciseId)?.name}</li>)}
       </ol>
     </div> : null}
 
@@ -207,4 +260,13 @@ export function AmrapWorkoutScreen({ workout, onUpdateFormat, onLeave, onSave, o
       </div>
     </div> : null}
   </section>;
+}
+
+/** "How to" toggle for one move; marked for moves the user hasn't logged or said they know. */
+function PreviewChip({ open, isNew, name, onToggle }: { open: boolean; isNew: boolean; name: string; onToggle: () => void }) {
+  return (
+    <button type="button" className="training-amrap__how" data-new={isNew || undefined} aria-pressed={open} aria-label={`${open ? "Hide" : "Show"} how to do ${name}`} onClick={onToggle}>
+      {open ? <EyeOff size={14} aria-hidden="true" /> : <Eye size={14} aria-hidden="true" />}<span>{open ? "Hide" : isNew ? "New · how to" : "How to"}</span>
+    </button>
+  );
 }

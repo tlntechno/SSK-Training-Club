@@ -364,6 +364,8 @@ export interface SetEntry {
   feedback?: SetFeedback;
   /** For a set made from a next-set suggestion: whether it went up, down or held from the previous set. */
   suggestionFrom?: { direction: "up" | "down" | "hold"; fromWeightKg?: number };
+  /** How the suggestion for this set landed (2026-12-03): the user's thumbs vote, or one read from the set itself. Synced. */
+  suggestionVote?: { verdict: "good" | "tooLight" | "tooHeavy"; source: "thumbs" | "outcome"; action?: "applied" | "skipped"; weight?: number; at: string };
   /** Drop set: after the top set (weightKg x reps), the drop done straight after at about half the load. */
   drop?: { weightKg?: number; reps: number; suggestedWeightKg?: number };
   /** Load and reps were logged per side (unilateral setup). Absent on older records, which keep their meaning. */
@@ -413,6 +415,8 @@ export interface ExerciseEntry {
   loadSource?: "history" | "similar" | "estimate";
   loadSourceExerciseId?: string;
   targetRir?: number;
+  /** Reserve for the last working set when it differs (0 = to failure): heavy-barbell hypertrophy, max strength. */
+  lastSetTargetRir?: number;
   targetRpe?: number;
   intensityZone?: IntensityZone;
   musclePriority?: "anchor" | "gap" | "maintenance" | "protected" | "recovery";
@@ -475,6 +479,11 @@ export interface AmrapFormat {
   cursor?: number;
   /** Elapsed workout time (ms, excluding pauses) at which each round was completed. */
   roundTimes?: number[];
+  /** Rest after a finished round (2026-12-02): workout time (ms) when it started, and the suggested length. */
+  restStartedAtMs?: number;
+  restSuggestedMs?: number;
+  /** Rest taken after each finished round (ms of workout time), by round. */
+  rests?: number[];
   /** Set when finished early (before the time cap). */
   endedAt?: string;
   /** Final result, written when the workout is saved. */
@@ -482,6 +491,8 @@ export interface AmrapFormat {
 }
 
 export interface WorkoutSession {
+  /** A "part 2" added after an earlier session the same day (2026-12-02): logged on its own, counted as that session. */
+  continuesWorkoutId?: string;
   id: string;
   date: string;
   title?: string;
@@ -493,6 +504,8 @@ export interface WorkoutSession {
   format?: AmrapFormat;
   /** "user": put together in the workout builder rather than planned by the coach. */
   builtBy?: "user";
+  /** An AMRAP to run right after this workout's main part (2026-12-03), started as part 2 of the same session. */
+  finisher?: AmrapFinisher;
   /** "assessment": the starting point test that measures strength per movement pattern and fitness. */
   purpose?: "assessment";
   illnessLevel?: IllnessLevel;
@@ -599,6 +612,33 @@ export interface BodyMetric {
   recoveryRating?: 1 | 2 | 3 | 4 | 5;
 }
 
+export type SessionKind = "lift" | "cardio" | "amrap";
+/** Which half of the body a session or AMRAP mostly works. */
+export type BodyRegion = "upper" | "lower" | "full";
+
+export interface SessionDetails {
+  /** Lift weights: which part of the body; missing = the coach picks. */
+  liftRegion?: BodyRegion;
+  /** AMRAP: keep last time's stations, or a new structure. */
+  amrapMode?: "same" | "switch";
+  amrapRegion?: BodyRegion;
+  amrapMinutes?: number;
+  cardioType?: "running" | "crosstrainer" | "walking" | "cycling";
+  cardioStyle?: "easy" | "intervals";
+}
+
+/** An AMRAP that follows the main part of a planned workout, started as part 2 when that part is finished. */
+export interface AmrapFinisher {
+  title: string;
+  durationMin: number;
+  region: BodyRegion;
+  items: { exerciseId: string; reps: number; weightKg?: number; note?: string }[];
+  /** Why this AMRAP and this load, shown on the plan ("Last time 6 rounds felt Comfy, so 16 kg"). */
+  reason?: string;
+  /** "last": last time's stations; "template": a built-in AMRAP; "coach": a circuit the coach put together. */
+  source: "last" | "template" | "coach";
+}
+
 export interface ReadinessCheckIn {
   id: string;
   date: string;
@@ -612,10 +652,19 @@ export interface ReadinessCheckIn {
   energy?: 1 | 2 | 3 | 4 | 5;
   timeAvailableMin?: number;
   sessionSlot?: SessionSlot;
-  /** 1 = very light … 5 = heavy. A preference for the planner; safety limits still win. */
+  /** 1 = very light … 5 = max. A preference for the planner; safety limits still win. */
   effortIntent?: 1 | 2 | 3 | 4 | 5;
-  /** How an AI plan for this check-in is generated: a quick model, or the best one the plan includes. */
+  /**
+   * The user's answer to the coach's heads-up (time away, falling lifts, a big earlier session, local pain): "easier"
+   * applies what it suggested, "asPlanned" or no answer keeps the normal plan (2026-12-03: no silent downgrades).
+   */
+  headsUp?: "easier" | "asPlanned";
+  /** Older check-ins: a quick or the best model (no longer offered since 2026-12-03, kept so old records still load). */
   aiSpeed?: "fast" | "quality";
+  /** What the user wants to do today (2026-12-03), several allowed; empty or missing = the coach decides. */
+  sessionKinds?: SessionKind[];
+  /** Details picked on the session cards. */
+  sessionDetails?: SessionDetails;
   note?: string;
   muscleSoreness?: MuscleSorenessEntry[];
   painAreas?: MuscleGroup[];
@@ -653,7 +702,10 @@ export interface AdaptivePlanOption {
 }
 
 export interface TrainingReturnRamp {
+  /** Applied to today's loads and effort: only when the user took the coach's "take it a bit easier" (2026-12-03). */
   active: boolean;
+  /** Detected (time away) and offered in the coach's heads-up, whether or not it is applied. */
+  suggested?: boolean;
   level: "none" | "ramp" | "strong";
   daysSinceLastCompletedWorkout?: number;
   loadMultiplier: number;
@@ -756,7 +808,10 @@ export interface TrainingContext {
   sameDay: TrainingSameDayContext;
   cardio: TrainingCardioLoad;
   performance: {
+    /** Falling lifts the plan acts on: only when the user took "take it a bit easier" (2026-12-03). */
     falling: TrainingPerformanceTrend[];
+    /** Falling lifts detected (2 of the last 3 sessions below), offered in the coach's heads-up. */
+    fallingDetected?: TrainingPerformanceTrend[];
     mainLiftTrends: TrainingPerformanceTrend[];
   };
   recentExposure?: TrainingRecentExposure;
@@ -766,8 +821,19 @@ export interface TrainingContext {
   calibration?: { startingPointKnown: boolean; unmappedPatterns: MovementPattern[] };
 }
 
+/** The coach's one friendly heads-up for today: what it noticed and what it would suggest; the user decides. */
+export interface CoachHeadsUp {
+  kind: "timeAway" | "bigEarlierSession" | "fallingLifts" | "localPain";
+  title: string;
+  message: string;
+  /** The user's answer for today, if any. */
+  answer?: "easier" | "asPlanned";
+}
+
 export interface CoachDecision {
   id: string;
+  /** Offered when the coach noticed something that might call for a lighter day (2026-12-03). */
+  headsUp?: CoachHeadsUp;
   generatedAt: string;
   readiness: ReadinessScore;
   primaryTitle: string;
@@ -885,6 +951,26 @@ export interface CoachDraftRequest {
   localDecision: CoachDecision;
   deterministicDraft?: WorkoutSession;
   userRequest?: string;
+  /**
+   * Compact plan format (2026-12-03): the AI picks from these candidates and the rules' own dosing per allowed focus
+   * is looked up on the server, so the AI never writes sets, reps, loads or rest.
+   */
+  planFormat?: "compact" | "full";
+  compactCandidates?: CompactPlanCandidate[];
+  /** An AMRAP the AI may add after the lifts when the coach decides (2026-12-03); the rules set its stations and load. */
+  amrapOffer?: AmrapFinisher;
+}
+
+/** One exercise the AI may choose in the compact format, already dosed by the rules for each focus it may use. */
+export interface CompactPlanCandidate {
+  exerciseId: string;
+  /** The rules' own focus for it today (always among the doses). */
+  rulesFocus: TrainingFocus;
+  doses: Partial<Record<TrainingFocus, ExerciseEntry>>;
+  /** Set count when it leads the session as the anchor main lift, per focus. */
+  anchorSets?: Partial<Record<TrainingFocus, number>>;
+  /** False when the rules reduced it (recovery, pain, re-entry): the AI may not add a set. */
+  canAddSet: boolean;
 }
 
 export interface CoachProposal {
@@ -916,6 +1002,10 @@ export interface CoachDraftResponse {
   rejectedDraftIssue?: string;
   requiresUserOverride?: boolean;
   previewOnly?: boolean;
+  /** What the safety rules adjusted in an AI plan before it was shown (never silent). */
+  repairs?: string[];
+  /** True when the plan came from the one re-run with feedback about what was wrong. */
+  retried?: boolean;
   rejectedWorkoutPreview?: {
     title: string;
     sessionType: string;
@@ -982,7 +1072,8 @@ export interface NextSetCoachRequest {
   readiness: Pick<ReadinessCheckIn, "sleepQuality" | "soreness" | "motivation" | "stress" | "pain" | "energy" | "timeAvailableMin" | "muscleSoreness" | "painAreas" | "illnessLevel" | "illnessSymptomsSevere">;
   deterministic: NextSetCoachResponse;
   /** The user's thumbs feedback on recent suggestions: bias -3..3 (> 0 felt too light) and a plain sentence. */
-  userCalibration?: { bias: number; note: string };
+  /** bias: device-only thumbs (-3..3); rate: the learned step scale for this exercise (0.5-2.5, progressionLearning.ts). */
+  userCalibration?: { bias: number; rate?: number; note: string };
 }
 
 export interface ExerciseHistorySample {

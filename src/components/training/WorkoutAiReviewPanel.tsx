@@ -43,7 +43,7 @@ export function WorkoutAiReviewPanel({
       </div>
       {busy && progress ? (
         <div className="training-ai-progress" role="status" data-stage={progress.stage}>
-          <div><span>{progress.stage === "queued" ? "Queued" : progress.stage === "generating" ? "Generating" : "Validating"}</span><small>{progress.elapsedSec}s</small></div>
+          <div><span>{progress.stage === "queued" ? "Queued" : progress.stage === "generating" ? "Generating" : progress.stage === "retrying" ? "Fixing" : "Validating"}</span><small>{progress.elapsedSec}s</small></div>
           <progress aria-label="AI request in progress" />
           <button type="button" className="training-ghost-button" onClick={onCancel}>Cancel</button>
         </div>

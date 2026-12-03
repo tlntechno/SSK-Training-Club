@@ -1,11 +1,13 @@
 import { reportServerError } from "@/features/training/errorLog";
 import { readUsage, recordAiCallAfter } from "@/features/training/aiStats";
 import { NextResponse, type NextRequest } from "next/server";
+import { createHash } from "node:crypto";
 import { COACH_MODEL_LUNA, isBackgroundCoachMode } from "@/features/training/coachModels";
-import { buildRulesFallbackResponse, friendlyCoachDraftValidationMessage, getCoachDraftValidationIssue, getCoachModelForMode, presentRejectedCoachDraftResponse, sanitizeCoachDraftRequest, TRAINING_COACH_RESPONSE_SCHEMA, validateCoachAdviceResponse, validateCoachDraftResponse } from "@/features/training/aiCoach";
+import { buildRulesFallbackResponse, collectWorkoutDraftIssues, friendlyCoachDraftValidationMessage, getCoachDraftValidationIssue, getCoachModelForMode, presentRejectedCoachDraftResponse, sanitizeCoachDraftRequest, TRAINING_COACH_RESPONSE_SCHEMA, validateCoachAdviceResponse, validateCoachDraftResponse } from "@/features/training/aiCoach";
+import { sanitizeAmrapFinisher, assembleCompactDraft, buildCompactPlanInput, buildCompactPlanSchema, COMPACT_PLAN_SYSTEM_PROMPT, compactPlanResponse, compactRetryFeedback, sanitizeCompactCandidates, vetCompactCandidates } from "@/features/training/aiCompactPlan";
 import { authNotConfiguredResponse, getTrainingUser, trainingAuthConfigured, unauthorizedTrainingResponse } from "@/features/training/serverAuth";
-import { aiJobBelongsTo, aiQuotaExceededResponse, consumeAiQuota, recordAiJobOwner } from "@/features/training/aiQuota";
-import { AI_TIMEOUT_DEFAULT_MS, AI_TIMEOUT_MAX_MS, AI_TIMEOUT_MIN_MS, type CoachDraftRequest, type CoachProviderMode } from "@/features/training/types";
+import { aiJobAttempt, aiJobBelongsTo, aiQuotaExceededResponse, consumeAiQuota, recordAiJobOwner } from "@/features/training/aiQuota";
+import { AI_TIMEOUT_DEFAULT_MS, AI_TIMEOUT_MAX_MS, AI_TIMEOUT_MIN_MS, type AmrapFinisher, type CoachDraftRequest, type CoachProviderMode, type CompactPlanCandidate } from "@/features/training/types";
 
 export const runtime = "nodejs";
 
@@ -148,20 +150,59 @@ function summarizeParsedDraft(value: unknown) {
   };
 }
 
-function buildOpenAiRequestBody(coachRequest: CoachDraftRequest, mode: CoachProviderMode | undefined, background: boolean) {
+/** Plan reasoning effort: low, unless the model benchmark sets COACH_PLAN_EFFORT (none, low or medium). */
+function planReasoningEffort() {
+  const effort = process.env.COACH_PLAN_EFFORT;
+  return effort === "none" || effort === "medium" ? effort : "low";
+}
+
+type CompactOptions = { candidates: CompactPlanCandidate[]; feedback?: string; offer?: AmrapFinisher };
+
+/** The same for every request (instructions, rest limits, load policy, feedback guidance) vs. today's request. */
+function splitStaticCoachRules(sanitized: ReturnType<typeof sanitizeCoachDraftRequest>) {
+  const { loadPolicy, feedbackGuidance, planningLimits, ...today } = sanitized;
+  const { instructions, restSecondsByFocus, ...limits } = planningLimits ?? ({} as Partial<typeof planningLimits>);
+  return [
+    { role: "system", content: JSON.stringify({ planningInstructions: instructions, restSecondsByFocus, loadPolicy, feedbackGuidance }) },
+    { role: "user", content: JSON.stringify({ ...today, planningLimits: limits }) }
+  ];
+}
+
+function buildOpenAiRequestBody(coachRequest: CoachDraftRequest, mode: CoachProviderMode | undefined, background: boolean, compact?: CompactOptions, cacheKey?: string) {
+  if (compact) {
+    // Compact format (2026-12-03): the static prompt first, then candidates, the ledger and today (stable to dynamic,
+    // for the prompt cache); a re-run appends its feedback last so the cached prefix still matches.
+    return {
+      model: getCoachModelForMode(mode),
+      reasoning: { effort: planReasoningEffort() },
+      store: false,
+      background,
+      ...(cacheKey ? { prompt_cache_key: cacheKey } : {}),
+      input: [
+        { role: "system", content: COMPACT_PLAN_SYSTEM_PROMPT },
+        { role: "user", content: JSON.stringify(buildCompactPlanInput(coachRequest, compact.candidates, compact.offer)) },
+        ...(compact.feedback ? [{ role: "user", content: compact.feedback }] : [])
+      ],
+      text: { format: { type: "json_schema", name: "compact_training_plan", strict: true, schema: buildCompactPlanSchema(compact.candidates, Boolean(compact.offer)) } },
+      max_output_tokens: 1500
+    };
+  }
   return {
+    ...(cacheKey ? { prompt_cache_key: cacheKey } : {}),
     model: getCoachModelForMode(mode),
-    reasoning: { effort: "low" },
+    reasoning: { effort: planReasoningEffort() },
     store: false,
     background,
     input: [
       {
         role: "system",
         content:
-          "You are an AI-first personal training planner for one known user. Build a complete review-only workoutDraft for today using only exercise IDs from availableExerciseCatalog. You may change exercises, order, muscles emphasized, sets, reps, intensity, rest targets, and moderate supersets when that improves the plan. Rotate suitable accessories and use different sessions to support profile goals, preserving main-lift practice instead of shuffling randomly. Use actual logged set feedback (difficulty, rep quality, remaining capacity, preferred focus) and contextual reps/RIR to personalize; never reuse a high-rep or prehab load unchanged for a different prescription. New exercises without reliable history omit load and use target RIR. Local deterministic rules are safety guardrails: respect pain, fatigue, same-day training, recentMuscleRecovery, muscle-specific soreness, structured illness stage and severe symptoms, check-in notes, protected muscles, recent exercise exposures, time cap, recovery days, and exercise risk. An active illness policy excludes cardio and heavy work; rest-only means no exercises. Never repeat a recently excluded exercise or yesterday's main lift. Never invent completed sets or saved logs; every exercise sets array should be empty. Do not diagnose injuries or recommend max attempts when readiness is low. shouldApplyAutomatically must always be false. If you cannot safely improve the draft, return the safest valid workoutDraft close to the deterministic draft and explain why."
+          "You are an AI-first personal training planner for one known user. Build a complete review-only workoutDraft for today using only exercise IDs from availableExerciseCatalog. You may change exercises, order, muscles emphasized, sets, reps, intensity, rest targets, and moderate supersets when that improves the plan. Rotate suitable accessories and use different sessions to support profile goals, preserving main-lift practice instead of shuffling randomly. Use actual logged set feedback (difficulty, rep quality, remaining capacity, preferred focus) and contextual reps/RIR to personalize; never reuse a high-rep or prehab load unchanged for a different prescription. New exercises without reliable history omit load and use target RIR. Local deterministic rules are safety guardrails: respect pain, fatigue, same-day training, recentMuscleRecovery, muscle-specific soreness, structured illness stage and severe symptoms, check-in notes, protected muscles, recent exercise exposures, time cap, recovery days, and exercise risk. An active illness policy excludes cardio and heavy work; rest-only means no exercises. Never repeat a recently excluded exercise or yesterday's main lift. Never invent completed sets or saved logs; every exercise sets array should be empty. Do not diagnose injuries or recommend one-rep max attempts when readiness is low. A later session the same day is not lighter by default: it works muscle groups not trained earlier that day at normal effort; it is lighter only when readiness.headsUp is easier or the user asked for less. shouldApplyAutomatically must always be false. If you cannot safely improve the draft, return the safest valid workoutDraft close to the deterministic draft and explain why."
       },
-      { role: "system", content: "Use planningLimits for pain, illness, recovery and effort constraints, and loadPolicy with actual exact-exercise history for candidate-specific loads at your proposed reps and intensity. The fallback workout is not an exercise whitelist. No reliable history means null loads and guidance by reserve. Coaching notes describe preferences, not permission to bypass structured safety signals. Return a complete conservative workout, not invented logs. Rest-only means zero exercises. For an in-progress session propose remaining work; saved sets are preserved locally and never replaced. readiness.effortIntent is the user's requested session effort and userRequest may hold the user's own adjustments: honor both as strongly as planningLimits allow, and when a safety limit blocks part of the request, say so in cautions." },
-      { role: "user", content: JSON.stringify(sanitizeCoachDraftRequest(coachRequest)) }
+      { role: "system", content: "Use planningLimits for pain, illness, recovery and effort constraints, and loadPolicy with actual exact-exercise history for candidate-specific loads at your proposed reps and intensity. The fallback workout is not an exercise whitelist. No reliable history means null loads and guidance by reserve. Coaching notes describe preferences, not permission to bypass structured safety signals. Return a complete workout, not invented logs. The user's request steers: honor a hard or max request on a low check-in (mention the check-in in cautions) unless pain, illness or a load limit blocks it. Rest-only means zero exercises. For an in-progress session propose remaining work; saved sets are preserved locally and never replaced. readiness.effortIntent is the user's requested session effort and userRequest may hold the user's own adjustments: honor both as strongly as planningLimits allow, and when a safety limit blocks part of the request, say so in cautions." },
+      // Static rules as a third system message and the request ordered stable to dynamic, so OpenAI can cache the
+      // prefix (2026-12-03: 0 of 43k input tokens were cached while these sat inside the dynamic request).
+      ...splitStaticCoachRules(sanitizeCoachDraftRequest(coachRequest))
     ],
     text: {
       format: {
@@ -216,6 +257,29 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ ok: false, message: "Missing deterministic workout draft." }, { status: 400 });
   }
 
+  // An AMRAP on its own is the coach's plan (last time's stations, load from how it felt): nothing for the AI to choose.
+  if (deterministicDraft.format?.kind === "amrap") {
+    return NextResponse.json({ ok: true, configured: Boolean(process.env.OPENAI_API_KEY), response: buildRulesFallbackResponse(coachRequest, "Your AMRAP is ready: last time's stations, with the load set from how it felt.") });
+  }
+
+  // Validation uses the same catalog as the prompt (avoid list applied); it used the unfiltered one (2026-12-03).
+  const validationCatalog = sanitizeCoachDraftRequest(coachRequest).availableExerciseCatalog;
+  const compactCandidates = (coachRequest.planFormat ?? process.env.COACH_PLAN_FORMAT) === "compact"
+    ? sanitizeCompactCandidates(coachRequest.compactCandidates, new Set(validationCatalog.map((item) => item.id)))
+    : [];
+  // Every choice the model can make is vetted against the safety checks first (softened or removed); with nothing left
+  // the full format is used.
+  const vetted = compactCandidates.length ? vetCompactCandidates(compactCandidates, {
+    deterministicDraft, catalog: validationCatalog, loadContext: coachRequest,
+    recovery: coachRequest.recentSummary?.recentMuscleRecovery ?? coachRequest.localDecision?.recentMuscleRecovery,
+    trainingContext: coachRequest.recentSummary?.trainingContext ?? coachRequest.localDecision?.trainingContext
+  }) : undefined;
+  // An AMRAP finisher the AI may add when the coach decides (2026-12-03); bounded like everything else from the client.
+  const catalogIds = new Set(validationCatalog.map((item) => item.id));
+  const amrapOffer = coachRequest.readiness.sessionKinds?.length ? undefined : sanitizeAmrapFinisher(coachRequest.amrapOffer, catalogIds);
+  const plannedFinisher = sanitizeAmrapFinisher(deterministicDraft.finisher, catalogIds);
+  const compact: CompactOptions | undefined = vetted && vetted.candidates.length >= 2 ? { candidates: vetted.candidates, ...(amrapOffer ? { offer: amrapOffer } : {}) } : undefined;
+
   const apiKey = process.env.OPENAI_API_KEY;
   const localFallback = buildRulesFallbackResponse(coachRequest, "Prebuilt plan is active. No AI plan was generated.");
 
@@ -240,6 +304,12 @@ export async function POST(request: NextRequest) {
     // The plan decides the model: a model it lacks, or has used up today, steps down to the next one.
     if (quota.mode) body.mode = quota.mode;
   }
+
+  const attempt = body.jobId ? await aiJobAttempt(String(body.jobId)) : 1;
+  // Groups this user's plan requests for OpenAI's prompt cache; a hash, never the account id itself.
+  const cacheKey = `plan-${createHash("sha256").update(trainingUser.id).digest("hex").slice(0, 16)}`;
+  // Failures before a usable answer are counted too (2026-12-03: HTTP errors and timeouts were never recorded).
+  const recordFailure = (outcome: string) => { void recordAiCallAfter({ userId: trainingUser.id, kind: "plan", model: getCoachModelForMode(body.mode), outcome, latencyMs: Date.now() - startedAt }); };
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
@@ -272,7 +342,7 @@ export async function POST(request: NextRequest) {
         Authorization: `Bearer ${apiKey}`,
         "Content-Type": "application/json"
       },
-      body: body.jobId ? undefined : JSON.stringify(buildOpenAiRequestBody(coachRequest, body.mode, useBackground)),
+      body: body.jobId ? undefined : JSON.stringify(buildOpenAiRequestBody(coachRequest, body.mode, useBackground, compact, cacheKey)),
       signal: controller.signal
     });
 
@@ -289,15 +359,17 @@ export async function POST(request: NextRequest) {
         response = await fetch("https://api.openai.com/v1/responses", {
           method: "POST",
           headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-          body: JSON.stringify(buildOpenAiRequestBody(coachRequest, "aiAssistCheap", false)),
+          body: JSON.stringify(buildOpenAiRequestBody(coachRequest, "aiAssistCheap", false, compact, cacheKey)),
           signal: controller.signal
         });
         if (!response.ok) {
+          recordFailure("http_error");
           const detail = `The selected model and Luna were unavailable (HTTP ${response.status}); the prebuilt plan stayed active.`;
           return NextResponse.json({ ...debugResponse(buildRulesFallbackResponse(coachRequest, detail), "model_unavailable", detail), requestId });
         }
       } else {
         const code = response.status === 429 ? "rate_limited" : response.status === 403 || response.status === 404 ? "model_unavailable" : "provider_error";
+        recordFailure("http_error");
         const detail = `AI provider returned HTTP ${response.status}; the prebuilt plan stayed active.`;
         return NextResponse.json({ ...debugResponse(buildRulesFallbackResponse(coachRequest, detail), code, detail), requestId });
       }
@@ -345,11 +417,70 @@ export async function POST(request: NextRequest) {
 
     const recentMuscleRecovery = coachRequest.recentSummary?.recentMuscleRecovery ?? coachRequest.localDecision.recentMuscleRecovery;
     const trainingContext = coachRequest.recentSummary?.trainingContext ?? coachRequest.localDecision.trainingContext;
-    const validationIssue = getCoachDraftValidationIssue(parsed, deterministicDraft, coachRequest.availableExerciseCatalog, recentMuscleRecovery, trainingContext, coachRequest);
-    const validated = validateCoachDraftResponse(parsed, deterministicDraft, coachRequest.availableExerciseCatalog, recentMuscleRecovery, trainingContext, coachRequest);
+
+    if (compact) {
+      // Compact plan (2026-12-03): assemble from the rules' doses, fix what can be fixed visibly, validate as before,
+      // and when a hard issue remains, one re-run that tells the model exactly what failed.
+      const recordCall = (callPayload: unknown, outcome: string, callLatencyMs: number) => { void recordAiCallAfter({ userId: trainingUser.id, kind: "plan", model: modelUsed, outcome, latencyMs: callLatencyMs, usage: readUsage(callPayload) }); };
+      const finishCompact = async (selection: unknown, callPayload: unknown, callAttempt: number, callLatencyMs: number): Promise<NextResponse> => {
+        const assembled = assembleCompactDraft(selection, compact.candidates, plannedFinisher ? { ...deterministicDraft, finisher: plannedFinisher } : { ...deterministicDraft, finisher: undefined }, compact.offer);
+        const raw = assembled ? compactPlanResponse(assembled) : undefined;
+        const validated = raw ? validateCoachDraftResponse(raw, deterministicDraft, validationCatalog, recentMuscleRecovery, trainingContext, coachRequest) : null;
+        const extras = { repairs: assembled?.repairs ?? [], retried: callAttempt > 1 };
+        if (validated && assembled) {
+          recordCall(callPayload, callAttempt > 1 ? "retried_ok" : assembled.repairs.length ? "repaired" : "ok", callLatencyMs);
+          logCoachEvent("info", "success", { requestId, durationMs: Date.now() - startedAt, format: "compact", attempt: callAttempt, repairs: assembled.repairs.length, exerciseCount: validated.workoutDraft?.exercises.length });
+          // The AMRAP part is the rules' (bounded above): kept on the validated plan whatever the validators normalised.
+          const finisher = assembled.workoutDraft.finisher;
+          const response = finisher && validated.workoutDraft ? { ...validated, workoutDraft: { ...validated.workoutDraft, finisher } } : validated;
+          return NextResponse.json({ ok: true, configured: true, response: { ...response, ...extras }, requestId, modelUsed });
+        }
+        const issues = assembled ? collectWorkoutDraftIssues(assembled.workoutDraft, deterministicDraft, validationCatalog, recentMuscleRecovery, trainingContext, coachRequest) : [{ issue: "invalid_output" }];
+        const issue = issues[0]?.issue ?? (raw ? getCoachDraftValidationIssue(raw, deterministicDraft, validationCatalog, recentMuscleRecovery, trainingContext, coachRequest) : "invalid_output");
+        const timeLeftMs = timeoutMs - (Date.now() - startedAt);
+        if (callAttempt === 1 && timeLeftMs > 8000) {
+          recordCall(callPayload, `retry:${issue}`, callLatencyMs);
+          logCoachEvent("warn", "compact_retry", { requestId, issues });
+          const retryStartedAt = Date.now();
+          const retryResponse = await fetch("https://api.openai.com/v1/responses", {
+            method: "POST",
+            headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+            body: JSON.stringify(buildOpenAiRequestBody(coachRequest, body.mode, useBackground, { ...compact, feedback: compactRetryFeedback(issues, compact.candidates, friendlyCoachDraftValidationMessage, selection) }, cacheKey)),
+            signal: controller.signal
+          });
+          if (retryResponse.ok) {
+            const retryPayload = await retryResponse.json();
+            const retryRecord = typeof retryPayload === "object" && retryPayload !== null ? retryPayload as { id?: unknown; status?: unknown } : {};
+            if (useBackground && typeof retryRecord.id === "string" && (retryRecord.status === "queued" || retryRecord.status === "in_progress")) {
+              await recordAiJobOwner(retryRecord.id, trainingUser.id, { attempt: 2 });
+              return NextResponse.json({ ok: true, configured: true, requestId, modelUsed, job: { id: retryRecord.id, status: "retrying" } }, { status: 202 });
+            }
+            let retrySelection: unknown;
+            try { retrySelection = JSON.parse(extractOutputText(retryPayload)); } catch { retrySelection = undefined; }
+            if (retrySelection !== undefined) return finishCompact(retrySelection, retryPayload, 2, Date.now() - retryStartedAt);
+          } else {
+            recordFailure("http_error");
+          }
+        }
+        const outcomePrefix = callAttempt > 1 ? "retried_" : "";
+        if (raw) {
+          const reviewable = presentRejectedCoachDraftResponse(raw, deterministicDraft, validationCatalog, recentMuscleRecovery, trainingContext, coachRequest);
+          if (reviewable) {
+            recordCall(callPayload, `${outcomePrefix}review:${issue}`, callLatencyMs);
+            return NextResponse.json({ ok: true, configured: true, response: { ...reviewable, ...extras }, modelUsed, requestId, error: { code: "validation_rejected", message: friendlyCoachDraftValidationMessage(issue), requestId } });
+          }
+        }
+        recordCall(callPayload, `${outcomePrefix}rejected:${issue}`, callLatencyMs);
+        const detail = friendlyCoachDraftValidationMessage(issue);
+        return NextResponse.json({ ...debugResponse(buildRulesFallbackResponse(coachRequest, detail), "validation_rejected", detail), requestId, error: { code: "validation_rejected", message: detail, requestId } });
+      };
+      return finishCompact(parsed, payload, attempt, latencyMs);
+    }
+    const validationIssue = getCoachDraftValidationIssue(parsed, deterministicDraft, validationCatalog, recentMuscleRecovery, trainingContext, coachRequest);
+    const validated = validateCoachDraftResponse(parsed, deterministicDraft, validationCatalog, recentMuscleRecovery, trainingContext, coachRequest);
 
     if (!validated) {
-      const reviewableRejectedDraft = presentRejectedCoachDraftResponse(parsed, deterministicDraft, coachRequest.availableExerciseCatalog, recentMuscleRecovery, trainingContext, coachRequest);
+      const reviewableRejectedDraft = presentRejectedCoachDraftResponse(parsed, deterministicDraft, validationCatalog, recentMuscleRecovery, trainingContext, coachRequest);
       if (reviewableRejectedDraft) {
         record(`review:${validationIssue}`);
         logCoachEvent("warn", "validation_reviewable_rejected_draft", {
@@ -369,7 +500,7 @@ export async function POST(request: NextRequest) {
         });
       }
 
-      const adviceOnly = validateCoachAdviceResponse(parsed, coachRequest.availableExerciseCatalog);
+      const adviceOnly = validateCoachAdviceResponse(parsed, validationCatalog);
       if (adviceOnly) {
         record(`advice:${validationIssue}`);
         const detail = friendlyCoachDraftValidationMessage(validationIssue);
@@ -421,6 +552,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ ok: true, configured: true, response: validated, requestId, modelUsed });
   } catch (error) {
     const code = error instanceof Error && error.name === "AbortError" ? "timeout" : "request_failed";
+    recordFailure(code);
     const detail = code === "timeout" ? `AI request timed out after ${timeoutMs} ms.` : "AI request failed before a valid plan was returned.";
     logCoachEvent("error", code, {
       requestId,

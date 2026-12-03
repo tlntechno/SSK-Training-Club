@@ -339,7 +339,7 @@ async function openCheckInStep(page: Page, title: string) {
 
 export async function completeReadinessCheckIn(
   page: Page,
-  values: Partial<{ sleep: number; soreness: number; focus: number; stress: number; illness: number; pain: boolean; painAreas: string[]; time: number; note: string }>
+  values: Partial<{ sleep: number; soreness: number; focus: number; stress: number; illness: number; pain: boolean; painAreas: string[]; time: number; note: string; intent: number }>
 ) {
   await openReadiness(page);
 
@@ -361,8 +361,11 @@ export async function completeReadinessCheckIn(
   if (values.illness !== undefined) {
     await setRange(page, "readiness-illness", values.illness);
   }
-  if (values.pain !== undefined || values.time !== undefined || values.note !== undefined) {
+  if (values.pain !== undefined || values.time !== undefined || values.note !== undefined || values.intent !== undefined) {
     await openCheckInStep(page, "Session setup");
+  }
+  if (values.intent !== undefined) {
+    await setRange(page, "effort-intent", values.intent);
   }
   if (values.pain !== undefined) {
     const painFlag = page.getByRole("checkbox", { name: "Pain flag" });

@@ -4,7 +4,12 @@ import { exercisePreferenceScore, isExplorationSlot } from "./exercisePreference
 import { buildTrainingDurationPolicy } from "./durationPolicy";
 import { getContextualLoadCeiling, getExerciseHistorySamples, getLoadAnchor, getSorenessLoadAdjustment, selectContextualLoadReference, type ContextualLoadReference, type DesiredLoadContext } from "./loadPrescription";
 import { countsTowardPerformance, countsTowardPlannedWork } from "./setSemantics";
-import { chooseGrip, defaultGrip, entryExercise, exerciseWithGrip, gripHistoryFilter, gripLoadMode } from "./exerciseGrips";
+import { chooseGrip, defaultGrip, entryExercise, exerciseWithGrip, gripHistoryFilter, gripLoadMode, validGripFor } from "./exerciseGrips";
+import { aimRating, hardIsTheTarget } from "./aimRating";
+import { learnedRateFor, progressionLearningFor } from "./progressionLearning";
+import { finisherDraft, pickAmrap } from "./amrapPlan";
+import { buildCustomWorkout } from "./customWorkout";
+import { allowedFocuses, cycleEffort, cycleFocus, intentEffort, intentSetDelta, isHeavyBarbellCompound, lastSetReserve, strengthRepRange } from "./doseRules";
 import { exercises, getBlock, getExercise, getBaseExercise } from "./seed";
 import { limitationPenalty, locationAllowsExercise } from "./profileSetup";
 import { estimateStartingLoad } from "./startingLoad";
@@ -16,7 +21,9 @@ import type {
   BodyCompMode,
   CardioSession,
   Exercise,
+  AmrapFinisher,
   ExerciseEntry,
+  SessionKind,
   LoadMode,
   MovementPattern,
   MuscleGroup,
@@ -32,6 +39,8 @@ import type {
   TrainingBlockId,
   TrainingContext,
   TrainingFocus,
+  TrainingGoal,
+  CompactPlanCandidate,
   UserProfile,
   WorkoutPlan,
   WorkoutPlanDay,
@@ -53,6 +62,8 @@ interface ExercisePerformanceSummary {
   lastReps?: number;
   lastRir?: number;
   lastRpe?: number;
+  /** The top set's rating (1 Breezy … 5 Brutal), when the user gave one. */
+  lastDifficulty?: number;
   lastEstimatedOneRepMax?: number;
   hadPain: boolean;
   missedTarget: boolean;
@@ -737,11 +748,18 @@ const PAIN_STOP_REASON = "Pain was flagged on this set. Stop this movement for t
  * `bias`: the user's feedback on past suggestions (-3..3). `exploring`: the right load is not known yet (new
  * exercise, or a load estimated from a similar lift, in its first sets), so corrections are made in bigger steps.
  */
-export interface NextSetCalibration { bias: number; exploring?: boolean }
+export interface NextSetCalibration {
+  bias: number;
+  exploring?: boolean;
+  /** The learned progression rate for this exercise (progressionLearning.ts, 0.5-2.5); replaces the bias when set. */
+  rate?: number;
+}
 
 export function buildDeterministicNextSetSuggestion(exercise: Exercise, entry: ExerciseEntry, readiness?: ReadinessCheckIn, calibration?: NextSetCalibration): NextSetCoachResponse {
   const bias = Math.max(-3, Math.min(3, calibration?.bias ?? 0));
   const exploring = calibration?.exploring === true;
+  // How big steps should be for this user and exercise: the learned rate, or the older device-only thumbs bias.
+  const stepScale = typeof calibration?.rate === "number" ? Math.max(0.5, Math.min(2.5, calibration.rate)) : 1 + bias * 0.2;
   const illness = buildIllnessPolicy(readiness ?? {});
   if (illness.active) {
     const stopTraining = illness.restOnly || readiness?.pain === true || entry.sets.some((set) => set.pain) ||
@@ -798,6 +816,11 @@ export function buildDeterministicNextSetSuggestion(exercise: Exercise, entry: E
   const nextType: SetEntry["type"] = focus === "prehab" || lastSet.type === "prehab" ? "prehab" : lastSet.type === "warmup" ? "working" : lastSet.type;
   const highEffort = (lastSet.rpe ?? 0) >= 9.5 || (lastSet.rir ?? 3) <= 0;
   const missed = lastSet.reps < targetLow;
+  // What the last set aimed for (2026-12-03): a set to failure or 1 in reserve on strength / muscle-building work
+  // is meant to be hard, so a hard set with every rep made holds the load instead of trimming it.
+  const aimedRir = lastSet.suggestedRir ?? defaultRir;
+  const aimed = aimRating(aimedRir, focus);
+  const hardOnPurpose = hardIsTheTarget(focus, exercise.mainLift) && aimedRir <= 1;
   const pain = lastSet.pain;
   let stopTraining = pain;
   let activeLoadCeiling: number | undefined;
@@ -852,11 +875,15 @@ export function buildDeterministicNextSetSuggestion(exercise: Exercise, entry: E
     reason = PAIN_STOP_REASON;
     caution = "Swap to a pain-free movement or rest it. Get it checked if the pain persists.";
     confidence = "high";
+  } else if (!assistanceMode && highEffort && !missed && hardOnPurpose) {
+    targetReps = Math.max(targetLow, Math.min(targetHigh, lastSet.reps));
+    reason = "Every rep made at full effort: that's exactly where this set should be. Same load next set.";
+    confidence = "high";
   } else if (!assistanceMode && (missed || highEffort)) {
     recommendedWeightKg = lastWeight ? roundLoad(lastWeight * 0.975) : undefined;
     targetReps = targetLow;
-    targetRir = Math.max(defaultRir, 2);
-    targetRpe = Math.min(defaultRpe, 8);
+    targetRir = hardOnPurpose ? defaultRir : Math.max(defaultRir, 2);
+    targetRpe = Math.min(defaultRpe, 10 - targetRir);
     reason = missed ? "Last set missed the lower rep target. Hold or trim slightly." : "Last set was high effort. Keep the next one controlled.";
     confidence = "high";
   } else if (!assistanceMode && (cleanTop || highReserveUsefulSet) && lastWeight) {
@@ -944,24 +971,44 @@ export function buildDeterministicNextSetSuggestion(exercise: Exercise, entry: E
   // A stop (pain, or pain/very high soreness on the working muscles) is final for this set: feedback may not
   // replace the stop reason or add progression/load text to it.
   if (feedback && !stopTraining) {
+    // Ratings are judged against the set's aim (2026-12-03): harder than aimed eases off, easier than aimed goes up.
+    // Brutal on a max-strength or to-failure set with every rep made is on target. A low check-in no longer forces a
+    // cut by itself; it only adds to a rating that was already harder than aimed.
+    const harder = feedback.difficulty - aimed;
     const lowReadiness = Boolean(readiness && ((readiness.energy ?? 3) <= 2 || readiness.sleepQuality <= 2 || readiness.stress >= 4 || readiness.soreness >= 4 || readiness.pain));
-    const reduce = feedback.difficulty >= 4 || feedback.capacity === "less" || feedback.repQuality === "grindy" || lowReadiness;
-    const reserveAgrees = typeof lastSet.rir === "number" && lastSet.rir >= 3 && !highEffort && !missed && !pain;
+    const struggled = missed || feedback.capacity === "less" || feedback.repQuality === "grindy";
+    const reduce = feedback.capacity === "less" || feedback.repQuality === "grindy" || (harder > 0 && (struggled || harder >= 2 || !hardIsTheTarget(focus, exercise.mainLift) || lowReadiness));
+    const reserveAgrees = typeof lastSet.rir === "number" && lastSet.rir >= Math.min(3, aimedRir + 2) && !highEffort && !missed && !pain;
     if (reduce) {
-      const severe = feedback.difficulty === 5;
+      const severe = feedback.difficulty === 5 && (missed || harder >= 2);
       // While the load is still being found, cut deeper so the next set lands closer.
       if (typeof lastWeight === "number" && typeof recommendedWeightKg === "number") recommendedWeightKg = roundLoad(Math.min(recommendedWeightKg, lastWeight * (severe ? (exploring ? 0.82 : 0.9) : (exploring ? 0.9 : 0.95))));
       if (assistanceMode && typeof lastAssistance === "number") recommendedAssistanceKg = Math.max(recommendedAssistanceKg ?? lastAssistance, lastAssistance + (severe ? 5 : 2.5));
       targetReps = targetLow;
-      targetRir = Math.max(targetRir, severe ? 4 : 3);
-      targetRpe = Math.min(targetRpe, severe ? 6 : 7);
-      reason = severe ? "That set felt very hard. Reduce the load and leave at least 4 reps in reserve." : "Your feedback calls for less fatigue. Hold or reduce load and use the lower end of today's rep range.";
+      targetRir = Math.max(targetRir, Math.min(4, aimedRir + (severe ? 2 : 1)));
+      targetRpe = Math.min(targetRpe, 10 - targetRir);
+      reason = severe ? `That set was a lot harder than planned. Reduce the load and leave ${targetRir} reps in reserve.` : "Harder than planned. Ease the load a notch and use the lower end of today's rep range.";
       caution = "Keep today's focus. Stop or swap if pain or poor technique persists.";
-    } else if (feedback.difficulty <= 2 || feedback.capacity === "same" || feedback.repQuality === "mixed") {
-      // "Easy" (1) progresses unless the logged set contradicts it; "Moderate" (2) also needs logged reserve to agree.
+    } else if (harder >= 0 && feedback.capacity !== "same" && feedback.repQuality !== "mixed") {
+      // On target (or one step harder on a set meant to be hard, every rep made): same load, same reps.
+      targetReps = Math.max(targetLow, Math.min(targetHigh, lastSet.reps));
+      if (typeof lastWeight === "number" && typeof recommendedWeightKg === "number") {
+        // Keep the load; if today's ceiling says that many reps won't fit at the planned reserve, aim for a rep or two
+        // fewer at the same load (still inside the range) rather than shaving the weight.
+        const fits = (reps: number) => (ceilingAtReps?.(reps) ?? Infinity) >= lastWeight - 0.01;
+        let reps = targetReps;
+        while (reps > targetLow && !fits(reps)) reps -= 1;
+        if (fits(reps) && !sorenessLimited) { recommendedWeightKg = lastWeight; targetReps = reps; activeLoadCeiling = ceilingAtReps?.(reps) ?? activeLoadCeiling; }
+        else recommendedWeightKg = Math.min(recommendedWeightKg, lastWeight);
+      }
+      if (assistanceMode && typeof lastAssistance === "number") recommendedAssistanceKg = Math.max(recommendedAssistanceKg ?? lastAssistance, lastAssistance);
+      const held = harder > 0 ? "Every rep made at full effort: that's where this set should be. Same load next set." : "Spot on. Same load next set.";
+      reason = protectiveReason ? `${protectiveReason} ${held}` : held;
+    } else if (harder < 0 || feedback.capacity === "same" || feedback.repQuality === "mixed") {
+      // Easier than aimed progresses unless the logged set contradicts it; one step easier also needs the reserve to agree.
       const cleanSet = !highEffort && !missed && !pain && feedback.capacity !== "same" && feedback.repQuality !== "mixed";
-      const allowProgress = cleanSet && !sorenessLimited && (feedback.difficulty === 1 ? (lastSet.rir ?? 2) >= 2 : feedback.difficulty === 2 && reserveAgrees);
-      const step = allowProgress && typeof lastWeight === "number" ? getFeedbackLoadStep(exercise, focus, nextType, feedback.difficulty, lastWeight, reserve, bias, exploring) : { increaseKg: 0, reason: "" };
+      const allowProgress = cleanSet && !sorenessLimited && harder < 0 && (feedback.difficulty === 1 ? (lastSet.rir ?? 2) >= 2 : harder <= -2 || reserveAgrees || typeof lastSet.rir !== "number");
+      const step = allowProgress && typeof lastWeight === "number" ? getFeedbackLoadStep(exercise, focus, nextType, feedback.difficulty, lastWeight, Math.max(0, reserve - aimedRir), stepScale, exploring) : { increaseKg: 0, reason: "" };
       if (step.increaseKg > 0) feedbackProgression = step;
       if (typeof lastWeight === "number" && typeof recommendedWeightKg === "number") {
         recommendedWeightKg = step.increaseKg > 0 ? Math.max(recommendedWeightKg, lastWeight + step.increaseKg) : Math.min(recommendedWeightKg, lastWeight);
@@ -970,9 +1017,13 @@ export function buildDeterministicNextSetSuggestion(exercise: Exercise, entry: E
       if (step.increaseKg > 0) {
         // Same reps at the heavier load; today's ceiling is re-read for that rep target, not the top of the range.
         targetReps = Math.max(targetLow, Math.min(targetHigh, lastSet.reps));
+        // Strength: when the full jump doesn't fit at the same reps, take the weight and fewer reps (inside the range).
+        if (hardIsTheTarget(focus, exercise.mainLift) && focus !== "hypertrophy" && typeof lastWeight === "number" && ceilingAtReps) {
+          while (targetReps > targetLow && (ceilingAtReps(targetReps) ?? Infinity) < lastWeight + step.increaseKg - 0.01) targetReps -= 1;
+        }
         activeLoadCeiling = ceilingAtReps?.(targetReps) ?? activeLoadCeiling;
       }
-      const feedbackReason = allowProgress ? step.reason : sorenessLimited && feedback.difficulty <= 2 ? "The set felt easy, but today's limits hold the load." : "Hold the load. An easy feeling alone is not enough to progress without matching logged reserve and clean reps.";
+      const feedbackReason = allowProgress && step.increaseKg > 0 ? step.reason : sorenessLimited && harder < 0 ? "The set felt easy, but today's limits hold the load." : allowProgress ? step.reason || "Hold the load and keep the reps clean." : "Hold the load. An easy feeling alone is not enough to progress without matching logged reserve and clean reps.";
       // Feedback never hides today's protective limit (soreness floor or lower load ceiling); a progression
       // restates the ceiling itself below when it limits the jump.
       reason = protectiveReason && !(step.increaseKg > 0) ? `${protectiveReason} ${feedbackReason}` : feedbackReason;
@@ -982,6 +1033,13 @@ export function buildDeterministicNextSetSuggestion(exercise: Exercise, entry: E
     }
   }
   targetReps = Math.max(targetLow, Math.min(targetHigh, targetReps));
+  // The next set is the last planned work set and goes further (to failure) when the plan says so and nothing eased it.
+  const workDone = entry.sets.filter((set) => set.completedAt && set.type !== "warmup").length;
+  if (!stopTraining && typeof entry.lastSetTargetRir === "number" && workDone === entry.plannedSets - 1 && targetRir <= defaultRir && !sorenessLimited && !missed) {
+    targetRir = entry.lastSetTargetRir;
+    targetRpe = 10 - targetRir;
+    reason = `${reason} Last set: go all out, stop only when the form breaks.`;
+  }
 
   if (perHandMode) {
     recommendedPerHandKg = typeof recommendedWeightKg === "number" ? roundLoadToStep(recommendedWeightKg / 2, recommendedWeightKg >= 40 ? 1 : 0.5) : recommendedPerHandKg;
@@ -1006,7 +1064,7 @@ export function buildDeterministicNextSetSuggestion(exercise: Exercise, entry: E
     // An easy rating confirmed by at least 2 extra reps in reserve earns at least one plate step over the proven load
     // (two when thumbs feedback says suggestions have been too light), even when the model's estimate is cautious.
     const easyConfirmed = proven > 0 && Boolean(feedbackProgression) && reserve >= targetRir + 2;
-    const provenNext = easyConfirmed && typeof lastWeight === "number" ? lastWeight + getPracticalLoadStep(exercise, lastWeight) * (bias > 0 ? 2 : 1) : proven;
+    const provenNext = easyConfirmed && typeof lastWeight === "number" ? lastWeight + getPracticalLoadStep(exercise, lastWeight) * (stepScale > 1.15 ? 2 : 1) : proven;
     recommendedWeightKg = Math.min(recommendedWeightKg, Math.max(Math.floor(activeLoadCeiling / step) * step, provenNext)) || undefined;
     recommendedPerHandKg = perHandMode && recommendedWeightKg !== undefined ? recommendedWeightKg / 2 : undefined;
   }
@@ -1043,7 +1101,10 @@ export function buildSetTargetSnapshot(entry: ExerciseEntry, type: SetType): Par
   const baseWeight = entry.recommendedWeightKg;
   const basePerHand = entry.recommendedPerHandKg ?? (typeof baseWeight === "number" ? roundLoad(baseWeight / 2) : undefined);
   const baseReps = entry.targetRepRange[1];
-  const baseRir = entry.targetRir ?? 2;
+  // The last planned work set may go further than the rest (to failure on max strength / heavy-compound hypertrophy).
+  const workSetIndex = entry.sets.filter((set) => set.type !== "warmup").length;
+  const isLastWorkSet = type === "working" && typeof entry.lastSetTargetRir === "number" && workSetIndex === entry.plannedSets - 1;
+  const baseRir = isLastWorkSet ? entry.lastSetTargetRir! : entry.targetRir ?? 2;
   let loadMultiplier = 1;
   let targetReps = baseReps;
   let targetRir = baseRir;
@@ -1348,7 +1409,7 @@ function getDraftExerciseLimit(option: AdaptivePlanOption, timeBudgetMin: number
   return 8;
 }
 
-function deriveTrainingFocus(exercise: Exercise, blockId: TrainingBlockId, option: AdaptivePlanOption): TrainingFocus {
+function deriveTrainingFocus(exercise: Exercise, blockId: TrainingBlockId, option: AdaptivePlanOption, goals: readonly TrainingGoal[] = []): TrainingFocus {
   if (option.id === "recovery" || exercise.goals.includes("recovery")) {
     return "recovery";
   }
@@ -1365,12 +1426,7 @@ function deriveTrainingFocus(exercise: Exercise, blockId: TrainingBlockId, optio
     return "endurance";
   }
 
-  const block = getBlock(blockId);
-  if (exercise.mainLift && block.emphasis.strength >= 50 && option.id === "planned") {
-    return "strength";
-  }
-
-  return "hypertrophy";
+  return cycleFocus(exercise, blockId, option, getBlock(blockId).emphasis.strength, goals);
 }
 
 function focusLabel(focus: TrainingFocus) {
@@ -1497,6 +1553,7 @@ function getRecentExerciseSummary(exerciseId: string, workouts: WorkoutSession[]
     lastReps: latest.set.reps,
     lastRir: latest.set.rir,
     lastRpe: latest.set.rpe,
+    lastDifficulty: latest.set.feedback?.difficulty,
     lastEstimatedOneRepMax: latestEstimate,
     hadPain,
     missedTarget,
@@ -1619,13 +1676,13 @@ function getTargetRepRange(exercise: Exercise, blockId: TrainingBlockId, option:
     return [clamp(Math.max(suggestedLow, 12), suggestedLow, suggestedHigh), Math.max(suggestedHigh, 20)];
   }
 
-  if (option.id === "easier" || option.id === "addon") {
+  if ((option.id === "easier" || option.id === "addon") && !exercise.mainLift) {
     return [clamp(Math.max(8, suggestedLow), suggestedLow, suggestedHigh), suggestedHigh];
   }
 
-  const block = getBlock(blockId);
-  if (focus === "strength" || (exercise.mainLift && block.emphasis.strength >= 50)) {
-    return [clamp(Math.max(suggestedLow, 3), suggestedLow, suggestedHigh), clamp(Math.min(suggestedHigh, 6), suggestedLow, suggestedHigh)];
+  // The focus decides (2026-12-03): a main lift the coach or the AI put on hypertrophy gets hypertrophy reps.
+  if (focus === "strength") {
+    return strengthRepRange(blockId, [clamp(Math.max(suggestedLow, 3), suggestedLow, suggestedHigh), clamp(Math.min(suggestedHigh, 6), suggestedLow, suggestedHigh)]);
   }
 
   if (focus === "hypertrophy") {
@@ -1640,7 +1697,12 @@ function getTargetEffort(option: AdaptivePlanOption, readiness: ReadinessCheckIn
     return { rir: 4, rpe: 6, zone: "recovery" };
   }
 
-  if (option.id === "easier" || option.id === "addon" || readiness.pain) {
+  // Whole-body pain stays easy; a pain area is routed around instead (2026-12-03).
+  if (readiness.pain && !readiness.painAreas?.length) {
+    return { rir: 4, rpe: 6, zone: "easy" };
+  }
+
+  if (focus === "endurance" || focus === "prehab") {
     return { rir: 4, rpe: 6, zone: "easy" };
   }
 
@@ -1648,25 +1710,39 @@ function getTargetEffort(option: AdaptivePlanOption, readiness: ReadinessCheckIn
     return { rir: 3, rpe: 7, zone: "moderate" };
   }
 
-  if (focus === "endurance" || focus === "prehab") {
-    return { rir: 4, rpe: 6, zone: "easy" };
+  // Easier / add-on: a smaller step down than before (3 in reserve, not 4), still real work.
+  if (option.id === "easier" || option.id === "addon") {
+    return { rir: 3, rpe: 7, zone: "moderate" };
   }
 
+  // Hypertrophy goes to failure (owner's call, 2026-12-03); heavy barbell compounds keep 1 in reserve except the last set.
   if (focus === "hypertrophy") {
-    return { rir: 2, rpe: 8, zone: "moderate" };
+    return { rir: 0, rpe: 10, zone: "moderate" };
   }
 
+  // The user told us they're stressed, short on sleep or energy, or sore: one more rep in reserve.
   if (option.intensity === "caution") {
     return { rir: 2, rpe: 8, zone: "moderate" };
   }
 
-  return { rir: 1, rpe: 8.5, zone: "heavy" };
+  // Max strength: close to the limit is the target, not a risk.
+  return { rir: 1, rpe: 9, zone: "heavy" };
+}
+
+function learningAppliesTo(trainingContext: TrainingContext | undefined, exercise: Pick<Exercise, "category" | "movementPattern">) {
+  const calibration = trainingContext?.calibration;
+  return Boolean(calibration && exercise.category !== "cardio" && exercise.category !== "mobility" && exercise.category !== "recovery" &&
+    (!calibration.startingPointKnown || calibration.unmappedPatterns.includes(exercise.movementPattern)));
 }
 
 function applyContextEffort(
   effort: { rir: number; rpe: number; zone: NonNullable<ExerciseEntry["intensityZone"]> },
-  trainingContext?: TrainingContext
+  trainingContext?: TrainingContext,
+  exercise?: Pick<Exercise, "category" | "movementPattern">
 ) {
+  // Unknown starting point on this pattern: a test-style set (2+ in reserve, nothing heavy) until the level is known.
+  // The same limit the AI plan validator applies (learningLimits in aiCoach.ts).
+  if (exercise && learningAppliesTo(trainingContext, exercise)) effort = { rir: Math.max(effort.rir, 2), rpe: Math.min(effort.rpe, 8), zone: effort.zone === "heavy" ? "moderate" : effort.zone };
   if (!trainingContext?.returnRamp.active) {
     return effort;
   }
@@ -1788,7 +1864,7 @@ function getPlannedSetCount(exercise: Exercise, option: AdaptivePlanOption, prot
   const base = normalMainLift ? (timeBudgetMin >= 50 ? 4 : 3) : focus === "prehab" ? 2 : exercise.mainLift ? 3 : 2;
   const timeReduction = timeBudgetMin <= 35 && !normalMainLift ? 1 : 0;
   const contextReduction = trainingContext?.returnRamp.active ? 1 : 0;
-  const optionReduction = option.id === "addon" ? 2 : option.id === "easier" || protectedHit ? 1 : 0;
+  const optionReduction = option.id === "addon" ? 2 : (option.id === "easier" && !exercise.mainLift) || protectedHit ? 1 : 0;
   const weeklyGapBonus = !exercise.mainLift && option.id === "planned" && !protectedHit && timeBudgetMin >= 60 ? 1 : 0;
   const reduced = base + weeklyGapBonus - Math.max(timeReduction, optionReduction);
   const minimum = normalMainLift ? 3 : 2;
@@ -1800,10 +1876,15 @@ function getPlannedSetCount(exercise: Exercise, option: AdaptivePlanOption, prot
  * explosive/endurance a single step at most, and prehab/recovery never (they stay light on purpose).
  * Today's readiness/soreness load ceiling is applied afterwards by the caller.
  */
-function getFeedbackLoadStep(exercise: Exercise, focus: TrainingFocus | undefined, setType: SetEntry["type"], difficulty: number, weightKg: number, reserve: number, bias = 0, exploring = false) {
+/**
+ * Load step after a set that felt easier than aimed (2026-12-03). Strength: Breezy +12.5%, Comfy +7.5%, Just right
+ * +2.5%; muscle-building: +7.5% / +5% / +2.5%. `reserveAboveAim`: reps left beyond the aim; each one beyond 3 adds 2.5%.
+ * Scaled by the user's feedback (bias) and bigger while the load is still being found; capped at 30%.
+ */
+function getFeedbackLoadStep(exercise: Exercise, focus: TrainingFocus | undefined, setType: SetEntry["type"], difficulty: number, weightKg: number, reserveAboveAim: number, stepScale = 1, exploring = false) {
   const unit = getPracticalLoadStep(exercise, weightKg);
   const easy = difficulty === 1;
-  const extraReserve = Math.max(0, reserve - 3);
+  const extraReserve = Math.max(0, reserveAboveAim - 3);
   if (setType === "prehab" || focus === "prehab" || focus === "recovery") {
     return { increaseKg: 0, reason: "Prehab work stays light on purpose. Keep the load and make every rep smooth." };
   }
@@ -1816,13 +1897,14 @@ function getFeedbackLoadStep(exercise: Exercise, focus: TrainingFocus | undefine
   const strength = focus === "strength" || (!focus && exercise.mainLift);
   // Feedback scales the jump (bias -3..3 -> x0.4..x1.6), and an unknown load ("exploring") roughly doubles it so
   // the right weight is found in a set or two. Minimum steps and safety limits still apply.
-  const percent = Math.min(0.25, (strength ? (easy ? 0.1 : 0.05) : (easy ? 0.05 : 0.025)) * (1 + bias * 0.2) * (exploring ? 2.2 : 1));
+  const base = strength ? (easy ? 0.125 : difficulty === 2 ? 0.075 : 0.025) : (easy ? 0.075 : difficulty === 2 ? 0.05 : 0.025);
+  const percent = Math.min(0.3, base * stepScale * (exploring ? 2.2 : 1));
   const minimumSteps = strength ? (easy ? 2 : 1) : 1;
   const steps = Math.max(minimumSteps, Math.round((weightKg * (percent + extraReserve * 0.025)) / unit));
   const increaseKg = steps * unit;
   const describe = (kg: number) => strength
-    ? easy ? `That set was easy for strength work. Go up ${kg} kg and keep the reps clean.` : `Solid reserve on a strength set. Add ${kg} kg.`
-    : easy ? `Easy for a muscle-building set. Add ${kg} kg and stay in the rep range.` : `Add ${kg} kg and keep the same rep target.`;
+    ? easy ? `Way too easy for max strength. Go up ${kg} kg.` : difficulty === 2 ? `Easier than planned for strength work. Add ${kg} kg.` : `A touch easier than planned. Add ${kg} kg.`
+    : easy ? `Way too easy for a muscle-building set. Add ${kg} kg.` : `Easier than planned. Add ${kg} kg and keep the same rep target.`;
   return { increaseKg, reason: describe(increaseKg), describe };
 }
 
@@ -1850,7 +1932,26 @@ function getContextTrend(trainingContext: TrainingContext | undefined, exerciseI
   return trainingContext?.performance.mainLiftTrends.find((trend) => trend.exerciseId === exerciseId);
 }
 
-function recommendNextWeight(exercise: Exercise, repRange: [number, number], option: AdaptivePlanOption, readiness: ReadinessCheckIn, summary: ExercisePerformanceSummary, focus: TrainingFocus, targetRir: number, intensityZone: NonNullable<ExerciseEntry["intensityZone"]>, trainingContext?: TrainingContext) {
+/**
+ * Next-session jump as a share of the last load, from how the top set felt (its rating, or the reserve it left):
+ * easy sets jump a lot, on-target sets a little, hard strength sets with every rep made hold or nudge (2026-12-03).
+ * Reps below the range always hold. Multiplied later by the learned rate.
+ */
+export function progressionStep(summary: ExercisePerformanceSummary, repRange: [number, number], focus: TrainingFocus) {
+  if (!summary.lastReps || summary.lastReps < repRange[0] || summary.hadPain) return 0;
+  const rating = summary.lastDifficulty ?? (summary.lastRir === undefined ? 3 : summary.lastRir >= 4 ? 1 : summary.lastRir >= 3 ? 2 : summary.lastRir >= 2 ? 3 : summary.lastRir >= 1 ? 4 : 5);
+  const reachedTop = summary.lastReps >= repRange[1];
+  const strength = focus === "strength";
+  if (rating <= 1) return strength ? 0.1 : 0.075;
+  if (rating === 2) return strength ? 0.075 : 0.05;
+  if (!reachedTop) return 0;
+  if (rating === 3) return strength ? 0.05 : 0.025;
+  if (rating === 4) return 0.025;
+  // Brutal with every rep at the top of the range: on target for strength and hypertrophy; a small nudge.
+  return focus === "strength" || focus === "hypertrophy" ? 0.025 : 0;
+}
+
+function recommendNextWeight(exercise: Exercise, repRange: [number, number], option: AdaptivePlanOption, readiness: ReadinessCheckIn, summary: ExercisePerformanceSummary, focus: TrainingFocus, targetRir: number, intensityZone: NonNullable<ExerciseEntry["intensityZone"]>, trainingContext?: TrainingContext, learnedRate = 1) {
   if (!summary.lastWeightKg || exercise.category === "cardio" || exercise.category === "recovery" || exercise.equipment.includes("bodyweight")) {
     return {
       recommendedWeightKg: undefined,
@@ -1862,10 +1963,11 @@ function recommendNextWeight(exercise: Exercise, repRange: [number, number], opt
   let weightReason = `Repeat the last useful load (${summary.lastWeightKg} kg) and aim for cleaner reps.`;
   const contextTrend = getContextTrend(trainingContext, exercise.id);
   const contextualCeiling = getContextualLoadCeiling({ exercise, reference: summary.reference, targetRepRange: repRange, targetRir, intensityZone, readiness, trainingFocus: focus });
+  // Going up only waits for what the user told us (poor sleep, low energy, very sore, pain), not inferred caution.
   const safeToTranslateUp = !readiness.pain && !summary.hadPain && !trainingContext?.returnRamp.active &&
     option.id === "planned" && !summary.missedTarget && summary.trend !== "down" && contextTrend?.trend !== "falling" &&
-    (readiness.energy ?? 3) >= 3 && readiness.sleepQuality >= 3 && readiness.stress <= 3 && readiness.soreness <= 3 &&
-    contextualCeiling.soreness.multiplier === 1;
+    (readiness.energy ?? 3) > 2 && readiness.sleepQuality > 2 && readiness.soreness < 4 &&
+    contextualCeiling.soreness.multiplier >= 0.97;
   const sourceRange = summary.reference?.sample.prescription.targetRepRange;
   const contextDiffers = summary.referenceMatch !== "exact" || sourceRange?.[0] !== repRange[0] || sourceRange?.[1] !== repRange[1];
   if (contextDiffers && contextualCeiling.maxWeightKg !== undefined) {
@@ -1882,16 +1984,23 @@ function recommendNextWeight(exercise: Exercise, repRange: [number, number], opt
       ? "Re-entry after 10+ days: use about 85% of the last working load and leave at least 3 reps in reserve."
       : "Re-entry week: use about 90% of the last working load and leave at least 3 reps in reserve.";
   } else if (option.id === "easier" || option.id === "addon") {
-    next *= 0.925;
-    weightReason = option.id === "addon" ? "Short add-on: use roughly 90-95% of the last working load and keep it easy." : "Easier plan: use roughly 90-95% of the last working load and leave more reps in reserve.";
-  } else if (summary.missedTarget || summary.trend === "down" || contextTrend?.trend === "falling") {
     next *= 0.95;
-    weightReason = "Recent performance is falling or reps were missed, so use about 95% and do not chase a PR today.";
+    weightReason = option.id === "addon" ? "Short add-on: about 95% of the last working load." : "A bit easier today: about 95% of the last working load.";
+  } else if (summary.trend === "down" || contextTrend?.trend === "falling") {
+    next *= 0.95;
+    weightReason = "You chose to go a bit lighter on this lift today: about 95% of the last working load.";
+  } else if (summary.missedTarget) {
+    weightReason = `Reps came up short last time, so repeat ${summary.lastWeightKg} kg and own every rep before adding weight.`;
   } else if (summary.returning) {
     weightReason = `Back after your break: building up to your earlier ${summary.returning.preBreakKg} kg × ${summary.returning.preBreakReps}${summary.returning.share < 1 ? ` (about ${Math.round(summary.returning.share * 100)}% today)` : ""}.`;
-  } else if ((summary.referenceMatch === "exact" || summary.referenceMatch === "focus") && summary.lastReps && summary.lastReps >= repRange[1] && (summary.lastRir ?? 2) >= 1 && (summary.lastRpe ?? 8) < 9.5) {
-    next += getLoadIncrement(exercise);
-    weightReason = `Last top set reached the rep target, so try a small jump to ${roundLoad(next) ?? next} kg if warmups move well.`;
+  } else if ((summary.referenceMatch === "exact" || summary.referenceMatch === "focus") && summary.lastReps && progressionStep(summary, repRange, focus) > 0) {
+    // Percent jumps from how the last session felt (2026-12-03), at least one plate step.
+    // Scaled by what the coach has learned about this user's jumps on this lift (0.5-2.5), at most +25%.
+    const step = Math.min(0.25, progressionStep(summary, repRange, focus) * learnedRate);
+    next = Math.max(next * (1 + step), next + getLoadIncrement(exercise));
+    weightReason = step >= 0.075
+      ? `Last time looked easy for you, so a real jump to ${roundLoad(next) ?? next} kg.`
+      : `Last time you hit the target, so go up to ${roundLoad(next) ?? next} kg.`;
   } else if (summary.trend === "progressing") {
     weightReason = "Trend is moving up. Repeat the load and try to add one rep before adding weight.";
   }
@@ -2088,6 +2197,74 @@ function rankExercise(exercise: Exercise, input: BuildPersonalizedWorkoutDraftIn
   return score + exercisePreferenceScore(input.profile, exercise.id);
 }
 
+/** Exercises allowed today (place, preferences, option, context), best first. Shared by the coach's own pick and the
+ * AI's compact candidate list. */
+function rankCandidateExercises(input: BuildPersonalizedWorkoutDraftInput, gapSet: Set<MuscleGroup>, protectedSet: Set<MuscleGroup>) {
+  return exercises
+    .filter((exercise) => !exercise.legacyOnly && (!exercise.circuitOnly || input.profile.trainingLocation === "kettlebells") && locationAllowsExercise(input.profile.trainingLocation, exercise) && exercise.category !== "cardio" && exercise.category !== "recovery" && exercise.category !== "mobility" && input.profile.exercisePreferences?.[exercise.id] !== "avoid")
+    .filter((exercise) => optionAllowsExercise(input.option, exercise, input.option.id === "easier" || input.readiness.pain))
+    .filter((exercise) => contextAllowsExercise(input.trainingContext, exercise))
+    .map((exercise) => ({ exercise, score: rankExercise(exercise, input, gapSet, protectedSet) - limitationPenalty(input.profile.limitationAreas, exercise) }))
+    .filter((candidate) => candidate.score > -20)
+    .sort((a, b) => b.score - a.score || Number(b.exercise.mainLift) - Number(a.exercise.mainLift) || a.exercise.name.localeCompare(b.exercise.name));
+}
+
+/**
+ * The AI's choices in the compact plan format (2026-12-03): the best-ranked exercises allowed today plus the coach's
+ * own picks, each dosed by the rules for every focus the AI may give it. Protected muscles never get a main or
+ * high-risk lift, matching the coach's own pick.
+ */
+export function buildCompactCandidates(input: BuildPersonalizedWorkoutDraftInput, deterministicDraft?: WorkoutSession, limit = 40): CompactPlanCandidate[] {
+  const gapMuscles = getGapMuscles(input.muscleScores, input.recentMuscleRecovery, input.trainingContext);
+  const protectedMuscles = getProtectedMuscles(input.muscleScores, input.recentMuscleRecovery, input.trainingContext);
+  const gapSet = new Set(gapMuscles);
+  const protectedSet = new Set(protectedMuscles);
+  const safe = (exercise: Exercise) => {
+    const protectedPrimaryHits = exercise.primaryMuscles.filter((muscle) => protectedSet.has(muscle)).length;
+    if (protectedPrimaryHits > 0 && (exercise.mainLift || exercise.riskLevel === "high")) return false;
+    return protectedPrimaryHits < 2 || exercise.goals.includes("prehab") || exercise.goals.includes("recovery");
+  };
+  const ranked = rankCandidateExercises(input, gapSet, protectedSet).map((candidate) => candidate.exercise).filter(safe).slice(0, limit);
+  const own = (deterministicDraft?.exercises ?? []).map((entry) => getExercise(entry.exerciseId)).filter((exercise): exercise is Exercise => Boolean(exercise));
+  // Pain, recovery and lighter days: gentle recovery and mobility work is offered too (only it passes on pain days).
+  const gentleDay = input.readiness.pain || input.option.id === "recovery" || input.option.id === "easier" || Boolean(input.trainingContext?.pain.globalPain || input.trainingContext?.pain.localizedPain);
+  const gentle = gentleDay
+    ? exercises.filter((exercise) => !exercise.legacyOnly && (exercise.category === "recovery" || exercise.category === "mobility") && locationAllowsExercise(input.profile.trainingLocation, exercise) && input.profile.exercisePreferences?.[exercise.id] !== "avoid").slice(0, 8)
+    : [];
+  // Local pain: light, low-risk prehab for the painful area is offered too (the checks keep it at RPE 7, two sets).
+  const painPrehab = input.trainingContext?.pain.localizedPain
+    ? exercises.filter((exercise) => !exercise.legacyOnly && exercise.goals.includes("prehab") && exercise.riskLevel === "low" && exercise.primaryMuscles.some((muscle) => protectedSet.has(muscle)) && locationAllowsExercise(input.profile.trainingLocation, exercise) && input.profile.exercisePreferences?.[exercise.id] !== "avoid").slice(0, 4)
+    : [];
+  gentle.push(...painPrehab);
+  // ...and easy cardio (walk, easy crosstrainer, easy run) that today's pain or recovery limits allow.
+  const easyCardio = gentleDay
+    ? ["walk", "crosstrainer-easy", "easy-run"].map((id) => getExercise(id)).filter((exercise): exercise is Exercise => Boolean(exercise && locationAllowsExercise(input.profile.trainingLocation, exercise) && contextAllowsExercise(input.trainingContext, exercise) && input.profile.exercisePreferences?.[exercise.id] !== "avoid"))
+    : [];
+  const easyCardioMinutes = Math.max(15, Math.min(30, getTimeBudget(input) - 10));
+  const pool = [...own, ...ranked, ...gentle, ...easyCardio].filter((exercise, index, list) => list.findIndex((item) => item.id === exercise.id) === index);
+  return pool.map((exercise) => {
+    const ownEntry = deterministicDraft?.exercises.find((entry) => entry.exerciseId === exercise.id);
+    // Cardio keeps the coach's own entry only (its dose is time, not sets and reps).
+    const focuses = exercise.category !== "cardio" ? allowedFocusForToday(input, exercise) : [];
+    const doses: CompactPlanCandidate["doses"] = {};
+    const anchorSets: NonNullable<CompactPlanCandidate["anchorSets"]> = {};
+    for (const focus of focuses) {
+      doses[focus] = prescribeEntryForToday(input, exercise, 1, gapSet, protectedSet, { focus });
+      if (exercise.mainLift) anchorSets[focus] = prescribeEntryForToday(input, exercise, 0, gapSet, protectedSet, { focus }).plannedSets;
+    }
+    if (exercise.category === "cardio" && !ownEntry && easyCardio.includes(exercise)) {
+      doses.endurance = { id: draftId(`cardio-${exercise.id}`), exerciseId: exercise.id, plannedSets: 1, sets: [], targetRepRange: [easyCardioMinutes, easyCardioMinutes], cardioTarget: { durationMin: easyCardioMinutes, intensity: "easy" }, intensityZone: "easy", targetRpe: 4, trainingFocus: "endurance", restSeconds: 0, whyIncluded: "Easy, conversational cardio that today's limits allow." };
+    }
+    // The coach's own entry is kept exactly as planned for its focus (cardio, mobility, time fitting and all).
+    if (ownEntry?.trainingFocus) {
+      doses[ownEntry.trainingFocus] = { ...ownEntry, sets: [] };
+      if (deterministicDraft?.exercises[0]?.exerciseId === exercise.id) anchorSets[ownEntry.trainingFocus] = ownEntry.plannedSets;
+    }
+    const rulesFocus = ownEntry?.trainingFocus ?? focuses[0] ?? (Object.keys(doses)[0] as TrainingFocus | undefined);
+    return { exerciseId: exercise.id, rulesFocus, doses, ...(Object.keys(anchorSets).length ? { anchorSets } : {}), canAddSet: !doses[rulesFocus]?.whyReduced };
+  }).filter((candidate) => Boolean(candidate.rulesFocus && candidate.doses[candidate.rulesFocus]));
+}
+
 function pickPersonalizedExercises(input: BuildPersonalizedWorkoutDraftInput) {
   const gapMuscles = getGapMuscles(input.muscleScores, input.recentMuscleRecovery, input.trainingContext);
   const protectedMuscles = getProtectedMuscles(input.muscleScores, input.recentMuscleRecovery, input.trainingContext);
@@ -2098,13 +2275,7 @@ function pickPersonalizedExercises(input: BuildPersonalizedWorkoutDraftInput) {
   const maxExercises = getDraftExerciseLimit(input.option, timeBudgetMin);
   const selected: Exercise[] = [];
   const usedPatterns = new Map<string, number>();
-  const candidates = exercises
-    .filter((exercise) => !exercise.legacyOnly && (!exercise.circuitOnly || input.profile.trainingLocation === "kettlebells") && locationAllowsExercise(input.profile.trainingLocation, exercise) && exercise.category !== "cardio" && exercise.category !== "recovery" && exercise.category !== "mobility" && input.profile.exercisePreferences?.[exercise.id] !== "avoid")
-    .filter((exercise) => optionAllowsExercise(input.option, exercise, input.option.id === "easier" || input.readiness.pain))
-    .filter((exercise) => contextAllowsExercise(input.trainingContext, exercise))
-    .map((exercise) => ({ exercise, score: rankExercise(exercise, input, gapSet, protectedSet) - limitationPenalty(input.profile.limitationAreas, exercise) }))
-    .filter((candidate) => candidate.score > -20)
-    .sort((a, b) => b.score - a.score || Number(b.exercise.mainLift) - Number(a.exercise.mainLift) || a.exercise.name.localeCompare(b.exercise.name));
+  const candidates = rankCandidateExercises(input, gapSet, protectedSet);
   const requiredPatterns: ("push" | "pull" | "lower")[] =
     input.option.id === "addon"
       ? []
@@ -2454,22 +2625,58 @@ function buildRecoveryDraft(input: BuildPersonalizedWorkoutDraftInput): WorkoutS
   return { ...workout, durationMin: estimatedDurationMin, estimatedDurationMin };
 }
 
+/** What the AI chose for an exercise in the compact plan format: the rules dose everything else (2026-12-03). */
+export interface DoseChoice {
+  focus?: TrainingFocus;
+  /** -1, 0 or +1 against the rules' set count; never +1 when the rules reduced the exercise. */
+  setsDelta?: number;
+  grip?: string;
+}
+
+function allowedFocusForEntry(input: BuildPersonalizedWorkoutDraftInput, exercise: Exercise, derived: TrainingFocus) {
+  return allowedFocuses(exercise, derived, input.blockId, input.option, input.readiness, Boolean(input.trainingContext?.returnRamp.active));
+}
+
+/** Focuses the AI may pick for this exercise today (the rules' own focus first). */
+export function allowedFocusForToday(input: BuildPersonalizedWorkoutDraftInput, exercise: Exercise): TrainingFocus[] {
+  const derived = deriveTrainingFocus(exercise, input.blockId, input.option, input.profile.primaryGoals);
+  return allowedFocusForEntry(input, exercise, derived);
+}
+
+/** The rules' set count moved by the effort intent and the AI's choice: at least 1, at most one over the rules, and
+ * never above the rules when the exercise was reduced for recovery, pain or re-entry. */
+function adjustedSetCount(base: number, delta: number, reduced: boolean) {
+  const ceiling = reduced ? base : base + 1;
+  return clamp(base + Math.max(-1, Math.min(1, delta)), 1, ceiling);
+}
+
 /**
  * Sets, reps, effort, load and rest for one exercise today: history first, then the most similar logged lift, then a
  * conservative estimate, with readiness, soreness and context limits applied. Shared by the coach's own plan and by
  * builder exercises the user hands to the coach (2026-11-24).
  */
-function prescribeEntryForToday(input: BuildPersonalizedWorkoutDraftInput, catalogExercise: Exercise, index: number, gapSet: Set<MuscleGroup>, protectedSet: Set<MuscleGroup>): ExerciseEntry {
+function prescribeEntryForToday(input: BuildPersonalizedWorkoutDraftInput, catalogExercise: Exercise, index: number, gapSet: Set<MuscleGroup>, protectedSet: Set<MuscleGroup>, choice: DoseChoice = {}): ExerciseEntry {
   const timeBudgetMin = getTimeBudget(input);
   // The coach picks the grip (2026-11-25): last time's, unless another width + hands covers this week's gaps better.
-  const grip = chooseGrip(catalogExercise, input.workouts, { gaps: gapSet, protectedMuscles: protectedSet });
+  const grip = validGripFor(catalogExercise, choice.grip) ?? chooseGrip(catalogExercise, input.workouts, { gaps: gapSet, protectedMuscles: protectedSet });
   const exercise = grip ? exerciseWithGrip(catalogExercise, grip) : catalogExercise;
-    const trainingFocus = deriveTrainingFocus(exercise, input.blockId, input.option);
-    const effort = applyContextEffort(getTargetEffort(input.option, input.readiness, trainingFocus), input.trainingContext);
+    const derivedFocus = deriveTrainingFocus(exercise, input.blockId, input.option, input.profile.primaryGoals);
+    // An AI-chosen focus counts only when today's limits allow it (allowedFocuses); otherwise the rules' own focus.
+    const trainingFocus = choice.focus && allowedFocusForEntry(input, exercise, derivedFocus).includes(choice.focus) ? choice.focus : derivedFocus;
+    // Cycle first (only a deload softens), then the session's effort intent, then the safety floors.
+    const baseEffort = getTargetEffort(input.option, input.readiness, trainingFocus);
+    const compoundEffort = trainingFocus === "hypertrophy" && baseEffort.rir === 0 && isHeavyBarbellCompound(exercise) ? { ...baseEffort, rir: 1, rpe: 9 } : baseEffort;
+    const effort = applyContextEffort(
+      intentEffort(cycleEffort(compoundEffort, input.blockId, trainingFocus), input.readiness, input.option),
+      input.trainingContext,
+      exercise
+    );
     const targetRepRange = getTargetRepRange(exercise, input.blockId, input.option, trainingFocus);
     const localizedSoreness = getSorenessLoadAdjustment(exercise, input.readiness, trainingFocus);
     const targetRir = Math.max(effort.rir, localizedSoreness.rirFloor ?? 0);
     const targetRpe = Math.min(effort.rpe, 10 - targetRir);
+    // The last set goes all out when today allows it (no soreness floor, no re-entry, no lighter option).
+    const lastSetRir = !localizedSoreness.rirFloor && !input.trainingContext?.returnRamp.active && !learningAppliesTo(input.trainingContext, exercise) ? lastSetReserve(exercise, trainingFocus, input.readiness, input.option) : undefined;
     const summary = getRecentExerciseSummary(exercise.id, input.workouts, {
       setType: trainingFocus === "prehab" ? "prehab" : trainingFocus === "explosive" ? "explosive" : "working",
       trainingFocus,
@@ -2482,7 +2689,7 @@ function prescribeEntryForToday(input: BuildPersonalizedWorkoutDraftInput, catal
     const protectedHits = [...exercise.primaryMuscles, ...exercise.secondaryMuscles].filter((muscle) => protectedSet.has(muscle));
     const recentProtectedHits = protectedHits.filter((muscle) => input.recentMuscleRecovery?.protectedMuscles.includes(muscle));
     const priority: NonNullable<ExerciseEntry["musclePriority"]> = protectedHits.length > 0 ? "protected" : primaryGapHits.length > 0 || secondaryGapHits.length > 0 ? "gap" : index === 0 && exercise.mainLift ? "anchor" : "maintenance";
-    const ownLoad = recommendNextWeight(exercise, targetRepRange, input.option, input.readiness, summary, trainingFocus, targetRir, effort.zone, input.trainingContext);
+    const ownLoad = recommendNextWeight(exercise, targetRepRange, input.option, input.readiness, summary, trainingFocus, targetRir, effort.zone, input.trainingContext, learnedRateFor(progressionLearningFor(input.workouts), exercise.id));
     // No history of its own: estimate from the most similar logged lift instead of "choose by feel".
     const similar = ownLoad.recommendedWeightKg === undefined && summary.trend === "new" && !supportsAssistanceLogging(exercise) && trainingFocus !== "prehab"
       ? estimateLoadFromSimilarExercises(exercise, input.workouts, targetRepRange, targetRir)
@@ -2532,7 +2739,11 @@ function prescribeEntryForToday(input: BuildPersonalizedWorkoutDraftInput, catal
       id: draftId(`v3-${exercise.id}`),
       exerciseId: exercise.id,
       ...(grip ? { grip, coachGrip: grip } : {}),
-      plannedSets: getPlannedSetCount(exercise, input.option, protectedHits.length > 0, timeBudgetMin, trainingFocus, input.trainingContext, priority === "anchor"),
+      plannedSets: adjustedSetCount(
+        getPlannedSetCount(exercise, input.option, protectedHits.length > 0, timeBudgetMin, trainingFocus, input.trainingContext, priority === "anchor"),
+        intentSetDelta(input.readiness, input.option, exercise, timeBudgetMin, protectedHits.length > 0) + (choice.setsDelta ?? 0),
+        Boolean(whyReduced)
+      ),
       targetRepRange,
       sets: [],
       recommendedWeightKg: load.recommendedWeightKg,
@@ -2544,6 +2755,7 @@ function prescribeEntryForToday(input: BuildPersonalizedWorkoutDraftInput, catal
       weightReason: load.weightReason,
       ...(similar ? { loadSource: "similar" as const, loadSourceExerciseId: similar.sourceExerciseId } : estimate ? { loadSource: "estimate" as const } : typeof ownLoad.recommendedWeightKg === "number" ? { loadSource: "history" as const } : {}),
       targetRir,
+      ...(lastSetRir !== undefined && lastSetRir < targetRir && !protectedHits.length ? { lastSetTargetRir: lastSetRir } : {}),
       targetRpe,
       intensityZone: effort.zone,
       musclePriority: priority,
@@ -2571,7 +2783,126 @@ export function prescribeChosenExercises(input: BuildPersonalizedWorkoutDraftInp
     .map((exercise, index) => prescribeEntryForToday(input, exercise, index, gapSet, protectedSet));
 }
 
+/**
+ * Doses the AI's compact plan (2026-12-03): the AI picks the exercises, their order, focus, a set nudge and the grip;
+ * sets, reps, reserve, load and rest come from the same rules as the coach's own plan.
+ */
+export function doseChosenExercises(input: BuildPersonalizedWorkoutDraftInput, choices: Array<DoseChoice & { exerciseId: string }>): ExerciseEntry[] {
+  const { gapMuscles, protectedMuscles } = pickPersonalizedExercises(input);
+  const gapSet = new Set(gapMuscles);
+  const protectedSet = new Set(protectedMuscles);
+  return choices.flatMap((choice, index) => {
+    const exercise = getExercise(choice.exerciseId);
+    return exercise ? [prescribeEntryForToday(input, exercise, index, gapSet, protectedSet, choice)] : [];
+  });
+}
+
+/** The session types picked on the check-in cards (same as sessionKindsOf in adaptiveCoach.ts). */
+function pickedKinds(readiness: ReadinessCheckIn): SessionKind[] {
+  return (["lift", "cardio", "amrap"] as const).filter((kind) => readiness.sessionKinds?.includes(kind));
+}
+
+/** Muscles an AMRAP should stay away from: recently loaded, pain areas' neighbours via pain, and what this workout's main part works. */
+function amrapAvoidMuscles(input: BuildPersonalizedWorkoutDraftInput, main?: WorkoutSession) {
+  const mainMuscles = main ? main.exercises.flatMap((entry) => getExercise(entry.exerciseId)?.primaryMuscles ?? []) : [];
+  return Array.from(new Set([...(input.recentMuscleRecovery?.protectedMuscles ?? []), ...(input.trainingContext?.pain.protectedMuscles ?? []), ...mainMuscles]));
+}
+
+function planAmrap(input: BuildPersonalizedWorkoutDraftInput, main?: WorkoutSession, minutes?: number) {
+  const details = input.readiness.sessionDetails;
+  return pickAmrap({
+    workouts: input.workouts,
+    mode: details?.amrapMode,
+    region: details?.amrapRegion,
+    minutes: minutes ?? details?.amrapMinutes,
+    protectedMuscles: amrapAvoidMuscles(input, main),
+    painAreas: input.readiness.painAreas,
+    illness: buildIllnessPolicy(input.readiness).active,
+    learnedRate: progressionLearningFor(input.workouts).globalRate
+  });
+}
+
+/** An AMRAP on its own as today's workout: coach-built from the AMRAP choice, run in the AMRAP screen. */
+function amrapWorkout(input: BuildPersonalizedWorkoutDraftInput, finisher: AmrapFinisher): WorkoutSession {
+  return buildAmrapWorkout(finisher, { blockId: input.blockId, now: input.now });
+}
+
+/** The AMRAP workout for a finisher or an AMRAP day (also started as part 2 after the main part, 2026-12-03). */
+export function buildAmrapWorkout(finisher: AmrapFinisher, { blockId, now }: { blockId: TrainingBlockId; now?: Date }): WorkoutSession {
+  const built = buildCustomWorkout(finisherDraft(finisher), { blockId, now: now ?? new Date(), newId: draftId });
+  return {
+    ...built,
+    builtBy: undefined,
+    title: finisher.title,
+    notes: finisher.reason,
+    exercises: built.exercises.map((entry) => ({ ...entry, whyIncluded: finisher.source === "last" ? "Same station as last time." : "Station in today's AMRAP.", ...(finisher.reason && typeof entry.recommendedWeightKg === "number" ? { weightReason: finisher.reason } : {}) }))
+  };
+}
+
+/** The cardio movement for today: the type picked on the card, else the user's cardio preferences; intervals only when allowed. */
+function pickCardioExercise(input: BuildPersonalizedWorkoutDraftInput) {
+  const details = input.readiness.sessionDetails;
+  const intervals = details?.cardioStyle === "intervals" && input.trainingContext?.cardio.hardCardioCovered !== true;
+  const candidates = exercises.filter((exercise) => exercise.category === "cardio" && !exercise.legacyOnly && locationAllowsExercise(input.profile.trainingLocation, exercise) && input.profile.exercisePreferences?.[exercise.id] !== "avoid" && contextAllowsExercise(input.trainingContext, exercise));
+  const rank = (exercise: Exercise) => {
+    const type = inferCardioType(exercise);
+    const index = input.profile.cardioPreferences.indexOf(type!);
+    return (details?.cardioType && type === details.cardioType ? -50 : 0) + (index < 0 ? 20 : index) - exercisePreferenceScore(input.profile, exercise.id);
+  };
+  candidates.sort((a, b) => rank(a) - rank(b));
+  const exercise = (intervals ? candidates.find((item) => /interval/.test(item.id)) : undefined) ?? candidates.find((item) => !item.id.includes("interval"));
+  return { exercise, intensity: exercise && /interval/.test(exercise.id) ? "hard" as const : "easy" as const };
+}
+
+export const CARDIO_AT_END_WHY = "Cardio at the end, as you picked.";
+
+/**
+ * An AMRAP the AI may add as a finisher when the coach decides (2026-12-03): offered on a normal lifting day with 45+
+ * minutes, away from the muscles the lifting works. Undefined when it doesn't fit today.
+ */
+export function amrapFinisherOffer(input: BuildPersonalizedWorkoutDraftInput, main: WorkoutSession): AmrapFinisher | undefined {
+  if (pickedKinds(input.readiness).length || main.format || main.finisher || main.sessionType === "cardio" || main.sessionType === "recovery") return undefined;
+  if (input.option.id !== "planned" || (input.readiness.timeAvailableMin ?? 60) < 45) return undefined;
+  return planAmrap(input, main, Math.min(12, input.readiness.sessionDetails?.amrapMinutes ?? 12));
+}
+
+/** Cardio at the end of a lifting workout (Lift + Cardio picked; crosstrainer after gym is the profile's habit). */
+function withCardioAtEnd(main: WorkoutSession, input: BuildPersonalizedWorkoutDraftInput, minutes: number): WorkoutSession {
+  const { exercise, intensity } = pickCardioExercise(input);
+  if (!exercise) return main;
+  const entry: ExerciseEntry = { id: draftId(`cardio-${exercise.id}`), exerciseId: exercise.id, plannedSets: 1, sets: [], targetRepRange: [minutes, minutes], cardioTarget: { durationMin: minutes, intensity }, intensityZone: intensity === "hard" ? "heavy" : "easy", targetRpe: intensity === "hard" ? 8 : 4, trainingFocus: "endurance", restSeconds: 0, whyIncluded: CARDIO_AT_END_WHY };
+  const next = { ...main, exercises: [...main.exercises, entry] };
+  const estimatedDurationMin = estimateWorkoutDuration(next);
+  return { ...next, durationMin: estimatedDurationMin, estimatedDurationMin };
+}
+
+/**
+ * Today's workout. The session types picked on the check-in (2026-12-03) shape it: an AMRAP on its own, or a main part
+ * (lifting, cardio) with cardio at the end and an AMRAP finisher that starts as part 2 when the main part is done.
+ * The main part gets the time left after the finisher and the end cardio.
+ */
 export function buildPersonalizedWorkoutDraft(input: BuildPersonalizedWorkoutDraftInput): WorkoutSession {
+  const kinds = pickedKinds(input.readiness);
+  const amrapAllowed = kinds.includes("amrap") && input.option.id !== "recovery" && input.option.id !== "addon" && input.option.sessionType !== "recovery";
+  const firstPick = amrapAllowed ? planAmrap(input) : undefined;
+  if (kinds.length === 1 && kinds[0] === "amrap" && firstPick) return amrapWorkout(input, firstPick);
+  const cardioMinutes = kinds.includes("lift") && kinds.includes("cardio") && input.option.sessionType !== "cardio" && input.option.id !== "recovery" ? 15 : 0;
+  const reserve = (firstPick?.durationMin ?? 0) + cardioMinutes;
+  const mainInput = reserve ? {
+    ...input,
+    readiness: { ...input.readiness, timeAvailableMin: Math.max(20, (input.readiness.timeAvailableMin ?? input.option.estimatedDurationMin) - reserve) },
+    option: { ...input.option, estimatedDurationMin: Math.max(20, input.option.estimatedDurationMin - reserve) }
+  } : input;
+  let main = buildMainWorkoutDraft(mainInput);
+  if (cardioMinutes) main = withCardioAtEnd(main, input, cardioMinutes);
+  if (!firstPick || !main.exercises.length) return main;
+  // Re-pick with the main part known, so the AMRAP works other muscles than the lifting (upper after a leg day).
+  const finisher = planAmrap(input, main, firstPick.durationMin) ?? firstPick;
+  // The main part keeps its own (shorter) time budget, so an AI plan built on it leaves room for the AMRAP.
+  return { ...main, finisher, notes: [main.notes, `Then: ${finisher.title}.`].filter(Boolean).join(" ") };
+}
+
+function buildMainWorkoutDraft(input: BuildPersonalizedWorkoutDraftInput): WorkoutSession {
   const illness = buildIllnessPolicy(input.readiness);
   if (illness.active) {
     const restOnly = illness.restOnly || input.readiness.pain || Boolean(input.readiness.painAreas?.length) || Boolean(input.trainingContext?.pain.localizedPain || input.trainingContext?.sameDay.painLogged);
@@ -2607,21 +2938,13 @@ export function buildPersonalizedWorkoutDraft(input: BuildPersonalizedWorkoutDra
 
   if (input.option.sessionType === "cardio") {
     const timeBudgetMin = getTimeBudget(input);
-    const candidates = exercises.filter((exercise) => exercise.category === "cardio" && !exercise.legacyOnly && locationAllowsExercise(input.profile.trainingLocation, exercise) && input.profile.exercisePreferences?.[exercise.id] !== "avoid" && contextAllowsExercise(input.trainingContext, exercise));
-    candidates.sort((a, b) => {
-      const rank = (exercise: Exercise) => {
-        const index = input.profile.cardioPreferences.indexOf(inferCardioType(exercise)!);
-        return (index < 0 ? 20 : index) - exercisePreferenceScore(input.profile, exercise.id);
-      };
-      return rank(a) - rank(b);
-    });
-    const exercise = candidates.find((item) => !item.id.includes("interval"));
+    const { exercise, intensity } = pickCardioExercise(input);
     const durationMin = Math.max(1, Math.min(input.option.estimatedDurationMin, timeBudgetMin) - 3);
     const workout: WorkoutSession = {
       id: draftId("workout"), date: (input.now ?? new Date()).toISOString(), title: input.option.title,
       sessionType: "cardio", blockId: input.blockId, completed: false, timeBudgetMin,
-      notes: exercise ? "Conversational pace. Reduce effort or stop if pain or unusual symptoms appear." : "No compatible cardio movement is available. Choose rest or review your exercise preferences.",
-      exercises: exercise ? [{ id: draftId(`cardio-${exercise.id}`), exerciseId: exercise.id, plannedSets: 1, sets: [], targetRepRange: [durationMin, durationMin], cardioTarget: { durationMin, intensity: "easy" }, intensityZone: "easy", targetRpe: 4, trainingFocus: "endurance", restSeconds: 0, whyIncluded: "Easy conditioning selected from your cardio preferences and current recovery limits." }] : []
+      notes: !exercise ? "No compatible cardio movement is available. Choose rest or review your exercise preferences." : intensity === "hard" ? "Intervals: warm up 10 minutes, work hard, recover easy. Stop if pain or unusual symptoms appear." : "Conversational pace. Reduce effort or stop if pain or unusual symptoms appear.",
+      exercises: exercise ? [{ id: draftId(`cardio-${exercise.id}`), exerciseId: exercise.id, plannedSets: 1, sets: [], targetRepRange: [durationMin, durationMin], cardioTarget: { durationMin, intensity }, intensityZone: intensity === "hard" ? "heavy" : "easy", targetRpe: intensity === "hard" ? 8 : 4, trainingFocus: "endurance", restSeconds: 0, whyIncluded: intensity === "hard" ? "Intervals, as you picked." : "Easy conditioning selected from your cardio preferences and current recovery limits." }] : []
     };
     const estimatedDurationMin = estimateWorkoutDuration(workout);
     return { ...workout, durationMin: estimatedDurationMin, estimatedDurationMin };

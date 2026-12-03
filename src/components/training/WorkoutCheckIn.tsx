@@ -1,11 +1,12 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, Check, ShieldAlert, Sparkles, X, Zap } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, ShieldAlert, Sparkles, X } from "lucide-react";
 import { muscleLabels, type IllnessLevel, type MuscleGroup, type MuscleSorenessSeverity, type ReadinessCheckIn } from "@/features/training/types";
 import { EffortIntentSlider } from "./EffortIntentSlider";
 import { clearCheckInDraft, readCheckInDraft, writeCheckInDraft } from "./checkInDraft";
 import { FloatingAction } from "./FloatingAction";
+import { SessionTypePicker, type SessionTypePreview } from "./SessionTypePicker";
 import "./checkin-polish.css";
 
 export const illnessLabels = ["Feeling well", "Coming down with something", "Ill", "Very ill / feverish", "Recovering from illness"] as const;
@@ -16,16 +17,17 @@ const groups: { title: string; muscles: MuscleGroup[] }[] = [
 ];
 const severityLabels = { mild: "Mild", sore: "Sore", verySore: "Very sore", pain: "Pain" };
 const severityChoices: (MuscleSorenessSeverity | "pain")[] = ["mild", "sore", "verySore", "pain"];
-const steps = ["Body signals", "Session setup", "Sore areas"];
+const steps = ["Body signals", "Session setup", "Sore areas", "Today's session"];
+const LAST_STEP = steps.length - 1;
+const DEFAULT_SESSION_PREVIEW: SessionTypePreview = { coachLean: "The coach plans from how you feel", amrap: {}, cardioTypes: ["running", "crosstrainer", "walking"] };
 
-export function WorkoutCheckIn({ initial, dayKey, aiEnabled, aiQualityModel, aiSpeedDefault = "quality", onClose, onSave }: {
-  aiSpeedDefault?: "fast" | "quality";
+export function WorkoutCheckIn({ initial, dayKey, aiEnabled, sessionPreview, onClose, onSave }: {
   initial: ReadinessCheckIn;
-  /** The slower, better model a plan can use; when set, the check-in offers Fast or Best quality (2026-11-20). */
-  aiQualityModel?: string;
   /** Local day of this check-in; unsaved input is kept per day across reloads and timer/visibility refreshes. */
   dayKey: string;
   aiEnabled: boolean;
+  /** What the session cards show before anything is generated (2026-12-03). */
+  sessionPreview?: SessionTypePreview;
   onClose: () => void;
   onSave: (value: ReadinessCheckIn, generate: boolean) => void;
 }) {
@@ -74,19 +76,19 @@ export function WorkoutCheckIn({ initial, dayKey, aiEnabled, aiQualityModel, aiS
   return <dialog ref={dialog} className="training-checkin-dialog" aria-labelledby="checkin-title" onCancel={(event) => { event.preventDefault(); close(); }}>
     <div className="training-checkin-dialog__top">
       <button type="button" className="training-round-action" aria-label={step ? "Previous check-in step" : "Close check-in"} title={step ? "Back" : "Close"} onClick={() => step ? changeStep(step - 1) : close()}>{step ? <ArrowLeft size={21} /> : <X size={21} />}</button>
-      <span>Before we begin</span><small>{step + 1} / 3</small>
+      <span>Before we begin</span><small>{step + 1} / {steps.length}</small>
     </div>
     <div className="training-checkin-step-nav" role="tablist" aria-label="Check-in steps">
       {steps.map((label, index) => <button key={label} type="button" role="tab" id={`checkin-tab-${index}`} aria-controls={`checkin-step-${index}`} aria-selected={step === index} tabIndex={step === index ? 0 : -1} onClick={() => changeStep(index)} onKeyDown={(event) => {
-        const next = event.key === "ArrowRight" ? (step + 1) % 3 : event.key === "ArrowLeft" ? (step + 2) % 3 : undefined;
+        const next = event.key === "ArrowRight" ? (step + 1) % steps.length : event.key === "ArrowLeft" ? (step + steps.length - 1) % steps.length : undefined;
         if (next === undefined) return;
         event.preventDefault(); changeStep(next);
         document.getElementById(`checkin-tab-${next}`)?.focus();
       }}><i />{label}</button>)}
     </div>
-    <h2 id="checkin-title" ref={heading} tabIndex={-1}>{["How are you feeling?", "Make it fit your day.", "Anything feeling sore?"][step]}</h2>
-    <p className="training-checkin-dialog__intro">{["Meet yourself where you are today.", "A little time for yourself. Your pace.", "Give your coach a little more context."][step]}</p>
-    <form noValidate onSubmit={(event) => { event.preventDefault(); if (step < 2) changeStep(step + 1); else submit(aiEnabled); }}>
+    <h2 id="checkin-title" ref={heading} tabIndex={-1}>{["How are you feeling?", "Make it fit your day.", "Anything feeling sore?", "What do you feel like doing?"][step]}</h2>
+    <p className="training-checkin-dialog__intro">{["Meet yourself where you are today.", "A little time for yourself. Your pace.", "Give your coach a little more context.", "Pick what sounds good, or let the coach decide."][step]}</p>
+    <form noValidate onSubmit={(event) => { event.preventDefault(); if (step < LAST_STEP) changeStep(step + 1); else submit(aiEnabled); }}>
       <section id="checkin-step-0" role="tabpanel" aria-labelledby="checkin-tab-0" hidden={step !== 0} className="training-checkin-fields">
         {([
           ["sleepQuality", "sleep", "Sleep", "Poor", "Great"], ["energy", "energy", "Energy", "Low", "Charged"],
@@ -108,17 +110,6 @@ export function WorkoutCheckIn({ initial, dayKey, aiEnabled, aiQualityModel, aiS
         <label className="training-set-field"><small>Time available · minutes</small><input ref={durationInput} type="number" inputMode="numeric" min="15" max="180" required aria-label="Preferred workout duration in minutes" value={value.timeAvailableMin === 0 ? "" : value.timeAvailableMin ?? 60} onChange={(event) => setValue((current) => ({ ...current, timeAvailableMin: event.target.value === "" ? 0 : Number(event.target.value) }))} /></label>
         <EffortIntentSlider value={value.effortIntent} onChange={(effortIntent) => setValue((current) => ({ ...current, effortIntent }))} />
         <label className="training-set-field"><small>Time of day</small><select aria-label="Session slot" value={value.sessionSlot ?? "afternoon"} onChange={(event) => setValue((current) => ({ ...current, sessionSlot: event.target.value as ReadinessCheckIn["sessionSlot"] }))}>{["morning", "midday", "afternoon", "evening"].map((slot) => <option key={slot} value={slot}>{slot[0].toUpperCase() + slot.slice(1)}</option>)}</select></label>
-        {aiEnabled && aiQualityModel ? (
-          <div className="training-ai-speed" role="radiogroup" aria-label="How the AI builds your plan" data-testid="ai-speed">
-            <small>AI plan</small>
-            <button type="button" role="radio" aria-checked={(value.aiSpeed ?? aiSpeedDefault) === "fast"} data-testid="ai-speed-fast" onClick={() => setValue((current) => ({ ...current, aiSpeed: "fast" }))}>
-              <Zap size={17} aria-hidden="true" /><span><strong>Fast</strong><small>Ready in seconds</small></span>
-            </button>
-            <button type="button" role="radio" aria-checked={(value.aiSpeed ?? aiSpeedDefault) === "quality"} data-testid="ai-speed-quality" onClick={() => setValue((current) => ({ ...current, aiSpeed: "quality" }))}>
-              <Sparkles size={17} aria-hidden="true" /><span><strong>Best quality</strong><small>{aiQualityModel} · can take a minute or two</small></span>
-            </button>
-          </div>
-        ) : null}
         <label className="training-pain-toggle"><input type="checkbox" aria-label="Pain flag" checked={value.pain} onChange={(event) => setValue((current) => ({ ...current, pain: event.target.checked }))} /><span><ShieldAlert size={18} />I have pain today</span></label>
         <label className="training-checkin-note">Anything else?<textarea aria-label="Optional check-in note" value={value.note ?? ""} onChange={(event) => setValue((current) => ({ ...current, note: event.target.value }))} placeholder="What should your coach know?" /></label>
       </section>
@@ -143,10 +134,13 @@ export function WorkoutCheckIn({ initial, dayKey, aiEnabled, aiQualityModel, aiS
           </div>;
         })}
       </section>
+      <section id="checkin-step-3" role="tabpanel" aria-labelledby="checkin-tab-3" hidden={step !== 3} className="training-checkin-fields">
+        <SessionTypePicker kinds={value.sessionKinds ?? []} details={value.sessionDetails ?? {}} preview={sessionPreview ?? DEFAULT_SESSION_PREVIEW} onChange={(sessionKinds, sessionDetails) => setValue((current) => ({ ...current, sessionKinds, sessionDetails }))} />
+      </section>
       {/* Floating on every step: the next step (with an arrow) and a quiet "save and close". */}
       <FloatingAction className="training-checkin-dock" label="Check-in actions">
         <button type="button" data-testid="save-readiness" className="training-checkin-dock__save" onClick={() => submit(false)}><Check size={16} />Save check-in</button>
-        <button type="submit" className="training-primary-button">{step < 2 ? <>Continue<ArrowRight size={19} /></> : aiEnabled ? <><Sparkles size={18} />Generate my workout<ArrowRight size={19} /></> : <>See my workout<ArrowRight size={19} /></>}</button>
+        <button type="submit" className="training-primary-button">{step < LAST_STEP ? <>Continue<ArrowRight size={19} /></> : aiEnabled ? <><Sparkles size={18} />Generate my workout<ArrowRight size={19} /></> : <>See my workout<ArrowRight size={19} /></>}</button>
       </FloatingAction>
     </form>
   </dialog>;
