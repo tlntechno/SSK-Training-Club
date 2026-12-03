@@ -284,14 +284,18 @@ function buildPerformanceTrends(workouts: WorkoutSession[]): TrainingPerformance
     const localTargetShortfall = typeof latest.targetDeviation === "number" && latest.targetDeviation <= -5;
     const sustainedTargetShortfall = localTargetShortfall && typeof previous?.targetDeviation === "number" && previous.targetDeviation <= -5;
     const severeTargetShortfall = typeof latest.targetDeviation === "number" && latest.targetDeviation <= -10;
+    // Falling needs 2 of the last 3 sessions below (2026-12-03): one off day, or training hard on purpose (many
+    // high-effort sets), is not a falling trend.
+    const below = entries.slice(0, 3).filter((item, index) => {
+      const before = entries[index + 1];
+      return (typeof item.targetDeviation === "number" && item.targetDeviation <= -5) || item.missed > 0 || Boolean(before && item.estimate > 0 && before.estimate > 0 && item.estimate < before.estimate * 0.95);
+    }).length;
     const trend: TrainingPerformanceTrend["trend"] =
-      localTargetShortfall || (previous && latest.estimate > 0 && latest.estimate < previous.estimate * 0.95)
+      below >= 2
         ? "falling"
-        : missedTargets >= 2 || highEffortSets >= 3
-          ? "falling"
-          : (typeof latest.targetDeviation === "number" && latest.targetDeviation >= 2) || (previous && latest.estimate > previous.estimate * 1.015)
-            ? "progressing"
-            : "steady";
+        : (typeof latest.targetDeviation === "number" && latest.targetDeviation >= 2) || (previous && latest.estimate > previous.estimate * 1.015)
+          ? "progressing"
+          : "steady";
 
     return [{
       exerciseId,
@@ -452,11 +456,17 @@ export function buildTrainingContext(input: BuildTrainingContextInput): Training
   const completed = completedWorkouts(input.workouts);
   const lastCompleted = completed[0];
   const daysSinceLastCompletedWorkout = lastCompleted ? daysBetween(now, new Date(lastCompleted.date)) : undefined;
-  const returnRamp = buildReturnRamp(daysSinceLastCompletedWorkout);
+  // Time away and falling lifts are detected and offered in the coach's heads-up; they change today's plan only when
+  // the user chose "take it a bit easier" (2026-12-03: no silent downgrades).
+  const easier = input.readiness.headsUp === "easier";
+  const detectedRamp = buildReturnRamp(daysSinceLastCompletedWorkout);
+  const returnRamp: TrainingReturnRamp = easier || !detectedRamp.active ? detectedRamp : { ...detectedRamp, active: false, suggested: true, loadMultiplier: 1, targetRirFloor: 1 };
   const sameDay = buildSameDayContext(input.workouts, input.cardio, input.recovery, now);
   const pain = buildPainProfile(input.readiness);
-  const performanceTrends = buildPerformanceTrends(input.workouts);
-  const falling = performanceTrends.filter((trend) => trend.trend === "falling");
+  const detectedTrends = buildPerformanceTrends(input.workouts);
+  const fallingDetected = detectedTrends.filter((trend) => trend.trend === "falling");
+  const performanceTrends = easier ? detectedTrends : detectedTrends.map((trend) => trend.trend === "falling" ? { ...trend, trend: "steady" as const } : trend);
+  const falling = easier ? fallingDetected : [];
   const cardio = buildCardioLoad(input.cardio, pain, input.muscleScores, now);
   const cycle = buildCycleSignal(input, completed, falling, now);
   const recentExposure = buildRecentExposure(input.workouts, performanceTrends, now);
@@ -470,6 +480,7 @@ export function buildTrainingContext(input: BuildTrainingContextInput): Training
     cardio,
     performance: {
       falling,
+      fallingDetected,
       mainLiftTrends: performanceTrends
     },
     recentExposure,

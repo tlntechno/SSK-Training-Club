@@ -620,9 +620,10 @@ const cautionDecision = buildAdaptiveCoachDecision({
   ...adaptiveInput,
   readiness: readiness({ sleepQuality: 3, soreness: 3, motivation: 3, stress: 3 })
 });
-assert.equal(cautionDecision.recommendedOptionId, "planned", "60-79 readiness still keeps planned work");
-assert.equal(cautionDecision.options.find((option) => option.id === "planned").intensity, "caution", "The prescription agrees with the caution readiness label");
-assert.match(cautionDecision.explanation.join(" "), /cap dropsets/i, "Caution readiness explains fatigue caps");
+// 2026-12-03: a neutral check-in (all 3s) is a normal day, not "caution": the user's input steers.
+assert.equal(cautionDecision.recommendedOptionId, "planned", "A neutral check-in keeps planned work");
+assert.equal(cautionDecision.readiness.value, 80, "A neutral check-in scores 80");
+assert.equal(cautionDecision.options.find((option) => option.id === "planned").intensity, "normal", "A neutral check-in runs at normal intensity");
 
 const modifyDecision = buildAdaptiveCoachDecision({
   ...adaptiveInput,
@@ -891,8 +892,11 @@ const targetShortfallWorkouts = [
   }
 ];
 const targetShortfallBundle = contextBundle({ workouts: targetShortfallWorkouts });
-const targetShortfallTrend = targetShortfallBundle.trainingContext.performance.falling.find((trend) => trend.exerciseId === "bench-press");
-assert.equal(targetShortfallTrend?.sustainedTargetShortfall, true, "Two consecutive 5% target misses become a global performance caution");
+const targetShortfallTrend = targetShortfallBundle.trainingContext.performance.fallingDetected.find((trend) => trend.exerciseId === "bench-press");
+assert.equal(targetShortfallTrend?.sustainedTargetShortfall, true, "Two consecutive 5% target misses are detected as a falling lift");
+// 2026-12-03: detected, offered in the heads-up, but not applied until the user takes "a bit easier".
+assert.equal(targetShortfallBundle.trainingContext.performance.falling.length, 0, "A falling lift isn't applied without the user's choice");
+assert.ok(contextBundle({ workouts: targetShortfallWorkouts, readinessPatch: { headsUp: "easier" } }).trainingContext.performance.falling.some((trend) => trend.exerciseId === "bench-press"), "Taking 'a bit easier' applies it");
 const cutShortfallDecision = buildAdaptiveCoachDecision({ ...adaptiveInput, workouts: targetShortfallWorkouts, ...targetShortfallBundle });
 assert.equal(cutShortfallDecision.recommendedOptionId, "planned", "One affected lift does not automatically downgrade an otherwise high-readiness cut session");
 const assistanceContext = contextBundle({
@@ -1150,7 +1154,11 @@ const shoulderPainDecision = buildAdaptiveCoachDecision({
   muscleScores: shoulderPainContext.muscleScores,
   trainingContext: shoulderPainContext.trainingContext
 });
-assert.equal(shoulderPainDecision.recommendedOptionId, "easier", "Localized shoulder pain chooses an easier non-overlapping option, not global recovery");
+// 2026-12-03: local pain routes around the area and asks about the rest (heads-up); it no longer downgrades on its own.
+assert.equal(shoulderPainDecision.recommendedOptionId, "planned", "Localized shoulder pain keeps the session and routes around it");
+assert.equal(shoulderPainDecision.headsUp?.kind, "localPain", "Localized pain offers a heads-up");
+const shoulderEasierDecision = buildAdaptiveCoachDecision({ ...adaptiveInput, readiness: { ...shoulderPainContext.readiness, headsUp: "easier" }, muscleScores: shoulderPainContext.muscleScores, trainingContext: shoulderPainContext.trainingContext });
+assert.equal(shoulderEasierDecision.recommendedOptionId, "easier", "Taking 'a bit easier' makes the rest lighter");
 assert.ok(shoulderPainDecision.warnings.some((warning) => /Local pain/i.test(warning)), "Localized shoulder pain creates a visible warning");
 const shoulderPainDraft = buildPersonalizedWorkoutDraft({
   ...adaptiveInput,
@@ -1197,7 +1205,15 @@ const oldBenchWorkout = {
   date: new Date(now.getTime() - 11 * 24 * 60 * 60 * 1000).toISOString(),
   completed: true
 };
-const returnContext = contextBundle({ workouts: [oldBenchWorkout], readinessPatch: { sleepQuality: 5, soreness: 1, motivation: 5, stress: 1, pain: false } });
+// 2026-12-03: time away is offered as a heads-up; the ramp applies once the user takes "a bit easier".
+const returnAskContext = contextBundle({ workouts: [oldBenchWorkout], readinessPatch: { sleepQuality: 5, soreness: 1, motivation: 5, stress: 1, pain: false } });
+const returnAskDecision = buildAdaptiveCoachDecision({ ...adaptiveInput, workouts: [oldBenchWorkout], readiness: returnAskContext.readiness, muscleScores: returnAskContext.muscleScores, trainingContext: returnAskContext.trainingContext });
+assert.equal(returnAskDecision.recommendedOptionId, "planned", "Time away alone doesn't downgrade the session");
+assert.equal(returnAskDecision.headsUp?.kind, "timeAway", "Time away offers a heads-up");
+assert.match(returnAskDecision.headsUp?.message ?? "", /No shade/);
+assert.equal(returnAskContext.trainingContext.returnRamp.active, false, "The ramp isn't applied without the user's choice");
+assert.equal(returnAskContext.trainingContext.returnRamp.suggested, true);
+const returnContext = contextBundle({ workouts: [oldBenchWorkout], readinessPatch: { sleepQuality: 5, soreness: 1, motivation: 5, stress: 1, pain: false, headsUp: "easier" } });
 const returnPlan = buildWeeklyPlan(profile, "cutRecomp", now, returnContext.trainingContext);
 const returnDecision = buildAdaptiveCoachDecision({
   ...adaptiveInput,
@@ -1218,7 +1234,7 @@ const returnDraft = buildPersonalizedWorkoutDraft({
   trainingContext: returnContext.trainingContext
 });
 assert.ok(returnContext.trainingContext.returnRamp.level === "strong", "10+ days away creates a strong return ramp");
-assert.equal(returnDecision.recommendedOptionId, "easier", "Return ramp prefers the easier option even with high readiness");
+assert.equal(returnDecision.recommendedOptionId, "easier", "Taking 'a bit easier' after time away gives the easier option");
 assert.ok(returnDraft.exercises.every((entry) => entry.intensityZone !== "heavy" && (entry.targetRir ?? 0) >= 3), "Return ramp prevents heavy-zone main work and keeps 3+ RIR");
 assert.ok(!returnDraft.exercises.some((entry) => ["squat", "hinge", "singleLeg"].includes(exerciseById.get(entry.exerciseId)?.movementPattern) && exerciseById.get(entry.exerciseId)?.mainLift), "Strong return ramp avoids heavy lower anchors");
 
@@ -1243,10 +1259,13 @@ const fallingBench = {
     }
   ]
 };
-const fallingContext = contextBundle({ workouts: [fallingBench, previousBench], readinessPatch: { sleepQuality: 5, soreness: 1, motivation: 5, stress: 1, pain: false } });
+// 2026-12-03: one bad session isn't a falling lift; 2 of the last 3 are, and the lighter load applies by choice.
+assert.ok(!contextBundle({ workouts: [fallingBench, previousBench] }).trainingContext.performance.fallingDetected.some((trend) => trend.exerciseId === "bench-press"), "One bad session isn't a falling lift");
+const earlierBadBench = { ...fallingBench, id: "falling-bench-earlier", date: new Date(now.getTime() - 4 * 24 * 60 * 60 * 1000).toISOString() };
+const fallingContext = contextBundle({ workouts: [fallingBench, earlierBadBench, previousBench], readinessPatch: { sleepQuality: 5, soreness: 1, motivation: 5, stress: 1, pain: false, headsUp: "easier" } });
 const fallingDecision = buildAdaptiveCoachDecision({
   ...adaptiveInput,
-  workouts: [fallingBench, previousBench],
+  workouts: [fallingBench, earlierBadBench, previousBench],
   readiness: fallingContext.readiness,
   muscleScores: fallingContext.muscleScores,
   trainingContext: fallingContext.trainingContext
@@ -1254,14 +1273,14 @@ const fallingDecision = buildAdaptiveCoachDecision({
 const fallingDraft = buildPersonalizedWorkoutDraft({
   ...adaptiveInput,
   option: { ...plannedOption, sessionType: "upper strength" },
-  workouts: [fallingBench, previousBench],
+  workouts: [fallingBench, earlierBadBench, previousBench],
   readiness: fallingContext.readiness,
   readinessScore: fallingDecision.readiness,
   muscleScores: fallingContext.muscleScores,
   trainingContext: fallingContext.trainingContext
 });
 const fallingBenchEntry = fallingDraft.exercises.find((entry) => entry.exerciseId === "bench-press");
-assert.ok(fallingContext.trainingContext.performance.falling.some((trend) => trend.exerciseId === "bench-press"), "Falling bench performance is detected");
+assert.ok(fallingContext.trainingContext.performance.falling.some((trend) => trend.exerciseId === "bench-press"), "Two of three bad bench sessions are a falling lift, applied after 'a bit easier'");
 assert.ok(!fallingBenchEntry || (fallingBenchEntry.recommendedWeightKg ?? 0) <= 87.5, "Falling performance caps bench load near 95% of the latest load");
 assert.ok(!fallingBenchEntry || /Do not chase a PR/i.test(fallingBenchEntry.progressionRule ?? ""), "Falling performance blocks aggressive progression copy");
 
@@ -2872,4 +2891,23 @@ console.log("Training domain tests passed: scoring, adaptations, history integri
   assert.ok(painCandidates.some((id) => exerciseById.get(id)?.goals.includes("prehab") && exerciseById.get(id)?.primaryMuscles.includes("rotatorCuffScapula")), "Light shoulder prehab is offered");
   assert.ok(!painCandidates.some((id) => ["horizontalPush", "verticalPush"].includes(exerciseById.get(id)?.movementPattern) && !exerciseById.get(id)?.goals.includes("prehab")), "No pressing on a shoulder-pain day");
   console.log("Benchmark rule fix tests passed: local pain, easier cardio on cardio days, walking and light prehab on pain days.");
+}
+
+// The user decides (2026-12-03): no silent downgrades; one heads-up; hard requests are honored; safety still wins.
+{
+  const earlier = (hardSets) => ({ id: `earlier-${hardSets}`, date: new Date(now.getTime() - 3 * 3600_000).toISOString(), completed: true, sessionType: "upper strength", blockId: "cutRecomp",
+    exercises: [{ id: "earlier-bench", exerciseId: "bench-press", plannedSets: hardSets, targetRepRange: [5, 8], sets: Array.from({ length: hardSets }, (_, i) => ({ id: `es-${hardSets}-${i}`, type: "working", weightKg: 80, reps: 6, rir: 1, rpe: 9, pain: false, completedAt: new Date(now.getTime() - 3 * 3600_000).toISOString() })) }] });
+  const light = buildAdaptiveCoachDecision({ ...adaptiveInput, workouts: [earlier(4)] });
+  assert.equal(light.recommendedOptionId, "planned", "A normal earlier session doesn't make the second one lighter");
+  assert.equal(light.headsUp, undefined, "No heads-up after a normal earlier session");
+  const mega = buildAdaptiveCoachDecision({ ...adaptiveInput, workouts: [earlier(16)] });
+  assert.equal(mega.recommendedOptionId, "planned", "Even after a big session, nothing changes until the user answers");
+  assert.equal(mega.headsUp?.kind, "bigEarlierSession");
+  assert.equal(buildAdaptiveCoachDecision({ ...adaptiveInput, workouts: [earlier(16)], readiness: { ...adaptiveInput.readiness, headsUp: "easier" } }).recommendedOptionId, "easier", "'A bit easier' after a big session gives the easier option");
+  const maxOnLowCheckIn = buildAdaptiveCoachDecision({ ...adaptiveInput, readiness: readiness({ sleepQuality: 1, soreness: 4, motivation: 2, stress: 4, energy: 1, effortIntent: 5 }) });
+  assert.equal(maxOnLowCheckIn.recommendedOptionId, "planned", "A max request gets the session even on a low check-in");
+  assert.match(maxOnLowCheckIn.explanation.join(" "), /listen to your body/i, "A low check-in adds a note, not a lighter plan");
+  assert.equal(buildAdaptiveCoachDecision({ ...adaptiveInput, readiness: readiness({ pain: true, effortIntent: 5 }) }).recommendedOptionId, "recovery", "Whole-body pain still wins over a max request");
+  assert.equal(buildAdaptiveCoachDecision({ ...adaptiveInput, readiness: readiness({ illnessLevel: 2, effortIntent: 5 }) }).recommendedOptionId, "recovery", "Illness still wins over a max request");
+  console.log("User-decides tests passed: second sessions, heads-up answers, hard requests honored, pain and illness still win.");
 }

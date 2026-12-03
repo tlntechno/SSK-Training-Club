@@ -619,8 +619,13 @@ export interface ReadinessCheckIn {
   energy?: 1 | 2 | 3 | 4 | 5;
   timeAvailableMin?: number;
   sessionSlot?: SessionSlot;
-  /** 1 = very light … 5 = heavy. A preference for the planner; safety limits still win. */
+  /** 1 = very light … 5 = max. A preference for the planner; safety limits still win. */
   effortIntent?: 1 | 2 | 3 | 4 | 5;
+  /**
+   * The user's answer to the coach's heads-up (time away, falling lifts, a big earlier session, local pain): "easier"
+   * applies what it suggested, "asPlanned" or no answer keeps the normal plan (2026-12-03: no silent downgrades).
+   */
+  headsUp?: "easier" | "asPlanned";
   /** How an AI plan for this check-in is generated: a quick model, or the best one the plan includes. */
   aiSpeed?: "fast" | "quality";
   note?: string;
@@ -660,7 +665,10 @@ export interface AdaptivePlanOption {
 }
 
 export interface TrainingReturnRamp {
+  /** Applied to today's loads and effort: only when the user took the coach's "take it a bit easier" (2026-12-03). */
   active: boolean;
+  /** Detected (time away) and offered in the coach's heads-up, whether or not it is applied. */
+  suggested?: boolean;
   level: "none" | "ramp" | "strong";
   daysSinceLastCompletedWorkout?: number;
   loadMultiplier: number;
@@ -763,7 +771,10 @@ export interface TrainingContext {
   sameDay: TrainingSameDayContext;
   cardio: TrainingCardioLoad;
   performance: {
+    /** Falling lifts the plan acts on: only when the user took "take it a bit easier" (2026-12-03). */
     falling: TrainingPerformanceTrend[];
+    /** Falling lifts detected (2 of the last 3 sessions below), offered in the coach's heads-up. */
+    fallingDetected?: TrainingPerformanceTrend[];
     mainLiftTrends: TrainingPerformanceTrend[];
   };
   recentExposure?: TrainingRecentExposure;
@@ -773,8 +784,19 @@ export interface TrainingContext {
   calibration?: { startingPointKnown: boolean; unmappedPatterns: MovementPattern[] };
 }
 
+/** The coach's one friendly heads-up for today: what it noticed and what it would suggest; the user decides. */
+export interface CoachHeadsUp {
+  kind: "timeAway" | "bigEarlierSession" | "fallingLifts" | "localPain";
+  title: string;
+  message: string;
+  /** The user's answer for today, if any. */
+  answer?: "easier" | "asPlanned";
+}
+
 export interface CoachDecision {
   id: string;
+  /** Offered when the coach noticed something that might call for a lighter day (2026-12-03). */
+  headsUp?: CoachHeadsUp;
   generatedAt: string;
   readiness: ReadinessScore;
   primaryTitle: string;

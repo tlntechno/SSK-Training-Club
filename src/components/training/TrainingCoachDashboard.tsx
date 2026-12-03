@@ -12,6 +12,7 @@ import { WorkoutCheckIn, illnessLabels } from "./WorkoutCheckIn";
 import { readCheckInDraft } from "./checkInDraft";
 import { Activity, AlertTriangle, ArrowLeft, ArrowUpRight, CheckCircle2, ChevronRight, ClipboardCheck, Dumbbell, Flame, Hammer, HeartPulse, Play, Save, Sparkles, Zap } from "lucide-react";
 import { AiWorkoutStudio } from "./AiWorkoutStudio";
+import { CoachHeadsUp } from "./CoachHeadsUp";
 import { AiWorkoutPreparation } from "./AiWorkoutPreparation";
 import "./today-hero.css";
 import { buildAiThinkingLines } from "./aiThinking";
@@ -302,7 +303,8 @@ export function TrainingCoachDashboard({
           {!hasFreshCheckIn ? <p>Your recent training is ready. Add today’s body signals before starting or generating a plan.</p> : null}
           {showPlan ? (
             <>
-              {decision.warnings[0] ? (
+              {decision.headsUp ? <CoachHeadsUp headsUp={decision.headsUp} onAnswer={(headsUp) => onSaveReadiness({ ...readinessCheckIn, headsUp, date: currentDate.toISOString() })} /> : null}
+              {decision.warnings[0] && !decision.headsUp ? (
                 <div className="training-ai-status" data-tone="warning">
                   <AlertTriangle size={16} />
                   <span>{decision.warnings[0]}</span>
