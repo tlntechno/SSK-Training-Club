@@ -1,4 +1,5 @@
 import { exerciseById } from "./seed";
+import { ISOLATION_PATTERNS } from "./doseRules";
 import { cardioTargetMinutes, inferCardioType, validCardioTarget } from "./cardio";
 import { normalizeExercisePreferences } from "./exercisePreferences";
 import { getContextualLoadCeiling, getExerciseHistorySamples, selectContextualLoadReference, anchorFromRequest, type NextSetSafetyBand } from "./loadPrescription";
@@ -980,7 +981,6 @@ function normalizeAiSet(set: SetEntry): SetEntry {
   };
 }
 
-const ISOLATION_PATTERNS = new Set(["armIsolation", "shoulderIsolation", "calf", "core", "prehab"]);
 
 /**
  * "Strength" means heavy, low-rep work on a compound lift (≤ 6 reps). Anything else the AI labels strength is really

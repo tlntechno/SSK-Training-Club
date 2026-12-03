@@ -2759,3 +2759,60 @@ console.log("Training domain tests passed: scoring, adaptations, history integri
   assert.equal(undone.roundTimes.length, 1);
   console.log("AMRAP round tests passed: round done, suggested rest from pace and history, skip, undo.");
 }
+
+// Dose rules (2026-12-03): the rules dose by role, cycle, goals and effort intent; the AI's compact choices are dosed
+// by the same chain and can never pass today's limits.
+{
+  const dose = require(join(buildDir, "doseRules.js"));
+  const planner = require(join(buildDir, "planner.js"));
+  const ex = (id) => exerciseById.get(id);
+  const bench = ex("bench-press");
+  const curlId = [...exerciseById.values()].find((e) => !e.mainLift && e.movementPattern === "armIsolation")?.id;
+  assert.equal(dose.exerciseRole(bench), "main");
+  assert.equal(dose.exerciseRole(ex(curlId)), "isolation");
+
+  const focus = (blockId, option, goals, exercise) => dose.cycleFocus(exercise, blockId, option, ({ strength: 65, hypertrophy: 25, explosive: 40, workCapacity: 30, cutRecomp: 60, deload: 25 })[blockId], goals);
+  assert.equal(focus("workCapacity", plannedOption, [], bench), "strength", "Work capacity keeps a strength exposure on main lifts");
+  assert.equal(focus("hypertrophy", plannedOption, ["strength"], bench), "strength", "A strength goal keeps main lifts at strength focus");
+  assert.equal(focus("hypertrophy", plannedOption, [], bench), "hypertrophy");
+  assert.equal(focus("deload", plannedOption, ["strength"], bench), "hypertrophy", "Never strength in a deload");
+  assert.equal(focus("workCapacity", plannedOption, [], ex(curlId)), "endurance", "Work-capacity accessories lean to endurance");
+  assert.equal(focus("cutRecomp", plannedOption, ["fatLoss"], ex(curlId)), "endurance");
+  assert.deepEqual(dose.strengthRepRange("cutRecomp", [3, 6]), [4, 6], "A cut keeps strength at 4-6 reps");
+  assert.deepEqual(dose.cycleEffort({ rir: 1, rpe: 8.5, zone: "heavy" }, "cutRecomp", "strength"), { rir: 2, rpe: 8, zone: "moderate" });
+
+  const heavy = { rir: 2, rpe: 8, zone: "moderate" };
+  assert.equal(dose.intentEffort(heavy, { effortIntent: 5 }, plannedOption, "strength").rir, 1, "Heavy intent takes a rep of reserve off");
+  assert.equal(dose.intentEffort({ rir: 1, rpe: 8.5, zone: "heavy" }, { effortIntent: 5 }, plannedOption, "strength").rir, 1, "Never below 1 in reserve");
+  assert.equal(dose.intentEffort(heavy, { effortIntent: 5, pain: true }, plannedOption, "strength").rir, 2, "Pain keeps the reserve");
+  assert.equal(dose.intentEffort(heavy, { effortIntent: 5 }, easierOption, "strength").rir, 2, "A lighter readiness option keeps the reserve");
+  assert.equal(dose.intentEffort(heavy, { effortIntent: 1 }, plannedOption, "hypertrophy").rir, 3, "A light intent adds reserve");
+  assert.equal(dose.intentSetDelta({ effortIntent: 5 }, plannedOption, bench, 60, false), 1);
+  assert.equal(dose.intentSetDelta({ effortIntent: 5 }, plannedOption, bench, 30, false), 0, "No extra set when time is short");
+  assert.equal(dose.intentSetDelta({ effortIntent: 5 }, plannedOption, bench, 60, true), 0, "No extra set on protected muscles");
+  assert.equal(dose.intentSetDelta({ effortIntent: 2 }, plannedOption, bench, 60, false), -1);
+
+  const plannedInput = { ...adaptiveInput, blockId: "strength", option: plannedOption, readinessScore: highDecision.readiness };
+  const easierInput = { ...adaptiveInput, blockId: "strength", option: easierOption, readinessScore: highDecision.readiness };
+  assert.ok(planner.allowedFocusForToday(plannedInput, bench).includes("strength"));
+  assert.ok(!planner.allowedFocusForToday(easierInput, bench).includes("strength"), "No strength focus on a lighter day");
+  assert.ok(!planner.allowedFocusForToday(plannedInput, ex(curlId)).includes("strength"), "No strength focus on isolation work");
+
+  // The compact plan's dosing equals the coach's own when the AI leaves the defaults.
+  const own = planner.prescribeChosenExercises(plannedInput, ["bench-press", curlId]);
+  const chosen = planner.doseChosenExercises(plannedInput, [{ exerciseId: "bench-press" }, { exerciseId: curlId }]);
+  for (const [a, b] of own.map((entry, i) => [entry, chosen[i]])) {
+    for (const key of ["plannedSets", "targetRepRange", "targetRir", "recommendedWeightKg", "trainingFocus", "intensityZone"]) {
+      assert.deepEqual(b[key], a[key], `Compact dosing matches the coach's own: ${key}`);
+    }
+  }
+  const nudged = planner.doseChosenExercises(plannedInput, [{ exerciseId: "bench-press", setsDelta: 1, focus: "hypertrophy" }])[0];
+  assert.equal(nudged.trainingFocus, "hypertrophy", "An allowed AI focus is used");
+  assert.ok(nudged.targetRepRange[1] > own[0].targetRepRange[1], "Hypertrophy focus gets more reps");
+  assert.equal(nudged.plannedSets, own[0].plannedSets + 1, "An AI +1 set is applied on a normal entry");
+  const blocked = planner.doseChosenExercises(easierInput, [{ exerciseId: "bench-press", focus: "strength", setsDelta: 5 }])[0];
+  assert.notEqual(blocked.trainingFocus, "strength", "A focus today's limits forbid falls back to the rules' own");
+  const easierOwn = planner.prescribeChosenExercises(easierInput, ["bench-press"])[0];
+  assert.ok(blocked.plannedSets <= easierOwn.plannedSets + (easierOwn.whyReduced ? 0 : 1), "Set nudges stay within one and never above a reduced entry");
+  console.log("Dose rule tests passed: role, cycle, goals, effort intent, allowed focus, compact dosing equals the coach's own.");
+}

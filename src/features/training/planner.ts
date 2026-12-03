@@ -4,7 +4,8 @@ import { exercisePreferenceScore, isExplorationSlot } from "./exercisePreference
 import { buildTrainingDurationPolicy } from "./durationPolicy";
 import { getContextualLoadCeiling, getExerciseHistorySamples, getLoadAnchor, getSorenessLoadAdjustment, selectContextualLoadReference, type ContextualLoadReference, type DesiredLoadContext } from "./loadPrescription";
 import { countsTowardPerformance, countsTowardPlannedWork } from "./setSemantics";
-import { chooseGrip, defaultGrip, entryExercise, exerciseWithGrip, gripHistoryFilter, gripLoadMode } from "./exerciseGrips";
+import { chooseGrip, defaultGrip, entryExercise, exerciseWithGrip, gripHistoryFilter, gripLoadMode, validGripFor } from "./exerciseGrips";
+import { allowedFocuses, cycleEffort, cycleFocus, intentEffort, intentSetDelta, strengthRepRange } from "./doseRules";
 import { exercises, getBlock, getExercise, getBaseExercise } from "./seed";
 import { limitationPenalty, locationAllowsExercise } from "./profileSetup";
 import { estimateStartingLoad } from "./startingLoad";
@@ -32,6 +33,7 @@ import type {
   TrainingBlockId,
   TrainingContext,
   TrainingFocus,
+  TrainingGoal,
   UserProfile,
   WorkoutPlan,
   WorkoutPlanDay,
@@ -1348,7 +1350,7 @@ function getDraftExerciseLimit(option: AdaptivePlanOption, timeBudgetMin: number
   return 8;
 }
 
-function deriveTrainingFocus(exercise: Exercise, blockId: TrainingBlockId, option: AdaptivePlanOption): TrainingFocus {
+function deriveTrainingFocus(exercise: Exercise, blockId: TrainingBlockId, option: AdaptivePlanOption, goals: readonly TrainingGoal[] = []): TrainingFocus {
   if (option.id === "recovery" || exercise.goals.includes("recovery")) {
     return "recovery";
   }
@@ -1365,12 +1367,7 @@ function deriveTrainingFocus(exercise: Exercise, blockId: TrainingBlockId, optio
     return "endurance";
   }
 
-  const block = getBlock(blockId);
-  if (exercise.mainLift && block.emphasis.strength >= 50 && option.id === "planned") {
-    return "strength";
-  }
-
-  return "hypertrophy";
+  return cycleFocus(exercise, blockId, option, getBlock(blockId).emphasis.strength, goals);
 }
 
 function focusLabel(focus: TrainingFocus) {
@@ -1623,9 +1620,9 @@ function getTargetRepRange(exercise: Exercise, blockId: TrainingBlockId, option:
     return [clamp(Math.max(8, suggestedLow), suggestedLow, suggestedHigh), suggestedHigh];
   }
 
-  const block = getBlock(blockId);
-  if (focus === "strength" || (exercise.mainLift && block.emphasis.strength >= 50)) {
-    return [clamp(Math.max(suggestedLow, 3), suggestedLow, suggestedHigh), clamp(Math.min(suggestedHigh, 6), suggestedLow, suggestedHigh)];
+  // The focus decides (2026-12-03): a main lift the coach or the AI put on hypertrophy gets hypertrophy reps.
+  if (focus === "strength") {
+    return strengthRepRange(blockId, [clamp(Math.max(suggestedLow, 3), suggestedLow, suggestedHigh), clamp(Math.min(suggestedHigh, 6), suggestedLow, suggestedHigh)]);
   }
 
   if (focus === "hypertrophy") {
@@ -2454,18 +2451,49 @@ function buildRecoveryDraft(input: BuildPersonalizedWorkoutDraftInput): WorkoutS
   return { ...workout, durationMin: estimatedDurationMin, estimatedDurationMin };
 }
 
+/** What the AI chose for an exercise in the compact plan format: the rules dose everything else (2026-12-03). */
+export interface DoseChoice {
+  focus?: TrainingFocus;
+  /** -1, 0 or +1 against the rules' set count; never +1 when the rules reduced the exercise. */
+  setsDelta?: number;
+  grip?: string;
+}
+
+function allowedFocusForEntry(input: BuildPersonalizedWorkoutDraftInput, exercise: Exercise, derived: TrainingFocus) {
+  return allowedFocuses(exercise, derived, input.blockId, input.option, input.readiness, Boolean(input.trainingContext?.returnRamp.active));
+}
+
+/** Focuses the AI may pick for this exercise today (the rules' own focus first). */
+export function allowedFocusForToday(input: BuildPersonalizedWorkoutDraftInput, exercise: Exercise): TrainingFocus[] {
+  const derived = deriveTrainingFocus(exercise, input.blockId, input.option, input.profile.primaryGoals);
+  return allowedFocusForEntry(input, exercise, derived);
+}
+
+/** The rules' set count moved by the effort intent and the AI's choice: at least 1, at most one over the rules, and
+ * never above the rules when the exercise was reduced for recovery, pain or re-entry. */
+function adjustedSetCount(base: number, delta: number, reduced: boolean) {
+  const ceiling = reduced ? base : base + 1;
+  return clamp(base + Math.max(-1, Math.min(1, delta)), 1, ceiling);
+}
+
 /**
  * Sets, reps, effort, load and rest for one exercise today: history first, then the most similar logged lift, then a
  * conservative estimate, with readiness, soreness and context limits applied. Shared by the coach's own plan and by
  * builder exercises the user hands to the coach (2026-11-24).
  */
-function prescribeEntryForToday(input: BuildPersonalizedWorkoutDraftInput, catalogExercise: Exercise, index: number, gapSet: Set<MuscleGroup>, protectedSet: Set<MuscleGroup>): ExerciseEntry {
+function prescribeEntryForToday(input: BuildPersonalizedWorkoutDraftInput, catalogExercise: Exercise, index: number, gapSet: Set<MuscleGroup>, protectedSet: Set<MuscleGroup>, choice: DoseChoice = {}): ExerciseEntry {
   const timeBudgetMin = getTimeBudget(input);
   // The coach picks the grip (2026-11-25): last time's, unless another width + hands covers this week's gaps better.
-  const grip = chooseGrip(catalogExercise, input.workouts, { gaps: gapSet, protectedMuscles: protectedSet });
+  const grip = validGripFor(catalogExercise, choice.grip) ?? chooseGrip(catalogExercise, input.workouts, { gaps: gapSet, protectedMuscles: protectedSet });
   const exercise = grip ? exerciseWithGrip(catalogExercise, grip) : catalogExercise;
-    const trainingFocus = deriveTrainingFocus(exercise, input.blockId, input.option);
-    const effort = applyContextEffort(getTargetEffort(input.option, input.readiness, trainingFocus), input.trainingContext);
+    const derivedFocus = deriveTrainingFocus(exercise, input.blockId, input.option, input.profile.primaryGoals);
+    // An AI-chosen focus counts only when today's limits allow it (allowedFocuses); otherwise the rules' own focus.
+    const trainingFocus = choice.focus && allowedFocusForEntry(input, exercise, derivedFocus).includes(choice.focus) ? choice.focus : derivedFocus;
+    // Cycle first (a cut keeps strength at 2 in reserve), then the session's effort intent, then the safety floors.
+    const effort = applyContextEffort(
+      intentEffort(cycleEffort(getTargetEffort(input.option, input.readiness, trainingFocus), input.blockId, trainingFocus), input.readiness, input.option, trainingFocus),
+      input.trainingContext
+    );
     const targetRepRange = getTargetRepRange(exercise, input.blockId, input.option, trainingFocus);
     const localizedSoreness = getSorenessLoadAdjustment(exercise, input.readiness, trainingFocus);
     const targetRir = Math.max(effort.rir, localizedSoreness.rirFloor ?? 0);
@@ -2532,7 +2560,11 @@ function prescribeEntryForToday(input: BuildPersonalizedWorkoutDraftInput, catal
       id: draftId(`v3-${exercise.id}`),
       exerciseId: exercise.id,
       ...(grip ? { grip, coachGrip: grip } : {}),
-      plannedSets: getPlannedSetCount(exercise, input.option, protectedHits.length > 0, timeBudgetMin, trainingFocus, input.trainingContext, priority === "anchor"),
+      plannedSets: adjustedSetCount(
+        getPlannedSetCount(exercise, input.option, protectedHits.length > 0, timeBudgetMin, trainingFocus, input.trainingContext, priority === "anchor"),
+        intentSetDelta(input.readiness, input.option, exercise, timeBudgetMin, protectedHits.length > 0) + (choice.setsDelta ?? 0),
+        Boolean(whyReduced)
+      ),
       targetRepRange,
       sets: [],
       recommendedWeightKg: load.recommendedWeightKg,
@@ -2569,6 +2601,20 @@ export function prescribeChosenExercises(input: BuildPersonalizedWorkoutDraftInp
     .map((id) => getExercise(id))
     .filter((exercise): exercise is Exercise => Boolean(exercise))
     .map((exercise, index) => prescribeEntryForToday(input, exercise, index, gapSet, protectedSet));
+}
+
+/**
+ * Doses the AI's compact plan (2026-12-03): the AI picks the exercises, their order, focus, a set nudge and the grip;
+ * sets, reps, reserve, load and rest come from the same rules as the coach's own plan.
+ */
+export function doseChosenExercises(input: BuildPersonalizedWorkoutDraftInput, choices: Array<DoseChoice & { exerciseId: string }>): ExerciseEntry[] {
+  const { gapMuscles, protectedMuscles } = pickPersonalizedExercises(input);
+  const gapSet = new Set(gapMuscles);
+  const protectedSet = new Set(protectedMuscles);
+  return choices.flatMap((choice, index) => {
+    const exercise = getExercise(choice.exerciseId);
+    return exercise ? [prescribeEntryForToday(input, exercise, index, gapSet, protectedSet, choice)] : [];
+  });
 }
 
 export function buildPersonalizedWorkoutDraft(input: BuildPersonalizedWorkoutDraftInput): WorkoutSession {
