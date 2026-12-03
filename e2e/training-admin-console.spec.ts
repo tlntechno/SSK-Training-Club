@@ -57,7 +57,7 @@ test("the owner sees accounts and usage, and gives an account a plan and a Premi
   expect((await page.goto("/training/admin"))?.status()).toBe(200);
   const consolePage = page.getByTestId("admin-console");
   await expect(consolePage.getByRole("heading", { name: "Overview" })).toBeVisible();
-  for (const label of ["Accounts", "Active", "Workouts", "AI requests", "AI cost (est.)", "Plans"]) await expect(consolePage.locator(".admin-kpi").filter({ hasText: label }).first()).toBeVisible();
+  for (const label of ["Accounts", "Active", "Workouts", "AI requests", "AI cost, 30 days", "Plans"]) await expect(consolePage.locator(".admin-kpi").filter({ hasText: label }).first()).toBeVisible();
   await expect(consolePage.getByRole("img", { name: /AI requests by model/ })).toBeVisible();
 
   // Waitlist shows the request; Accounts opens the account.
